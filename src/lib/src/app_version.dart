@@ -1,0 +1,21 @@
+/// 应用版本口径（CalVer · 日期版）
+///
+/// 规则（参照 Ubuntu / VS Code 等大厂的日期版本实践，并兼容 Windows 版本资源四段格式）：
+/// - 展示版本：`YYYY.MM.DD`，同一天有多次构建时追加 `.N`，如 `2026.12.13.2`
+/// - 二进制四段：`YYYY.MM.DD.N`（写入 exe 版本资源与安装包 VersionInfo，由 rcedit / Inno Setup 设置）
+/// - pubspec 构建号：`YYYYMMDDNN` 纯整数（Dart/Flutter 要求 build number 为整数）
+///
+/// **发布时三处必须同步**：本文件、`pubspec.yaml` 的 `version:`、`_setup\setup.iss` 的 `AppVersion`。
+class AppVersion {
+  /// 用户可见版本号：`2026.12.13`
+  static const String display = '2026.12.13';
+
+  /// 构建日期（用于关于页展示）
+  static const String buildDate = '2026-12-13';
+
+  /// 当日构建序号（同日多次发布递增）
+  static const int buildNo = 4;
+
+  /// 完整四段版本：`2026.12.13.4`
+  static const String full = '2026.12.13.4';
+}

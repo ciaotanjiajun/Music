@@ -1,0 +1,489 @@
+import 'net_image.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/models.dart';
+import '../netease/ncm_api.dart';
+import '../services/download_manager.dart';
+import '../state/player_controller.dart';
+import 'like_button.dart';
+import 'song_sheets.dart';
+
+/// 歌单详情页：曲目列表 + 播放全部。
+/// 自有歌单支持「排序」（拖动调序，实时保存）与「批量管理」（多选下载/加歌单/移除）。
+class PlaylistDetailPage extends StatefulWidget {
+  final Playlist playlist;
+  const PlaylistDetailPage({super.key, required this.playlist});
+
+  @override
+  State<PlaylistDetailPage> createState() => _PlaylistDetailPageState();
+}
+
+class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
+  List<Song> _songs = [];
+  bool _loading = true;
+  String? _error;
+
+  /// 0=普通 1=排序 2=批量多选。
+  int _mode = 0;
+  final Set<int> _selected = {};
+
+  bool get _own =>
+      !widget.playlist.subscribed &&
+      !(widget.playlist.name.contains('喜欢的音乐') ||
+          widget.playlist.name.endsWith('我喜欢'));
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final detail =
+          await context.read<NcmApi>().playlistDetail(widget.playlist.id);
+      final tracks = detail['tracks'] as List? ?? const [];
+      _songs = tracks
+          .whereType<Map>()
+          .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (e) {
+      _error = '歌单加载失败：$e';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _reorder(int oldIndex, int newIndex) async {
+    if (newIndex > oldIndex) newIndex -= 1;
+    setState(() {
+      final s = _songs.removeAt(oldIndex);
+      _songs.insert(newIndex, s);
+    });
+    try {
+      await context
+          .read<NcmApi>()
+          .playlistReorder(widget.playlist.id, _songs.map((s) => s.id).toList());
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('排序保存失败：$e')));
+      }
+    }
+  }
+
+  void _exitMode() {
+    setState(() {
+      _mode = 0;
+      _selected.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.playlist;
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          if (_mode != 0)
+            TextButton(onPressed: _exitMode, child: const Text('完成'))
+          else ...[
+            if (_own && _songs.isNotEmpty)
+              IconButton(
+                tooltip: '排序（拖动调整顺序）',
+                icon: const Icon(Icons.swap_vert_rounded),
+                onPressed: () => setState(() => _mode = 1),
+              ),
+            if (_own && _songs.isNotEmpty)
+              IconButton(
+                tooltip: '批量管理',
+                icon: const Icon(Icons.checklist_rounded),
+                onPressed: () => setState(() => _mode = 2),
+              ),
+            PopupMenuButton<String>(
+              tooltip: '歌单操作',
+              onSelected: _menuAction,
+              itemBuilder: (_) {
+                if (p.subscribed) {
+                  return const [
+                    PopupMenuItem(value: 'unsubscribe', child: Text('取消收藏')),
+                  ];
+                }
+                return [
+                  if (_own)
+                    const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                  if (_own)
+                    const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
+                  const PopupMenuItem(value: 'subscribe', child: Text('收藏歌单')),
+                ];
+              },
+            ),
+          ],
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_error!),
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: _load, child: const Text('重试')),
+                    ],
+                  ),
+                )
+              : Column(
+                  children: [
+                    if (_mode == 0) _header(text, scheme),
+                    if (_mode == 1)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        child: Row(
+                          children: [
+                            Icon(Icons.swap_vert_rounded,
+                                size: 18, color: scheme.primary),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text('拖动歌曲调整顺序，松手即保存',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: scheme.onSurfaceVariant)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (_mode == 2) _selectBar(scheme),
+                    Expanded(
+                      child: _mode == 1
+                          ? ReorderableListView.builder(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                              itemCount: _songs.length,
+                              onReorder: _reorder,
+                              itemBuilder: (_, i) {
+                                final song = _songs[i];
+                                return ListTile(
+                                  key: ValueKey('${song.id}-$i'),
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.drag_handle_rounded),
+                                  title: Text(song.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                                  subtitle: Text(song.artistText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                                  trailing: Text(
+                                    _fmtDuration(song.duration),
+                                    style: text.bodySmall,
+                                  ),
+                                );
+                              },
+                            )
+                          : ListView(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                              children: [
+                                ..._songs.asMap().entries.map((entry) {
+                                  final i = entry.key;
+                                  final song = entry.value;
+                                  final checked = _selected.contains(song.id);
+                                  return ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: _mode == 2
+                                        ? Checkbox(
+                                            value: checked,
+                                            onChanged: (_) =>
+                                                _toggle(song.id),
+                                          )
+                                        : SizedBox(
+                                            width: 32,
+                                            child: Center(
+                                              child: Text('${i + 1}',
+                                                  style: text.bodyMedium),
+                                            ),
+                                          ),
+                                    title: Text(song.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis),
+                                    subtitle: Text(song.artistText,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (_mode == 0) ...[
+                                          LikeButton(songId: song.id, size: 22),
+                                          const SizedBox(width: 4),
+                                          IconButton(
+                                            icon: const Icon(
+                                                Icons.more_vert_rounded,
+                                                size: 20),
+                                            tooltip: '更多操作',
+                                            onPressed: () => showSongActions(
+                                              context,
+                                              song,
+                                              playlistId: p.id,
+                                              ownPlaylist: _own,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                        ],
+                                        Text(
+                                          _fmtDuration(song.duration),
+                                          style: text.bodySmall,
+                                        ),
+                                      ],
+                                    ),
+                                    onTap: () {
+                                      if (_mode == 2) {
+                                        _toggle(song.id);
+                                      } else {
+                                        context
+                                            .read<PlayerController>()
+                                            .playQueue(_songs, i);
+                                      }
+                                    },
+                                  );
+                                }),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
+      bottomNavigationBar: _mode == 2 ? _batchBar(scheme) : null,
+    );
+  }
+
+  Widget _header(TextTheme text, ColorScheme scheme) {
+    final p = widget.playlist;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: ncmImage(p.coverUrl,
+                width: 110, height: 110, fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(
+                      width: 110,
+                      height: 110,
+                      color: scheme.surfaceContainerHighest,
+                      child: const Icon(Icons.album, size: 40),
+                    )),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(p.name, style: text.titleMedium, maxLines: 2),
+                const SizedBox(height: 6),
+                Text('${p.trackCount} 首 · ${p.creatorName}',
+                    style: text.bodySmall),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _songs.isEmpty
+                      ? null
+                      : () => context.read<PlayerController>().playQueue(_songs, 0),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('播放全部'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _toggle(int id) {
+    setState(() {
+      if (!_selected.remove(id)) _selected.add(id);
+    });
+  }
+
+  /// 批量模式顶部：已选计数 + 全选/反选。
+  Widget _selectBar(ColorScheme scheme) {
+    final all = _selected.length == _songs.length && _songs.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Row(
+        children: [
+          Text('已选 ${_selected.length} / ${_songs.length} 首',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          const Spacer(),
+          TextButton(
+            onPressed: () => setState(() {
+              if (all) {
+                _selected.clear();
+              } else {
+                _selected
+                  ..clear()
+                  ..addAll(_songs.map((s) => s.id));
+              }
+            }),
+            child: Text(all ? '取消全选' : '全选'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 批量模式底部操作条。
+  Widget _batchBar(ColorScheme scheme) {
+    final has = _selected.isNotEmpty;
+    final picked = _songs.where((s) => _selected.contains(s.id)).toList();
+    return SafeArea(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainer,
+          border: Border(top: BorderSide(color: scheme.outlineVariant)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextButton.icon(
+                onPressed: has
+                    ? () => showAddToPlaylistSongs(context, picked)
+                    : null,
+                icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                label: const Text('加入歌单'),
+              ),
+            ),
+            Expanded(
+              child: TextButton.icon(
+                onPressed: has
+                    ? () {
+                        final api = context.read<NcmApi>();
+                        for (final s in picked) {
+                          DownloadManager.instance.enqueue(s, api);
+                        }
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content:
+                                Text('已加入下载队列 ${picked.length} 首')));
+                      }
+                    : null,
+                icon: const Icon(Icons.download_rounded, size: 20),
+                label: const Text('下载'),
+              ),
+            ),
+            if (_own)
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: has
+                      ? () async {
+                          final api = context.read<NcmApi>();
+                          try {
+                            await api.playlistTracks(widget.playlist.id,
+                                picked.map((s) => s.id).toList(),
+                                add: false);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                  content: Text(
+                                      '已移除 ${picked.length} 首')));
+                              _selected.clear();
+                              await _load();
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('移除失败：$e')));
+                            }
+                          }
+                        }
+                      : null,
+                  icon: Icon(Icons.remove_circle_outline_rounded,
+                      size: 20, color: scheme.error),
+                  label: Text('移除',
+                      style: TextStyle(
+                          color: has ? scheme.error : null)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _menuAction(String v) async {
+    final p = widget.playlist;
+    final api = context.read<NcmApi>();
+    try {
+      if (v == 'subscribe') {
+        await api.playlistSubscribe(p.id, t: 1);
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已收藏歌单')));
+        }
+      } else if (v == 'unsubscribe') {
+        await api.playlistSubscribe(p.id, t: 0);
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已取消收藏')));
+        }
+      } else if (v == 'rename') {
+        final ctrl = TextEditingController(text: p.name);
+        final name = await showDialog<String>(
+          context: context,
+          builder: (d) => AlertDialog(
+            title: const Text('重命名歌单'),
+            content: TextField(controller: ctrl, autofocus: true),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.of(d).pop(),
+                  child: const Text('取消')),
+              FilledButton(
+                  onPressed: () => Navigator.of(d).pop(ctrl.text.trim()),
+                  child: const Text('保存')),
+            ],
+          ),
+        );
+        if (name != null && name.isNotEmpty && mounted) {
+          await api.playlistUpdate(p.id, name: name);
+          setState(() {});
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('已重命名')));
+          }
+        }
+      } else if (v == 'delete') {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            title: const Text('删除歌单'),
+            content: Text('确定删除歌单「${p.name}」？'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.of(d).pop(false),
+                  child: const Text('取消')),
+              FilledButton(
+                  onPressed: () => Navigator.of(d).pop(true),
+                  child: const Text('删除')),
+            ],
+          ),
+        );
+        if (ok == true && mounted) {
+          await api.playlistDelete(p.id);
+          if (mounted) Navigator.of(context).pop();
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('操作失败：$e')));
+      }
+    }
+  }
+
+  static String _fmtDuration(Duration d) =>
+      '${d.inMinutes.remainder(60).toString().padLeft(2, '0')}:${d.inSeconds.remainder(60).toString().padLeft(2, '0')}';
+}

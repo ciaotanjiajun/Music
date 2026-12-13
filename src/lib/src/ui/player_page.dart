@@ -1,0 +1,1264 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'net_image.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/models.dart';
+import '../netease/ncm_api.dart';
+import '../services/float_lyric_service.dart';
+import '../state/lyric_controller.dart';
+import '../state/player_controller.dart';
+import '../state/sleep_timer_controller.dart';
+import '../utils/lrc_parser.dart';
+import 'comments_sheet.dart';
+import 'like_button.dart';
+import 'queue_sheet.dart';
+import 'song_sheets.dart';
+import 'home_page.dart' show formatDuration;
+import 'sleep_timer_sheet.dart';
+import 'theme.dart' show AppCurve;
+
+/// 封面兜底：部分接口的曲目不带封面（al.picUrl 为空），按 id 用
+/// song/detail 补全并缓存；补全完成后 coverResolver 会触发界面重建。
+String _coverOf(NcmApi api, Song song) {
+  if (song.coverUrl.isNotEmpty) return song.coverUrl;
+  if (song.filePath == null && song.id > 0) {
+    api.ensureCover(song.id);
+    return api.coverFor(song.id) ?? '';
+  }
+  return song.coverUrl;
+}
+
+/// 全屏播放页：横屏布局（左封面右歌词），Material 3 Expressive 风格。
+class PlayerPage extends StatefulWidget {
+  const PlayerPage({super.key});
+
+  @override
+  State<PlayerPage> createState() => _PlayerPageState();
+}
+
+class _PlayerPageState extends State<PlayerPage> {
+  static const double _lineHeight = 76;
+
+  int _lastLyricIdx = -1;
+  final _lyricScroll = ScrollController();
+  NcmApi? _api;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 封面兜底补全完成后刷新界面（部分接口的曲目不带封面）。
+    _api ??=
+        context.read<NcmApi>()..coverResolver.addListener(_onCoverResolved);
+  }
+
+  void _onCoverResolved() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _api?.coverResolver.removeListener(_onCoverResolved);
+    _lyricScroll.dispose();
+    super.dispose();
+  }
+
+  /// 歌词自动滚动到当前行（平滑居中）。
+  void _autoScroll(int idx) {
+    if (!_lyricScroll.hasClients || idx < 0 || idx == _lastLyricIdx) return;
+    _lastLyricIdx = idx;
+    final viewport = _lyricScroll.position.viewportDimension;
+    final target =
+        (idx * _lineHeight - viewport / 2 + _lineHeight / 2)
+            .clamp(0.0, _lyricScroll.position.maxScrollExtent);
+    _lyricScroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 480),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = context.watch<PlayerController>();
+    final timer = context.watch<SleepTimerController>();
+    final lyric = context.watch<LyricController>();
+    final scheme = Theme.of(context).colorScheme;
+    final api = context.read<NcmApi>();
+    final coverRound = api.coverStyle == 'round';
+    final coverSpin = api.coverSpin;
+    final song = player.current;
+    if (song == null) {
+      // 播放队列被清空等导致没有正在播放的歌曲：给出明确的返回出口，避免卡死在播放页。
+      return Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.expand_more_rounded),
+            tooltip: '返回',
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+        ),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('当前没有播放中的歌曲'),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.arrow_back_rounded),
+                label: const Text('返回'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final lines = lyric.lines;
+    final coverUrl = _coverOf(api, song);
+
+    return Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 背景：歌曲封面高斯模糊铺满全屏。
+          Positioned.fill(
+            child: ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46),
+              child: Transform.scale(
+                scale: 1.15,
+                child: ncmImage(coverUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        Container(color: scheme.surfaceContainerLow)),
+              ),
+            ),
+          ),
+          // 渐变压暗，保证歌词与控件可读。
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    scheme.primary.withValues(alpha: 0.30),
+                    Colors.black.withValues(alpha: 0.32),
+                    Colors.black.withValues(alpha: 0.54),
+                  ],
+                  stops: const [0.0, 0.5, 1.0],
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              // PC 横版给足宽度（封面+歌词），窄屏限宽保证可读；与 AppBar 红心同一判定基准。
+              constraints: BoxConstraints(
+                  maxWidth:
+                      MediaQuery.sizeOf(context).width >= 840 ? 1200 : 880),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            children: [
+              AppBar(
+                backgroundColor: Colors.transparent,
+                leadingWidth: 24,
+                titleSpacing: 8,
+                leading: IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  tooltip: '返回',
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 24, height: 48),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+                title: const Text('正在播放'),
+                actions: [
+                  Consumer<LyricController>(
+                    builder: (context, lyricCtl, _) => ListenableBuilder(
+                      listenable: FloatLyricService.instance,
+                      builder: (context, _) {
+                        final floating = FloatLyricService.instance.isOpen;
+                        return IconButton(
+                          tooltip: '桌面悬浮歌词',
+                          icon: Icon(
+                            floating
+                                ? Icons.picture_in_picture_alt_rounded
+                                : Icons.picture_in_picture_alt_outlined,
+                            color: floating ? scheme.primary : null,
+                          ),
+                          onPressed: () async {
+                            final ok = await lyricCtl.setFloating(!floating);
+                            if (!ok && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text('悬浮歌词创建失败，请重试')),
+                              );
+                            }
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                  // 红心 + 添加到歌单：宽屏(PC)放在 AppBar；窄屏(手机竖版)放在歌名行，避免出现两个。
+                  if (song.filePath == null &&
+                      MediaQuery.sizeOf(context).width >= 840) ...[
+                    LikeButton(songId: song.id, size: 26),
+                    IconButton(
+                      tooltip: '添加到歌单',
+                      icon: const Icon(Icons.playlist_add_rounded),
+                      onPressed: () => showAddToPlaylist(context, song),
+                    ),
+                  ],
+                  IconButton(
+                    tooltip: '评论',
+                    icon: const Icon(Icons.chat_bubble_outline_rounded),
+                    onPressed: () =>
+                        CommentsSheet.show(context, song.id, song.name),
+                  ),
+                  IconButton(
+                    tooltip: '播放列表',
+                    icon: const Icon(Icons.queue_music_rounded),
+                    onPressed: () => showPlayQueue(context),
+                  ),
+                  IconButton(
+                    tooltip: '更多操作',
+                    icon: const Icon(Icons.more_vert_rounded),
+                    onPressed: () => showSongActions(context, song),
+                  ),
+                ],
+              ),
+              // 主体：宽屏=PC 横版（左封面+右歌词），窄屏=手机竖版（封面+信息）。
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // 判定基准与 AppBar 红心一致（窗口宽度），避免“PC 却套移动版”。
+                    if (MediaQuery.sizeOf(context).width >= 840) {
+                    return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // 左：封面与歌曲信息
+                    Expanded(
+                      flex: 2,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            // 封面：可在「方形静止 / 圆形唱片旋转」间切换（点封面或右上角按钮）。
+                            // FittedBox 等比缩放：容器变窄/变矮时封面整体缩小，绝不拉变形。
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: GestureDetector(
+                                child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  if (coverRound && coverSpin)
+                                    // 圆形唱片 + 旋转：播放时持续旋转（唱片感）。
+                                    _SpinningCover(
+                                      playing: player.playing,
+                                      child: _discCover(
+                                          coverUrl, scheme, 320, 300),
+                                    )
+                                  else if (coverRound)
+                                    // 圆形唱片 + 静止：不旋转。
+                                    _discCover(coverUrl, scheme, 320, 300)
+                                  else
+                                    // 方形（圆角）：静止不转
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: scheme.outlineVariant,
+                                        borderRadius:
+                                            BorderRadius.circular(36),
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius:
+                                            BorderRadius.circular(28),
+                                        child: ncmImage(coverUrl,
+                                            width: 300,
+                                            height: 300,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) =>
+                                                Container(
+                                              width: 300,
+                                              height: 300,
+                                              color: scheme.surfaceContainerHighest,
+                                              child: const Icon(Icons.album,
+                                                  size: 112),
+                                            )),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            ),
+                            const SizedBox(height: 24),
+                            Text(song.name,
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleLarge
+                                    ?.copyWith(fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 12),
+                            // 来源 / 音质 标签（参考图 NETEASE·Lossless·QRC 一排小胶囊）。
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                _infoTag(
+                                    scheme,
+                                    song.filePath != null ? '本地' : '网易云'),
+                                GestureDetector(
+                                  onTap: song.filePath == null
+                                      ? () => _showQualitySheet(api)
+                                      : null,
+                                  child: _infoTag(
+                                    scheme,
+                                    song.filePath != null
+                                        ? '本地文件'
+                                        : switch (api.qualityBr) {
+                                            128000 => '标准 128K',
+                                            192000 => '较高 192K',
+                                            320000 => '极高 320K',
+                                            999000 => 'Lossless',
+                                            _ => '标准',
+                                          },
+                                    trailing: song.filePath == null
+                                        ? Icons.expand_more_rounded
+                                        : null,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            // 歌手 / 专辑：带图标（参考图小人 + 唱片图标）。
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.person_outline_rounded,
+                                    size: 15, color: scheme.onSurfaceVariant),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(song.artistText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          color: scheme.onSurfaceVariant)),
+                                ),
+                              ],
+                            ),
+                            if (song.album.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.album_outlined,
+                                      size: 15, color: scheme.onSurfaceVariant),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(song.album,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            color: scheme.onSurfaceVariant,
+                                            fontSize: 12)),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    // 右：滚动歌词
+                    Expanded(
+                      flex: 3,
+                      child: lines.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.music_note_rounded,
+                                      size: 72,
+                                      color: scheme.onSurfaceVariant),
+                                  const SizedBox(height: 16),
+                                  Text(song.name,
+                                      style: const TextStyle(
+                                          fontSize: 26,
+                                          fontWeight: FontWeight.w800)),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                      lyric.loading
+                                          ? '歌词加载中…'
+                                          : (lyric.error ?? '暂无歌词，享受旋律吧'),
+                                      style: TextStyle(
+                                          fontSize: 15,
+                                          color: scheme.onSurfaceVariant)),
+                                ],
+                              ),
+                            )
+                          : ShaderMask(
+                              shaderCallback: (rect) => const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.transparent,
+                                  Colors.white,
+                                  Colors.white,
+                                  Colors.transparent,
+                                ],
+                                stops: [0.0, 0.12, 0.88, 1.0],
+                              ).createShader(rect),
+                              blendMode: BlendMode.dstIn,
+                              child: StreamBuilder<Duration>(
+                                stream: player.positionStream,
+                                builder: (context, snap) {
+                                  final pos = snap.data ?? Duration.zero;
+                                  final i = LrcParser.indexAt(lines, pos);
+                                  final progress =
+                                      LrcParser.lineProgress(lines, i, pos);
+                                  WidgetsBinding.instance
+                                      .addPostFrameCallback(
+                                          (_) => _autoScroll(i));
+                                  return ListView.builder(
+                                    controller: _lyricScroll,
+                                    physics:
+                                        const BouncingScrollPhysics(),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 120),
+                                    itemCount: lines.length,
+                                    itemExtent: _lineHeight,
+                                    itemBuilder: (context, li) {
+                                      final active = li == i;
+                                      final line = lines[li];
+                                      final hasTrans = line
+                                              .translation.isNotEmpty &&
+                                          context
+                                              .read<NcmApi>()
+                                              .showTranslation;
+                                      return GestureDetector(
+                                        onTap: () => player.seek(
+                                            line.time),
+                                        child: AnimatedContainer(
+                                          duration: const Duration(
+                                              milliseconds: 320),
+                                          curve: AppCurve.decelerate,
+                                          padding: const EdgeInsets
+                                              .symmetric(horizontal: 56),
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              // 当前行：逐句进度填充（渐变覆盖）
+                                              _LyricText(
+                                                text: line.text,
+                                                active: active,
+                                                progress:
+                                                    active ? progress : 0,
+                                              ),
+                                              if (hasTrans)
+                                                AnimatedSize(
+                                                  duration: const Duration(
+                                                      milliseconds: 260),
+                                                  curve: AppCurve.decelerate,
+                                                  child: AnimatedOpacity(
+                                                    duration: const Duration(
+                                                        milliseconds: 260),
+                                                    opacity: active
+                                                        ? 1.0
+                                                        : 0.45,
+                                                    child: Padding(
+                                                      padding:
+                                                          const EdgeInsets
+                                                              .only(top: 4),
+                                                      child: Text(
+                                                        line.translation,
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        maxLines: 1,
+                                                        overflow:
+                                                            TextOverflow
+                                                                .ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: active
+                                                              ? 14
+                                                              : 12.5,
+                                                          height: 1.2,
+                                                          // 与歌词同色系：
+                                                          // 当前行用 onSurface、其余用
+                                                          // onSurfaceVariant，仅靠
+                                                          // AnimatedOpacity 区分层级。
+                                                          color: active
+                                                              ? scheme
+                                                                  .onSurface
+                                                              : scheme
+                                                                  .onSurfaceVariant,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                    ),
+                  ],
+                );
+                    }
+                    // 窄屏：手机竖版（多平台互通，PC 缩窄窗口即可预览）。
+                    return _mobileBody(player, lyric, scheme, lines, coverRound, coverSpin);
+                  },
+                ),
+              ),
+              // 底部：进度条 + 控制区（限制最大宽度，居中不贴边）
+              StreamBuilder<Duration>(
+                stream: player.positionStream,
+                builder: (context, snap) {
+                  final pos = snap.data ?? Duration.zero;
+                  final total = player.player.duration ?? song.duration;
+                  final maxMs = total.inMilliseconds.toDouble();
+                  final posMs =
+                      pos.inMilliseconds.clamp(0, maxMs > 0 ? maxMs : 1);
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 880),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(0, 12, 0, 32),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 44,
+                                  child: Text(formatDuration(pos),
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: scheme.onSurfaceVariant)),
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value: posMs.toDouble(),
+                                    max: maxMs > 0 ? maxMs : 1,
+                                    onChanged: (v) => player.seek(
+                                        Duration(milliseconds: v.round())),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 44,
+                                  child: Text(formatDuration(total),
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: scheme.onSurfaceVariant)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            // 控制区：圆形小按钮 + 大号播放键（最外侧对齐到同一左右留白线）
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _roundBtn(
+                                  icon: _playModeIcon(player.playMode),
+                                  tooltip: _playModeLabel(player.playMode),
+                                  onTap: player.cyclePlayMode,
+                                ),
+                                _roundBtn(
+                                  icon: Icons.skip_previous_rounded,
+                                  big: true,
+                                  onTap: player.previous,
+                                ),
+                                // 主播放键
+                                GestureDetector(
+                                  onTap: player.toggle,
+                                  child: AnimatedContainer(
+                                    duration:
+                                        const Duration(milliseconds: 260),
+                                    curve: AppCurve.decelerate,
+                                    width: 68,
+                                    height: 68,
+                                    decoration: BoxDecoration(
+                                      // MD3：实心圆形填充按钮（FilledIconButton），无渐变
+                                      color: scheme.primary,
+                                      shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: scheme.primary
+                                              .withValues(alpha: 0.32),
+                                          blurRadius: 18,
+                                          offset: const Offset(0, 6),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Icon(
+                                      player.playing
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      size: 38,
+                                      color: scheme.onPrimary,
+                                    ),
+                                  ),
+                                ),
+                                _roundBtn(
+                                  icon: Icons.skip_next_rounded,
+                                  big: true,
+                                  onTap: player.next,
+                                ),
+                                _roundBtn(
+                                  icon: timer.active
+                                      ? Icons.timer_rounded
+                                      : Icons.timer_outlined,
+                                  tooltip: '定时关闭',
+                                  highlight: timer.active,
+                                  onTap: () => SleepTimerSheet.show(context),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (timer.active)
+                Container(
+                  margin: const EdgeInsets.only(top: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    timer.mode == SleepMode.countdown
+                        ? '${formatDuration(timer.remaining)} 后自动暂停'
+                        : '播完当前歌曲后自动暂停',
+                    style: TextStyle(
+                        color: scheme.onPrimaryContainer,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+              if (player.error != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+                  child: Text(player.error!,
+                      textAlign: TextAlign.center,
+                      style:
+                          TextStyle(color: scheme.error, fontSize: 12)),
+                ),
+            ],
+          ),
+          ),
+          ),
+          ),
+        ),
+        ],
+      ),
+    );
+  }
+
+  /// 播放音质选择（底部弹出），切换后写入设置并刷新徽标。
+  void _showQualitySheet(NcmApi api) {
+    const options = [
+      (128000, '标准 128K'),
+      (192000, '较高 192K'),
+      (320000, '极高 320K'),
+      (999000, '无损 FLAC'),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            const Text('播放音质',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            for (final (br, label) in options)
+              ListTile(
+                title: Text(label),
+                trailing: api.qualityBr == br
+                    ? Icon(Icons.check_rounded,
+                        color: Theme.of(context).colorScheme.primary)
+                    : null,
+                onTap: () async {
+                  await api.setQualityBr(br);
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  setState(() {});
+                },
+              ),
+            const SizedBox(height: 10),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _roundBtn({
+    required IconData icon,
+    required VoidCallback onTap,
+    bool big = false,
+    bool highlight = false,
+    String? tooltip,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final size = big ? 50.0 : 42.0;
+    final btn = GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: AppCurve.decelerate,
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: highlight ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon,
+            size: big ? 32 : 24,
+            color: highlight ? scheme.onPrimaryContainer : scheme.onSurface),
+      ),
+    );
+    return tooltip == null ? btn : Tooltip(message: tooltip, child: btn);
+  }
+
+  IconData _playModeIcon(PlayMode mode) => switch (mode) {
+        PlayMode.sequence => Icons.repeat_rounded,
+        PlayMode.loopOne => Icons.repeat_one_rounded,
+        PlayMode.shuffle => Icons.shuffle_rounded,
+      };
+
+  String _playModeLabel(PlayMode mode) => switch (mode) {
+        PlayMode.sequence => '顺序播放',
+        PlayMode.loopOne => '单曲循环',
+        PlayMode.shuffle => '随机播放',
+      };
+
+  /// 小胶囊标签（参考图 NETEASE / Lossless / QRC 那一排）。
+  Widget _infoTag(ColorScheme scheme, String label, {IconData? trailing}) =>
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        decoration: BoxDecoration(
+          border: Border.all(color: scheme.outlineVariant),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label,
+                style: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 11,
+                    letterSpacing: 0.4)),
+            if (trailing != null) ...[
+              const SizedBox(width: 2),
+              Icon(trailing, size: 13, color: scheme.onSurfaceVariant),
+            ],
+          ],
+        ),
+      );
+
+  /// 圆形唱片封面（外圈描边 + 内嵌圆图），供 PC/手机在「旋转/静止」两种模式下复用。
+  Widget _discCover(String coverUrl, ColorScheme scheme, double outer, double inner) {
+    return Container(
+      width: outer,
+      height: outer,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: scheme.outlineVariant,
+        shape: BoxShape.circle,
+      ),
+      child: ClipOval(
+        child: ncmImage(coverUrl,
+            width: inner,
+            height: inner,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Container(
+                  width: inner,
+                  height: inner,
+                  color: scheme.surfaceContainerHighest,
+                  child: const Icon(Icons.album, size: 112),
+                )),
+      ),
+    );
+  }
+
+  /// 手机竖版播放页主体（参考陈奕迅那张）：大封面 + 歌名/红心 + 歌手/专辑。
+  /// 窗口够窄时自动切换到此布局（多平台互通：PC 窗口缩窄即可预览手机界面）。
+  Widget _mobileBody(PlayerController player, LyricController lyric,
+      ColorScheme scheme, List<LyricLine> lines, bool coverRound, bool coverSpin) {
+    final song = player.current;
+    if (song == null) return const SizedBox.shrink();
+    final coverUrl = _coverOf(context.read<NcmApi>(), song);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 左右留白由外层统一（24），这里不再额外内缩，保证与上下控件对齐。
+        const pad = 0.0;
+        // 封面尺寸必须「高度感知」：只按宽度取会在矮窗口里把竖向空间吃光，
+        // 歌词只剩一条缝（看起来像“只显示一行”）。先按可用高度给歌词区留一半，
+        // 封面最多占竖向空间的 42%（120~320 之间），保证歌词恒有 4~6 行可读。
+        final availH =
+            constraints.maxHeight.isFinite ? constraints.maxHeight : 800.0;
+        final maxCover = (availH * 0.42).clamp(120.0, 320.0);
+        final cover = (constraints.maxWidth - pad * 2).clamp(120.0, maxCover);
+        // 方/圆跟随 coverRound：圆形唱片（播放时旋转）或方形圆角；FittedBox 防变形。
+        Widget coverImg = ClipRRect(
+          borderRadius: BorderRadius.circular(coverRound ? cover / 2 : 20),
+          child: ncmImage(coverUrl,
+              width: cover,
+              height: cover,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                    width: cover,
+                    height: cover,
+                    color: scheme.surfaceContainerHighest,
+                    child: const Icon(Icons.album, size: 96),
+                  )),
+        );
+        if (coverRound && coverSpin) {
+          coverImg = _SpinningCover(playing: player.playing, child: coverImg);
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: pad),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 上下均匀留白：封面+信息+歌词+入口作为一整块居中悬浮（Bujuan 式），
+              // 不再左对齐堆一角、歌词孤零零漂在下半屏。
+              const Spacer(),
+              Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: scheme.outlineVariant,
+                      shape: coverRound ? BoxShape.circle : BoxShape.rectangle,
+                      borderRadius:
+                          coverRound ? null : BorderRadius.circular(28),
+                    ),
+                    child: coverImg,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              // 歌名 / 歌手 / 专辑：居中对称。
+              Text(song.name,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurface)),
+              const SizedBox(height: 5),
+              Text(song.artistText,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      color: scheme.onSurfaceVariant, fontSize: 14)),
+              if (song.album.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(song.album,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(color: scheme.outline, fontSize: 11.5)),
+              ],
+              const SizedBox(height: 12),
+              // 一行当前歌词（纯展示）：稳定单行 + 译文 + 卡拉OK逐句填充。
+              _mobileLyricStrip(player, lyric, lines, scheme),
+              const SizedBox(height: 10),
+              // 完整歌词入口 + 收藏：并排居中、同尺寸（入口独立成按钮）。
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    tooltip: '完整歌词',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.lyrics_outlined, size: 22),
+                    onPressed: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => _LyricsPage(player: player, lyric: lyric),
+                    )),
+                  ),
+                  if (song.filePath == null) ...[
+                    const SizedBox(width: 12),
+                    LikeButton(songId: song.id, size: 22),
+                    const SizedBox(width: 12),
+                    IconButton(
+                      tooltip: '添加到歌单',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.playlist_add_rounded, size: 22),
+                      onPressed: () => showAddToPlaylist(context, song),
+                    ),
+                  ],
+                ],
+              ),
+              const Spacer(),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 手机竖版：一行当前歌词（纯展示）。稳定单行 + 译文小字 + 卡拉OK逐句填充；
+  /// 完整歌词的入口是歌名行的独立按钮（与收藏并排），不整行可点。
+  Widget _mobileLyricStrip(PlayerController player, LyricController lyric,
+      List<LyricLine> lines, ColorScheme scheme) {
+    return StreamBuilder<Duration>(
+      stream: player.positionStream,
+      builder: (context, snap) {
+        final pos = snap.data ?? Duration.zero;
+        final i = LrcParser.indexAt(lines, pos);
+        final progress = LrcParser.lineProgress(lines, i, pos);
+        final song = player.current;
+        String main;
+        var sub = '';
+        var p = 0.0;
+        var karaoke = false;
+        if (lines.isEmpty) {
+          main = lyric.loading ? '歌词加载中…' : (lyric.error ?? '暂无歌词，享受旋律吧');
+        } else if (i >= 0 && i < lines.length) {
+          main = lines[i].text;
+          karaoke = true;
+          p = progress;
+          if (lines[i].translation.isNotEmpty &&
+              context.read<NcmApi>().showTranslation) {
+            sub = lines[i].translation;
+          }
+        } else {
+          main = song?.name ?? '';
+          sub = song?.artistText ?? '';
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _LyricText(
+                text: main, active: karaoke, progress: p, activeSize: 19),
+            if (sub.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(sub,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: scheme.outline)),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 歌词行：当前行用“逐句进度填充”（左半亮色渐变推进），并带字号/颜色过渡。
+/// 圆形唱片旋转：播放时持续旋转、暂停停在当前角度（唱片感）。
+class _SpinningCover extends StatefulWidget {
+  const _SpinningCover({required this.playing, required this.child});
+  final bool playing;
+  final Widget child;
+
+  @override
+  State<_SpinningCover> createState() => _SpinningCoverState();
+}
+
+class _SpinningCoverState extends State<_SpinningCover>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 24),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.playing) _c.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_SpinningCover old) {
+    super.didUpdateWidget(old);
+    if (widget.playing && !_c.isAnimating) {
+      _c.repeat();
+    } else if (!widget.playing && _c.isAnimating) {
+      _c.stop(); // 暂停：停在当前角度，不回弹。
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      builder: (context, child) => Transform.rotate(
+        angle: _c.value * 2 * math.pi,
+        child: child,
+      ),
+    );
+  }
+}
+
+class _LyricText extends StatelessWidget {
+  const _LyricText({
+    required this.text,
+    required this.active,
+    required this.progress,
+    this.activeSize,
+  });
+
+  final String text;
+  final bool active;
+  final double progress;
+  final double? activeSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = TextStyle(
+      fontSize: active ? (activeSize ?? 25) : 17,
+      height: 1.2,
+      fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+    );
+    final scheme = Theme.of(context).colorScheme;
+    final dim = scheme.onSurfaceVariant;
+    // SPlayer 式简洁纯色：已唱亮、未唱暗，无描边。
+    final bright = scheme.onSurface;
+    // 单层歌词：用 ShaderMask 渐变做「逐句填充」，取代旧的「底色行 + 裁剪填充行」
+    // 双层 Stack——双层文字在某些缩放下会错位重影，导致歌词乱码错位。
+    Widget line = Text(
+      text,
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(color: active ? Colors.white : dim),
+    );
+    if (active) {
+      final p = progress.clamp(0.0, 1.0);
+      line = ShaderMask(
+        blendMode: BlendMode.srcIn,
+        shaderCallback: (rect) => LinearGradient(
+          colors: [bright, bright, dim, dim],
+          stops: [0.0, p, p, 1.0],
+        ).createShader(rect),
+        child: line,
+      );
+    }
+    return AnimatedDefaultTextStyle(
+      duration: const Duration(milliseconds: 320),
+      curve: AppCurve.decelerate,
+      style: base,
+      child: line,
+    );
+  }
+}
+
+/// 完整歌词页（手机竖版点歌词行进入）：多行滚动 + 卡拉OK逐句填充 + 译文 + 点击跳转。
+class _LyricsPage extends StatefulWidget {
+  const _LyricsPage({required this.player, required this.lyric});
+  final PlayerController player;
+  final LyricController lyric;
+
+  @override
+  State<_LyricsPage> createState() => _LyricsPageState();
+}
+
+class _LyricsPageState extends State<_LyricsPage> {
+  static const double _lineHeight = 76;
+  final _scroll = ScrollController();
+  int _lastIdx = -1;
+  NcmApi? _api;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _api ??=
+        context.read<NcmApi>()..coverResolver.addListener(_onCoverResolved);
+  }
+
+  void _onCoverResolved() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _api?.coverResolver.removeListener(_onCoverResolved);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _autoScroll(int idx) {
+    if (!_scroll.hasClients || idx < 0 || idx == _lastIdx) return;
+    _lastIdx = idx;
+    final viewport = _scroll.position.viewportDimension;
+    final target = (idx * _lineHeight - viewport / 2 + _lineHeight / 2)
+        .clamp(0.0, _scroll.position.maxScrollExtent);
+    _scroll.animateTo(target,
+        duration: const Duration(milliseconds: 320),
+        curve: AppCurve.decelerate);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = widget.player;
+    final lyric = widget.lyric;
+    final scheme = Theme.of(context).colorScheme;
+    final song = player.current;
+    final coverUrl =
+        song == null ? '' : _coverOf(context.read<NcmApi>(), song);
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 背景与播放页一致：封面高斯模糊铺满全屏。
+          Positioned.fill(
+            child: ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46),
+              child: Transform.scale(
+                scale: 1.15,
+                child: ncmImage(coverUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        Container(color: scheme.surfaceContainerLow)),
+              ),
+            ),
+          ),
+          // 渐变压暗，保证歌词可读（与播放页同一套）。
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    scheme.primary.withValues(alpha: 0.30),
+                    Colors.black.withValues(alpha: 0.32),
+                    Colors.black.withValues(alpha: 0.54),
+                  ],
+                  stops: const [0.0, 0.5, 1.0],
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Column(
+              children: [
+                AppBar(
+                  backgroundColor: Colors.transparent,
+                  leading: IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    tooltip: '返回',
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  title: Text(song?.name ?? '歌词',
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                Expanded(
+                  child: ListenableBuilder(
+        listenable: lyric,
+        builder: (context, _) {
+          final lines = lyric.lines;
+          if (lines.isEmpty) {
+            return Center(
+              child: Text(
+                  lyric.loading ? '歌词加载中…' : (lyric.error ?? '暂无歌词，享受旋律吧'),
+                  style:
+                      TextStyle(color: scheme.onSurfaceVariant, fontSize: 14)),
+            );
+          }
+          return StreamBuilder<Duration>(
+            stream: player.positionStream,
+            builder: (context, snap) {
+              final pos = snap.data ?? Duration.zero;
+              final i = LrcParser.indexAt(lines, pos);
+              final progress = LrcParser.lineProgress(lines, i, pos);
+              WidgetsBinding.instance
+                  .addPostFrameCallback((_) => _autoScroll(i));
+              return ListView.builder(
+                controller: _scroll,
+                physics: const BouncingScrollPhysics(),
+                padding:
+                    const EdgeInsets.symmetric(vertical: 44, horizontal: 24),
+                itemCount: lines.length,
+                itemExtent: _lineHeight,
+                itemBuilder: (context, li) {
+                  final active = li == i;
+                  final line = lines[li];
+                  final hasTrans = line.translation.isNotEmpty &&
+                      context.read<NcmApi>().showTranslation;
+                  return GestureDetector(
+                    onTap: () => player.seek(line.time),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          _LyricText(
+                              text: line.text,
+                              active: active,
+                              progress: active ? progress : 0),
+                          if (hasTrans)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Text(line.translation,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: active ? 13 : 12,
+                                      height: 1.2,
+                                      color: active
+                                          ? scheme.onSurface
+                                          : scheme.onSurfaceVariant)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          );
+        },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+

@@ -1,0 +1,47 @@
+# 构建产物
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+/src/build/
+windows/flutter/ephemeral/
+macos/Flutter/ephemeral/
+linux/flutter/ephemeral/
+ios/Flutter/ephemeral/
+Flutter/Generated.xcconfig
+Flutter/flutter_export_environment.sh
+
+# Rust
+/src/rust/target/
+!/src/rust/vendor/
+
+# 发布物（走 GitHub Releases，不进库）
+/发布/
+/程序/
+/assets/*.zip
+
+# 证书与私钥：绝不入库
+/_setup/codesign/*.pfx
+/_setup/codesign/PASSWORD.txt
+
+# 大体积桩库副本（由 _setup/make_stub_libs.ps1 从 crates 缓存重建）
+/src/rust/vendor/msvc_stub_libs/*.lib
+
+# 本地构建日志与截图
+*.log
+/_shots/
+/_setup/backup/
+*.bak
+
+# 用户数据（音乐库索引、登录态，永不入库）
+music.json
+*.sqlite
+*.db
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# Rust 调试符号与自测产物
+*.pdb
+/src/rust/vendor/crt_shim/_selftest.*

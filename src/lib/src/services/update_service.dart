@@ -1,0 +1,275 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+
+import '../app_version.dart';
+import 'profile_store.dart';
+
+/// 检查更新过程中的可预期错误（网络、限流、缺少资产等）。
+class UpdateException implements Exception {
+  UpdateException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// GitHub Release 里的一个附件。
+class UpdateAsset {
+  const UpdateAsset({required this.name, required this.url, required this.size});
+  final String name;
+  final String url;
+  final int size;
+
+  String get sizeText {
+    if (size <= 0) return '';
+    final mb = size / 1024 / 1024;
+    return mb >= 1 ? '${mb.toStringAsFixed(1)} MB' : '${(size / 1024).round()} KB';
+  }
+}
+
+/// 一次版本检查的结果。
+class UpdateInfo {
+  const UpdateInfo({
+    required this.tag,
+    required this.version,
+    required this.title,
+    required this.notes,
+    required this.pageUrl,
+    required this.publishedAt,
+    required this.assets,
+  });
+
+  final String tag;
+  final String version; // 去掉 v 前缀的 CalVer，如 2026.12.13.3
+  final String title;
+  final String notes;
+  final String pageUrl;
+  final DateTime? publishedAt;
+  final List<UpdateAsset> assets;
+
+  /// 静默安装包（Inno Setup，支持 /SILENT /CLOSEAPPLICATIONS）。
+  UpdateAsset? get setup => _pick('music-setup');
+
+  /// 便携包，安装包缺失时的退路。
+  UpdateAsset? get portable => _pick('music-win64');
+
+  /// 校验用的 SHA256SUMS.txt。
+  UpdateAsset? get sums => _pick('sha256sums');
+
+  UpdateAsset? _pick(String prefix) {
+    final p = prefix.toLowerCase();
+    for (final a in assets) {
+      if (a.name.toLowerCase().startsWith(p)) return a;
+    }
+    return null;
+  }
+}
+
+/// 基于 GitHub Releases 的更新检查（无自建服务端）。
+///
+/// 约定：Release tag 为 `v<完整 CalVer>`，如 `v2026.12.13.3`；
+/// 版本比较用四段数字逐段比，跨天自然递增，无需额外通道配置。
+class UpdateService {
+  UpdateService._();
+  static final UpdateService instance = UpdateService._();
+
+  static const String owner = 'ciaotanjiajun';
+  static const String repo = 'music';
+
+  static String get releasesApi =>
+      'https://api.github.com/repos/$owner/$repo/releases/latest';
+  static String get repoUrl => 'https://github.com/$owner/$repo';
+  static String get releasesUrl => '$repoUrl/releases';
+
+  static const String _ua = 'Music-Desktop';
+
+  /// 拉取最新正式版。失败抛 [UpdateException]，调用方自行决定是否提示。
+  Future<UpdateInfo?> fetchLatest({
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    final client = http.Client();
+    try {
+      final resp = await client.get(
+        Uri.parse(releasesApi),
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': '$_ua/${AppVersion.full}',
+        },
+      ).timeout(timeout);
+
+      if (resp.statusCode == 404) {
+        throw UpdateException('仓库还没有发布版本');
+      }
+      if (resp.statusCode == 403) {
+        throw UpdateException('GitHub 接口限流，请稍后再试');
+      }
+      if (resp.statusCode != 200) {
+        throw UpdateException('GitHub 返回 HTTP ${resp.statusCode}');
+      }
+
+      final map = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+      if (map['draft'] == true || map['prerelease'] == true) return null;
+
+      final rawTag = (map['tag_name'] as String?) ?? '';
+      final assets = <UpdateAsset>[];
+      for (final a in (map['assets'] as List<dynamic>? ?? const [])) {
+        final m = a as Map<String, dynamic>;
+        assets.add(UpdateAsset(
+          name: (m['name'] as String?) ?? '',
+          url: (m['browser_download_url'] as String?) ?? '',
+          size: (m['size'] as num?)?.toInt() ?? 0,
+        ));
+      }
+
+      DateTime? published;
+      final p = map['published_at'] as String?;
+      if (p != null) published = DateTime.tryParse(p)?.toLocal();
+
+      return UpdateInfo(
+        tag: rawTag,
+        version: normalize(rawTag),
+        title: (map['name'] as String?)?.trim().isNotEmpty == true
+            ? map['name'] as String
+            : rawTag,
+        notes: (map['body'] as String?) ?? '',
+        pageUrl: (map['html_url'] as String?) ?? releasesUrl,
+        publishedAt: published,
+        assets: assets,
+      );
+    } on TimeoutException {
+      throw UpdateException('连接 GitHub 超时');
+    } on SocketException catch (e) {
+      throw UpdateException('网络不可用：${e.message}');
+    } finally {
+      client.close();
+    }
+  }
+
+  /// `v2026.12.13.3` → `2026.12.13.3`
+  static String normalize(String raw) =>
+      raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+
+  /// 四段 CalVer 逐段比较：>0 表示 [remote] 更新。
+  static int compare(String remote, String local) {
+    final a = _segments(remote);
+    final b = _segments(local);
+    for (var i = 0; i < 4; i++) {
+      if (a[i] != b[i]) return a[i] - b[i];
+    }
+    return 0;
+  }
+
+  static bool isNewer(String remote, String local) => compare(remote, local) > 0;
+
+  static List<int> _segments(String v) {
+    final parts = normalize(v).split(RegExp(r'[.\-+_ ]'));
+    final out = <int>[];
+    for (final p in parts) {
+      final m = RegExp(r'^\d+').firstMatch(p);
+      if (m == null) break;
+      out.add(int.parse(m.group(0)!));
+      if (out.length == 4) break;
+    }
+    while (out.length < 4) {
+      out.add(0);
+    }
+    return out;
+  }
+
+  /// 下载到 `<数据根>\update\`，边下边算 SHA-256。
+  Future<File> download(
+    UpdateAsset asset, {
+    void Function(int received, int total)? onProgress,
+    Duration timeout = const Duration(minutes: 10),
+  }) async {
+    final dirPath = _join(ProfileStore.instance.rootPath.isNotEmpty
+        ? ProfileStore.instance.rootPath
+        : Directory.systemTemp.path, 'update');
+    final dir = Directory(dirPath);
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+
+    final target = File(_join(dirPath, asset.name));
+    if (target.existsSync()) target.deleteSync();
+
+    final client = http.Client();
+    final sink = target.openWrite();
+    try {
+      final req = http.Request('GET', Uri.parse(asset.url));
+      req.headers['User-Agent'] = '$_ua/${AppVersion.full}';
+      final resp = await client.send(req).timeout(timeout);
+      if (resp.statusCode != 200) {
+        throw UpdateException('下载失败：HTTP ${resp.statusCode}');
+      }
+      final total = resp.contentLength ?? asset.size;
+      var received = 0;
+      await for (final chunk in resp.stream.timeout(timeout)) {
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.flush();
+      await sink.close();
+      return target;
+    } catch (e) {
+      await sink.close();
+      if (target.existsSync()) {
+        try {
+          target.deleteSync();
+        } catch (_) {}
+      }
+      if (e is UpdateException) rethrow;
+      throw UpdateException('下载中断：$e');
+    } finally {
+      client.close();
+    }
+  }
+
+  /// 拉取 SHA256SUMS.txt 并校验；文件缺失或无该条目时返回 null（不阻断）。
+  Future<bool?> verifyChecksum(File file, UpdateInfo info) async {
+    final sums = info.sums;
+    if (sums == null) return null;
+    try {
+      final resp = await http.get(
+        Uri.parse(sums.url),
+        headers: {
+          'User-Agent': '$_ua/${AppVersion.full}',
+        },
+      ).timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) return null;
+      final text = utf8.decode(resp.bodyBytes);
+      final name = file.uri.pathSegments.last.toLowerCase();
+      String? expect;
+      for (final line in const LineSplitter().convert(text)) {
+        final t = line.trim();
+        if (t.isEmpty) continue;
+        final sp = t.split(RegExp(r'\s+\*?'));
+        if (sp.length < 2) continue;
+        if (sp.last.toLowerCase() == name) {
+          expect = sp.first.toLowerCase();
+          break;
+        }
+      }
+      if (expect == null) return null;
+      final actual = (await sha256.bind(file.openRead()).first).toString();
+      return actual.toLowerCase() == expect;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 启动安装器。Inno Setup 参数：静默 + 关闭占用应用 + 装完重启。
+  Future<void> launchInstaller(File setup) async {
+    await Process.start(
+      setup.path,
+      const ['/SILENT', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS'],
+      mode: ProcessStartMode.detached,
+    );
+  }
+
+  static String _join(String a, String b) =>
+      a.endsWith(r'\') || a.endsWith('/') ? '$a$b' : '$a${Platform.pathSeparator}$b';
+}

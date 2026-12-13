@@ -1,0 +1,26 @@
+LIBRARY "ucrtbase.dll"
+EXPORTS
+malloc
+free
+calloc
+realloc
+_msize
+cbrt
+ceil
+floor
+trunc
+round
+exp
+log
+log2
+log10
+pow
+sqrt
+fabs
+fmod
+ldexp
+sin
+cos
+tan
+atan
+atan2

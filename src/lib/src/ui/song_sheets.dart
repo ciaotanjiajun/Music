@@ -1,0 +1,402 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/models.dart';
+import '../netease/ncm_api.dart';
+import '../services/download_manager.dart';
+import '../state/auth_controller.dart';
+import 'net_image.dart';
+import 'artist_page.dart';
+import 'album_page.dart';
+
+/// 「我喜欢的音乐」特殊歌单判定（与歌单页同口径）。
+/// 官方口径：这是系统自建的特殊歌单，走红心按钮，不进「添加到歌单」列表。
+bool _isLikedPlaylist(String name) =>
+    name.contains('喜欢的音乐') || name.endsWith('我喜欢');
+
+/// 歌曲「更多操作」面板：添加到歌单 / 歌曲信息 / 从歌单移除。
+void showSongActions(BuildContext context, Song song,
+    {int? playlistId, bool ownPlaylist = false}) {
+  final scheme = Theme.of(context).colorScheme;
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetCtx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: ncmImage(song.coverUrl,
+                  width: 48,
+                  height: 48,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                        width: 48,
+                        height: 48,
+                        color: scheme.surfaceContainerHighest,
+                        child: const Icon(Icons.music_note, size: 24),
+                      )),
+            ),
+            title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle:
+                Text(song.artistText, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.playlist_add_rounded),
+            title: const Text('添加到歌单'),
+            onTap: () {
+              Navigator.of(sheetCtx).pop();
+              showAddToPlaylist(context, song);
+            },
+          ),
+          if (song.filePath == null)
+            ListTile(
+              leading: const Icon(Icons.download_rounded),
+              title: const Text('下载'),
+              subtitle: Text('保存到 ${DownloadManager.instance.dir}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant)),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                final api = context.read<NcmApi>();
+                DownloadManager.instance.enqueue(song, api);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text('已加入下载队列：${song.name}')));
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.info_outline_rounded),
+            title: const Text('歌曲信息'),
+            onTap: () {
+              Navigator.of(sheetCtx).pop();
+              showSongInfo(context, song);
+            },
+          ),
+          if (ownPlaylist && playlistId != null)
+            ListTile(
+              leading: Icon(Icons.remove_circle_outline_rounded,
+                  color: scheme.error),
+              title: Text('从歌单移除', style: TextStyle(color: scheme.error)),
+              onTap: () async {
+                Navigator.of(sheetCtx).pop();
+                final api = context.read<NcmApi>();
+                try {
+                  await api.playlistTracks(playlistId, [song.id], add: false);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已从歌单移除')));
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('移除失败：$e')));
+                  }
+                }
+              },
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
+}
+
+/// 歌曲信息面板：基本信息 + 直接跳转歌手 / 专辑。
+void showSongInfo(BuildContext context, Song song) {
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (_) => _SongInfoSheet(song: song),
+  );
+}
+
+class _SongInfoSheet extends StatelessWidget {
+  final Song song;
+  const _SongInfoSheet({required this.song});
+
+  String _fmt(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final artistId = song.artistIds.isNotEmpty ? song.artistIds.first : 0;
+    final artistName = song.artists.isNotEmpty ? song.artists.first : '';
+    final albumId = song.albumId;
+
+    void goArtist() {
+      if (artistId == 0) return;
+      final nav = Navigator.of(context, rootNavigator: true);
+      nav.pop(); // 关闭信息面板
+      nav.push(MaterialPageRoute(
+          builder: (_) =>
+              ArtistPage(artistId: artistId, artistName: artistName)));
+    }
+
+    void goAlbum() {
+      if (albumId == 0) return;
+      final nav = Navigator.of(context, rootNavigator: true);
+      nav.pop();
+      nav.push(MaterialPageRoute(
+          builder: (_) =>
+              AlbumPage(albumId: albumId, albumName: song.album)));
+    }
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('歌曲信息',
+                style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 16),
+            _infoRow(context, '歌曲名', song.name),
+            _infoRow(context, '歌手', song.artistText),
+            _infoRow(context, '专辑', song.album.isEmpty ? '—' : song.album),
+            _infoRow(context, '时长', _fmt(song.duration)),
+            _infoRow(context, '歌曲 ID', '${song.id}'),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: artistId == 0 ? null : goArtist,
+                    icon: const Icon(Icons.person_outline_rounded, size: 18),
+                    label: const Text('查看歌手'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: albumId == 0 ? null : goAlbum,
+                    icon: const Icon(Icons.album_outlined, size: 18),
+                    label: const Text('查看专辑'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            if (artistId == 0 && albumId == 0)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Text('本地 / 未联网歌曲暂不支持跳转',
+                      style: text.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _infoRow(BuildContext context, String label, String value) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(label,
+                style: text.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ),
+          Expanded(
+            child:
+                Text(value, style: text.bodyMedium, textAlign: TextAlign.right),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 添加到歌单面板：列出我的歌单（指定哪个加哪个），顶部可新建歌单。
+void showAddToPlaylist(BuildContext context, Song song) =>
+    showAddToPlaylistSongs(context, [song]);
+
+/// 批量版：一次把多首歌加进歌单。
+void showAddToPlaylistSongs(BuildContext context, List<Song> songs) {
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => FractionallySizedBox(
+      heightFactor: 0.72,
+      child: _AddToPlaylistSheet(songs: songs),
+    ),
+  );
+}
+
+class _AddToPlaylistSheet extends StatefulWidget {
+  final List<Song> songs;
+  const _AddToPlaylistSheet({required this.songs});
+
+  @override
+  State<_AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
+}
+
+class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
+  List<Playlist> _playlists = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final api = context.read<NcmApi>();
+    final uid = context.read<AuthController>().profile?.userId ?? 0;
+    try {
+      final raw = await api.userPlaylists(uid);
+      _playlists = raw
+          .whereType<Map>()
+          .map((e) => Playlist.fromJson(Map<String, dynamic>.from(e)))
+          .where((p) =>
+              !p.subscribed && !_isLikedPlaylist(p.name)) // 只能加进自己创建的歌单
+          .toList();
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _addTo(Playlist p) async {
+    final api = context.read<NcmApi>();
+    final nav = Navigator.of(context);
+    try {
+      await api.playlistTracks(
+          p.id, widget.songs.map((s) => s.id).toList(),
+          add: true);
+      nav.pop();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已添加 ${widget.songs.length} 首到「${p.name}」')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('添加失败：$e')));
+      }
+    }
+  }
+
+  Future<void> _createAndAdd() async {
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('新建歌单'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: '歌单名称'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () =>
+                  Navigator.of(dialogCtx).pop(ctrl.text.trim()),
+              child: const Text('创建')),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    final api = context.read<NcmApi>();
+    try {
+      final id = await api.playlistCreate(name);
+      if (id != 0) {
+        await api.playlistTracks(
+            id, widget.songs.map((s) => s.id).toList(),
+            add: true);
+      }
+      if (mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已新建「$name」并添加')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('新建失败：$e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+          child: Row(
+            children: [
+              Text('添加到歌单',
+                  style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: _createAndAdd,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('新建歌单'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                  children: [
+                    for (final p in _playlists)
+                      ListTile(
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: ncmImage(p.coverUrl,
+                              width: 44,
+                              height: 44,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                    width: 44,
+                                    height: 44,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainerHighest,
+                                    child: const Icon(Icons.queue_music, size: 22),
+                                  )),
+                        ),
+                        title: Text(p.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text('${p.trackCount} 首'),
+                        onTap: () => _addTo(p),
+                      ),
+                    if (_playlists.isEmpty && !_loading)
+                      const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(child: Text('还没有可添加的歌单，点右上角新建')),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}

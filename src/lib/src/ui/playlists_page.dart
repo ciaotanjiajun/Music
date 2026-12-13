@@ -1,0 +1,589 @@
+import 'net_image.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/models.dart';
+import '../netease/ncm_api.dart';
+import '../state/auth_controller.dart';
+import '../state/liked_controller.dart';
+import '../state/player_controller.dart';
+import 'login_page.dart';
+import 'like_button.dart';
+import 'playlist_detail_page.dart';
+
+/// 「我喜欢的音乐」特殊歌单判定。
+/// 官方口径：这是系统自建的特殊歌单，归入「我喜欢」，不放进「创建的歌单」。
+bool _isLikedPlaylist(String name) =>
+    name.contains('喜欢的音乐') || name.endsWith('我喜欢');
+
+/// “我的歌单”页（对齐官方）：我喜欢的 / 创建的歌单 / 收藏的歌单 / 我的收藏。
+/// 关注列表已移至账号信息页（个人主页体系），不再放在歌单区。
+class PlaylistsPage extends StatefulWidget {
+  const PlaylistsPage({super.key});
+
+  @override
+  State<PlaylistsPage> createState() => _PlaylistsPageState();
+}
+
+class _PlaylistsPageState extends State<PlaylistsPage>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tab = TabController(length: 4, vsync: this);
+
+  @override
+  void dispose() {
+    _tab.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loggedIn = context.watch<AuthController>().isLoggedIn;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: TabBar(
+            controller: _tab,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: const [
+              Tab(text: '我喜欢的'),
+              Tab(text: '创建的歌单'),
+              Tab(text: '收藏的歌单'),
+              Tab(text: '收藏的歌手/专辑'),
+            ],
+          ),
+        ),
+        Expanded(
+          child: loggedIn
+              ? TabBarView(
+                  controller: _tab,
+                  children: const [
+                    _LikedTab(),
+                    _PlaylistTab(collected: false),
+                    _PlaylistTab(collected: true),
+                    _SubsTab(),
+                  ],
+                )
+              : const _LoginGuide(),
+        ),
+      ],
+    );
+  }
+}
+
+class _LoginGuide extends StatelessWidget {
+  const _LoginGuide();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.lock_person_rounded,
+              size: 56, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          const SizedBox(height: 12),
+          const Text('登录后同步你的歌单、收藏与关注'),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const LoginPage()),
+            ),
+            child: const Text('去登录'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------ 创建的歌单 / 收藏的歌单
+
+class _PlaylistTab extends StatefulWidget {
+  const _PlaylistTab({required this.collected});
+
+  /// false = 创建的歌单（我建的）；true = 收藏的歌单（订阅别人的）。
+  final bool collected;
+
+  @override
+  State<_PlaylistTab> createState() => _PlaylistTabState();
+}
+
+class _PlaylistTabState extends State<_PlaylistTab> {
+  List<Playlist> _playlists = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final uid = context.read<AuthController>().profile?.userId ?? 0;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await context.read<NcmApi>().userPlaylists(uid);
+      _playlists = list
+          .whereType<Map>()
+          .map((e) => Playlist.fromJson(Map<String, dynamic>.from(e)))
+          .where((p) => p.subscribed == widget.collected)
+          // 「我喜欢的音乐」是系统特殊歌单，只出现在「我喜欢」，不进「创建的歌单」。
+          .where((p) => widget.collected || !_isLikedPlaylist(p.name))
+          .toList();
+    } catch (e) {
+      _error = '歌单加载失败：$e';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_error!),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _load, child: const Text('重试')),
+          ],
+        ),
+      );
+    }
+    return Column(
+      children: [
+        if (!widget.collected)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Row(
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _createPlaylist,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('新建歌单'),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              itemCount: _playlists.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 4),
+              itemBuilder: (context, i) {
+                final p = _playlists[i];
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: ncmImage(p.coverUrl,
+                        width: 56, height: 56, fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) =>
+                            const Icon(Icons.queue_music_rounded, size: 36)),
+                  ),
+                  title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text('${p.trackCount} 首 · ${p.creatorName}'),
+                  trailing: PopupMenuButton<String>(
+                    tooltip: '歌单操作',
+                    onSelected: (v) {
+                      if (v == 'rename') _renamePlaylist(p);
+                      if (v == 'delete') _deletePlaylist(p);
+                      if (v == 'unsubscribe') _unsubscribePlaylist(p);
+                    },
+                    itemBuilder: (_) => widget.collected
+                        ? const [
+                            PopupMenuItem(
+                                value: 'unsubscribe', child: Text('取消收藏')),
+                          ]
+                        : const [
+                            PopupMenuItem(value: 'rename', child: Text('重命名')),
+                            PopupMenuItem(value: 'delete', child: Text('删除歌单')),
+                          ],
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => PlaylistDetailPage(playlist: p)),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _createPlaylist() async {
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('新建歌单'),
+        content: TextField(
+            controller: ctrl, autofocus: true, decoration: const InputDecoration(hintText: '歌单名称')),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(d).pop(), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.of(d).pop(ctrl.text.trim()),
+              child: const Text('创建')),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    try {
+      await context.read<NcmApi>().playlistCreate(name);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('已新建「$name」')));
+        _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('新建失败：$e')));
+      }
+    }
+  }
+
+  Future<void> _renamePlaylist(Playlist p) async {
+    final ctrl = TextEditingController(text: p.name);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('重命名歌单'),
+        content: TextField(controller: ctrl, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(d).pop(), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.of(d).pop(ctrl.text.trim()),
+              child: const Text('保存')),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    try {
+      await context.read<NcmApi>().playlistUpdate(p.id, name: name);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已重命名')));
+        _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('重命名失败：$e')));
+      }
+    }
+  }
+
+  Future<void> _deletePlaylist(Playlist p) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('删除歌单'),
+        content: Text('确定删除歌单「${p.name}」？此操作不可恢复。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(d).pop(false), child: const Text('取消')),
+          FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error),
+              onPressed: () => Navigator.of(d).pop(true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await context.read<NcmApi>().playlistDelete(p.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已删除')));
+        _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('删除失败：$e')));
+      }
+    }
+  }
+
+  Future<void> _unsubscribePlaylist(Playlist p) async {
+    try {
+      await context.read<NcmApi>().playlistSubscribe(p.id, t: 0);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已取消收藏')));
+        _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('取消收藏失败：$e')));
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- 喜欢的歌曲
+
+class _LikedTab extends StatefulWidget {
+  const _LikedTab();
+
+  @override
+  State<_LikedTab> createState() => _LikedTabState();
+}
+
+class _LikedTabState extends State<_LikedTab> {
+  List<Song> _songs = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final auth = context.read<AuthController>();
+    final uid = auth.profile?.userId ?? 0;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final api = context.read<NcmApi>();
+      final playlists = await api.userPlaylists(uid);
+      final maps = playlists
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      // 找「我喜欢的音乐」特殊歌单：名字多为「xxx喜欢的音乐」，否则取首个歌单兜底。
+      Map<String, dynamic>? liked;
+      for (final m in maps) {
+        final name = (m['name'] ?? '').toString();
+        if (name.contains('喜欢的音乐') || name.endsWith('我喜欢')) {
+          liked = m;
+          break;
+        }
+      }
+      liked ??= maps.isEmpty ? null : maps.first;
+      List<Song> songs = [];
+      if (liked != null) {
+        final detail =
+            await api.playlistDetail((liked['id'] as num?)?.toInt() ?? 0);
+        // playlistDetail 返回的即 playlist 本身，直接取 tracks。
+        final tracks = detail['tracks'] as List? ?? const [];
+        songs = tracks
+            .whereType<Map>()
+            .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+      // 兜底：歌单没回完整曲目时，用 song/like/get 的 id + 歌曲详情补全。
+      if (songs.isEmpty) {
+        final ids = await api.likedSongIds(uid);
+        if (ids.isNotEmpty) {
+          final raws = await api.songsDetail(ids);
+          songs = raws
+              .whereType<Map>()
+              .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+        }
+      }
+      _songs = songs;
+    } catch (e) {
+      _error = '加载失败：$e';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_error!),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _load, child: const Text('重试')),
+          ],
+        ),
+      );
+    }
+    // 实时按喜欢状态过滤：取消喜欢后立即从列表消失，无需切换标签。
+    final likedCtl = context.watch<LikedController>();
+    final songs = _songs.where((s) => likedCtl.isLiked(s.id)).toList();
+    if (songs.isEmpty) return const Center(child: Text('还没有喜欢的歌曲'));
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(
+            children: [
+              Text('共 ${songs.length} 首',
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              const Spacer(),
+              FilledButton.icon(
+                onPressed: () =>
+                    context.read<PlayerController>().playQueue(songs, 0),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('播放全部'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            itemCount: songs.length,
+            itemBuilder: (context, i) {
+              final s = songs[i];
+              return ListTile(
+                dense: true,
+                leading: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: ncmImage(s.coverUrl,
+                      width: 48, height: 48, fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) =>
+                          const Icon(Icons.music_note_rounded, size: 40)),
+                ),
+                title:
+                    Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(s.artistText,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: LikeButton(songId: s.id, size: 22),
+                onTap: () =>
+                    context.read<PlayerController>().playQueue(songs, i),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------- 收藏（歌手 / 专辑）
+
+class _SubsTab extends StatefulWidget {
+  const _SubsTab();
+
+  @override
+  State<_SubsTab> createState() => _SubsTabState();
+}
+
+class _SubsTabState extends State<_SubsTab> {
+  List<dynamic> _artists = [];
+  List<dynamic> _albums = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final api = context.read<NcmApi>();
+      final results = await Future.wait([
+        api.artistSublist(limit: 50),
+        api.albumSublist(limit: 50),
+      ]);
+      if (mounted) {
+        _artists = results[0];
+        _albums = results[1];
+      }
+    } catch (e) {
+      if (mounted) _error = '加载失败：$e';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_error!),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _load, child: const Text('重试')),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          Text('收藏的歌手（${_artists.length}）',
+              style:
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          if (_artists.isEmpty) const Text('暂无收藏的歌手'),
+          for (final raw in _artists)
+            _card(
+              (raw['picUrl'] ?? '').toString(),
+              (raw['name'] ?? '').toString(),
+              '专辑 ${(raw['albumSize'] as num?)?.toInt() ?? 0} · MV ${(raw['mvSize'] as num?)?.toInt() ?? 0}',
+              Icons.person_rounded,
+            ),
+          const SizedBox(height: 16),
+          Text('收藏的专辑（${_albums.length}）',
+              style:
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          if (_albums.isEmpty) const Text('暂无收藏的专辑'),
+          for (final raw in _albums)
+            _card(
+              (raw['picUrl'] ?? '').toString(),
+              (raw['name'] ?? '').toString(),
+              raw['artists'] is List && (raw['artists'] as List).isNotEmpty
+                  ? ((raw['artists'] as List).first is Map
+                      ? ((raw['artists'] as List).first as Map)['name']
+                          .toString()
+                      : '')
+                  : '',
+              Icons.album_rounded,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _card(String pic, String title, String sub, IconData icon) {
+    return Card(
+      child: ListTile(
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: ncmImage(pic,
+              width: 52, height: 52, fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Icon(icon, size: 30)),
+        ),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle:
+            Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+}
+
+

@@ -1,0 +1,582 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../netease/ncm_api.dart';
+import '../state/auth_controller.dart';
+import 'brand_mark.dart';
+
+/// 登录页：扫码 / 短信验证码 / Cookie（Material 3 Expressive 风格）。
+class LoginPage extends StatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      body: Container(
+        // MD3：纯色 surface 打底，不用渐变（渐变已按用户口径移除）。
+        color: scheme.surface,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final minH = constraints.maxHeight - 48;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              // 撑满整行宽度，让滚动条贴窗口右缘，避免错位。
+              child: SizedBox(
+                width: constraints.maxWidth - 48 < 0
+                    ? 0
+                    : constraints.maxWidth - 48,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: minH < 0 ? 0 : minH),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          // 品牌块：MD3 tonal 纯色（primaryContainer）+ 音符，无渐变
+                          const BrandMark(),
+                          const SizedBox(height: 16),
+                          Text('音乐',
+                              style: text.headlineMedium
+                                  ?.copyWith(fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 6),
+                          Text('登录网易云音乐账号，同步你的歌单与每日推荐',
+                              style: text.bodyMedium
+                                  ?.copyWith(color: scheme.onSurfaceVariant)),
+                          const SizedBox(height: 24),
+
+                          // 胶囊切换：扫码 / 验证码 / Cookie
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              children: [
+                                _segTab('扫码', 0, scheme),
+                                _segTab('验证码', 1, scheme),
+                                _segTab('Cookie', 2, scheme),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+
+                          Card(
+                            color: scheme.surfaceContainerHigh,
+                            clipBehavior: Clip.antiAlias,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(32)),
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 320),
+                              switchInCurve: AppCurve.decelerate,
+                              child: switch (_tab) {
+                                0 => const QrLoginTab(key: ValueKey('qr')),
+                                1 => const SmsLoginTab(key: ValueKey('sms')),
+                                _ => const CookieLoginTab(key: ValueKey('ck')),
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          // 游客入口：不登录也能用
+                          TextButton.icon(
+                            onPressed: () {
+                              final nav = Navigator.of(context);
+                              if (nav.canPop()) nav.pop();
+                            },
+                            icon: const Icon(Icons.explore_outlined),
+                            label: const Text('先逛逛，稍后登录'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _segTab(String label, int index, ColorScheme scheme) {
+    final selected = _tab == index;
+    return Expanded(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 260),
+        curve: AppCurve.decelerate,
+        decoration: BoxDecoration(
+          color: selected ? scheme.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => setState(() => _tab = index),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                color:
+                    selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 动效曲线（Material 3 emphasized）。
+class AppCurve {
+  static const decelerate = Cubic(0.05, 0.7, 0.1, 1.0);
+  static const accelerate = Cubic(0.3, 0.0, 0.8, 0.15);
+}
+
+Future<void> _openExternal(String url) async {
+  try {
+    await Process.start('cmd', ['/c', 'start', '', url],
+        mode: ProcessStartMode.detached);
+  } catch (_) {}
+}
+
+// ------------------------------------------------------------- 扫码登录
+
+class QrLoginTab extends StatefulWidget {
+  const QrLoginTab({super.key});
+
+  @override
+  State<QrLoginTab> createState() => _QrLoginTabState();
+}
+
+class _QrLoginTabState extends State<QrLoginTab> {
+  String? _key;
+  String _status = '正在获取二维码…';
+  String? _error;
+  String? _captchaUrl;
+  bool _refreshing = true;
+  int _failCount = 0;
+  bool _busy = false;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    if (_refreshing && _key != null) return;
+    _poll?.cancel();
+    setState(() {
+      _key = null;
+      _error = null;
+      _captchaUrl = null;
+      _refreshing = true;
+      _status = '正在获取二维码…';
+    });
+    try {
+      final auth = context.read<AuthController>();
+      final key = await auth.api.qrKey();
+      if (!mounted) return;
+      setState(() {
+        _key = key;
+        _refreshing = false;
+        _failCount = 0;
+        _status = '请使用网易云音乐 App 扫码登录';
+      });
+      _poll =
+          Timer.periodic(const Duration(milliseconds: 3000), (_) => _check());
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _refreshing = false;
+        _error = '获取二维码失败，请检查网络后重试';
+        _status = '获取失败：$e';
+      });
+    }
+  }
+
+  Future<void> _check() async {
+    final key = _key;
+    if (key == null || _busy) return;
+    _busy = true;
+    try {
+      final auth = context.read<AuthController>();
+      final json = await auth.api.qrCheck(key);
+      if (!mounted) return;
+      _failCount = 0;
+      switch (json['code'] as int?) {
+        case 801:
+          // 等待扫码：保持现状。
+          break;
+        case 802:
+          setState(() {
+            _error = null;
+            _status = '已扫描，请在手机上点击确认';
+          });
+        case 803:
+          _poll?.cancel();
+          setState(() {
+            _error = null;
+            _status = '登录成功，正在同步账号…';
+          });
+          // 803 的登录 cookie 在响应体里，先并入会话再同步账号。
+          auth.api.captureQrCookies(json);
+          final ok = await auth.onQrLoginSuccess(json);
+          if (!mounted) return;
+          if (!ok) {
+            setState(() {
+              _error = '登录成功但同步账号失败，请重新扫码';
+              _status = _error!;
+            });
+          } else if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        case 800:
+          // 二维码过期：自动换新码，无需手动刷新。
+          setState(() {
+            _error = '二维码已过期，正在自动刷新…';
+            _status = _error!;
+          });
+          await _refresh();
+      }
+    } on NcmException catch (e) {
+      _failCount++;
+      if (mounted && (e.code == 8821 || e.code == 8822)) {
+        // 网易云风控：触发人机验证，打开验证页面完成后继续轮询即可。
+        final url = e.payload?['redirectUrl'];
+        setState(() {
+          if (url is String && url.isNotEmpty) _captchaUrl = url;
+          _error = '触发人机验证，请在浏览器完成验证后回来（或改用“验证码”登录）';
+          _status = e.message;
+        });
+      } else if (mounted && _failCount >= 3) {
+        if (_failCount == 3) {
+          // 连续失败：清掉可能已损坏的会话 cookie 后自动重试。
+          try {
+            context.read<AuthController>().api.clearCookies();
+          } catch (_) {}
+        }
+        setState(() {
+          _error = '网络异常，正在自动重试…';
+          _status = '网络异常：$e';
+        });
+      }
+      if (_failCount >= 8) {
+        // 长时间失败：换个新二维码重新来过。
+        _failCount = 0;
+        await _refresh();
+      }
+    } catch (e) {
+      _failCount++;
+      if (mounted && _failCount >= 3) {
+        setState(() {
+          _error = '网络异常，正在自动重试…';
+          _status = '网络异常：$e';
+        });
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final key = _key;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          // 白底圆角二维码卡片
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            curve: AppCurve.decelerate,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(28),
+            ),
+            child: key != null
+                ? QrImageView(
+                    data: context.read<AuthController>().api.qrUrl(key),
+                    size: 216,
+                    backgroundColor: Colors.white,
+                  )
+                : const SizedBox(
+                    width: 216,
+                    height: 216,
+                    child: Center(child: CircularProgressIndicator()),
+                  ),
+          ),
+          const SizedBox(height: 20),
+          if (_error != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: Theme.of(context).colorScheme.onErrorContainer),
+              ),
+            ),
+          Text(_status, textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          if (_captchaUrl != null)
+            FilledButton.tonalIcon(
+              onPressed: () => _openExternal(_captchaUrl!),
+              icon: const Icon(Icons.open_in_new_rounded),
+              label: const Text('打开验证页面'),
+            ),
+          TextButton.icon(
+            onPressed: _refreshing ? null : _refresh,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('刷新二维码'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// --------------------------------------------------------- 短信验证码登录
+
+class SmsLoginTab extends StatefulWidget {
+  const SmsLoginTab({super.key});
+
+  @override
+  State<SmsLoginTab> createState() => _SmsLoginTabState();
+}
+
+class _SmsLoginTabState extends State<SmsLoginTab> {
+  final _phone = TextEditingController();
+  final _code = TextEditingController();
+  int _countdown = 0;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _phone.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _send() async {
+    if (_countdown > 0) return;
+    final phone = _phone.text.trim();
+    if (phone.length < 11) {
+      _snack('请输入正确的手机号');
+      return;
+    }
+    final auth = context.read<AuthController>();
+    final ok = await auth.sendSmsCaptcha(phone);
+    if (!mounted) return;
+    _snack(ok ? '验证码已发送，请注意查收短信' : (auth.error ?? '发送失败，请稍后重试'));
+    if (ok) {
+      setState(() => _countdown = 60);
+      _timer?.cancel();
+      _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) return;
+        setState(() {
+          _countdown--;
+          if (_countdown <= 0) t.cancel();
+        });
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    final phone = _phone.text.trim();
+    final code = _code.text.trim();
+    if (phone.length < 11 || code.length < 4) {
+      _snack('请输入手机号与短信验证码');
+      return;
+    }
+    final auth = context.read<AuthController>();
+    final ok = await auth.smsLogin(phone, code);
+    if (!mounted) return;
+    if (!ok) {
+      _snack(auth.error ?? '登录失败，请稍后重试');
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          TextField(
+            controller: _phone,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(
+              labelText: '手机号',
+              prefixIcon: Icon(Icons.phone_android_rounded),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _code,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: '短信验证码',
+                    prefixIcon: Icon(Icons.password_rounded),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              FilledButton.tonal(
+                onPressed: _countdown > 0 ? null : _send,
+                child: Text(_countdown > 0 ? '${_countdown}s' : '获取验证码'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          Consumer<AuthController>(
+            builder: (context, auth, _) => FilledButton(
+              onPressed: auth.loading ? null : _submit,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+              ),
+              child: auth.loading
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('登录'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '提示：扫码被风控（8821）时，用短信验证码登录最稳',
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------- Cookie 登录
+
+class CookieLoginTab extends StatefulWidget {
+  const CookieLoginTab({super.key});
+
+  @override
+  State<CookieLoginTab> createState() => _CookieLoginTabState();
+}
+
+class _CookieLoginTabState extends State<CookieLoginTab> {
+  final _cookie = TextEditingController();
+
+  @override
+  void dispose() {
+    _cookie.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final raw = _cookie.text.trim();
+    if (raw.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请粘贴 MUSIC_U 或完整 Cookie')));
+      return;
+    }
+    final auth = context.read<AuthController>();
+    final ok = await auth.loginWithCookie(raw);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(auth.error ?? 'Cookie 无效或已过期')));
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '获取方法：浏览器登录 music.163.com → F12 → Application → Cookies\n'
+            '→ 复制 MUSIC_U 的值（或整串 Cookie）粘贴到下方',
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 13),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _cookie,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              labelText: 'MUSIC_U / Cookie',
+              alignLabelWithHint: true,
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Consumer<AuthController>(
+            builder: (context, auth, _) => FilledButton(
+              onPressed: auth.loading ? null : _submit,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+              ),
+              child: auth.loading
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('登录'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

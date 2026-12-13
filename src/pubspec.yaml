@@ -1,0 +1,30 @@
+name: music
+description: 音乐 - Flutter 网易云音乐第三方播放器（登录 / 歌单 / 每日推荐 / 定时关闭 / 睡眠自动暂停）
+publish_to: 'none'
+version: 2026.12.13+2026121304
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  pointycastle: ^3.9.0
+  crypto: ^3.0.3
+  provider: ^6.1.2
+  shared_preferences: ^2.2.3
+  qr_flutter: ^4.1.0
+  just_audio: ^0.9.40
+  ffi: ^2.1.0
+  collection: ^1.18.0
+  just_audio_media_kit: ^2.1.0
+  media_kit_libs_audio: ^1.0.7
+  media_kit: ^1.2.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

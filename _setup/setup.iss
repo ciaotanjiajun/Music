@@ -1,0 +1,133 @@
+#define AppName "音乐"
+; 版本号口径：CalVer 日期版（与 exe 资源 FileVersion 2026.12.13.0 对齐）
+; 规则：YYYY.MM.DD + 当日构建序号；发布日变更即改此值，并同步 exe 资源与 pubspec。
+#define AppVersion "2026.12.13"
+#define AppExeName "music.exe"
+#define SrcDir "C:\Users\Admin\Downloads\music\程序"
+
+[Setup]
+AppId={{8B5CF6C1-2026-1206-PLAYER-A1B2C3D4E5F6}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppPublisher=Music
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir=C:\Users\Admin\Downloads\music\发布
+OutputBaseFilename=音乐-setup
+Compression=lzma2
+SolidCompression=yes
+; 升级方式：装之前强制关闭正在运行的播放器（解除文件占用），装完自动重启它；
+; 若检测到已装旧版，[Code] 会先自动静默卸载旧版再全新安装，杜绝旧文件残留。
+CloseApplications=force
+RestartApplications=yes
+ArchitecturesInstallIn64BitMode=x64
+SetupIconFile=app_icon.ico
+UninstallDisplayIcon={app}\{#AppExeName}
+WizardStyle=modern
+; 安装包自身的版本资源（四段纯数字，Windows 属性页与卸载列表读取）
+VersionInfoVersion=2026.12.13.4
+VersionInfoProductName={#AppName}
+VersionInfoProductVersion=2026.12.13.4
+VersionInfoCompany=Music
+VersionInfoDescription={#AppName} 安装程序
+VersionInfoCopyright=Copyright (C) 2026 Music
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："
+
+[Files]
+Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+
+; ==== 音频文件关联：「打开方式 / 选择应用」里出现「音乐」，双击直接播放 ====
+; Root: HKA 随 PrivilegesRequired=lowest 落到 HKCU（绿色 per-user 安装，不需要管理员）。
+[Registry]
+; 1) 在「打开方式」对话框注册可执行程序（这是「选择应用」列表的来源）
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".mp3"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".flac"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".wav"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".m4a"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".aac"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".ogg"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".opus"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".wma"; ValueData: ""
+; 2) ProgId：双击音频 → 启动 {app}\music.exe "%1"（main() 接参数直接播放）
+Root: HKA; Subkey: "Software\Classes\Music.audio"; ValueType: string; ValueData: "{#AppName} 音频文件"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Music.audio\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExeName},0"
+Root: HKA; Subkey: "Software\Classes\Music.audio\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""
+; 3) 各扩展名挂 OpenWithProgids → 保证出现在「选择应用」并可设为默认
+Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+; 4) RegisteredApplications + Capabilities → 「设置 → 默认应用」里可搜到「音乐」
+Root: HKA; Subkey: "Software\Music\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
+Root: HKA; Subkey: "Software\Music\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{#AppName}——本地与网易云音乐播放器"
+Root: HKA; Subkey: "Software\Music\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\{#AppExeName},0"
+Root: HKA; Subkey: "Software\Music\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp3"; ValueData: "Music.audio"
+Root: HKA; Subkey: "Software\Music\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flac"; ValueData: "Music.audio"
+Root: HKA; Subkey: "Software\Music\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wav"; ValueData: "Music.audio"
+Root: HKA; Subkey: "Software\Music\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4a"; ValueData: "Music.audio"
+Root: HKA; Subkey: "Software\Music\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aac"; ValueData: "Music.audio"
+Root: HKA; Subkey: "Software\Music\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogg"; ValueData: "Music.audio"
+Root: HKA; Subkey: "Software\Music\Capabilities\FileAssociations"; ValueType: string; ValueName: ".opus"; ValueData: "Music.audio"
+Root: HKA; Subkey: "Software\Music\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wma"; ValueData: "Music.audio"
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#AppName}"; ValueData: "Software\Music\Capabilities"; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\{#AppExeName}"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// ==== 重复安装：自动静默卸载旧版 → 全新安装（避免旧 DLL / 旧界面逻辑残留）====
+function GetUninstallString(): String;
+var
+  sUnInstPath: String;
+  sUnInstallString: String;
+begin
+  // 本程序 AppId = {8B5CF6C1-2026-1206-PLAYER-A1B2C3D4E5F6}，卸载信息固定在 <AppId>_is1
+  sUnInstPath := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8B5CF6C1-2026-1206-PLAYER-A1B2C3D4E5F6}_is1';
+  sUnInstallString := '';
+  if not RegQueryStringValue(HKCU, sUnInstPath, 'UninstallString', sUnInstallString) then
+    RegQueryStringValue(HKLM, sUnInstPath, 'UninstallString', sUnInstallString);
+  Result := sUnInstallString;
+end;
+
+function IsUpgrade(): Boolean;
+begin
+  Result := GetUninstallString() <> '';
+end;
+
+procedure UnInstallOldVersion();
+var
+  sUnInstallString: String;
+  iResultCode: Integer;
+begin
+  sUnInstallString := GetUninstallString();
+  if sUnInstallString <> '' then begin
+    sUnInstallString := RemoveQuotes(sUnInstallString);
+    // 静默卸载旧版：不提示、不重启；卸载器清掉旧文件后，本安装即为全新安装
+    Exec(sUnInstallString, '/SILENT /NORESTART /SUPPRESSMSGBOXES', '', SW_HIDE, ewWaitUntilTerminated, iResultCode);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then begin
+    if IsUpgrade() then
+      UnInstallOldVersion();
+  end;
+end;

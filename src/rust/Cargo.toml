@@ -1,0 +1,28 @@
+[package]
+name = "music_core"
+version = "0.1.0"
+edition = "2021"
+description = "云音播放器 Rust 核心：weapi 加密（AES-CBC ×2 + RSA）"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+base64 = "0.22"
+num-bigint = "0.4"
+rand = "0.8"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.58"
+features = [
+  "Media",
+  "Foundation",
+  "Foundation_Collections",
+  "Storage_Streams",
+  "Win32_System_WinRT",
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_UI_WindowsAndMessaging",
+]
