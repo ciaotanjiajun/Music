@@ -233,13 +233,35 @@ class LocalPlaylistService extends ChangeNotifier {
   }
 
   /// 批量移除（多选后用）。返回实际移除条数。
-  Future<int> removeTracks(String id, Iterable<String> paths) async {
+  Future<int> removeTracks(String id, Iterable<String> paths) async =>
+      (await removeTracksDetailed(id, paths)).length;
+
+  /// 与 [removeTracks] 同一次实现，但**带回撤销清理需要的原下标 + 快照**（续59）。
+  ///
+  /// 失效清单「清理 → 撤销」靠它把条目按原位置放回去；空表 = 歌单不在 / 一条都
+  /// 没匹配到（不落盘）。其余调用方仍可用 [removeTracks] 只拿条数。
+  Future<List<model.RemovedTrack>> removeTracksDetailed(
+      String id, Iterable<String> paths) async {
     final p = byId(id);
-    if (p == null) return 0;
-    final n = model.removePaths(p, paths,
+    if (p == null) return const <model.RemovedTrack>[];
+    final removed = model.removePathsDetailed(p, paths,
         nowMs: DateTime.now().millisecondsSinceEpoch);
-    if (n > 0) await _persist();
-    return n;
+    if (removed.isNotEmpty) await _persist();
+    return removed;
+  }
+
+  /// 撤销清理：把刚被 [removeTracksDetailed] 移走的一批条目按**原位置**放回（续59）。
+  ///
+  /// 返回真的恢复回去的路径（按插入顺序）；空表 = 一条都没恢复（比如它们已经
+  /// 回到歌单里了），不落盘、不通知。
+  Future<List<String>> restoreRemovedTracks(
+      String id, List<model.RemovedTrack> removed) async {
+    final p = byId(id);
+    if (p == null || removed.isEmpty) return const <String>[];
+    final restored = model.restoreRemoved(p, removed,
+        nowMs: DateTime.now().millisecondsSinceEpoch);
+    if (restored.isNotEmpty) await _persist();
+    return restored;
   }
 
   /// 把一条失效路径改指向新位置（「重新定位」）。返回是否真的改了。

@@ -328,6 +328,62 @@ Future<void> main() async {
   check('撤回明细·全都撤不回时返回空表',
       revertRelinkDetailed(rd, {r'D:\x\3.flac': r'E:\y\不存在.flac'}).isEmpty);
 
+  // ---------------------------------------- 清理带回原位置 + 撤销清理（续59）
+  final rc = LocalPlaylist(
+    id: 'rc',
+    name: '清理撤回',
+    tracks: [r'C:\m\a.mp3', r'C:\m\b.mp3', r'C:\m\c.mp3', r'C:\m\d.mp3', r'C:\m\e.mp3'],
+    createdAtMs: 1,
+    updatedAtMs: 1,
+  );
+  putSnapshot(rc, r'C:\m\b.mp3',
+      const TrackSnapshot(sizeBytes: 123, durationMs: 4567, title: 'B'));
+  final gone =
+      removePathsDetailed(rc, [r'C:\M\B.MP3', r'c:\m\d.mp3', '', 'nope'], nowMs: 50);
+  check('清理明细按移除前下标升序带回',
+      gone.length == 2 && gone[0].index == 1 && gone[1].index == 3,
+      '${gone.length}');
+  check('清理明细保留原路径写法 + 原快照',
+      gone[0].path == r'C:\m\b.mp3' &&
+          gone[0].snapshot?.sizeBytes == 123 &&
+          gone[0].snapshot?.title == 'B');
+  check('清理明细·没快照的那条 snapshot=null',
+      gone[1].snapshot == null && gone[1].path == r'C:\m\d.mp3');
+  check('清理明细移除后顺序不变',
+      rc.tracks.join(',') == r'C:\m\a.mp3,C:\m\c.mp3,C:\m\e.mp3', rc.tracks.join(','));
+  check('清理明细连带移出快照', snapshotOf(rc, r'C:\m\b.mp3') == null);
+  check('清理明细·一条没匹配=空表且不动 updatedAtMs',
+      removePathsDetailed(rc, const ['zzz'], nowMs: 99).isEmpty && rc.updatedAtMs == 50);
+  final restored = restoreRemoved(rc, gone, nowMs: 60);
+  check(
+      '撤销清理按原位置回填（5 条顺序全对）',
+      rc.tracks.join(',') ==
+          r'C:\m\a.mp3,C:\m\b.mp3,C:\m\c.mp3,C:\m\d.mp3,C:\m\e.mp3',
+      rc.tracks.join(','));
+  check('撤销清理返回恢复的路径',
+      restored.length == 2 &&
+          restored[0] == r'C:\m\b.mp3' &&
+          restored[1] == r'C:\m\d.mp3',
+      '$restored');
+  check('撤销清理把快照一并还原',
+      snapshotOf(rc, r'C:\m\b.mp3')?.durationMs == 4567 && rc.updatedAtMs == 60);
+  check('重复撤销：已在歌单里的跳过、返回空表、不造两条',
+      restoreRemoved(rc, gone).isEmpty && rc.count == 5);
+  check('撤销清理·空输入返回空表且不动 updatedAtMs', () {
+    final x = LocalPlaylist(
+        id: 'x', name: 'x', tracks: ['p1'], createdAtMs: 1, updatedAtMs: 1);
+    return restoreRemoved(x, const <RemovedTrack>[], nowMs: 77).isEmpty &&
+        x.updatedAtMs == 1;
+  }());
+  check('撤销清理·下标越界夹到末尾', () {
+    final x = LocalPlaylist(
+        id: 'x', name: 'x', tracks: ['p1', 'p2'], createdAtMs: 1, updatedAtMs: 1);
+    final r = restoreRemoved(x, const [RemovedTrack(index: 99, path: 'p3')]);
+    return r.length == 1 && x.tracks.join(',') == 'p1,p2,p3';
+  }());
+  check('removePaths 仍与明细同口径（委派后条数不变）',
+      removePaths(rc, [r'C:\m\a.mp3']) == 1 && rc.count == 4);
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);

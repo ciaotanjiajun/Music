@@ -284,6 +284,26 @@ Future<void> main() async {
           !undoTwo.canUndo &&
           undoTwo.seconds == 4);
 
+  // -------------------------------------- 清理与撤销清理的提示（续59）
+  final cleanTwo = cleanNoticeFor(2);
+  check('清理·清掉两条：给撤销、常驻、文案「已清掉 2 首」',
+      cleanTwo.message == '已清掉 2 首' && cleanTwo.canUndo && cleanTwo.seconds == 0);
+  final cleanNone = cleanNoticeFor(0);
+  check('清理·确认了却没移掉：被动提示「没有条目被移除」、无撤销',
+      cleanNone.message == '没有条目被移除' &&
+          !cleanNone.canUndo &&
+          cleanNone.seconds == 4);
+  final undoCleanNone = undoCleanNoticeFor(const <String>[]);
+  check('撤销清理·一条都没恢复：明说没撤成',
+      undoCleanNone.message == '没撤回：这些条目已经回到歌单里了' &&
+          !undoCleanNone.canUndo &&
+          undoCleanNone.seconds == 4);
+  final undoCleanTwo = undoCleanNoticeFor(const ['a', 'b']);
+  check('撤销清理·恢复两条：报条数、不再带撤销',
+      undoCleanTwo.message == '已撤销清理，恢复 2 首' &&
+          !undoCleanTwo.canUndo &&
+          undoCleanTwo.seconds == 4);
+
   // -------------------------------------- 撤销后按原位置回填（续57）
   const o1 = r'D:\旧\1.flac';
   const o2 = r'D:\旧\2.flac';

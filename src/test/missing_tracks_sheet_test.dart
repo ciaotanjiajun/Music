@@ -13,6 +13,10 @@
 // - 续58：批量与清理的回调拿到的是**清单此刻**的列表（单条修好后少一条、撤销
 //   回填后按原顺序回来），不是打开那一刻的快照；可撤销提示若手里没有配对，
 //   回落成 4 秒被动提示，不会永远占着提示条。
+// - 续59：清理也能撤销，且取消确认不再把清单关掉——`onClean` 返回 null = 取消
+//   （清单原样）、空表 = 没移掉（「没有条目被移除」）、非空 = 移走的条目（行消失、
+//   顶部「已清掉 N 首 · 撤销」）；点撤销走 `onUndoClean`，行按原位置回填；
+//   恢复 0 条明说「没撤回…」不回填。
 //
 // 跑法：
 //   cd src && flutter test --no-pub --update-goldens test\missing_tracks_sheet_test.dart
@@ -24,6 +28,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music/src/library/local_playlist.dart' show RemovedTrack;
 import 'package:music/src/library/relink_flow.dart';
 import 'package:music/src/ui/missing_tracks_sheet.dart';
 
@@ -88,6 +93,7 @@ void main() {
       onClean: (paths) async {
         cleaned++;
         cleanArg = List<String>.from(paths);
+        return null; // 取消确认：清单原样
       },
     )));
 
@@ -119,7 +125,7 @@ void main() {
         asked.add(old);
         return _applied(_newA);
       },
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('重新定位').first);
@@ -145,7 +151,7 @@ void main() {
         undoArg = Map<String, String>.from(oldToNew);
         return oldToNew.keys.toList();
       },
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('重新定位').first);
@@ -176,7 +182,7 @@ void main() {
       paths: _three,
       onRelink: (_) async => _applied(_newA),
       onUndo: (_) async => const <String>[],
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('重新定位').first);
@@ -207,7 +213,7 @@ void main() {
           fixed: [_a, _c],
         );
       },
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('批量重新定位这 3 首…'));
@@ -241,7 +247,7 @@ void main() {
         undoArg = Map<String, String>.from(oldToNew);
         return oldToNew.keys.toList();
       },
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('批量重新定位这 3 首…'));
@@ -268,7 +274,7 @@ void main() {
       paths: _three,
       onRelink: (_) async => _pickedNothing,
       onRelinkMany: (_) async => const RelinkResult(outcome: RelinkOutcome.noMatch),
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('批量重新定位这 3 首…'));
@@ -288,7 +294,7 @@ void main() {
     await tester.pumpWidget(_harness(MissingTracksSheet(
       paths: _three,
       onRelink: (_) async => _rejected,
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
     await tester.tap(find.text('重新定位').first);
     await tester.pumpAndSettle();
@@ -310,7 +316,7 @@ void main() {
         call++;
         return call == 1 ? _applied(_newA) : _pickedNothing;
       },
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('重新定位').first);
@@ -329,7 +335,7 @@ void main() {
     await tester.pumpWidget(_harness(MissingTracksSheet(
       paths: const [],
       onRelink: (_) async => _pickedNothing,
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
     expect(find.text('没有失效条目'), findsOneWidget);
     expect(find.textContaining('清理这'), findsNothing);
@@ -348,7 +354,7 @@ void main() {
         manyArg = List<String>.from(missing);
         return const RelinkResult(outcome: RelinkOutcome.cancelled);
       },
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('重新定位').first);
@@ -373,7 +379,7 @@ void main() {
         return const RelinkResult(outcome: RelinkOutcome.cancelled);
       },
       onUndo: (oldToNew) async => oldToNew.keys.toList(),
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('重新定位').first);
@@ -397,6 +403,7 @@ void main() {
       onRelink: (_) async => _applied(_newA),
       onClean: (paths) async {
         cleanArg = List<String>.from(paths);
+        return null;
       },
     )));
 
@@ -417,7 +424,7 @@ void main() {
     await tester.pumpWidget(_harness(MissingTracksSheet(
       paths: _three,
       onRelink: (_) async => const SingleRelinkResult(SingleRelinkOutcome.applied),
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
 
     await tester.tap(find.text('重新定位').first);
@@ -434,6 +441,136 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // ---- 续59：清理也能撤销，且取消确认不再把清单关掉 ----
+
+  testWidgets('清理取消（onClean 返回 null）：清单原样留着，不清不关、不提示',
+      (tester) async {
+    await tester.pumpWidget(_harness(MissingTracksSheet(
+      paths: _three,
+      onRelink: (_) async => _pickedNothing,
+      onClean: (_) async => null,
+    )));
+
+    await tester.tap(find.text('清理这 3 首'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('3 首暂时找不到文件'), findsOneWidget);
+    expect(find.text('清理这 3 首'), findsOneWidget);
+    expect(find.text('撤销'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('清理成功：行消失、数量递减，顶部「已清掉 2 首 · 撤销」；撤销按原位置回填',
+      (tester) async {
+    List<RemovedTrack>? undoArg;
+    await tester.pumpWidget(_harness(MissingTracksSheet(
+      paths: _three,
+      onRelink: (_) async => _pickedNothing,
+      onClean: (_) async => [
+        const RemovedTrack(index: 0, path: _a),
+        const RemovedTrack(index: 2, path: _c),
+      ],
+      onUndoClean: (removed) async {
+        undoArg = removed;
+        return [for (final r in removed) r.path];
+      },
+    )));
+
+    await tester.tap(find.text('清理这 3 首'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 首暂时找不到文件'), findsOneWidget);
+    expect(find.text('01 第一首.flac'), findsNothing);
+    expect(find.text('某现场.mp3'), findsNothing);
+    expect(find.text('02 第二首.flac'), findsOneWidget);
+    expect(find.text('已清掉 2 首'), findsOneWidget);
+    expect(find.text('撤销'), findsOneWidget);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(undoArg?.length, 2);
+    expect(find.text('3 首暂时找不到文件'), findsOneWidget);
+    _expectAbove(tester, '01 第一首.flac', '02 第二首.flac');
+    _expectAbove(tester, '02 第二首.flac', '某现场.mp3');
+    expect(find.text('已撤销清理，恢复 2 首'), findsOneWidget);
+    expect(find.text('撤销'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('清理撤销 0 条：明说没撤回、行不回填', (tester) async {
+    await tester.pumpWidget(_harness(MissingTracksSheet(
+      paths: _three,
+      onRelink: (_) async => _pickedNothing,
+      onClean: (_) async => [const RemovedTrack(index: 0, path: _a)],
+      onUndoClean: (_) async => const <String>[],
+    )));
+
+    await tester.tap(find.text('清理这 3 首'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 首暂时找不到文件'), findsOneWidget);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('没撤回：这些条目已经回到歌单里了'), findsOneWidget);
+    expect(find.text('2 首暂时找不到文件'), findsOneWidget);
+    expect(find.text('01 第一首.flac'), findsNothing);
+    expect(find.text('撤销'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('确认了却一条都没移掉（返回空表）：「没有条目被移除」，4 秒收起、不挂撤销',
+      (tester) async {
+    await tester.pumpWidget(_harness(MissingTracksSheet(
+      paths: _three,
+      onRelink: (_) async => _pickedNothing,
+      onClean: (_) async => const <RemovedTrack>[],
+    )));
+
+    await tester.tap(find.text('清理这 3 首'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('3 首暂时找不到文件'), findsOneWidget);
+    expect(find.text('没有条目被移除'), findsOneWidget);
+    expect(find.text('撤销'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('没有条目被移除'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('全部清掉：显示「没有失效条目」+ 提示条还在，撤销把三行按原位置带回来',
+      (tester) async {
+    await tester.pumpWidget(_harness(MissingTracksSheet(
+      paths: _three,
+      onRelink: (_) async => _pickedNothing,
+      onClean: (_) async => [
+        for (var i = 0; i < _three.length; i++)
+          RemovedTrack(index: i, path: _three[i]),
+      ],
+      onUndoClean: (removed) async => [for (final r in removed) r.path],
+    )));
+
+    await tester.tap(find.text('清理这 3 首'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('没有失效条目'), findsOneWidget);
+    expect(find.textContaining('清理这'), findsNothing);
+    expect(find.text('已清掉 3 首'), findsOneWidget);
+    expect(find.text('撤销'), findsOneWidget);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('3 首暂时找不到文件'), findsOneWidget);
+    _expectAbove(tester, '01 第一首.flac', '02 第二首.flac');
+    _expectAbove(tester, '02 第二首.flac', '某现场.mp3');
+    expect(find.text('已撤销清理，恢复 3 首'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('golden：三条失效条目', (tester) async {
     await tester.binding.setSurfaceSize(const Size(720, 420));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -441,7 +578,7 @@ void main() {
       paths: _three,
       onRelink: (_) async => _pickedNothing,
       onRelinkMany: (_) async => const RelinkResult(outcome: RelinkOutcome.cancelled),
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
     await tester.pumpAndSettle();
     await expectLater(
@@ -458,13 +595,33 @@ void main() {
       onRelink: (_) async => _applied(_newA),
       onRelinkMany: (_) async => const RelinkResult(outcome: RelinkOutcome.cancelled),
       onUndo: (oldToNew) async => oldToNew.keys.toList(),
-      onClean: (_) async {},
+      onClean: (_) async => null,
     )));
     await tester.tap(find.text('重新定位').first);
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('goldens/missing_tracks_notice.png'),
+    );
+  });
+
+  testWidgets('golden：清理成功后的提示条（已清掉 2 首 · 撤销）', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(720, 420));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_harness(MissingTracksSheet(
+      paths: _three,
+      onRelink: (_) async => _pickedNothing,
+      onClean: (_) async => [
+        const RemovedTrack(index: 0, path: _a),
+        const RemovedTrack(index: 2, path: _c),
+      ],
+      onUndoClean: (removed) async => [for (final r in removed) r.path],
+    )));
+    await tester.tap(find.text('清理这 3 首'));
+    await tester.pumpAndSettle();
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/missing_tracks_clean_notice.png'),
     );
   });
 }

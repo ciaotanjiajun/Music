@@ -229,27 +229,99 @@ bool moveTrack(LocalPlaylist p, int from, int to, {int nowMs = 0}) {
   return true;
 }
 
+/// 一条被批量移除的条目：移除前的下标 + 原路径 + 原快照（续59）。
+///
+/// 失效清单的「清理 → 撤销」要按**原位置**把行放回去、连快照一起还原；
+/// 只带回条数做不到（`removePaths` 仍只返条数）。
+class RemovedTrack {
+  const RemovedTrack({required this.index, required this.path, this.snapshot});
+
+  /// 移除前在 `tracks` 里的下标（回填以它为准）。
+  final int index;
+
+  /// 原路径（保留落盘时的大小写写法）。
+  final String path;
+
+  /// 移除前的「加入时快照」；本来就没有则为 null。
+  final TrackSnapshot? snapshot;
+}
+
 /// 纯函数：按路径批量移除（大小写不敏感），返回实际移除条数。
 ///
 /// 多选删除走这里：界面上选中的是一批可见曲目，逐条 `removeTrackAt` 会因为下标
 /// 在移除过程中整体前移而删错歌，所以必须一次性按路径匹配。
-int removePaths(LocalPlaylist p, Iterable<String> paths, {int nowMs = 0}) {
+int removePaths(LocalPlaylist p, Iterable<String> paths, {int nowMs = 0}) =>
+    removePathsDetailed(p, paths, nowMs: nowMs).length;
+
+/// 纯函数：与 [removePaths] 同一套匹配规则，但**带回原下标与快照**（续59）。
+///
+/// 返回按「移除前下标升序」排列；一条都没匹配到返回空表、不做任何改动
+/// （`updatedAtMs` 也不动）。快照随条目一起移出——撤销时由 [restoreRemoved]
+/// 原样还原。
+List<RemovedTrack> removePathsDetailed(
+  LocalPlaylist p,
+  Iterable<String> paths, {
+  int nowMs = 0,
+}) {
   final keys = <String>{};
   for (final raw in paths) {
     final k = raw.trim().toLowerCase();
     if (k.isNotEmpty) keys.add(k);
   }
-  if (keys.isEmpty) return 0;
-  final before = p.tracks.length;
-  p.tracks.removeWhere((t) => keys.contains(t.toLowerCase()));
-  final removed = before - p.tracks.length;
-  if (removed > 0) {
-    for (final k in keys) {
-      p.snapshots.remove(k);
+  if (keys.isEmpty) return const <RemovedTrack>[];
+  final removed = <RemovedTrack>[];
+  final keep = <String>[];
+  for (var i = 0; i < p.tracks.length; i++) {
+    final t = p.tracks[i];
+    final k = t.toLowerCase();
+    if (keys.contains(k)) {
+      removed.add(RemovedTrack(index: i, path: t, snapshot: p.snapshots[k]));
+    } else {
+      keep.add(t);
     }
-    if (nowMs > 0) p.updatedAtMs = nowMs;
   }
+  if (removed.isEmpty) return const <RemovedTrack>[];
+  p.tracks
+    ..clear()
+    ..addAll(keep);
+  for (final r in removed) {
+    p.snapshots.remove(r.path.toLowerCase());
+  }
+  if (nowMs > 0) p.updatedAtMs = nowMs;
   return removed;
+}
+
+/// 纯函数：把 [removePathsDetailed] 带回的一批条目按**原下标**插回去（续59）。
+///
+/// 规则（撤销清理不能把歌单改坏）：
+/// - 按 `index` 升序插入——先插回前面的槽位，后面条目的原始下标才仍然对得上；
+/// - 已在歌单里的路径（大小写不敏感）跳过：重复恢复不该造出两条一样的；
+/// - `index` 越界（或为负）夹到 `[0, 当前长度]`；快照有就一并还原；
+/// - 返回**真的恢复回去的路径**（按插入顺序）；空输入 / 一条都没恢复时
+///   `updatedAtMs` 不动。
+List<String> restoreRemoved(
+  LocalPlaylist p,
+  List<RemovedTrack> removed, {
+  int nowMs = 0,
+}) {
+  if (removed.isEmpty) return const <String>[];
+  final ordered = List<RemovedTrack>.from(removed)
+    ..sort((a, b) => a.index.compareTo(b.index));
+  final restored = <String>[];
+  for (final r in ordered) {
+    final path = r.path.trim();
+    if (path.isEmpty) continue;
+    if (p.contains(path)) continue;
+    final at = r.index.clamp(0, p.tracks.length);
+    p.tracks.insert(at, path);
+    final snap = r.snapshot;
+    if (snap != null && !snap.isEmpty) {
+      p.snapshots[path.toLowerCase()] = snap;
+    }
+    restored.add(path);
+  }
+  if (restored.isNotEmpty && nowMs > 0) p.updatedAtMs = nowMs;
+  return restored;
 }
 
 /// 纯函数：按「界面上看得见的顺序」重排歌单。

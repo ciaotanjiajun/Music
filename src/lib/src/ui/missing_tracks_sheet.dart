@@ -22,13 +22,22 @@
 /// 清单开着的时候，单条修好 / 撤销回填都会改变 `_paths`；若外部动作还用初始
 /// `paths`，会把已经不在歌单里的旧路径也送去配对（同名项还会把能配的挤成
 /// 「同名多份都不配」），清理确认的数量也会和清单上写的对不上。
+///
+/// 续59：**清理也能撤销，且取消确认不再把清单关掉**。
+/// - `onClean` 改为返回 `List<RemovedTrack>?`：`null` = 用户在确认框里点了取消
+///   （清单原样留着、上一条提示也不动；以前是先把清单 pop 掉再问确认，点取消
+///   清单就没了）；空表 = 确认了但一条都没移掉（「没有条目被移除」，4 秒收起）；
+///   非空 = 已移走的条目（带原下标 + 快照），行消失、顶部常驻「已清掉 N 首 · 撤销」；
+/// - 点「撤销」走 `onUndoClean` 把它们按**原位置**放回（行也按原位置回填）；
+///   恢复 0 条明说「没撤回：…」不回填。
 library;
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../library/local_playlist.dart' show playlistFileName, playlistParentDir;
+import '../library/local_playlist.dart'
+    show RemovedTrack, playlistFileName, playlistParentDir;
 import '../library/relink_flow.dart';
 
 /// 可撤销提示却没有可撤销配对时的兜底停留秒数（续58）。
@@ -45,28 +54,29 @@ const int _kPassiveFallbackSeconds = 4;
 /// [RelinkResult]）。
 /// [onUndo] 撤销最近一次成功的重新定位：入参是「旧 → 新」，返回**真的撤回并
 /// 恢复原路径**的旧路径（按它逐行回填）。
-/// [onClean] 入参是**清单此刻还剩的条目**（续58），由调用方负责二次确认与落库。
+/// [onClean] 入参是**清单此刻还剩的条目**（续58），由调用方负责二次确认与落库；
+/// 返回 `null` = 取消（清单不关）、空表 = 确认了但没移掉、非空 = 已移走的条目（续59）。
+/// [onUndoClean] 撤销清理：入参是清理时带回的条目，返回真的恢复回去的路径。
 Future<void> showMissingTracksSheet(
   BuildContext context, {
   required List<String> paths,
   required Future<SingleRelinkResult> Function(String oldPath) onRelink,
   Future<RelinkResult> Function(List<String> missing)? onRelinkMany,
   Future<List<String>> Function(Map<String, String> oldToNew)? onUndo,
-  required Future<void> Function(List<String> paths) onClean,
+  required Future<List<RemovedTrack>?> Function(List<String> paths) onClean,
+  Future<List<String>> Function(List<RemovedTrack> removed)? onUndoClean,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (sheetCtx) => MissingTracksSheet(
+    builder: (_) => MissingTracksSheet(
       paths: paths,
       onRelink: onRelink,
       onRelinkMany: onRelinkMany,
       onUndo: onUndo,
-      onClean: (live) async {
-        Navigator.of(sheetCtx).pop();
-        await onClean(live);
-      },
+      onClean: onClean,
+      onUndoClean: onUndoClean,
     ),
   );
 }
@@ -79,6 +89,7 @@ class MissingTracksSheet extends StatefulWidget {
     this.onRelinkMany,
     this.onUndo,
     required this.onClean,
+    this.onUndoClean,
   });
 
   /// 失效条目的**原始路径**（顺序与歌单一致；撤销回填以它为准）。
@@ -97,7 +108,13 @@ class MissingTracksSheet extends StatefulWidget {
 
   /// 清理：入参是**清单此刻还剩下的条目**（续58）。确认框里的数量与要删的
   /// 列表必须来自同一份列表，否则会出现「清单写清理 2 首、对话框说 3 首」。
-  final Future<void> Function(List<String> paths) onClean;
+  ///
+  /// 返回值（续59）：`null` = 取消（清单原样不关）；空表 = 确认了但一条都没移掉；
+  /// 非空 = 真的移走的条目（带原下标 + 快照，供撤销按原位置放回）。
+  final Future<List<RemovedTrack>?> Function(List<String> paths) onClean;
+
+  /// 撤销清理（续59）：入参是 [onClean] 带回的条目，返回真的恢复回去的路径。
+  final Future<List<String>> Function(List<RemovedTrack> removed)? onUndoClean;
 
   @override
   State<MissingTracksSheet> createState() => _MissingTracksSheetState();
@@ -112,6 +129,9 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
   /// 这次可撤销的「旧 → 新」；只含真的改成功的条目（`appliedPairsOf`）。
   Map<String, String> _undoPairs = const <String, String>{};
 
+  /// 这次可撤销的清理（续59）：`onClean` 带回的条目（原下标 + 快照）。
+  List<RemovedTrack> _undoCleaned = const <RemovedTrack>[];
+
   Timer? _hideTimer;
 
   @override
@@ -122,16 +142,23 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
 
   /// 换一条提示（null = 收起）。可撤销的常驻，被动提示按 `seconds` 自动收起。
   ///
-  /// `canUndo` 为真但手里没有任何配对（不该发生）时并入被动提示处理——
-  /// 给一个点下去什么都不做的「撤销」比不给更糟；续58 起还要按兜底秒数收起，
-  /// 不能因为可撤销提示的 `seconds == 0` 就永远占着提示条。
-  void _setNotice(RelinkNotice? notice, {Map<String, String> undoPairs = const {}}) {
+  /// `canUndo` 为真但手里没有任何可撤销的东西（配对或清理条目，不该发生）时并入
+  /// 被动提示处理——给一个点下去什么都不做的「撤销」比不给更糟；续58 起还要按
+  /// 兜底秒数收起，不能因为可撤销提示的 `seconds == 0` 就永远占着提示条。
+  void _setNotice(
+    RelinkNotice? notice, {
+    Map<String, String> undoPairs = const {},
+    List<RemovedTrack> undoCleaned = const [],
+  }) {
     _hideTimer?.cancel();
     _hideTimer = null;
-    final canUndo = notice != null && notice.canUndo && undoPairs.isNotEmpty;
+    final canUndo = notice != null &&
+        notice.canUndo &&
+        (undoPairs.isNotEmpty || undoCleaned.isNotEmpty);
     setState(() {
       _notice = notice;
       _undoPairs = canUndo ? undoPairs : const <String, String>{};
+      _undoCleaned = canUndo ? undoCleaned : const <RemovedTrack>[];
     });
     if (notice != null && !canUndo) {
       final seconds =
@@ -179,7 +206,33 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
     }
   }
 
+  /// 清理（续59）：先问调用方（它弹确认框、落库），拿到结果再动清单。
+  ///
+  /// - `null`（用户在确认框里点了取消）：清单原样留着，**不关、不提示**，上一条
+  ///   还挂着的提示也不动；
+  /// - 空表（确认了但一条都没移掉）：「没有条目被移除」，4 秒收起，不动行；
+  /// - 非空：把移走的行删掉，顶部常驻「已清掉 N 首 · 撤销」。
+  Future<void> _clean() async {
+    final removed = await widget.onClean(List<String>.unmodifiable(_paths));
+    if (!mounted) return;
+    if (removed == null) return;
+    if (removed.isEmpty) {
+      _setNotice(cleanNoticeFor(0));
+      return;
+    }
+    final gone = <String>{for (final r in removed) r.path.toLowerCase()};
+    setState(() {
+      _paths = [
+        for (final p in _paths)
+          if (!gone.contains(p.toLowerCase())) p,
+      ];
+    });
+    _setNotice(cleanNoticeFor(removed.length), undoCleaned: removed);
+  }
+
+  /// 顶部提示条上的「撤销」：要么撤最近一次重新定位，要么撤最近一次清理。
   Future<void> _undo() async {
+    if (_undoCleaned.isNotEmpty) return _undoClean();
     final pairs = _undoPairs;
     if (pairs.isEmpty) return;
     final restored = await widget.onUndo?.call(pairs) ?? const <String>[];
@@ -194,6 +247,24 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
       });
     }
     _setNotice(undoRelinkNoticeFor(restored));
+  }
+
+  /// 撤销清理（续59）：把 [onClean] 带回的条目按原位置放回，行按原位置回填。
+  Future<void> _undoClean() async {
+    final removed = _undoCleaned;
+    if (removed.isEmpty) return;
+    final restored = await widget.onUndoClean?.call(removed) ?? const <String>[];
+    if (!mounted) return;
+    if (restored.isNotEmpty) {
+      setState(() {
+        _paths = restoreMissingRows(
+          originalOrder: widget.paths,
+          current: _paths,
+          restored: restored,
+        );
+      });
+    }
+    _setNotice(undoCleanNoticeFor(restored));
   }
 
   @override
@@ -231,7 +302,8 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 child: _NoticeBar(
                   notice: _notice!,
-                  canUndo: _notice!.canUndo && _undoPairs.isNotEmpty,
+                  canUndo: _notice!.canUndo &&
+                      (_undoPairs.isNotEmpty || _undoCleaned.isNotEmpty),
                   onUndo: _undo,
                 ),
               ),
@@ -275,8 +347,9 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
                           foregroundColor: scheme.onErrorContainer,
                         ),
                         // 续58：交出去的是此刻清单里还剩的条目，与按钮上的数量同源。
-                        onPressed: () =>
-                            widget.onClean(List<String>.unmodifiable(_paths)),
+                        // 续59：点下去先交给 onClean（确认框 + 落库），结果回来才动清单；
+                        // 取消（null）时清单原样留着，不会像以前那样连带把清单关掉。
+                        onPressed: _clean,
                         icon: const Icon(Icons.delete_outline_rounded, size: 18),
                         label: Text('清理这 $n 首'),
                       ),

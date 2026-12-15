@@ -693,13 +693,15 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       // 「一开始有没有可修的」。
       onRelinkMany: (missing) => _relinkMany(p, missing),
       onUndo: (oldToNew) => svc.undoRelinkDetailed(p.id, oldToNew),
+      // 续59：清理改成「先确认、再把移走的条目交回清单」——取消（返回 null）时
+      // 清单不关（以前是先 pop 清单再问确认，点取消清单就没了）；确认后由清单
+      // 自己删行、挂「已清掉 N 首 · 撤销」，撤销走 onUndoClean 按原位置放回。
       onClean: (live) async {
         final ok = await _confirmCleanMissing(context, live.length);
-        if (!ok || !context.mounted) return;
-        final n = await svc.removeTracks(p.id, live);
-        if (!context.mounted) return;
-        _toast(n == 0 ? '没有条目被移除' : '已清掉 $n 首失效条目 · 磁盘文件没动');
+        if (!ok || !context.mounted) return null;
+        return svc.removeTracksDetailed(p.id, live);
       },
+      onUndoClean: (removed) => svc.restoreRemovedTracks(p.id, removed),
     );
   }
 

@@ -179,6 +179,22 @@ RelinkNotice undoRelinkNoticeFor(List<String> restored) => restored.isEmpty
     ? const RelinkNotice('没撤回：这些条目已经不在新位置上了', seconds: 4)
     : RelinkNotice('已撤销 ${restored.length} 首，恢复原路径', seconds: 4);
 
+/// 清理成功 → 清单内提示规格（续59）。
+///
+/// 移掉了至少一条：可撤销（常驻）；确认了却一条都没移掉（返回空表）→ 4 秒
+/// 被动提示，不给一个点下去只会撤不到东西的「撤销」。
+RelinkNotice cleanNoticeFor(int removed) => removed > 0
+    ? RelinkNotice('已清掉 $removed 首', canUndo: true)
+    : const RelinkNotice('没有条目被移除', seconds: 4);
+
+/// 「撤销清理」点完之后 → 清单内提示规格（续59）。
+///
+/// 恢复 0 条必须明说没撤成（口径同 [undoRelinkNoticeFor]）：常见原因是这些条目
+/// 已经被重新加回歌单里了，此时不回填、也不该写「已恢复」。
+RelinkNotice undoCleanNoticeFor(List<String> restored) => restored.isEmpty
+    ? const RelinkNotice('没撤回：这些条目已经回到歌单里了', seconds: 4)
+    : RelinkNotice('已撤销清理，恢复 ${restored.length} 首', seconds: 4);
+
 /// 撤销成功后把失效行按**原位置**回填（续57）。
 ///
 /// 不能直接追加到末尾：歌单里的顺序是用户排过的，一条「本来在第 2 行」的
