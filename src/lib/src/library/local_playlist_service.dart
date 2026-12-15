@@ -220,20 +220,26 @@ class LocalPlaylistService extends ChangeNotifier {
     return true;
   }
 
-  /// 加歌，返回实际新增数（已存在的自动跳过）。
-  Future<int> addTracks(String id, Iterable<String> paths) async {
+  /// 加歌，返回实际新增的路径（按加入顺序、`trim` 后的写法），供「撤销添加」（续64）。
+  ///
+  /// 歌单不在或一条都没新增 → 返回空表、不落盘不通知；有新增才为**新增的那几条**
+  /// 记「加入时快照」（续50：已有快照不覆盖——记录的是最初加入那一刻，不该被后来
+  /// 重扫改掉）并落盘。
+  Future<List<String>> addTracksDetailed(String id, Iterable<String> paths) async {
     final p = byId(id);
-    if (p == null) return 0;
-    final added =
-        model.addTracksTo(p, paths, nowMs: DateTime.now().millisecondsSinceEpoch);
-    if (added > 0) {
-      // 续50：为新增条目记一份「加入时快照」，重新定位时用来核对是不是同一首。
-      // 已有快照不覆盖（记录的是最初加入那一刻，不该被后来重扫改掉）。
-      _captureSnapshots(p, paths);
+    if (p == null) return const [];
+    final added = model.addTracksDetailed(p, paths,
+        nowMs: DateTime.now().millisecondsSinceEpoch);
+    if (added.isNotEmpty) {
+      _captureSnapshots(p, added);
       await _persist();
     }
     return added;
   }
+
+  /// 加歌，返回实际新增数（已存在的自动跳过）。
+  Future<int> addTracks(String id, Iterable<String> paths) async =>
+      (await addTracksDetailed(id, paths)).length;
 
   /// 给还没有快照的条目补记（已有则不覆盖）。只记大小/时长/标题，够判别同一首。
   void _captureSnapshots(model.LocalPlaylist p, Iterable<String> paths) {

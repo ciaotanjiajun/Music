@@ -427,6 +427,30 @@ Future<void> main() async {
           !undoRnNo.canUndo &&
           undoRnNo.seconds == 4);
 
+  // -------------------------------------- 加入歌单与撤销添加的提示（续64）
+  final addN = addTracksNoticeFor(3, '夜跑');
+  check('加歌·给撤销、常驻、文案「已加入 3 首到「夜跑」」',
+      addN.message == '已加入 3 首到「夜跑」' && addN.canUndo && addN.seconds == 0);
+  final addSkip = addTracksNoticeFor(2, '夜跑', skipped: 1);
+  check('加歌·有跳过的会补「1 首已在里面」，仍可撤销',
+      addSkip.message == '已加入 2 首到「夜跑」，1 首已在里面' && addSkip.canUndo);
+  check('加歌·SnackBar 时长 8 秒', snackSecondsFor(addN) == 8);
+  final addZero = addTracksNoticeFor(0, '夜跑');
+  check('加歌·一条没新增：明说已经在里面、4 秒无撤销',
+      addZero.message == '「夜跑」里已经有这些歌' &&
+          !addZero.canUndo &&
+          addZero.seconds == 4);
+  final undoAddOk = undoAddTracksNoticeFor(['b.mp3', 'c.mp3']);
+  check('撤销添加·移出 2 首：报数、4 秒无撤销',
+      undoAddOk.message == '已撤销添加，移出 2 首' &&
+          !undoAddOk.canUndo &&
+          undoAddOk.seconds == 4);
+  final undoAddNo = undoAddTracksNoticeFor(const []);
+  check('撤销添加·一条没移出：明说没撤回、4 秒',
+      undoAddNo.message == '没撤回：这些歌已经不在歌单里了' &&
+          !undoAddNo.canUndo &&
+          undoAddNo.seconds == 4);
+
   stdout.writeln(_fail == 0 ? '\nALL DONE' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
 }

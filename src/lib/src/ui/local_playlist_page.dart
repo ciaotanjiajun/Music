@@ -507,20 +507,42 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     if (target == null || !mounted) return;
 
     String targetId;
+    var createdNew = false;
     if (target == '#new') {
       final name = await askPlaylistName(context, '', title: '新建歌单', confirmLabel: '创建');
       if (name == null || !mounted) return;
       final np = await svc.create(name);
       targetId = np.id;
+      createdNew = true;
     } else {
       targetId = target as String;
     }
-    final added = await svc.addTracks(targetId, paths);
+    // 续64：加进已有歌单也能撤销——拿回真的加进去的那几条，点「撤销」按路径移出。
+    final added = await svc.addTracksDetailed(targetId, paths);
     if (!mounted) return;
-    final dup = paths.length - added;
     final name = svc.byId(targetId)?.name ?? '';
     _exitSelection();
-    _toast('已加入 $added 首到「$name」${dup > 0 ? '，$dup 首已在里面' : ''}');
+    if (createdNew) {
+      // 新建歌单这条路仍不可撤销：撤销「添加」只会留下一个空歌单，语义不对。
+      _toast('已新建「$name」并加入 ${added.length} 首');
+      return;
+    }
+    _showNotice(
+      addTracksNoticeFor(added.length, name,
+          skipped: paths.length - added.length),
+      onUndo: () => _undoAddTracks(targetId, added),
+    );
+  }
+
+  /// 撤销「加入其他歌单」（续64）：把当时真加进去的那几条按路径移出目标歌单。
+  ///
+  /// 复用 `removeTracksDetailed`：已经不在歌单里的（被手动移除过）自然移不掉，
+  /// 空表时由 `undoAddTracksNoticeFor` 明说没撤成，不假装成功。
+  Future<void> _undoAddTracks(String targetId, List<String> added) async {
+    final removed = await LocalPlaylistService.instance
+        .removeTracksDetailed(targetId, added);
+    if (!mounted) return;
+    _showNotice(undoAddTracksNoticeFor([for (final r in removed) r.path]));
   }
 
   // ------------------------------------------------------------------ 排序

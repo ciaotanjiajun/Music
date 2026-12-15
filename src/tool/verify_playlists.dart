@@ -626,6 +626,64 @@ Future<void> main() async {
       rStale == false && rpl.name == '又名' && rpl.updatedAtMs == 900,
       '${rpl.name}/${rpl.updatedAtMs}');
 
+  // -------------------------------------------- 加入歌单明细 + 撤销添加（续64）
+  final addp = LocalPlaylist(
+      id: 'add-a',
+      name: '加歌',
+      tracks: ['a.mp3'],
+      createdAtMs: 1,
+      updatedAtMs: 1);
+  final aAdded = addTracksDetailed(
+      addp, ['A.MP3', 'b.mp3', '   ', 'B.mp3', ' c.mp3 '], nowMs: 50);
+  check(
+      '加歌明细·已存在/空串/同批重复都跳过，返回真加进去的那几条（trim 后写法）',
+      aAdded.join(',') == 'b.mp3,c.mp3' &&
+          addp.tracks.join(',') == 'a.mp3,b.mp3,c.mp3' &&
+          addp.updatedAtMs == 50,
+      aAdded.join(','));
+  check('加歌明细·addTracksTo 与 addTracksDetailed 同口径（条数一致）', () {
+    final c1 = LocalPlaylist(
+        id: 'add-b1', name: '副一', tracks: ['a.mp3'], createdAtMs: 1, updatedAtMs: 1);
+    final c2 = LocalPlaylist(
+        id: 'add-b2', name: '副二', tracks: ['a.mp3'], createdAtMs: 1, updatedAtMs: 1);
+    const inPaths = ['A.MP3', 'b.mp3', 'B.mp3', 'c.mp3', ''];
+    return addTracksTo(c1, inPaths) == addTracksDetailed(c2, inPaths).length &&
+        c1.tracks.join(',') == 'a.mp3,b.mp3,c.mp3' &&
+        c2.tracks.join(',') == 'a.mp3,b.mp3,c.mp3';
+  }());
+  final aNone = addTracksDetailed(addp, ['A.mp3', ' b.MP3 '], nowMs: 60);
+  check(
+      '加歌明细·全都在歌单里 → 空表且 updatedAtMs 不动',
+      aNone.isEmpty && addp.tracks.length == 3 && addp.updatedAtMs == 50);
+  final aBlank = addTracksDetailed(addp, ['', '   '], nowMs: 70);
+  check(
+      '加歌明细·只有空白 → 空表、歌单不动',
+      aBlank.isEmpty && addp.tracks.length == 3 && addp.updatedAtMs == 50);
+  final aRemoved = removePathsDetailed(addp, aAdded, nowMs: 80);
+  check(
+      '撤销添加·把 added 交回按路径移除 → 移出的就是那几条、歌单回到加之前',
+      aRemoved.length == 2 &&
+          aRemoved.map((e) => e.path).join(',') == 'b.mp3,c.mp3' &&
+          addp.tracks.join(',') == 'a.mp3' &&
+          addp.updatedAtMs == 80,
+      addp.tracks.join(','));
+  final addp2 = LocalPlaylist(
+      id: 'add-c',
+      name: '加歌二',
+      tracks: ['x.mp3'],
+      createdAtMs: 1,
+      updatedAtMs: 1);
+  final a2 = addTracksDetailed(addp2, ['y.mp3', 'z.mp3'], nowMs: 10);
+  removePaths(addp2, ['y.mp3']); // 添加后用户先手动移除了其中一条
+  final a2Back = removePathsDetailed(addp2, a2, nowMs: 20);
+  check(
+      '撤销添加·其中一条已被先移除 → 只移出仍在的那些，重复撤销空表',
+      a2.join(',') == 'y.mp3,z.mp3' &&
+          a2Back.map((e) => e.path).join(',') == 'z.mp3' &&
+          addp2.tracks.join(',') == 'x.mp3' &&
+          removePathsDetailed(addp2, a2).isEmpty,
+      addp2.tracks.join(','));
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);

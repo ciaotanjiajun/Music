@@ -11,7 +11,9 @@ import 'package:provider/provider.dart';
 import '../library/local_playlist.dart';
 import '../library/local_playlist_service.dart';
 import '../library/local_track.dart';
+import '../library/relink_flow.dart';
 import '../state/player_controller.dart';
+import 'playlist_undo_snackbar.dart';
 
 /// 打开曲目「更多」菜单。[tracks] 是要操作的目标（一首或多首）。
 Future<void> showLocalTrackMenu(
@@ -98,12 +100,32 @@ Future<void> showLocalTrackMenu(
 
   final target = await _pickPlaylist(context, svc.playlists, paths);
   if (target == null || !context.mounted) return;
-  final added = await svc.addTracks(target.id, paths);
+  // 续64：加进已有歌单也能撤销——拿回真的加进去的那几条，点「撤销」按路径移出。
+  final added = await svc.addTracksDetailed(target.id, paths);
   if (!context.mounted) return;
-  _toast(
-    context,
-    added == 0 ? '「${target.name}」里已经有这些歌' : '已添加到「${target.name}」· $added 首',
-  );
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(playlistUndoSnackBar(
+      addTracksNoticeFor(added.length, target.name,
+          skipped: paths.length - added.length),
+      onUndo: added.isEmpty ? null : () => _undoAdd(messenger, target.id, added),
+    ));
+}
+
+/// 撤销「添加到歌单」（续64）：把当时真加进去的那几条按路径移出目标歌单。
+///
+/// 菜单弹完就关、调用方页面还在，SnackBar 挂在 App 级 messenger 上；点「撤销」
+/// 时只认 messenger，不碰可能已卸载的 context。
+Future<void> _undoAdd(ScaffoldMessengerState messenger, String playlistId,
+    List<String> added) async {
+  final removed = await LocalPlaylistService.instance
+      .removeTracksDetailed(playlistId, added);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(playlistUndoSnackBar(
+        undoAddTracksNoticeFor([for (final r in removed) r.path])));
 }
 
 void _toast(BuildContext context, String msg) {

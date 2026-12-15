@@ -271,6 +271,27 @@ RelinkNotice undoRenameNoticeFor(bool restored, String oldName) => restored
     ? RelinkNotice('已恢复原名「$oldName」', seconds: 4)
     : const RelinkNotice('没撤回：歌单的名字又改过了', seconds: 4);
 
+/// 把歌加进已有歌单成功 → SnackBar 提示规格（续64）。
+///
+/// 两个入口（歌单页多选「加入其他歌单」、曲目「⋯」菜单「添加到歌单…」）统一口径：
+/// [added] > 0 → 「已加入 N 首到「name」」+（有跳过的）「，M 首已在里面」，可撤销
+/// 常驻（SnackBar 8 秒）；一条都没新增 → 「「name」里已经有这些歌」4 秒无撤销——
+/// 什么都没改，不该给一个点了也没用的「撤销」。
+RelinkNotice addTracksNoticeFor(int added, String name, {int skipped = 0}) =>
+    added > 0
+        ? RelinkNotice(
+            '已加入 $added 首到「$name」${skipped > 0 ? '，$skipped 首已在里面' : ''}',
+            canUndo: true)
+        : RelinkNotice('「$name」里已经有这些歌', seconds: 4);
+
+/// 「撤销添加」点完之后 → 提示规格（续64）。
+///
+/// [removed] 是真的从目标歌单移出的路径（仍留在歌单里的那些）；空表 = 一条都
+/// 没移出（比如添加后已经被用户手动移除，或歌单已不在），明说没撤成、不假装成功。
+RelinkNotice undoAddTracksNoticeFor(List<String> removed) => removed.isEmpty
+    ? const RelinkNotice('没撤回：这些歌已经不在歌单里了', seconds: 4)
+    : RelinkNotice('已撤销添加，移出 ${removed.length} 首', seconds: 4);
+
 /// 撤销成功后把失效行按**原位置**回填（续57）。
 ///
 /// 不能直接追加到末尾：歌单里的顺序是用户排过的，一条「本来在第 2 行」的

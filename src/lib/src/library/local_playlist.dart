@@ -192,21 +192,33 @@ class LocalPlaylistFile {
   }
 }
 
-/// 纯函数：往歌单里加一批路径，返回实际新增条数。
+/// 纯函数：往歌单里加一批路径，返回**实际新增的路径**（按加入顺序、`trim` 后的写法）（续64）。
 ///
-/// 规则：跳过已存在（大小写不敏感）、跳过空串、保留传入顺序。
-int addTracksTo(LocalPlaylist p, Iterable<String> paths, {int nowMs = 0}) {
-  var added = 0;
+/// 规则与 [addTracksTo] 完全一致：跳过已存在（大小写不敏感）、跳过空串、保留
+/// 传入顺序。带回「真的加进去了哪几条」是为了**撤销添加**——把这几条按路径
+/// 移出就回到加之前的样子，原本已在歌单里的那些不会被误删。
+List<String> addTracksDetailed(
+  LocalPlaylist p,
+  Iterable<String> paths, {
+  int nowMs = 0,
+}) {
+  final added = <String>[];
   for (final raw in paths) {
     final path = raw.trim();
     if (path.isEmpty) continue;
     if (p.contains(path)) continue;
     p.tracks.add(path);
-    added++;
+    added.add(path);
   }
-  if (added > 0 && nowMs > 0) p.updatedAtMs = nowMs;
+  if (added.isNotEmpty && nowMs > 0) p.updatedAtMs = nowMs;
   return added;
 }
+
+/// 纯函数：往歌单里加一批路径，返回实际新增条数。
+///
+/// 规则：跳过已存在（大小写不敏感）、跳过空串、保留传入顺序。
+int addTracksTo(LocalPlaylist p, Iterable<String> paths, {int nowMs = 0}) =>
+    addTracksDetailed(p, paths, nowMs: nowMs).length;
 
 /// 纯函数：按索引移除，返回是否真的移除了（越界一律 false，不抛）。
 bool removeTrackAt(LocalPlaylist p, int index, {int nowMs = 0}) =>
