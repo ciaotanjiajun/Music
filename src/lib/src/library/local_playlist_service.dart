@@ -214,13 +214,21 @@ class LocalPlaylistService extends ChangeNotifier {
     }
   }
 
-  Future<bool> removeTrackAt(String id, int index) async {
+  Future<bool> removeTrackAt(String id, int index) async =>
+      (await removeTrackAtDetailed(id, index)) != null;
+
+  /// 与 [removeTrackAt] 同一次实现，但**带回被移走的那一条**（续60）。
+  ///
+  /// 歌单页的单条「从歌单移除 → 撤销」靠它拿回原下标 + 快照，再交
+  /// [restoreRemovedTracks] 按原位置放回；歌单不在 / 越界返回 null、不落盘。
+  Future<model.RemovedTrack?> removeTrackAtDetailed(
+      String id, int index) async {
     final p = byId(id);
-    if (p == null) return false;
-    final ok =
-        model.removeTrackAt(p, index, nowMs: DateTime.now().millisecondsSinceEpoch);
-    if (ok) await _persist();
-    return ok;
+    if (p == null) return null;
+    final removed = model.removeTrackAtDetailed(p, index,
+        nowMs: DateTime.now().millisecondsSinceEpoch);
+    if (removed != null) await _persist();
+    return removed;
   }
 
   Future<bool> moveTrack(String id, int from, int to) async {

@@ -195,6 +195,37 @@ RelinkNotice undoCleanNoticeFor(List<String> restored) => restored.isEmpty
     ? const RelinkNotice('没撤回：这些条目已经回到歌单里了', seconds: 4)
     : RelinkNotice('已撤销清理，恢复 ${restored.length} 首', seconds: 4);
 
+/// 歌单页「从歌单移除」（单条 / 多选）成功 → SnackBar 提示规格（续60）。
+///
+/// 与清单里的清理分开写：清单那条常驻在清单顶部（`seconds == 0`），这里是
+/// 页面级 SnackBar，停留时长由 [snackSecondsFor] 换算。移掉了至少一条才给
+/// 「撤销」；一条都没移掉（返回空表）→ 4 秒被动提示，不给空撤销按钮。
+RelinkNotice removeNoticeFor(int removed) => removed > 0
+    ? RelinkNotice('已移除 $removed 首', canUndo: true)
+    : const RelinkNotice('没有条目被移除', seconds: 4);
+
+/// 「撤销移除」点完之后 → 提示规格（续60）。
+///
+/// 恢复 0 条必须明说没撤成（口径同 [undoRelinkNoticeFor]）：常见原因是这些
+/// 条目已经被重新加回歌单里了，此时不改歌单、也不该写「已恢复」。
+RelinkNotice undoRemoveNoticeFor(List<String> restored) => restored.isEmpty
+    ? const RelinkNotice('没撤回：这些条目已经不在歌单里了', seconds: 4)
+    : RelinkNotice('已撤销移除，恢复 ${restored.length} 首', seconds: 4);
+
+/// 页面级 SnackBar 的停留秒数（续60）。
+///
+/// [RelinkNotice.seconds] == 0 是给清单内常驻提示条用的（「不催用户按」），
+/// SnackBar 不能常驻：可撤销的给 [undoSeconds]（与续54 的 8 秒同口径），
+/// 被动提示给 `notice.seconds`，缺省回落 [passiveSeconds]（同续57 的 4 秒）。
+int snackSecondsFor(
+  RelinkNotice notice, {
+  int undoSeconds = 8,
+  int passiveSeconds = 4,
+}) {
+  if (notice.canUndo) return undoSeconds;
+  return notice.seconds > 0 ? notice.seconds : passiveSeconds;
+}
+
 /// 撤销成功后把失效行按**原位置**回填（续57）。
 ///
 /// 不能直接追加到末尾：歌单里的顺序是用户排过的，一条「本来在第 2 行」的

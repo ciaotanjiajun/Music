@@ -384,6 +384,67 @@ Future<void> main() async {
   check('removePaths 仍与明细同口径（委派后条数不变）',
       removePaths(rc, [r'C:\m\a.mp3']) == 1 && rc.count == 4);
 
+  // ---------------------------------------- 单条移除带明细 + 撤销（续60）
+  final r1 = LocalPlaylist(
+    id: 'r1',
+    name: '单条撤回',
+    tracks: [r'C:\s\1.mp3', r'C:\s\2.mp3', r'C:\s\3.mp3'],
+    createdAtMs: 1,
+    updatedAtMs: 1,
+  );
+  putSnapshot(r1, r'C:\s\2.mp3',
+      const TrackSnapshot(sizeBytes: 88, durationMs: 999, title: '二'));
+  final badLo = removeTrackAtDetailed(r1, -1, nowMs: 70);
+  final badHi = removeTrackAtDetailed(r1, 3, nowMs: 70);
+  check(
+      '单条移除明细·越界返回 null 且歌单/时间戳不动',
+      badLo == null &&
+          badHi == null &&
+          r1.count == 3 &&
+          r1.updatedAtMs == 1);
+  final one = removeTrackAtDetailed(r1, 1, nowMs: 50);
+  check(
+      '单条移除明细·带回原下标/原路径/快照',
+      one != null &&
+          one.index == 1 &&
+          one.path == r'C:\s\2.mp3' &&
+          one.snapshot?.sizeBytes == 88 &&
+          one.snapshot?.durationMs == 999 &&
+          one.snapshot?.title == '二',
+      '$one');
+  check(
+      '单条移除明细·移除后其余顺序不变、快照被带走、updatedAtMs 更新',
+      r1.tracks.join(',') == r'C:\s\1.mp3,C:\s\3.mp3' &&
+          snapshotOf(r1, r'C:\s\2.mp3') == null &&
+          r1.updatedAtMs == 50,
+      r1.tracks.join(','));
+  final oneList = <RemovedTrack>[if (one != null) one];
+  final backOne = restoreRemoved(r1, oneList, nowMs: 60);
+  check(
+      '撤销单条移除·按原位置放回并还原快照',
+      r1.tracks.join(',') == r'C:\s\1.mp3,C:\s\2.mp3,C:\s\3.mp3' &&
+          snapshotOf(r1, r'C:\s\2.mp3')?.durationMs == 999 &&
+          backOne.length == 1 &&
+          backOne[0] == r'C:\s\2.mp3' &&
+          r1.updatedAtMs == 60,
+      r1.tracks.join(','));
+  check('撤销单条移除·重复撤销返回空表不造重复',
+      restoreRemoved(r1, oneList).isEmpty && r1.count == 3);
+  final noSnap = removeTrackAtDetailed(r1, 0, nowMs: 70);
+  check('单条移除明细·没快照的那条 snapshot=null',
+      noSnap != null && noSnap.index == 0 && noSnap.snapshot == null);
+  final r2 = LocalPlaylist(
+      id: 'r2', name: 'bool', tracks: ['a', 'b'], createdAtMs: 1, updatedAtMs: 1);
+  check(
+      'removeTrackAt 仍返 bool 且与明细同结果',
+      removeTrackAt(r2, 5) == false &&
+          r2.count == 2 &&
+          r2.updatedAtMs == 1 &&
+          removeTrackAt(r2, 0, nowMs: 9) == true &&
+          r2.tracks.join(',') == 'b' &&
+          r2.updatedAtMs == 9,
+      r2.tracks.join(','));
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);

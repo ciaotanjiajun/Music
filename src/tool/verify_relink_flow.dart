@@ -350,6 +350,33 @@ Future<void> main() async {
       backNone.length == 2 && backNone[0] == o2 && backNone[1] == o3,
       '$backNone');
 
+  // -------------------------------------- 移除与撤销移除的提示（续60）
+  final rmTwo = removeNoticeFor(2);
+  check('移除·移走两条：给撤销、常驻、文案「已移除 2 首」',
+      rmTwo.message == '已移除 2 首' && rmTwo.canUndo && rmTwo.seconds == 0);
+  final rmNone = removeNoticeFor(0);
+  check('移除·一条都没移掉：被动提示「没有条目被移除」、无撤销',
+      rmNone.message == '没有条目被移除' &&
+          !rmNone.canUndo &&
+          rmNone.seconds == 4);
+  final undoRmNone = undoRemoveNoticeFor(const <String>[]);
+  check('撤销移除·一条都没恢复：明说没撤成',
+      undoRmNone.message == '没撤回：这些条目已经不在歌单里了' &&
+          !undoRmNone.canUndo &&
+          undoRmNone.seconds == 4);
+  final undoRmTwo = undoRemoveNoticeFor(const ['a', 'b']);
+  check('撤销移除·恢复两条：报条数、不再带撤销',
+      undoRmTwo.message == '已撤销移除，恢复 2 首' &&
+          !undoRmTwo.canUndo &&
+          undoRmTwo.seconds == 4);
+  check('SnackBar 时长·可撤销 8 秒（seconds==0 不能常驻）',
+      snackSecondsFor(rmTwo) == 8);
+  check('SnackBar 时长·被动提示按自身秒数', snackSecondsFor(rmNone) == 4);
+  check('SnackBar 时长·被动且没写秒数回落 4 秒',
+      snackSecondsFor(const RelinkNotice('x')) == 4);
+  check('SnackBar 时长·被动写了 3 秒就 3 秒',
+      snackSecondsFor(const RelinkNotice('x', seconds: 3)) == 3);
+
   stdout.writeln(_fail == 0 ? '\nALL DONE' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
 }

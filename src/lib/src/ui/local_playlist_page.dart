@@ -29,6 +29,7 @@ import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'local_widgets.dart';
 import 'missing_tracks_sheet.dart';
+import 'playlist_undo_snackbar.dart';
 import 'relink_preview_sheet.dart';
 import 'playlist_actions.dart';
 
@@ -433,10 +434,17 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     if (ok != true || !mounted) return;
     final tracks = LocalPlaylistService.instance.tracksOf(p);
     final paths = _selectedPathsOf(tracks);
-    final n = await LocalPlaylistService.instance.removeTracks(p.id, paths);
+    // 续60：移除也能撤销——拿回被移走的明细（原下标 + 快照），撤销时按原位置放回。
+    final removed =
+        await LocalPlaylistService.instance.removeTracksDetailed(p.id, paths);
     if (!mounted) return;
     _exitSelection();
-    _toast('已移除 $n 首');
+    if (removed.isEmpty) {
+      _showNotice(removeNoticeFor(0));
+      return;
+    }
+    _showNotice(removeNoticeFor(removed.length),
+        onUndo: () => _undoRemove(p, removed));
   }
 
   Future<void> _batchAddToPlaylist(LocalPlaylist p) async {
@@ -582,9 +590,25 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
         await svc.moveTrack(p.id, rawIndex, rawIndex - 1);
       case 'down':
         await svc.moveTrack(p.id, rawIndex, rawIndex + 1);
-      case 'remove':
-        await svc.removeTrackAt(p.id, rawIndex);
+      case 'remove': {
+        // 续60：单条移除也给「撤销」——拿回带原下标 + 快照的明细，按原位置放回。
+        final removed = await svc.removeTrackAtDetailed(p.id, rawIndex);
+        if (removed == null || !mounted) return;
+        _showNotice(removeNoticeFor(1),
+            onUndo: () => _undoRemove(p, [removed]));
+      }
     }
+  }
+
+  /// 撤销「从歌单移除」（单条 / 多选共用，续60）。
+  ///
+  /// 走与清理撤销同一个 `restoreRemovedTracks`（按原下标升序插回、快照还原）；
+  /// 返回真的恢复的路径，0 条时明说「没撤回」而不是假装成功。
+  Future<void> _undoRemove(LocalPlaylist p, List<RemovedTrack> removed) async {
+    final restored =
+        await LocalPlaylistService.instance.restoreRemovedTracks(p.id, removed);
+    if (!mounted) return;
+    _showNotice(undoRemoveNoticeFor(restored));
   }
 
   // ------------------------------------------------------------------ 导出 / 命名 / 删除
@@ -778,15 +802,21 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     return i < 0 ? p : p.substring(i + 1);
   }
 
-  void _toast(String msg, {int seconds = 3}) {
+  void _toast(String msg, {int seconds = 3}) =>
+      _showNotice(RelinkNotice(msg, seconds: seconds));
+
+  /// 页面级提示条（可选「撤销」，续60）。
+  ///
+  /// 新提示会顶掉旧提示（SnackBar 语义：只保留最近一次可撤销动作）；「撤销」
+  /// 只在 `canUndo` 且回调齐全时才挂（判定在 [playlistUndoSnackBar]）。
+  void _showNotice(RelinkNotice notice, {Future<void> Function()? onUndo}) {
     final m = ScaffoldMessenger.maybeOf(context);
     if (m == null) return;
     m
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(msg),
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: seconds),
+      ..showSnackBar(playlistUndoSnackBar(
+        notice,
+        onUndo: onUndo == null ? null : () => onUndo(),
       ));
   }
 }

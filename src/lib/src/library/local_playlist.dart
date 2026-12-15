@@ -209,12 +209,24 @@ int addTracksTo(LocalPlaylist p, Iterable<String> paths, {int nowMs = 0}) {
 }
 
 /// 纯函数：按索引移除，返回是否真的移除了（越界一律 false，不抛）。
-bool removeTrackAt(LocalPlaylist p, int index, {int nowMs = 0}) {
-  if (index < 0 || index >= p.tracks.length) return false;
+bool removeTrackAt(LocalPlaylist p, int index, {int nowMs = 0}) =>
+    removeTrackAtDetailed(p, index, nowMs: nowMs) != null;
+
+/// 纯函数：与 [removeTrackAt] 同一套规则，但**带回被移走的那一条**（续60）。
+///
+/// 返回的 [RemovedTrack] 带着移除前下标、原路径与快照——歌单页的单条「从歌单
+/// 移除」要靠它走 [restoreRemoved] 放回原位（与批量移除的撤销同一套）。越界
+/// 返回 null，歌单与 `updatedAtMs` 一个字节都不动。
+RemovedTrack? removeTrackAtDetailed(
+  LocalPlaylist p,
+  int index, {
+  int nowMs = 0,
+}) {
+  if (index < 0 || index >= p.tracks.length) return null;
   final gone = p.tracks.removeAt(index);
-  p.snapshots.remove(gone.toLowerCase());
+  final snap = p.snapshots.remove(gone.toLowerCase());
   if (nowMs > 0) p.updatedAtMs = nowMs;
-  return true;
+  return RemovedTrack(index: index, path: gone, snapshot: snap);
 }
 
 /// 纯函数：把第 [from] 条移到第 [to] 条，返回是否发生了移动。
@@ -229,10 +241,11 @@ bool moveTrack(LocalPlaylist p, int from, int to, {int nowMs = 0}) {
   return true;
 }
 
-/// 一条被批量移除的条目：移除前的下标 + 原路径 + 原快照（续59）。
+/// 一条被移除的条目：移除前的下标 + 原路径 + 原快照（续59 批量 / 续60 单条）。
 ///
-/// 失效清单的「清理 → 撤销」要按**原位置**把行放回去、连快照一起还原；
-/// 只带回条数做不到（`removePaths` 仍只返条数）。
+/// 失效清单的「清理 → 撤销」与歌单页的「移除 → 撤销」都要按**原位置**把条目
+/// 放回去、连快照一起还原；只带回条数做不到（`removePaths` / `removeTrackAt`
+/// 仍只返条数 / bool）。
 class RemovedTrack {
   const RemovedTrack({required this.index, required this.path, this.snapshot});
 
