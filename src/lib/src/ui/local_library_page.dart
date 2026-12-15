@@ -1154,7 +1154,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     }
   }
 
-  Future<void> _newPlaylist(BuildContext context) async {    final ctrl = TextEditingController();
+  Future<void> _newPlaylist(BuildContext context) async {
+    final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
@@ -1183,11 +1184,28 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     ctrl.dispose();
     final n = (name ?? '').trim();
     if (n.isEmpty) return;
-    final p = await _lists.create(n);
     if (!context.mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => LocalPlaylistPage(playlistId: p.id)),
+    // 续66：新建歌单也能撤销——拿回新建存根，点「撤销」把这张空歌单删掉；
+    // 被推上来的详情页会认出「被撤销新建的那张」并自动退回本页。
+    final created = await _lists.createDetailed(n);
+    if (!context.mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+          builder: (_) => LocalPlaylistPage(playlistId: created.playlistId)),
     );
+    _toastNotice(context, createPlaylistNoticeFor(created.name, created.count),
+        onUndo: () => _undoCreatePlaylist(context, created));
+  }
+
+  /// 撤销「新建歌单」（续66）：刚建的空歌单没再被动过才整张删掉，明说结果。
+  ///
+  /// push 不 await：提示条要立刻浮在刚推上来的详情页上（App 级 messenger）；
+  /// 撤销时详情页自动退回、本页 context 仍是活的，回执照样出在本页。
+  Future<void> _undoCreatePlaylist(
+      BuildContext context, CreatedPlaylist created) async {
+    final out = await _lists.undoCreated(created);
+    if (!context.mounted) return;
+    _toastNotice(context, undoCreatePlaylistNoticeFor(out));
   }
 
   Widget _folderList(BuildContext context, ColorScheme scheme) {

@@ -47,6 +47,9 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   bool _selecting = false;
   final Set<String> _selected = <String>{};
 
+  /// 续66：已经安排了「因撤销新建而退回」，同一帧多次重建不再重复 pop。
+  bool _leavingAfterUndoCreate = false;
+
   @override
   void initState() {
     super.initState();
@@ -66,6 +69,17 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       builder: (context, _) {
         final p = svc.byId(widget.playlistId);
         if (p == null) {
+          // 续66：曲库页「新建歌单」建完就把本页推了上来；点提示条上的「撤销」
+          // 会把这张空歌单整张摘掉——本页认出自己是「被撤销新建的那张」后
+          // 自动退回上一页，不停在「这个歌单已被删除」的占位页。别的原因删掉
+          // 的歌单（行菜单删除等）仍显示占位页，不乱退。
+          if (!_leavingAfterUndoCreate &&
+              shouldLeaveMissingPlaylist(svc.undoneCreateId, widget.playlistId)) {
+            _leavingAfterUndoCreate = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) Navigator.of(context).maybePop();
+            });
+          }
           return Scaffold(
             appBar: AppBar(title: const Text('歌单')),
             body: Center(

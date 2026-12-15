@@ -179,12 +179,20 @@ class LocalPlaylistService extends ChangeNotifier {
   /// 只有 [model.CreateUndoOutcome.undone] 才落盘；`changed`（期间改过名 / 加过歌 /
   /// 移除过 / 排过序 / 重新定位过）或 `missing`（已经不在了）→ 不落盘不通知，
   /// 由提示层明说没撤成。磁盘上的音频文件从头到尾不归歌单管，不会动到。
+  ///
+  /// 续66：同时记下 [undoneCreateId]（真撤回才记，其它结局清空），供曲库页
+  /// 「新建歌单」推上来的详情页认出自己是被撤销新建的那张、自动退回。
   Future<model.CreateUndoOutcome> undoCreated(
       model.CreatedPlaylist created) async {
     final out = model.undoCreatedPlaylist(_items, created);
+    _undoneCreateId = model.nextUndoneCreateId(out, created.playlistId);
     if (out == model.CreateUndoOutcome.undone) await _persist();
     return out;
   }
+
+  /// 刚被「撤销新建」摘掉的歌单 id（续66）；没有 / 已清空时为 null。
+  String? _undoneCreateId;
+  String? get undoneCreateId => _undoneCreateId;
 
   Future<void> rename(String id, String name) async {
     await renameDetailed(id, name);

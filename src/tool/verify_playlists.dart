@@ -745,6 +745,21 @@ Future<void> main() async {
       undoCreatedPlaylist([crCnt], crCntStub) == CreateUndoOutcome.changed &&
           crCnt.tracks.length == 1);
 
+  // -------------------------------------------- 撤销新建后的详情页识别（续66）
+  check('撤销新建记录·真撤回 → 记下被摘掉的那张 id',
+      nextUndoneCreateId(CreateUndoOutcome.undone, 'cr-a') == 'cr-a');
+  check('撤销新建记录·没撤成（changed / missing）→ 清空上一次的残留',
+      nextUndoneCreateId(CreateUndoOutcome.changed, 'cr-a') == null &&
+          nextUndoneCreateId(CreateUndoOutcome.missing, 'cr-a') == null);
+  check('详情页退回·刚被撤销新建的正是本页这张 → 退',
+      shouldLeaveMissingPlaylist('cr-a', 'cr-a'));
+  check('详情页退回·被撤销新建的是别的歌单 → 不退',
+      !shouldLeaveMissingPlaylist('cr-a', 'cr-b'));
+  check('详情页退回·没有撤销记录 → 不退',
+      !shouldLeaveMissingPlaylist(null, 'cr-a'));
+  check('详情页退回·没有撤销记录且 id 为空 → 不退（null==null 不误判）',
+      !shouldLeaveMissingPlaylist(null, ''));
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);

@@ -619,6 +619,22 @@ CreateUndoOutcome undoCreatedPlaylist(
   return CreateUndoOutcome.undone;
 }
 
+/// 「撤销新建」之后，交给详情页识别的 id（续66）。
+///
+/// 只有真撤回（[CreateUndoOutcome.undone]）才记下被摘掉的那张歌单；其它结局
+/// 一律清空——上一次的残留不该让别的页面误以为是自己的歌单被撤掉了。
+String? nextUndoneCreateId(CreateUndoOutcome outcome, String playlistId) =>
+    outcome == CreateUndoOutcome.undone ? playlistId : null;
+
+/// 详情页发现歌单不在时，是否应当自动退回上一页（续66）。
+///
+/// 曲库页「新建歌单」建完就把详情页推了上来；点「撤销」时这张歌单被摘掉，
+/// 详情页不该停在「这个歌单已被删除」的占位页，应当自己退回曲库页。只在
+/// 「刚被撤销新建摘掉的正是本页这张」时才退；别处删除、深链打开一个不存在的
+/// id 仍显示占位页。`playlistId` 为空时一律不退（`null == null` 不能误判）。
+bool shouldLeaveMissingPlaylist(String? undoneCreateId, String playlistId) =>
+    playlistId.isNotEmpty && undoneCreateId == playlistId;
+
 /// 纯函数：挑出「当前解析不到」的条目（按原顺序、保留落盘时的大小写）。
 ///
 /// 为什么需要有这一条：歌单里可以长期存着找不到文件的条目（外置盘没插、文件被
