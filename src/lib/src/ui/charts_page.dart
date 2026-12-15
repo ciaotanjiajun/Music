@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import 'playlist_detail_page.dart';
 
 /// 排行榜页：官方榜 / 特色榜 / 场景榜，点进任意榜单就是歌单详情（可直接播放）。
@@ -32,7 +32,8 @@ class _ChartsPageState extends State<ChartsPage> {
       _error = null;
     });
     try {
-      final raw = await context.read<NcmApi>().toplists();
+      final res = await context.read<MusicSource>().raw('toplists');
+      final raw = res is List ? res : const [];
       final charts = <Playlist>[];
       final freq = <String>[];
       for (final e in raw.whereType<Map>()) {

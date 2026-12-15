@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import '../services/download_manager.dart';
 import '../state/auth_controller.dart';
 import 'net_image.dart';
@@ -64,7 +64,7 @@ void showSongActions(BuildContext context, Song song,
                       color: scheme.onSurfaceVariant)),
               onTap: () {
                 Navigator.of(sheetCtx).pop();
-                final api = context.read<NcmApi>();
+                final api = context.read<MusicSource>();
                 DownloadManager.instance.enqueue(song, api);
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text('已加入下载队列：${song.name}')));
@@ -85,7 +85,7 @@ void showSongActions(BuildContext context, Song song,
               title: Text('从歌单移除', style: TextStyle(color: scheme.error)),
               onTap: () async {
                 Navigator.of(sheetCtx).pop();
-                final api = context.read<NcmApi>();
+                final api = context.read<MusicSource>();
                 try {
                   await api.playlistTracks(playlistId, [song.id], add: false);
                   if (context.mounted) {
@@ -262,7 +262,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   }
 
   Future<void> _load() async {
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     final uid = context.read<AuthController>().profile?.userId ?? 0;
     try {
       final raw = await api.userPlaylists(uid);
@@ -277,7 +277,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   }
 
   Future<void> _addTo(Playlist p) async {
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     final nav = Navigator.of(context);
     try {
       await api.playlistTracks(
@@ -319,7 +319,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       ),
     );
     if (name == null || name.isEmpty || !mounted) return;
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     try {
       final id = await api.playlistCreate(name);
       if (id != 0) {

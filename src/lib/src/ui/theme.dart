@@ -2,7 +2,8 @@ import 'dart:io' as io;
 
 import 'package:flutter/material.dart';
 
-import '../services/rust_core.dart';
+import '../framework/platform/font_stack.dart';
+import '../framework/platform/platform_shell.dart';
 
 /// 引擎字体族名：main() 启动时把「系统当前字体」文件装进该族，
 /// 全部文字（含歌词）因此走系统当前字体——换过系统字体也走对。
@@ -31,28 +32,17 @@ class AppTheme {
   /// 系统字体（主）：跟随「系统当前字体」。
   /// Windows = [kWinSysFontFamily]（启动时装入的系统字体文件）；
   /// 装入失败时靠回退链按族名找系统字体。
-  static String get _systemFont {
-    if (io.Platform.isWindows) return kWinSysFontFamily;
-    if (io.Platform.isMacOS) return 'PingFang SC';
-    return 'Noto Sans';
-  }
+  static String get _systemFont =>
+      systemFontFamilyFor(io.Platform.operatingSystem,
+          windowsFamily: kWinSysFontFamily);
 
   /// 系统字体（回退）：补齐 CJK / 缺字，仍是系统自带字体。
-  static List<String> get _systemFontFallback {
-    if (io.Platform.isWindows) {
-      return [
-        RustCore.winSystemFontFace() ?? 'Microsoft YaHei UI',
-        'Microsoft YaHei UI',
-        'Microsoft YaHei',
-        'Segoe UI',
-        'SimSun',
-      ];
-    }
-    if (io.Platform.isMacOS) {
-      return const ['PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue'];
-    }
-    return const ['Noto Sans CJK SC', 'Noto Sans', 'DejaVu Sans'];
-  }
+  /// 字体链的规则在 `framework/platform/font_stack.dart`（纯函数，可自检）；
+  /// 系统当前字体名只有 Windows 壳层能报，其它平台返回 null 会被规则层忽略。
+  static List<String> get _systemFontFallback => systemFontFallbackFor(
+        io.Platform.operatingSystem,
+        face: PlatformShell.instance.systemFontFace(),
+      );
 
   /// 生成 [ColorScheme]。
   ///

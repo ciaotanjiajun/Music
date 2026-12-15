@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import '../services/download_manager.dart';
 import '../state/player_controller.dart';
 import 'like_button.dart';
@@ -46,12 +46,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     });
     try {
       final detail =
-          await context.read<NcmApi>().playlistDetail(widget.playlist.id);
-      final tracks = detail['tracks'] as List? ?? const [];
-      _songs = tracks
-          .whereType<Map>()
-          .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+          await context.read<MusicSource>().playlistDetail(widget.playlist.id);
+      _songs = detail.tracks;
     } catch (e) {
       _error = '歌单加载失败：$e';
     }
@@ -66,7 +62,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     });
     try {
       await context
-          .read<NcmApi>()
+          .read<MusicSource>()
           .playlistReorder(widget.playlist.id, _songs.map((s) => s.id).toList());
     } catch (e) {
       if (mounted) {
@@ -363,7 +359,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
               child: TextButton.icon(
                 onPressed: has
                     ? () {
-                        final api = context.read<NcmApi>();
+                        final api = context.read<MusicSource>();
                         for (final s in picked) {
                           DownloadManager.instance.enqueue(s, api);
                         }
@@ -381,7 +377,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 child: TextButton.icon(
                   onPressed: has
                       ? () async {
-                          final api = context.read<NcmApi>();
+                          final api = context.read<MusicSource>();
                           try {
                             await api.playlistTracks(widget.playlist.id,
                                 picked.map((s) => s.id).toList(),
@@ -416,7 +412,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
 
   Future<void> _menuAction(String v) async {
     final p = widget.playlist;
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     try {
       if (v == 'subscribe') {
         await api.playlistSubscribe(p.id, t: 1);

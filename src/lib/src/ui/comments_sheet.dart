@@ -2,7 +2,7 @@ import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 
 /// 歌曲评论区：热门评论 + 最新评论，滑到底自动加载更多。
 class CommentsSheet extends StatefulWidget {
@@ -62,8 +62,11 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   Future<void> _load() async {
     try {
-      final api = context.read<NcmApi>();
-      final json = await api.songComments(widget.songId);
+      final api = context.read<MusicSource>();
+      final res = await api.raw('songComments', {'id': widget.songId});
+      final json = res is Map
+          ? Map<String, dynamic>.from(res)
+          : <String, dynamic>{};
       if (!mounted) return;
       setState(() {
         _hot = ((json['hotComments'] as List?) ?? const [])
@@ -88,9 +91,14 @@ class _CommentsSheetState extends State<CommentsSheet> {
   Future<void> _loadMore() async {
     setState(() => _loadingMore = true);
     try {
-      final api = context.read<NcmApi>();
-      final json =
-          await api.songComments(widget.songId, offset: _offset);
+      final api = context.read<MusicSource>();
+      final res = await api.raw('songComments', {
+        'id': widget.songId,
+        'offset': _offset,
+      });
+      final json = res is Map
+          ? Map<String, dynamic>.from(res)
+          : <String, dynamic>{};
       if (!mounted) return;
       setState(() {
         _comments.addAll(((json['comments'] as List?) ?? const [])
@@ -305,8 +313,11 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
       return;
     }
     try {
-      final api = context.read<NcmApi>();
-      final detail = await api.userDetail(widget.userId);
+      final api = context.read<MusicSource>();
+      final res = await api.raw('userDetail', {'uid': widget.userId});
+      final detail = res is Map
+          ? Map<String, dynamic>.from(res)
+          : <String, dynamic>{};
       if (!mounted) return;
       final p = detail['profile'] is Map
           ? Map<String, dynamic>.from(detail['profile'] as Map)

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import '../state/liked_controller.dart';
 import '../state/player_controller.dart';
@@ -37,7 +37,8 @@ class _PlaylistsPageState extends State<PlaylistsPage>
 
   @override
   Widget build(BuildContext context) {
-    final loggedIn = context.watch<AuthController>().isLoggedIn;
+    final auth = context.watch<AuthController>();
+    final loggedIn = auth.isLoggedIn;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -66,7 +67,7 @@ class _PlaylistsPageState extends State<PlaylistsPage>
                     _SubsTab(),
                   ],
                 )
-              : const _LoginGuide(),
+              : _LoginGuide(phase: auth.phase),
         ),
       ],
     );
@@ -74,25 +75,39 @@ class _PlaylistsPageState extends State<PlaylistsPage>
 }
 
 class _LoginGuide extends StatelessWidget {
-  const _LoginGuide();
+  const _LoginGuide({required this.phase});
+
+  final AuthPhase phase;
 
   @override
   Widget build(BuildContext context) {
+    final retry = authWantsRetry(phase);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // 图标只能用既有码位（红线 52：新图标不在树摇子集里会画成空字形）。
           Icon(Icons.lock_person_rounded,
               size: 56, color: Theme.of(context).colorScheme.onSurfaceVariant),
           const SizedBox(height: 12),
-          const Text('登录后同步你的歌单、收藏与关注'),
+          Text(retry ? '离线中，账号歌单暂时拉不到' : '登录后同步你的歌单、收藏与关注'),
+          if (retry) ...[
+            const SizedBox(height: 6),
+            Text(
+              '本地曲库与自建歌单不受影响，联网后会自动恢复',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+          ],
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const LoginPage()),
-            ),
-            child: const Text('去登录'),
+            onPressed: () => retry
+                ? context.read<AuthController>().retry()
+                : Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const LoginPage()),
+                  ),
+            child: Text(retry ? '重试' : '去登录'),
           ),
         ],
       ),
@@ -130,7 +145,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
       _error = null;
     });
     try {
-      final list = await context.read<NcmApi>().userPlaylists(uid);
+      final list = await context.read<MusicSource>().userPlaylists(uid);
       _playlists = list
           .whereType<Map>()
           .map((e) => Playlist.fromJson(Map<String, dynamic>.from(e)))
@@ -243,7 +258,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
     );
     if (name == null || name.isEmpty || !mounted) return;
     try {
-      await context.read<NcmApi>().playlistCreate(name);
+      await context.read<MusicSource>().playlistCreate(name);
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('已新建「$name」')));
@@ -273,7 +288,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
     );
     if (name == null || name.isEmpty || !mounted) return;
     try {
-      await context.read<NcmApi>().playlistUpdate(p.id, name: name);
+      await context.read<MusicSource>().playlistUpdate(p.id, name: name);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已重命名')));
         _load();
@@ -303,7 +318,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
     );
     if (ok != true || !mounted) return;
     try {
-      await context.read<NcmApi>().playlistDelete(p.id);
+      await context.read<MusicSource>().playlistDelete(p.id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已删除')));
         _load();
@@ -317,7 +332,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
 
   Future<void> _unsubscribePlaylist(Playlist p) async {
     try {
-      await context.read<NcmApi>().playlistSubscribe(p.id, t: 0);
+      await context.read<MusicSource>().playlistSubscribe(p.id, t: 0);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已取消收藏')));
         _load();
@@ -358,7 +373,7 @@ class _LikedTabState extends State<_LikedTab> {
       _error = null;
     });
     try {
-      final api = context.read<NcmApi>();
+      final api = context.read<MusicSource>();
       final playlists = await api.userPlaylists(uid);
       final maps = playlists
           .whereType<Map>()
@@ -378,12 +393,8 @@ class _LikedTabState extends State<_LikedTab> {
       if (liked != null) {
         final detail =
             await api.playlistDetail((liked['id'] as num?)?.toInt() ?? 0);
-        // playlistDetail 返回的即 playlist 本身，直接取 tracks。
-        final tracks = detail['tracks'] as List? ?? const [];
-        songs = tracks
-            .whereType<Map>()
-            .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
+        // playlistDetail 已归一为模型，直接取 tracks。
+        songs = detail.tracks;
       }
       // 兜底：歌单没回完整曲目时，用 song/like/get 的 id + 歌曲详情补全。
       if (songs.isEmpty) {
@@ -499,14 +510,14 @@ class _SubsTabState extends State<_SubsTab> {
       _error = null;
     });
     try {
-      final api = context.read<NcmApi>();
+      final api = context.read<MusicSource>();
       final results = await Future.wait([
-        api.artistSublist(limit: 50),
-        api.albumSublist(limit: 50),
+        api.raw('artistSublist', {'limit': 50}),
+        api.raw('albumSublist', {'limit': 50}),
       ]);
       if (mounted) {
-        _artists = results[0];
-        _albums = results[1];
+        _artists = results[0] is List ? results[0] as List : const [];
+        _albums = results[1] is List ? results[1] as List : const [];
       }
     } catch (e) {
       if (mounted) _error = '加载失败：$e';

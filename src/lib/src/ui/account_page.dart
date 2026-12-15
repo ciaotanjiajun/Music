@@ -2,7 +2,7 @@ import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import '../utils/region_codes.dart';
 import 'follows_page.dart';
@@ -35,10 +35,10 @@ class _AccountPageState extends State<AccountPage> {
       if (mounted) setState(() => _loading = false);
       return;
     }
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     final results = await Future.wait([
-      api.userDetail(uid).catchError((_) => <String, dynamic>{}),
-      api.userLevel().catchError((_) => <String, dynamic>{}),
+      api.raw('userDetail', {'uid': uid}).catchError((_) => <String, dynamic>{}),
+      api.raw('userLevel').catchError((_) => <String, dynamic>{}),
     ]);
     if (mounted) {
       setState(() {
@@ -88,6 +88,10 @@ class _AccountPageState extends State<AccountPage> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
     final profile = auth.profile;
+    final phase = auth.phase;
+    // 离线时资料拿不到是「暂时确认不了」，不是「你被登出了」——文案必须区分开。
+    final nameText =
+        profile?.nickname ?? (phase == AuthPhase.offline ? '离线' : '未登录');
     final detail = _detail;
     final detailProfile =
         detail?['profile'] is Map ? Map<String, dynamic>.from(detail!['profile'] as Map) : null;
@@ -140,7 +144,7 @@ class _AccountPageState extends State<AccountPage> {
                               Row(
                                 children: [
                                   Flexible(
-                                    child: Text(profile?.nickname ?? '未登录',
+                                    child: Text(nameText,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(

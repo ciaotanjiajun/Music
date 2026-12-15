@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
@@ -42,14 +42,19 @@ class _ArtistPageState extends State<ArtistPage> {
       _loading = true;
       _error = null;
     });
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     try {
       final results = await Future.wait([
-        api.artistDetail(widget.artistId),
-        api.artistSongs(widget.artistId, offset: 0, limit: 100),
+        api.raw('artistDetail', {'id': widget.artistId}),
+        api.raw('artistSongs',
+            {'id': widget.artistId, 'offset': 0, 'limit': 100}),
       ]);
-      final detail = results[0];
-      final all = results[1];
+      final detail = results[0] is Map
+          ? Map<String, dynamic>.from(results[0] as Map)
+          : <String, dynamic>{};
+      final all = results[1] is Map
+          ? Map<String, dynamic>.from(results[1] as Map)
+          : <String, dynamic>{};
       _artist = (detail['artist'] as Map?)?.cast<String, dynamic>();
       _hotSongs = ((detail['hotSongs'] as List?) ?? const [])
           .whereType<Map>()
@@ -73,9 +78,15 @@ class _ArtistPageState extends State<ArtistPage> {
     if (_loadingMore || !_allMore) return;
     setState(() => _loadingMore = true);
     try {
-      final api = context.read<NcmApi>();
-      final json =
-          await api.artistSongs(widget.artistId, offset: _allSongs.length, limit: 100);
+      final api = context.read<MusicSource>();
+      final res = await api.raw('artistSongs', {
+        'id': widget.artistId,
+        'offset': _allSongs.length,
+        'limit': 100,
+      });
+      final json = res is Map
+          ? Map<String, dynamic>.from(res)
+          : <String, dynamic>{};
       final page = ((json['songs'] as List?) ?? const [])
           .whereType<Map>()
           .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))

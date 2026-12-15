@@ -5,28 +5,34 @@ import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../library/play_stats.dart';
+import '../library/play_stats_service.dart';
+import '../library/next_preview.dart';
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../services/app_settings.dart';
+import '../services/cover_resolver.dart';
 import '../services/float_lyric_service.dart';
 import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
 import '../state/sleep_timer_controller.dart';
 import '../utils/lrc_parser.dart';
 import 'comments_sheet.dart';
+import 'lyric_text.dart';
 import 'like_button.dart';
 import 'queue_sheet.dart';
 import 'song_sheets.dart';
 import 'home_page.dart' show formatDuration;
 import 'sleep_timer_sheet.dart';
 import 'theme.dart' show AppCurve;
+import 'tick.dart';
 
 /// 封面兜底：部分接口的曲目不带封面（al.picUrl 为空），按 id 用
 /// song/detail 补全并缓存；补全完成后 coverResolver 会触发界面重建。
-String _coverOf(NcmApi api, Song song) {
+String _coverOf(Song song) {
   if (song.coverUrl.isNotEmpty) return song.coverUrl;
   if (song.filePath == null && song.id > 0) {
-    api.ensureCover(song.id);
-    return api.coverFor(song.id) ?? '';
+    CoverResolver.instance.ensureCover(song.id);
+    return CoverResolver.instance.coverFor(song.id) ?? '';
   }
   return song.coverUrl;
 }
@@ -44,14 +50,16 @@ class _PlayerPageState extends State<PlayerPage> {
 
   int _lastLyricIdx = -1;
   final _lyricScroll = ScrollController();
-  NcmApi? _api;
+  bool _coverBound = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 封面兜底补全完成后刷新界面（部分接口的曲目不带封面）。
-    _api ??=
-        context.read<NcmApi>()..coverResolver.addListener(_onCoverResolved);
+    if (!_coverBound) {
+      _coverBound = true;
+      CoverResolver.instance.resolver.addListener(_onCoverResolved);
+    }
   }
 
   void _onCoverResolved() {
@@ -60,7 +68,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
-    _api?.coverResolver.removeListener(_onCoverResolved);
+    CoverResolver.instance.resolver.removeListener(_onCoverResolved);
     _lyricScroll.dispose();
     super.dispose();
   }
@@ -86,10 +94,16 @@ class _PlayerPageState extends State<PlayerPage> {
     final timer = context.watch<SleepTimerController>();
     final lyric = context.watch<LyricController>();
     final scheme = Theme.of(context).colorScheme;
-    final api = context.read<NcmApi>();
-    final coverRound = api.coverStyle == 'round';
-    final coverSpin = api.coverSpin;
+    final settings = context.watch<AppSettings>();
+    final coverRound = settings.coverStyle == 'round';
+    final coverSpin = settings.coverSpin;
     final song = player.current;
+    // 本地曲目的播放统计（S1.8）：在线曲目没有这项，读到 0 就不显示。
+    final localPath = song?.filePath;
+    final myPlays = localPath == null ? 0 : PlayStatsService.instance.countOf(localPath);
+    final myLastAt = localPath == null ? 0 : PlayStatsService.instance.lastPlayedOf(localPath);
+    final myListened =
+        localPath == null ? 0 : PlayStatsService.instance.listenedOf(localPath);
     if (song == null) {
       // 播放队列被清空等导致没有正在播放的歌曲：给出明确的返回出口，避免卡死在播放页。
       return Scaffold(
@@ -117,7 +131,7 @@ class _PlayerPageState extends State<PlayerPage> {
       );
     }
     final lines = lyric.lines;
-    final coverUrl = _coverOf(api, song);
+    final coverUrl = _coverOf(song);
 
     return Scaffold(
       body: Stack(
@@ -251,7 +265,12 @@ class _PlayerPageState extends State<PlayerPage> {
                           children: [
                             // 封面：可在「方形静止 / 圆形唱片旋转」间切换（点封面或右上角按钮）。
                             // FittedBox 等比缩放：容器变窄/变矮时封面整体缩小，绝不拉变形。
-                            FittedBox(
+                            // Flexible + FittedBox：信息区多出「下一首」一行后，
+                            // 竖向空间不足时让封面整体缩小，而不是把新文字挤到进度条上。
+                            // FittedBox 本来就写着「容器变矮时封面等比缩小」，只是缺这层
+                            // Flexible —— Column 给非 flex 子项的高度上限是无限的，它永远不缩。
+                            Flexible(
+                              child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: GestureDetector(
                                 child: Stack(
@@ -297,6 +316,7 @@ class _PlayerPageState extends State<PlayerPage> {
                               ),
                             ),
                             ),
+                            ),
                             const SizedBox(height: 24),
                             Text(song.name,
                                 textAlign: TextAlign.center,
@@ -318,13 +338,13 @@ class _PlayerPageState extends State<PlayerPage> {
                                     song.filePath != null ? '本地' : '网易云'),
                                 GestureDetector(
                                   onTap: song.filePath == null
-                                      ? () => _showQualitySheet(api)
+                                      ? () => _showQualitySheet(settings)
                                       : null,
                                   child: _infoTag(
                                     scheme,
                                     song.filePath != null
                                         ? '本地文件'
-                                        : switch (api.qualityBr) {
+                                        : switch (settings.qualityBr) {
                                             128000 => '标准 128K',
                                             192000 => '较高 192K',
                                             320000 => '极高 320K',
@@ -376,6 +396,22 @@ class _PlayerPageState extends State<PlayerPage> {
                                 ],
                               ),
                             ],
+                            if (myPlays > 0) ...[
+                              const SizedBox(height: 6),
+                              // 单行 Text，不拼 Row + Icon：这页的图标虽然能画，
+                              // 但行内组合控件在 release 里有丢图前科（红线 27/32）。
+                              // 外面套 PeriodicRebuild：暂停久了「刚刚」也得往下走。
+                              PeriodicRebuild(
+                                builder: (context) => Text(
+                                  '听过 $myPlays 次 · 最近 ${relativePlayedAt(myLastAt)}'
+                                  '${formatListenSummary(myListened).isEmpty ? '' : ' · ${formatListenSummary(myListened)}'}',
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      color: scheme.onSurfaceVariant),
+                                ),
+                              ),
+                            ],
+                            _nextPreviewLine(player, scheme),
                           ],
                         ),
                       ),
@@ -384,29 +420,35 @@ class _PlayerPageState extends State<PlayerPage> {
                     Expanded(
                       flex: 3,
                       child: lines.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.music_note_rounded,
-                                      size: 72,
-                                      color: scheme.onSurfaceVariant),
-                                  const SizedBox(height: 16),
-                                  Text(song.name,
-                                      style: const TextStyle(
-                                          fontSize: 26,
-                                          fontWeight: FontWeight.w800)),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                      lyric.loading
-                                          ? '歌词加载中…'
-                                          : (lyric.error ?? '暂无歌词，享受旋律吧'),
-                                      style: TextStyle(
-                                          fontSize: 15,
-                                          color: scheme.onSurfaceVariant)),
-                                ],
-                              ),
-                            )
+                          ? (lyric.plainLines.isEmpty
+                              ? Center(
+                                  child: Column(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.center,
+                                    children: [
+                                      Icon(Icons.music_note_rounded,
+                                          size: 72,
+                                          color: scheme.onSurfaceVariant),
+                                      const SizedBox(height: 16),
+                                      Text(song.name,
+                                          style: const TextStyle(
+                                              fontSize: 26,
+                                              fontWeight: FontWeight.w800)),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                          lyric.loading
+                                              ? '歌词加载中…'
+                                              : (lyric.error ??
+                                                  '暂无歌词，享受旋律吧'),
+                                          style: TextStyle(
+                                              fontSize: 15,
+                                              color:
+                                                  scheme.onSurfaceVariant)),
+                                    ],
+                                  ),
+                                )
+                              : _UnsyncedLyrics(
+                                  lines: lyric.plainLines, scheme: scheme))
                           : ShaderMask(
                               shaderCallback: (rect) => const LinearGradient(
                                 begin: Alignment.topCenter,
@@ -443,9 +485,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                       final line = lines[li];
                                       final hasTrans = line
                                               .translation.isNotEmpty &&
-                                          context
-                                              .read<NcmApi>()
-                                              .showTranslation;
+                                          context.read<AppSettings>().showTranslation;
                                       return GestureDetector(
                                         onTap: () => player.seek(
                                             line.time),
@@ -460,7 +500,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                                 MainAxisAlignment.center,
                                             children: [
                                               // 当前行：逐句进度填充（渐变覆盖）
-                                              _LyricText(
+                                              LyricText(
                                                 text: line.text,
                                                 active: active,
                                                 progress:
@@ -676,7 +716,7 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   /// 播放音质选择（底部弹出），切换后写入设置并刷新徽标。
-  void _showQualitySheet(NcmApi api) {
+  void _showQualitySheet(AppSettings api) {
     const options = [
       (128000, '标准 128K'),
       (192000, '较高 192K'),
@@ -743,6 +783,45 @@ class _PlayerPageState extends State<PlayerPage> {
       ),
     );
     return tooltip == null ? btn : Tooltip(message: tooltip, child: btn);
+  }
+
+  /// 播放页的「下一首」预告（S1.13）。
+  ///
+  /// 刻意只用一个 `Text`：这页虽然是图标能画出来的少数页面，但行内「图标 + 文字 +
+  /// 按钮」在 release 里有丢图前科（红线 27/32），而这里要的是**一眼看清下一首是谁**，
+  /// 不值得拿可见性去赌一个箭头图标。可点的三种语义（确定的一首 / 单曲循环 /
+  /// 随机待抽签）后面缀一个字符 `›` 表示可点，其余（队列到头）就是纯说明文字。
+  Widget _nextPreviewLine(PlayerController player, ColorScheme scheme) {
+    final pv = player.nextPreview();
+    if (pv.kind == NextKind.none) return const SizedBox.shrink();
+    final up = player.nextUp;
+    final name = up?.name ?? '';
+    final artist = up?.artistText ?? '';
+    final label = switch (pv.kind) {
+      NextKind.track =>
+        '下一首：$name${artist.isEmpty ? '' : ' — $artist'}',
+      NextKind.repeatCurrent => '单曲循环：$name',
+      NextKind.endOfQueue => '已是队列最后一首',
+      NextKind.unknown => '下一首：随机',
+      NextKind.none => '',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: pv.tappable ? () => player.next() : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          child: Text(
+            pv.tappable ? '$label  ›' : label,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ),
+    );
   }
 
   IconData _playModeIcon(PlayMode mode) => switch (mode) {
@@ -812,7 +891,7 @@ class _PlayerPageState extends State<PlayerPage> {
       ColorScheme scheme, List<LyricLine> lines, bool coverRound, bool coverSpin) {
     final song = player.current;
     if (song == null) return const SizedBox.shrink();
-    final coverUrl = _coverOf(context.read<NcmApi>(), song);
+    final coverUrl = _coverOf(song);
     return LayoutBuilder(
       builder: (context, constraints) {
         // 左右留白由外层统一（24），这里不再额外内缩，保证与上下控件对齐。
@@ -950,7 +1029,7 @@ class _PlayerPageState extends State<PlayerPage> {
           karaoke = true;
           p = progress;
           if (lines[i].translation.isNotEmpty &&
-              context.read<NcmApi>().showTranslation) {
+              context.read<AppSettings>().showTranslation) {
             sub = lines[i].translation;
           }
         } else {
@@ -960,7 +1039,7 @@ class _PlayerPageState extends State<PlayerPage> {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _LyricText(
+            LyricText(
                 text: main, active: karaoke, progress: p, activeSize: 19),
             if (sub.isNotEmpty) ...[
               const SizedBox(height: 4),
@@ -1030,59 +1109,6 @@ class _SpinningCoverState extends State<_SpinningCover>
   }
 }
 
-class _LyricText extends StatelessWidget {
-  const _LyricText({
-    required this.text,
-    required this.active,
-    required this.progress,
-    this.activeSize,
-  });
-
-  final String text;
-  final bool active;
-  final double progress;
-  final double? activeSize;
-
-  @override
-  Widget build(BuildContext context) {
-    final base = TextStyle(
-      fontSize: active ? (activeSize ?? 25) : 17,
-      height: 1.2,
-      fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-    );
-    final scheme = Theme.of(context).colorScheme;
-    final dim = scheme.onSurfaceVariant;
-    // SPlayer 式简洁纯色：已唱亮、未唱暗，无描边。
-    final bright = scheme.onSurface;
-    // 单层歌词：用 ShaderMask 渐变做「逐句填充」，取代旧的「底色行 + 裁剪填充行」
-    // 双层 Stack——双层文字在某些缩放下会错位重影，导致歌词乱码错位。
-    Widget line = Text(
-      text,
-      textAlign: TextAlign.center,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: active ? Colors.white : dim),
-    );
-    if (active) {
-      final p = progress.clamp(0.0, 1.0);
-      line = ShaderMask(
-        blendMode: BlendMode.srcIn,
-        shaderCallback: (rect) => LinearGradient(
-          colors: [bright, bright, dim, dim],
-          stops: [0.0, p, p, 1.0],
-        ).createShader(rect),
-        child: line,
-      );
-    }
-    return AnimatedDefaultTextStyle(
-      duration: const Duration(milliseconds: 320),
-      curve: AppCurve.decelerate,
-      style: base,
-      child: line,
-    );
-  }
-}
-
 /// 完整歌词页（手机竖版点歌词行进入）：多行滚动 + 卡拉OK逐句填充 + 译文 + 点击跳转。
 class _LyricsPage extends StatefulWidget {
   const _LyricsPage({required this.player, required this.lyric});
@@ -1097,13 +1123,15 @@ class _LyricsPageState extends State<_LyricsPage> {
   static const double _lineHeight = 76;
   final _scroll = ScrollController();
   int _lastIdx = -1;
-  NcmApi? _api;
+  bool _coverBound = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _api ??=
-        context.read<NcmApi>()..coverResolver.addListener(_onCoverResolved);
+    if (!_coverBound) {
+      _coverBound = true;
+      CoverResolver.instance.resolver.addListener(_onCoverResolved);
+    }
   }
 
   void _onCoverResolved() {
@@ -1112,7 +1140,7 @@ class _LyricsPageState extends State<_LyricsPage> {
 
   @override
   void dispose() {
-    _api?.coverResolver.removeListener(_onCoverResolved);
+    CoverResolver.instance.resolver.removeListener(_onCoverResolved);
     _scroll.dispose();
     super.dispose();
   }
@@ -1135,7 +1163,7 @@ class _LyricsPageState extends State<_LyricsPage> {
     final scheme = Theme.of(context).colorScheme;
     final song = player.current;
     final coverUrl =
-        song == null ? '' : _coverOf(context.read<NcmApi>(), song);
+        song == null ? '' : _coverOf(song);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
@@ -1216,7 +1244,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                   final active = li == i;
                   final line = lines[li];
                   final hasTrans = line.translation.isNotEmpty &&
-                      context.read<NcmApi>().showTranslation;
+                      context.read<AppSettings>().showTranslation;
                   return GestureDetector(
                     onTap: () => player.seek(line.time),
                     child: Padding(
@@ -1224,7 +1252,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          _LyricText(
+                          LyricText(
                               text: line.text,
                               active: active,
                               progress: active ? progress : 0),
@@ -1262,3 +1290,63 @@ class _LyricsPageState extends State<_LyricsPage> {
   }
 }
 
+
+/// 未同步歌词：没有时间轴就**不做假高亮**，整段静态排下来，只标一个「未同步」。
+///
+/// 为什么不做「按总时长均摊时间戳」：均摊出来的时间轴与演唱完全对不上，逐句
+/// 填充会一直跑偏，比老老实实静态展示更像坏了。
+class _UnsyncedLyrics extends StatelessWidget {
+  const _UnsyncedLyrics({required this.lines, required this.scheme});
+
+  final List<String> lines;
+  final ColorScheme scheme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.notes_rounded,
+                size: 14, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Text('未同步歌词',
+                style: TextStyle(
+                    fontSize: 12,
+                    letterSpacing: 0.4,
+                    color: scheme.onSurfaceVariant)),
+          ],
+        ),
+        Expanded(
+          child: ShaderMask(
+            shaderCallback: (rect) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.transparent, Colors.white, Colors.white],
+              stops: [0.0, 0.06, 1.0],
+            ).createShader(rect),
+            blendMode: BlendMode.dstIn,
+            child: ListView.builder(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(56, 24, 56, 48),
+              itemCount: lines.length,
+              itemBuilder: (context, i) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  lines[i],
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 17,
+                    height: 1.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

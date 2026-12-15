@@ -2,8 +2,8 @@ import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../framework/source/music_source.dart';
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import 'charts_page.dart';
@@ -36,15 +36,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       _loading = true;
       _error = null;
     });
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     final loggedIn = context.read<AuthController>().isLoggedIn;
     if (loggedIn) {
       try {
-        final daily = await api.dailySongs();
-        _daily = daily
-            .whereType<Map>()
-            .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
+        _daily = await api.dailySongs();
       } catch (e) {
         _error = '每日推荐加载失败：$e';
       }
@@ -53,12 +49,9 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       _daily = [];
     }
     try {
-      final rec =
-          loggedIn ? await api.recommendPlaylists() : await api.hotPlaylists();
-      _recommend = rec
-          .whereType<Map>()
-          .map((e) => Playlist.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+      _recommend = loggedIn
+          ? await api.recommendPlaylists()
+          : await api.hotPlaylists();
     } catch (_) {
       // 推荐歌单失败不阻塞整体页面。
     }
@@ -67,15 +60,13 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
 
   /// 私人FM：连拉几批攒成队列播完一批自动续（每批约 3 首）。
   Future<void> _playFm() async {
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     final messenger = ScaffoldMessenger.of(context);
     try {
       final songs = <Song>[];
       final seen = <int>{};
       for (var i = 0; i < 3; i++) {
-        final raw = await api.personalFm();
-        for (final e in raw.whereType<Map>()) {
-          final s = Song.fromJson(Map<String, dynamic>.from(e));
+        for (final s in await api.personalFm()) {
           if (s.id != 0 && seen.add(s.id)) songs.add(s);
         }
       }
@@ -135,7 +126,9 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final loggedIn = context.watch<AuthController>().isLoggedIn;
+    final auth = context.watch<AuthController>();
+    final loggedIn = auth.isLoggedIn;
+    final phase = auth.phase;
     // 够宽才显示专辑列 + 添加按钮列，窄窗不挤爆行。
     final wide = MediaQuery.sizeOf(context).width >= 560;
     if (_loading) {
@@ -184,7 +177,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                         Text(
                           loggedIn
                               ? '根据你的口味生成 · ${_daily.length} 首'
-                              : '登录后同步你的专属每日推荐',
+                              : authNeedLoginText(
+                                  phase,
+                                  signIn: '登录后同步你的专属每日推荐',
+                                  offline: '账号暂时确认不了，先听本地也顺手',
+                                ),
                           style: TextStyle(
                               color: Theme.of(context)
                                   .colorScheme
@@ -203,12 +200,17 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                     )
                   else if (!loggedIn)
                     FilledButton.icon(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const LoginPage()),
-                      ),
-                      icon: const Icon(Icons.login_rounded),
-                      label: const Text('去登录'),
+                      onPressed: () => authWantsRetry(phase)
+                          ? context.read<AuthController>().retry()
+                          : Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const LoginPage()),
+                            ),
+                      icon: Icon(authWantsRetry(phase)
+                          ? Icons.refresh_rounded
+                          : Icons.login_rounded),
+                      label: Text(authWantsRetry(phase) ? '重试' : '去登录'),
                     ),
                 ],
               ),
@@ -250,7 +252,13 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 32),
               child: Center(
-                child: Text(loggedIn ? '今日暂无每日推荐，刷新试试' : '未登录也能听：下面这些热门歌单随便逛'),
+                child: Text(loggedIn
+                    ? '今日暂无每日推荐，刷新试试'
+                    : authNeedLoginText(
+                        phase,
+                        signIn: '未登录也能听：下面这些热门歌单随便逛',
+                        offline: '账号确认不了，热门歌单可能刷不出来；本地曲库照常',
+                      )),
               ),
             )
           else ...[

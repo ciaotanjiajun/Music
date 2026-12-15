@@ -24,12 +24,15 @@ class LikeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final loggedIn = context.watch<AuthController>().isLoggedIn;
+    final auth = context.watch<AuthController>();
+    final loggedIn = auth.isLoggedIn;
     final isLiked = context.watch<LikedController>().isLiked(songId);
     final canUse = enabled && loggedIn;
     return IconButton(
       tooltip: !loggedIn
-          ? '登录后可添加到我喜欢的音乐'
+          ? authNeedLoginText(auth.phase,
+              signIn: '登录后可添加到我喜欢的音乐',
+              offline: '离线中，暂时加不了喜欢')
           : isLiked
               ? '取消喜欢'
               : '添加到我喜欢的音乐',

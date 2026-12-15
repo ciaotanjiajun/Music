@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import '../state/player_controller.dart';
 import 'song_sheets.dart';
 
@@ -35,12 +35,8 @@ class _SearchPageState extends State<SearchPage> {
       _searched = true;
     });
     try {
-      final json = await context.read<NcmApi>().search(kw);
-      final songsNode = (json['result'] as Map?)?['songs'];
-      _results = (songsNode as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+      _results =
+          (await context.read<MusicSource>().searchTracks(kw)).items;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)

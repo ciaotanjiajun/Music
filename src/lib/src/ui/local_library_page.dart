@@ -1,14 +1,36 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../services/profile_store.dart';
 
+import '../framework/platform/file_picker.dart';
+import '../framework/platform/platform_shell.dart';
+import '../library/library_service.dart';
+import '../library/listen_review.dart';
+import '../library/local_playlist.dart';
+import '../library/local_playlist_service.dart';
+import '../library/local_track.dart';
+import '../library/play_stats.dart';
+import '../library/play_stats_service.dart';
+import '../library/resume_point.dart';
+import '../library/resume_service.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
+import 'local_album_page.dart';
+import 'local_artist_page.dart';
+import 'local_playlist_page.dart';
+import 'local_track_menu.dart';
+import 'local_widgets.dart';
+import 'path_prompt.dart';
+import 'playlist_actions.dart';
+import 'playlist_tile.dart';
+import 'tick.dart';
 
-/// 本地曲库：扫描本机常见目录 + 用户自定义目录里的音频文件并直接播放（无需联网）。
+/// 本地曲库（播放器主体）。
+///
+/// 与旧实现的区别：旧版每次进页面全盘重扫、只按文件名拆「歌手 - 歌名」、
+/// 没有标签/封面/专辑/艺术家维度。现在数据来自 [LibraryService]：
+/// 增量索引 + 真标签 + 内嵌封面 + 四维浏览，断网与无插件时完全可用。
 class LocalLibraryPage extends StatefulWidget {
   const LocalLibraryPage({super.key});
 
@@ -17,118 +39,1205 @@ class LocalLibraryPage extends StatefulWidget {
 }
 
 class _LocalLibraryPageState extends State<LocalLibraryPage> {
-  static const _exts = {
-    '.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.wma',
-  };
+  final LibraryService _lib = LibraryService.instance;
+  final LocalPlaylistService _lists = LocalPlaylistService.instance;
+  final TextEditingController _search = TextEditingController();
 
-  /// 自定义扫描目录（持久化）。
-  static const _prefsKey = 'local_scan_paths';
+  int _tab = 0;
+  String _query = '';
 
-  final List<Song> _songs = [];
-  final List<String> _customPaths = [];
-  bool _scanning = true;
-  String? _error;
+  /// 歌曲页签的排序：0 默认 / 1 标题 / 2 艺术家 / 3 最近添加 / 4 最近播放。
+  int _sort = 0;
+
+  /// 「最近」页签的范围：false 全部 / true 只近 7 天。
+  ///
+  /// 默认「全部」：这个页签是「我听过什么」的总账，先给全貌；7 天是收窄用的。
+  bool _recentWeekOnly = false;
+
+  /// 下钻视图：只剩「文件夹」在页内展开。
+  ///
+  /// 专辑与艺术家改成**独立页面**（`LocalAlbumPage` / `LocalArtistPage`），
+  /// 与在线侧 `AlbumPage` / `ArtistPage` 同形态——本地和在线来回切时不会一页
+  /// 是「页内返回箭头」、一页是「新页面带 AppBar」。
+  FolderBucket? _folder;
+
+  bool _booted = false;
 
   @override
   void initState() {
     super.initState();
-    _loadCustomPaths().then((_) => _scan());
+    _boot();
   }
 
-  Future<void> _loadCustomPaths() async {
-    try {
-      final prefs = ProfileStore.instance;
-      final raw = prefs.getString(_prefsKey);
-      if (raw != null && raw.isNotEmpty) {
-        _customPaths
-          ..clear()
-          ..addAll((jsonDecode(raw) as List).whereType<String>());
-      }
-    } catch (_) {}
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _saveCustomPaths() async {
-    final prefs = ProfileStore.instance;
-    await prefs.setString(_prefsKey, jsonEncode(_customPaths));
-  }
-
-  List<Directory> _roots() {
-    final roots = <Directory>[
-      // 自定义目录排最前，优先扫到用户的歌。
-      for (final p in _customPaths) Directory(p),
-    ];
-    final home = Platform.environment['USERPROFILE'] ?? 'C:\\Users\\Admin';
-    roots.addAll([
-      Directory('$home\\Music'),
-      Directory('$home\\Downloads'),
-      Directory('$home\\Desktop'),
-      Directory('$home\\Documents'),
+  Future<void> _boot() async {
+    await Future.wait([
+      _lib.ensureLoaded(),
+      _lists.ensureLoaded(),
     ]);
-    // 各盘符下的常见音乐目录。
-    for (final drive in 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('')) {
-      for (final name in ['Music', '音乐', '歌曲']) {
-        final d = Directory('$drive:\\$name');
-        if (d.existsSync()) roots.add(d);
-      }
-    }
-    return roots;
+    // 曲库扫完才有大小/时长，这时候给存量歌单补记快照才有意义（续51）。
+    // 没有可补的条目不落盘、不通知，每次进页面调一次没有代价。
+    await _lists.backfillSnapshots();
+    // 曲库 ensureLoaded 里会把统计目录 bind 上；顺序反了统计会以为没有数据文件。
+    await PlayStatsService.instance.ensureLoaded();
+    await ResumeService.instance.ensureLoaded();
+    if (mounted) setState(() => _booted = true);
   }
 
-  Future<void> _scan() async {
-    setState(() {
-      _scanning = true;
-      _error = null;
-      _songs.clear();
-    });
-    final seen = <String>{};
-    try {
-      for (final root in _roots()) {
-        if (_songs.length > 5000) break;
-        if (!root.existsSync()) continue; // 自定义目录可能已被移动/删除
-        await for (final entity
-            in root.list(recursive: true, followLinks: false)) {
-          if (entity is! File) continue;
-          final path = entity.path;
-          final dot = path.lastIndexOf('.');
-          if (dot < 0) continue;
-          if (!_exts.contains(path.substring(dot).toLowerCase())) continue;
-          if (!seen.add(path.toLowerCase())) continue;
-          _songs.add(_songFromFile(File(path)));
-          if (_songs.length > 5000) break;
-        }
-      }
-      _songs.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    } catch (e) {
-      _error = '扫描出错：$e';
-    }
-    if (mounted) setState(() => _scanning = false);
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
-  Song _songFromFile(File f) {
-    final name = f.uri.pathSegments.isEmpty
-        ? f.path
-        : f.uri.pathSegments.last;
-    final base = name.replaceAll(RegExp(r'\.[^.]+$'), '');
-    // “歌手 - 歌名” 命名的文件拆开显示。
-    final parts = base.split(' - ');
-    final artist = parts.length > 1 ? parts.first.trim() : '本地音乐';
-    final title = parts.length > 1
-        ? parts.sublist(1).join(' - ').trim()
-        : base.trim();
-    return Song(
-      id: f.path.hashCode & 0x7fffffff,
-      name: title,
-      artists: [artist],
-      album: '本地曲库',
-      coverUrl: '',
-      durationMs: 0,
-      filePath: f.path,
+  void _play(List<LocalTrack> list, int index) {
+    if (list.isEmpty) return;
+    final songs = <Song>[for (final t in list) t.toSong()];
+    context.read<PlayerController>().playQueue(songs, index.clamp(0, songs.length - 1));
+  }
+
+  void _shuffle(List<LocalTrack> list) {
+    if (list.isEmpty) return;
+    final copy = List<LocalTrack>.from(list)..shuffle();
+    _play(copy, 0);
+  }
+
+  void _closeDrill() => setState(() => _folder = null);
+
+  /// 断点续播卡片（S1.10 / S1.14 多条候选）。
+  ///
+  /// 三种情况不显示：没有记录、文件已经不在（拔盘/删了）、不值得续（听不到 2 秒
+  /// 或已经快听完）。判据在 `resume_point.dart` 的纯函数里（`resumableCandidates`），
+  /// 自检守着——界面不再各自判一遍，免得漏掉一条判据。
+  ///
+  /// 视觉上刻意**全文字**：这类行内组合（图标 + 文字按钮）在 release 有丢图前科
+  /// （红线 27/32），所以不放图标、只用 `TextButton` 与可点的纯文字。
+  Widget? _resumeCard(BuildContext context, ColorScheme scheme) {
+    final list = resumableCandidates(ResumeService.instance.points,
+        exists: (path) => File(path).existsSync());
+    if (list.isEmpty) return null;
+    final p = list.first;
+    final more = list.length - 1;
+    // 「继续上次播放 · 3 分钟前」里的时间是相对值，坐着不动也会变，
+    // 所以整张卡片套一层 30 秒 tick（红线 35），别让它永远停在「刚刚」。
+    return PeriodicRebuild(
+      builder: (context) {
+        final ago = resumeSavedLabel(p.savedAtMs);
+        return Container(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(ago.isEmpty ? '继续上次播放' : '继续上次播放 · $ago',
+                        style: TextStyle(
+                            fontSize: 11, color: scheme.onSurfaceVariant)),
+                    const SizedBox(height: 2),
+                    Text(p.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text('停在 ${p.clock}${p.queueText}',
+                        style: TextStyle(
+                            fontSize: 11, color: scheme.onSurfaceVariant)),
+                    // 还有别的没听完的：只给一行纯文字入口，点开选一条。
+                    // 不塞进右边按钮排——那排已经两个按钮，第三个会被挤没（红线 22）。
+                    if (more > 0)
+                      InkWell(
+                        onTap: () => _showResumePicker(context, list),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 4, right: 4),
+                          child: Text('还有 $more 条未听完 · 换一个  ›',
+                              style: TextStyle(
+                                  fontSize: 11, color: scheme.primary)),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () => _resumeFrom(context, p),
+                child: const Text('继续播放'),
+              ),
+              TextButton(
+                onPressed: () => ResumeService.instance.clear(),
+                child: const Text('忽略'),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
-  /// 目录管理：增删自定义扫描路径（保存后自动重扫）。
-  Future<void> _managePaths() async {
+  /// 「换一个」：把其它候选列出来，点哪条就续哪条。
+  Future<void> _showResumePicker(
+      BuildContext context, List<ResumePoint> list) async {
+    final scheme = Theme.of(context).colorScheme;
+    final picked = await showModalBottomSheet<ResumePoint>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: PeriodicRebuild(
+          builder: (context) => ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text('未听完的 ${list.length} 条',
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: list.length,
+                    itemBuilder: (_, i) {
+                      final p = list[i];
+                      final ago = resumeSavedLabel(p.savedAtMs);
+                      return InkWell(
+                        onTap: () => Navigator.of(ctx).pop(p),
+                        child: Padding(
+                          padding:
+                              const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(p.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500)),
+                              const SizedBox(height: 2),
+                              Text(
+                                '停在 ${p.clock}${p.queueText}'
+                                '${ago.isEmpty ? '' : ' · $ago'}',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: scheme.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (picked != null && context.mounted) {
+      await _resumeFrom(context, picked);
+    }
+  }
+
+  /// 续播：把上次的队列尽量原样接回来，然后把播放头挪到记录的位置。
+  ///
+  /// 队列口径（续23）：
+  /// - 记录里有队列、且每个文件都还在 → 整队还原，停在原下标（上一首/下一首照旧可用）；
+  /// - 队列里有文件没了、或本来就没存队列 → 只放当前这一首；
+  /// - 当前这首也没了 → 清记录并说明，不留点不动的卡片。
+  ///
+  /// 曲库里没有也能播：双击打开过的单个文件不在扫描根里，用记录元数据 + 文件名拼即可。
+  Future<void> _resumeFrom(BuildContext context, ResumePoint p) async {
+    final player = context.read<PlayerController>();
+    final messenger = ScaffoldMessenger.of(context);
+    final q = resumableQueue(p, exists: (path) => File(path).existsSync());
+    final List<LocalTrack> list;
+    final int startAt;
+    if (q != null && q.paths.length > 1) {
+      list = [
+        for (final path in q.paths)
+          _trackForPath(path,
+              title: path.toLowerCase() == p.path.toLowerCase() ? p.title : '',
+              artist: path.toLowerCase() == p.path.toLowerCase() ? p.artist : ''),
+      ];
+      startAt = q.index;
+    } else {
+      if (!File(p.path).existsSync()) {
+        await ResumeService.instance.consume(p);
+        messenger.showSnackBar(
+            const SnackBar(content: Text('这个文件已经不在了，这条续播记录已清掉')));
+        return;
+      }
+      list = [_trackForPath(p.path, title: p.title, artist: p.artist)];
+      startAt = 0;
+    }
+    _play(list, startAt);
+    // 给播放器一点起播时间再 seek；media_kit 在未就绪时 seek 会被丢掉。
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await player.seek(Duration(milliseconds: p.posMs));
+    // 只消费这一条：别的候选是用户另外听一半的东西，不能被顺手清掉。
+    await ResumeService.instance.consume(p);
+  }
+
+  /// 路径 → 曲库条目；不在曲库里就用「歌手 - 歌名」文件名规则拼一条最小记录。
+  LocalTrack _trackForPath(String path, {String title = '', String artist = ''}) {
+    final want = path.toLowerCase();
+    for (final t in _lib.tracks) {
+      if (t.path.toLowerCase() == want) return t;
+    }
+    var name = title.trim();
+    var who = artist.trim();
+    if (name.isEmpty) {
+      final base = path.split(RegExp(r'[\\/]')).last;
+      final dot = base.lastIndexOf('.');
+      final stem = dot > 0 ? base.substring(0, dot) : base;
+      final dash = stem.indexOf(' - ');
+      if (dash > 0) {
+        who = who.isEmpty ? stem.substring(0, dash).trim() : who;
+        name = stem.substring(dash + 3).trim();
+      } else {
+        name = stem;
+      }
+    }
+    return LocalTrack(
+      path: path,
+      title: name,
+      artists: who.isEmpty ? const [] : [who],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      // ResumeService 也要听：点「忽略」/续播完一条之后，卡片必须当场消失或换人，
+      // 不能等下一次曲库变化才刷新（否则用户会以为按钮没生效）。
+      animation: Listenable.merge([_lib, _lists, ResumeService.instance]),
+      builder: (context, _) {
+        final scheme = Theme.of(context).colorScheme;
+        final currentPath = context.select<PlayerController, String?>(
+            (p) => p.current?.filePath);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _header(context, scheme),
+            if (_lib.scanning && _lib.scanTotal > 0) _scanBar(scheme),
+            if (_lib.error != null) _errorBar(scheme, _lib.error!),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextField(
+                controller: _search,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: '搜索本地歌曲 / 专辑 / 艺术家',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清除',
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            _search.clear();
+                            setState(() => _query = '');
+                          },
+                        ),
+                  filled: true,
+                  fillColor: scheme.surfaceContainerHighest,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                onChanged: (v) => setState(() => _query = v),
+              ),
+            ),
+            ListenableBuilder(
+              listenable: ResumeService.instance,
+              builder: (context, _) =>
+                  _resumeCard(context, scheme) ?? const SizedBox.shrink(),
+            ),
+            if (!_booted)
+              const Expanded(child: Center(child: CircularProgressIndicator()))
+            // 静默重扫（文件监听触发）没有进度可报，不要拿它去顶掉空态。
+            else if (_lib.count == 0 && !(_lib.scanning && _lib.scanTotal > 0))
+              Expanded(child: _empty(context, scheme))
+            else
+              Expanded(child: _content(context, scheme, currentPath)),
+          ],
+        );
+      },
+    );
+  }
+
+  // ------------------------------------------------------------ 头部
+
+  Widget _header(BuildContext context, ColorScheme scheme) {
+    final drilled = _folder != null;
+    final title = _folder?.name ?? '本地曲库';
+    final sub = _folder != null
+        ? '${_folder!.path} · ${_folder!.tracks.length} 首'
+        : _lib.scanning && _lib.scanTotal > 0
+            ? '扫描中 ${_lib.scannedCount}/${_lib.scanTotal}'
+            : '共 ${_lib.count} 首 · ${_lib.albums.length} 张专辑';
+
+    final current = _folder?.tracks;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Row(
+        children: [
+          if (drilled)
+            IconButton(
+              tooltip: '返回',
+              icon: const Icon(Icons.arrow_back_rounded),
+              onPressed: _closeDrill,
+            ),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                Text(sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (current != null) ...[
+            FilledButton.tonalIcon(
+              onPressed: () => _play(current, 0),
+              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              label: const Text('播放'),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              tooltip: '随机播放',
+              onPressed: () => _shuffle(current),
+              icon: const Icon(Icons.shuffle_rounded),
+            ),
+          ] else ...[
+            FilledButton.tonalIcon(
+              onPressed: _lib.count == 0 ? null : () => _play(_lib.tracks, 0),
+              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              label: const Text('全部播放'),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              tooltip: '随机播放',
+              onPressed: _lib.count == 0 ? null : () => _shuffle(_lib.tracks),
+              icon: const Icon(Icons.shuffle_rounded),
+            ),
+            IconButton(
+              tooltip: '扫描目录',
+              onPressed: _lib.scanning ? null : _rootsDialog,
+              icon: const Icon(Icons.create_new_folder_outlined),
+            ),
+            IconButton(
+              tooltip: '重新扫描',
+              onPressed: _lib.scanning ? null : _lib.scan,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+          ],
+          // 歌单页签的两个入口合成**一个菜单按钮**：新建 / 导入。
+          // 不要拆成两个 IconButton——实测这一排的尾部控件在 release 下只画得出
+          // 第一个，第二个直接不见（与「Row + Spacer 尾部按钮不渲染」同源）。
+          if (!drilled && _tab == 4)
+            PopupMenuButton<String>(
+              tooltip: '歌单操作',
+              icon: const Icon(Icons.playlist_add_rounded),
+              onSelected: (v) {
+                if (v == 'new') _newPlaylist(context);
+                if (v == 'import') _importM3u(context);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'new', child: Text('新建歌单')),
+                PopupMenuItem(value: 'import', child: Text('导入 M3U…')),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _scanBar(ColorScheme scheme) {
+    final total = _lib.scanTotal;
+    final ratio = total <= 0 ? null : (_lib.scannedCount / total).clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LinearProgressIndicator(value: ratio, minHeight: 3),
+          const SizedBox(height: 4),
+          Text('正在解析标签与封面 ${_lib.scannedCount}/${total == 0 ? '…' : total}',
+              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+        ],
+      ),
+    );
+  }
+
+  Widget _errorBar(ColorScheme scheme, String msg) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline_rounded,
+              size: 18, color: scheme.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(msg,
+                style: TextStyle(fontSize: 12, color: scheme.onErrorContainer)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------ 内容
+
+  Widget _content(BuildContext context, ColorScheme scheme, String? currentPath) {
+    if (_folder != null) {
+      return _trackList(context, _folder!.tracks, currentPath);
+    }
+    if (_query.trim().isNotEmpty) {
+      return _trackList(context, _lib.search(_query), currentPath);
+    }
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Row(
+            children: [
+              SegmentedButton<int>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('歌曲')),
+                  ButtonSegment(value: 1, label: Text('专辑')),
+                  ButtonSegment(value: 2, label: Text('艺术家')),
+                  ButtonSegment(value: 3, label: Text('文件夹')),
+                  ButtonSegment(value: 4, label: Text('歌单')),
+                  ButtonSegment(value: 5, label: Text('最近')),
+                ],
+                selected: {_tab},
+                onSelectionChanged: (s) => setState(() => _tab = s.first),
+              ),
+              const Spacer(),
+              // 排序只对「歌曲」页签有意义。放在这一行尾部而不是上方按钮排里：
+              // 那一排已经四个控件，release 下尾部控件有只画第一个的前科（红线 27）。
+              if (_tab == 0) _sortButton(),
+            ],
+          ),
+        ),
+        Expanded(
+          child: switch (_tab) {
+            0 => _trackList(context, _lib.tracks, currentPath),
+            1 => _albumGrid(context, scheme),
+            2 => _artistList(context, scheme),
+            3 => _folderList(context, scheme),
+            4 => _playlistList(context, scheme),
+            _ => _recentList(context, currentPath),
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _trackList(
+      BuildContext context, List<LocalTrack> tracks, String? currentPath) {
+    // 统计表变了（听完一首回来）要重排「最近播放」，所以整张表挂在统计服务上。
+    return ListenableBuilder(
+      listenable: PlayStatsService.instance,
+      builder: (context, _) =>
+          _buildTrackList(context, _sorted(tracks), currentPath),
+    );
+  }
+
+  /// 按当前排序口径排一遍。**总是返回新列表**，不动 `_lib.tracks` 的缓存。
+  List<LocalTrack> _sorted(List<LocalTrack> tracks) {
+    final list = List<LocalTrack>.of(tracks);
+    final stats = PlayStatsService.instance.stats;
+    int lastMs(LocalTrack t) => stats[statKey(t.path)]?.lastMs ?? 0;
+    int plays(LocalTrack t) => stats[statKey(t.path)]?.count ?? 0;
+    String title(LocalTrack t) => t.title.toLowerCase();
+    switch (_sort) {
+      case 1:
+        list.sort((a, b) => title(a).compareTo(title(b)));
+      case 2:
+        list.sort((a, b) {
+          final byArtist =
+              a.sortArtist.toLowerCase().compareTo(b.sortArtist.toLowerCase());
+          if (byArtist != 0) return byArtist;
+          final byAlbum = a.album.toLowerCase().compareTo(b.album.toLowerCase());
+          if (byAlbum != 0) return byAlbum;
+          if (a.discNo != b.discNo) return a.discNo.compareTo(b.discNo);
+          if (a.trackNo != b.trackNo) return a.trackNo.compareTo(b.trackNo);
+          return title(a).compareTo(title(b));
+        });
+      case 3:
+        list.sort((a, b) {
+          final byTime = b.modifiedMs.compareTo(a.modifiedMs);
+          return byTime != 0 ? byTime : title(a).compareTo(title(b));
+        });
+      case 4:
+        list.sort((a, b) {
+          final byTime = lastMs(b).compareTo(lastMs(a));
+          if (byTime != 0) return byTime;
+          final byCount = plays(b).compareTo(plays(a));
+          return byCount != 0 ? byCount : title(a).compareTo(title(b));
+        });
+      default:
+        break; // 0 = 曲库自带顺序（专辑 → 碟 → 轨），不动
+    }
+    return list;
+  }
+
+  Widget _sortButton() {
+    const labels = ['默认顺序', '标题', '艺术家', '最近添加', '最近播放'];
+    const icons = [
+      Icons.sort_rounded,
+      Icons.sort_by_alpha_rounded,
+      Icons.person_outline_rounded,
+      Icons.fiber_new_outlined,
+      Icons.history_rounded,
+    ];
+    return PopupMenuButton<int>(
+      tooltip: '排序',
+      initialValue: _sort,
+      onSelected: (v) => setState(() => _sort = v),
+      itemBuilder: (context) => [
+        for (var i = 0; i < labels.length; i++)
+          PopupMenuItem<int>(
+            value: i,
+            child: Row(
+              children: [
+                Icon(icons[i], size: 18),
+                const SizedBox(width: 10),
+                Text(labels[i]),
+              ],
+            ),
+          ),
+      ],
+      // 这个触发按钮**只放文字**：`Row(Icon, Text, Icon)`、`TextButton.icon` 两种写法
+      // 在 release 构建里实测都只画得出文字，图标整个消失（红线 27 的又一例）。
+      // 文字版没有这个风险，`▾` 用字符而不是 Icon，跟着文字一起画。
+      child: IgnorePointer(
+        child: TextButton(
+          onPressed: () {},
+          child: Text('排序：${labels[_sort]}  ▾'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrackList(
+      BuildContext context, List<LocalTrack> tracks, String? currentPath) {
+    if (tracks.isEmpty) {
+      return Center(
+        child: Text('没有匹配的曲目',
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+      itemCount: tracks.length,
+      itemBuilder: (context, i) {
+        final t = tracks[i];
+        final playing = currentPath != null &&
+            currentPath.toLowerCase() == t.path.toLowerCase();
+        return LocalTrackTile(
+          track: t,
+          playing: playing,
+          showCover: true,
+          playCount: PlayStatsService.instance.countOf(t.path),
+          onTap: () => _play(tracks, i),
+          onMenu: () => showLocalTrackMenu(context, [t]),
+        );
+      },
+    );
+  }
+
+  /// 「最近」页签（S1.8）：按最后播放时间倒序，带清空入口。
+  ///
+  /// 只在 `PlayStatsService` 里有记录的曲目才出现在这里——
+  /// 这个页签回答的是「我听过什么」，不是「我有什么」。
+  Widget _recentList(BuildContext context, String? currentPath) {
+    final scheme = Theme.of(context).colorScheme;
+    // PeriodicRebuild：让「刚刚 / N 分钟前」自己往前走。
+    // 它只包住这一页签，切到别的页签就整体 dispose，定时器跟着停。
+    return PeriodicRebuild(
+      builder: (context) => ListenableBuilder(
+        listenable: PlayStatsService.instance,
+        builder: (context, _) {
+          final stats = PlayStatsService.instance.stats;
+          final scoped = _recentWeekOnly
+              ? recentWithin(stats, days: 7)
+              : stats;
+          int lastOf(LocalTrack t) => scoped[statKey(t.path)]?.lastMs ?? 0;
+          int countOf(LocalTrack t) => scoped[statKey(t.path)]?.count ?? 0;
+
+          final all = _lib.tracks.where((t) {
+            final s = stats[statKey(t.path)];
+            return s != null && s.lastMs > 0;
+          }).toList();
+          final list = _lib.tracks.where((t) => lastOf(t) > 0).toList()
+            ..sort((a, b) {
+              final byTime = lastOf(b).compareTo(lastOf(a));
+              if (byTime != 0) return byTime;
+              return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+            });
+          // 一条记录都没有：这是「从没听过」，给的是引导，不给筛选开关。
+          if (all.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.history_rounded,
+                      size: 40, color: scheme.onSurfaceVariant),
+                  const SizedBox(height: 12),
+                  Text('还没有播放记录',
+                      style: TextStyle(
+                          fontSize: 15, color: scheme.onSurfaceVariant)),
+                  const SizedBox(height: 6),
+                  Text('在「歌曲」页签播几首，这里会按时间倒序列出来',
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant)),
+                ],
+              ),
+            );
+          }
+          var total = 0;
+          var listened = 0;
+          for (final t in list) {
+            total += countOf(t);
+            listened += scoped[statKey(t.path)]?.listenedMs ?? 0;
+          }
+          // 本周回顾（S1.7 第四批）：只统计「7 天内、有真实时长」的记录。
+          // 与上面的筛选开关解耦——「本周」一直是 7 天，不随「显示全部」变。
+          final weekEntries = entriesWithin(<ListenEntry>[
+            for (final t in all)
+              ListenEntry(
+                path: t.path,
+                artist: t.artistText,
+                album: t.album,
+                listenedMs: stats[statKey(t.path)]?.listenedMs ?? 0,
+                plays: stats[statKey(t.path)]?.count ?? 0,
+                lastMs: stats[statKey(t.path)]?.lastMs ?? 0,
+              ),
+          ]);
+          final weekly = _weeklyReview(weekEntries, scheme);
+          final listenedText = formatListenSummary(listened);
+          return Column(
+            children: [
+              if (weekly != null) weekly,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 8, 2),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                            '共 ${list.length} 首 · 累计 $total 次'
+                            '${listenedText.isEmpty ? '' : ' · $listenedText'}',
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant)),
+                        const SizedBox(width: 4),
+                        // 纯文字切换（红线 32：这类行内按钮别赌图标能画出来）。
+                        TextButton(
+                          onPressed: () => setState(
+                              () => _recentWeekOnly = !_recentWeekOnly),
+                          child: Text(
+                              _recentWeekOnly ? '显示全部' : '只看近 7 天'),
+                        ),
+                      ],
+                    ),
+                    TextButton(
+                      onPressed: () => _clearRecent(context),
+                      child: const Text('清空记录'),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: list.isEmpty
+                    ? Center(
+                        child: Text(
+                          '近 7 天没有播放记录',
+                          style: TextStyle(
+                              fontSize: 13, color: scheme.onSurfaceVariant),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+                        itemCount: list.length,
+                        itemBuilder: (context, i) {
+                          final t = list[i];
+                          final listenedTrack = formatListenSummary(
+                              scoped[statKey(t.path)]?.listenedMs ?? 0);
+                          return LocalTrackTile(
+                            track: t,
+                            playing: currentPath != null &&
+                                currentPath.toLowerCase() ==
+                                    t.path.toLowerCase(),
+                            showCover: true,
+                            playCount: countOf(t),
+                            note: listenedTrack.isEmpty
+                                ? relativePlayedAt(lastOf(t))
+                                : '${relativePlayedAt(lastOf(t))} · $listenedTrack',
+                            onTap: () => _play(list, i),
+                            onMenu: () => showLocalTrackMenu(context, [t]),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// 本周回顾块：没有任何「7 天内、有真实时长」的记录时返回 null（不占位、不显示 0）。
+  ///
+  /// 纯文字，不用卡片/底色：这一页的信息密度已经够高，再加一块彩底会把
+  /// 「最近播放」列表压成配角。追加值用 `·` 连，跟页头那句同一个语气。
+  Widget? _weeklyReview(List<ListenEntry> week, ColorScheme scheme) {
+    final sum = sumListened(week);
+    if (sum <= 0) return null;
+    final artists = topArtists(week, limit: 3, minListenedMs: 60000);
+    final albums = topAlbums(week, limit: 2, minListenedMs: 60000);
+    String line(ListenGroup g) => '${g.name} ${formatListenTime(g.listenedMs)}';
+    final parts = <String>[
+      '本周回顾',
+      '共听 ${formatListenTime(sum)}',
+      '${week.length} 首',
+    ];
+    if (artists.isNotEmpty) {
+      parts.add('最常听 ${artists.map(line).join(' · ')}');
+    }
+    if (albums.isNotEmpty) {
+      parts.add('常听专辑 ${albums.map(line).join(' · ')}');
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          parts.join(' · '),
+          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _clearRecent(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('清空播放记录？'),
+        content: const Text('只清掉「听了几次、什么时候听的」，不会删歌曲文件，也不会动歌单。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('清空')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await PlayStatsService.instance.clear();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(
+        content: Text('播放记录已清空'),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: 3),
+      ));
+  }
+
+  Widget _albumGrid(BuildContext context, ColorScheme scheme) {
+    final albums = _lib.albums;
+    if (albums.isEmpty) {
+      return Center(
+          child: Text('还没有识别到专辑',
+              style: TextStyle(color: scheme.onSurfaceVariant)));
+    }
+    return GridView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 176,
+        mainAxisExtent: 214,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+      ),
+      itemCount: albums.length,
+      itemBuilder: (context, i) {
+        final a = albums[i];
+        return _AlbumCard(
+          album: a,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => LocalAlbumPage(album: a)),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _artistList(BuildContext context, ColorScheme scheme) {
+    final artists = _lib.artists;
+    if (artists.isEmpty) {
+      return Center(
+          child: Text('还没有识别到艺术家',
+              style: TextStyle(color: scheme.onSurfaceVariant)));
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+      itemCount: artists.length,
+      itemBuilder: (context, i) {
+        final a = artists[i];
+        return ListTile(
+          leading: LocalCover(path: a.coverPath, size: 44, circular: true),
+          title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text('${a.albumCount} 张专辑 · ${a.tracks.length} 首'),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => LocalArtistPage(artist: a)),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 歌单页签（S1.4）：自建歌单列表 + 新建入口。
+  ///
+  /// 与「我的歌单」（在线）不是一回事：这里是本地歌单，只存路径，不依赖插件，
+  /// 插件卸载后照常可用。
+  Widget _playlistList(BuildContext context, ColorScheme scheme) {
+    final lists = _lists.playlists;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            lists.isEmpty ? '还没有歌单' : '${lists.length} 个歌单 · 新建 / 导入在右上角',
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          ),
+        ),
+        Expanded(
+          child: lists.isEmpty
+              ? Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.queue_music_rounded,
+                            size: 52, color: scheme.onSurfaceVariant),
+                        const SizedBox(height: 12),
+                        const Text('还没有歌单',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 6),
+                        Text(
+                          '在任意曲目行尾点「⋯」→ 添加到歌单，或先在这里建一个空歌单。',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton.tonalIcon(
+                          onPressed: () => _newPlaylist(context),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('新建歌单'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+                  itemCount: lists.length,
+                  itemBuilder: (context, i) {
+                    final p = lists[i];
+                    final resolved = _lists.tracksOf(p);
+                    final missing = _lists.missingOf(p);
+                    final cover =
+                        resolved.isEmpty ? '' : resolved.first.coverPath;
+                    return PlaylistTile(
+                      name: p.name,
+                      count: p.count,
+                      missing: missing,
+                      coverPath: cover,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => LocalPlaylistPage(playlistId: p.id),
+                        ),
+                      ),
+                      onMenu: () => _playlistRowMenu(context, p),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// 歌单行的「⋯」：重命名 / 删除，不用进详情页。
+  ///
+  /// 为什么放在列表而不只留在详情页：想改个名字得先点进去、再点右上角、
+  /// 再选重命名，四步；管理入口跟着对象走才是正常预期。
+  Future<void> _playlistRowMenu(BuildContext context, LocalPlaylist p) async {
+    final scheme = Theme.of(context).colorScheme;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      p.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Text('${p.count} 首',
+                      style:
+                          TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.drive_file_rename_outline_rounded),
+              title: const Text('重命名歌单'),
+              onTap: () => Navigator.of(sheetCtx).pop('rename'),
+            ),
+            ListTile(
+              leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
+              title: Text('删除歌单', style: TextStyle(color: scheme.error)),
+              onTap: () => Navigator.of(sheetCtx).pop('delete'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !context.mounted) return;
+
+    if (action == 'rename') {
+      final name = await askPlaylistName(context, p.name);
+      if (name == null || !context.mounted) return;
+      await _lists.rename(p.id, name);
+      if (!context.mounted) return;
+      final now = _lists.byId(p.id)?.name ?? name;
+      _toast(context, '已重命名为「$now」');
+      return;
+    }
+
+    if (action == 'delete') {
+      final ok = await confirmDeletePlaylist(context, p.name);
+      if (!ok || !context.mounted) return;
+      final gone = p.name;
+      await _lists.delete(p.id);
+      if (!context.mounted) return;
+      _toast(context, '已删除「$gone」· 磁盘文件没动');
+    }
+  }
+
+  void _toast(BuildContext context, String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ));
+  }
+
+  /// 导入 M3U（S1.4.2）：只收曲库里认得的文件，跳过的条数如实报出来。
+  Future<void> _importM3u(BuildContext context) async {
+    // 没有原生对话框的平台（macOS/Linux）不能让按钮「点了没反应」：
+    // 改成手动粘贴路径，功能照常成立（S2.3 第二批）。
+    final String? path;
+    if (PlatformShell.instance.hasNativeFileDialog) {
+      path = await pickFile(
+        title: '导入歌单',
+        filter: 'M3U 歌单 (*.m3u;*.m3u8)',
+        pattern: '*.m3u;*.m3u8',
+      );
+    } else {
+      path = await promptPath(
+        context,
+        title: '导入歌单',
+        hint: r'/home/you/Music/list.m3u8',
+        initial: _lib.dir,
+      );
+    }
+    if (path == null || !context.mounted) return;
+    try {
+      final r = await _lists.importM3u(path);
+      if (!context.mounted) return;
+      final String msg;
+      if (r.playlist == null) {
+        msg = '没有可导入的曲目${r.skipped > 0 ? '（${r.skipped} 首不在曲库，先把目录加进扫描根）' : ''}';
+      } else {
+        msg = '已导入「${r.playlist!.name}」· ${r.playlist!.count} 首'
+            '${r.skipped > 0 ? '，跳过 ${r.skipped} 首（不在曲库）' : ''}';
+      }
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(msg),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+        ));
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text('导入失败：$e'),
+          behavior: SnackBarBehavior.floating,
+        ));
+    }
+  }
+
+  Future<void> _newPlaylist(BuildContext context) async {    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('新建歌单'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            isDense: true,
+            hintText: '歌单名',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (v) => Navigator.of(dialogCtx).pop(v),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('取消')),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
+            child: const Text('创建'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    final n = (name ?? '').trim();
+    if (n.isEmpty) return;
+    final p = await _lists.create(n);
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => LocalPlaylistPage(playlistId: p.id)),
+    );
+  }
+
+  Widget _folderList(BuildContext context, ColorScheme scheme) {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+      itemCount: _lib.folders.length,
+      itemBuilder: (context, i) {
+        final f = _lib.folders[i];
+        return ListTile(
+          leading: Icon(Icons.folder_rounded, color: scheme.primary),
+          title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(f.path,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11)),
+          trailing: Text('${f.tracks.length} 首',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          onTap: () => setState(() => _folder = f),
+        );
+      },
+    );
+  }
+
+  Widget _empty(BuildContext context, ColorScheme scheme) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.library_music_outlined,
+                size: 56, color: scheme.onSurfaceVariant),
+            const SizedBox(height: 12),
+            const Text('还没有本地音乐',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Text(
+              '把音乐放进用户「音乐」目录或各盘 Music 文件夹，\n'
+              '也可以指定任意文件夹后重新扫描。',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: _lib.scanning ? null : _lib.scan,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('开始扫描'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: _lib.scanning ? null : _rootsDialog,
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                  label: const Text('指定文件夹'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------ 目录管理
+
+  Future<void> _rootsDialog() async {
     final ctrl = TextEditingController();
     String? hint;
     await showDialog<void>(
@@ -136,36 +1245,38 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       builder: (dialogCtx) => StatefulBuilder(
         builder: (dialogCtx, setDialogState) {
           final scheme = Theme.of(dialogCtx).colorScheme;
+          final roots = _lib.roots;
           void add() {
-            final p = ctrl.text.trim().replaceAll('/', '\\');
+            final p = ctrl.text.trim();
             if (p.isEmpty) return;
             if (!Directory(p).existsSync()) {
               setDialogState(() => hint = '目录不存在：$p');
               return;
             }
-            if (_customPaths.any((e) => e.toLowerCase() == p.toLowerCase())) {
+            if (_lib.customRoots.any((e) => e.toLowerCase() == p.toLowerCase())) {
               setDialogState(() => hint = '该目录已在列表中');
               return;
             }
             setDialogState(() {
-              _customPaths.add(p);
               hint = null;
               ctrl.clear();
             });
-            _saveCustomPaths();
+            _lib.addRoot(p);
           }
 
           return AlertDialog(
             title: const Text('扫描目录'),
             content: SizedBox(
-              width: 420,
+              width: 460,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('自定义目录会和默认目录（用户 音乐/下载/桌面/文档、各盘 Music）一起扫描。',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
+                  Text(
+                    '默认只扫用户「音乐」目录与各盘 Music / 音乐 / 歌曲；\n其他目录（下载、桌面等）请手动添加，避免把缓存和录屏当歌。',
+                    style:
+                        TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
@@ -188,50 +1299,40 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                   ),
                   const SizedBox(height: 8),
                   Flexible(
-                    child: _customPaths.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: Text('还没有自定义目录',
-                                style: TextStyle(color: scheme.onSurfaceVariant)),
-                          )
-                        : ListView.builder(
-                            shrinkWrap: true,
-                            itemCount: _customPaths.length,
-                            itemBuilder: (_, i) {
-                              final p = _customPaths[i];
-                              final exists = Directory(p).existsSync();
-                              return ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(
-                                    exists
-                                        ? Icons.folder_rounded
-                                        : Icons.folder_off_rounded,
-                                    color: exists
-                                        ? scheme.primary
-                                        : scheme.error),
-                                title: Text(p,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis),
-                                subtitle: exists
-                                    ? null
-                                    : Text('目录不存在',
-                                        style: TextStyle(
-                                            fontSize: 11,
-                                            color: scheme.error)),
-                                trailing: IconButton(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: roots.length,
+                      itemBuilder: (_, i) {
+                        final p = roots[i];
+                        final custom = _lib.customRoots
+                            .any((e) => e.toLowerCase() == p.toLowerCase());
+                        final exists = Directory(p).existsSync();
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            exists
+                                ? Icons.folder_rounded
+                                : Icons.folder_off_rounded,
+                            color: exists ? scheme.primary : scheme.error,
+                          ),
+                          title: Text(p,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            custom ? '自定义' : '默认',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          trailing: custom
+                              ? IconButton(
                                   tooltip: '移除',
                                   icon: const Icon(Icons.close_rounded,
                                       size: 18),
-                                  onPressed: () {
-                                    setDialogState(
-                                        () => _customPaths.removeAt(i));
-                                    _saveCustomPaths();
-                                  },
-                                ),
-                              );
-                            },
-                          ),
+                                  onPressed: () => _lib.removeRoot(p),
+                                )
+                              : null,
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -246,76 +1347,46 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       ),
     );
     ctrl.dispose();
-    if (mounted) _scan();
   }
+}
+
+// ============================================================ 小组件
+
+class _AlbumCard extends StatelessWidget {
+  const _AlbumCard({required this.album, required this.onTap});
+
+  final AlbumBucket album;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Row(
-            children: [
-              const Text('本地曲库',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-              const SizedBox(width: 12),
-              Text(_scanning ? '扫描中…' : '共 ${_songs.length} 首',
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 13)),
-              const Spacer(),
-              if (_songs.isNotEmpty)
-                FilledButton.icon(
-                  onPressed: () =>
-                      context.read<PlayerController>().playQueue(_songs, 0),
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('全部播放'),
-                ),
-              const SizedBox(width: 8),
-              IconButton(
-                  tooltip: '扫描目录',
-                  onPressed: _scanning ? null : _managePaths,
-                  icon: const Icon(Icons.create_new_folder_outlined)),
-              const SizedBox(width: 2),
-              IconButton(
-                  tooltip: '重新扫描',
-                  onPressed: _scanning ? null : _scan,
-                  icon: const Icon(Icons.refresh_rounded)),
-            ],
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LayoutBuilder(
+            builder: (context, box) => LocalCover(
+              path: album.coverPath,
+              size: box.maxWidth,
+            ),
           ),
-        ),
-        Expanded(
-          child: _scanning
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null
-                  ? Center(child: Text(_error!))
-                  : _songs.isEmpty
-                      ? const Center(
-                          child: Text(
-                              '没有找到本地音频文件\n（默认扫描：用户 音乐/下载/桌面/文档 及各盘 Music 目录；\n可点右上角文件夹按钮添加自定义目录）',
-                              textAlign: TextAlign.center))
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                          itemCount: _songs.length,
-                          itemBuilder: (context, i) {
-                            final s = _songs[i];
-                            return ListTile(
-                              dense: true,
-                              leading: const Icon(Icons.audio_file_outlined),
-                              title: Text(s.name,
-                                  maxLines: 1, overflow: TextOverflow.ellipsis),
-                              subtitle: Text(s.filePath ?? '',
-                                  maxLines: 1, overflow: TextOverflow.ellipsis),
-                              onTap: () => context
-                                  .read<PlayerController>()
-                                  .playQueue(_songs, i),
-                            );
-                          },
-                        ),
-        ),
-      ],
+          const SizedBox(height: 8),
+          Text(album.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          Text(
+            '${album.artist} · ${album.tracks.length} 首',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
     );
   }
 }

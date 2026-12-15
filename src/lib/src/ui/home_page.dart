@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../app_version.dart';
 import '../services/profile_store.dart';
+import '../services/source_hub.dart';
 import '../services/update_service.dart';
 import '../state/auth_controller.dart';
 import '../state/sleep_timer_controller.dart';
@@ -52,7 +53,27 @@ class _HomePageState extends State<HomePage> {
     '本地', '发现', '歌单', '播客', '搜索', '设置',
   ];
 
-  void _select(int i) => setState(() => _tab = i);
+  void _select(int i) => setState(() {
+        _tab = i;
+        _visited.add(i);
+      });
+
+  /// 已访问过的页签。`IndexedStack` 会构建全部子页，导致启动瞬间四个在线页
+  /// 一起发请求（无插件时必然全部失败）。改成懒构建：没进去过的槽先放空盒。
+  final Set<int> _visited = <int>{0};
+
+  Widget _pageAt(int i) {
+    if (!_visited.contains(i)) return const SizedBox.shrink();
+    return switch (i) {
+      0 => const LocalLibraryPage(),
+      1 => const DiscoveryPage(),
+      2 => const PlaylistsPage(),
+      3 => const PodcastsPage(),
+      4 => const SearchPage(),
+      _ => const SettingsPage(),
+    };
+  }
+
 
   Timer? _updateTimer;
 
@@ -61,12 +82,29 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     // 启动后延迟静默检查一次；失败不打扰用户。
     _updateTimer = Timer(const Duration(seconds: 10), _silentUpdateCheck);
+    // 在线分组是否成立由插件决定：插件被卸载时立刻收回导航项并回落本地曲库。
+    SourceHub.instance.onlineVersion.addListener(_onOnlineChanged);
   }
 
   @override
   void dispose() {
+    SourceHub.instance.onlineVersion.removeListener(_onOnlineChanged);
     _updateTimer?.cancel();
     super.dispose();
+  }
+
+  void _onOnlineChanged() {
+    if (!mounted) return;
+    final online = SourceHub.instance.hasOnlineSource;
+    setState(() {
+      if (!online && _tab >= 1 && _tab <= 4) _tab = 0;
+    });
+  }
+
+  /// 当前可见页签：在线源不存在时，1–4（发现/歌单/播客/搜索）整体不出现。
+  List<int> get _visibleTabs {
+    final online = SourceHub.instance.hasOnlineSource;
+    return <int>[0, if (online) ...[1, 2, 3, 4], 5];
   }
 
   Future<void> _silentUpdateCheck() async {
@@ -83,7 +121,10 @@ class _HomePageState extends State<HomePage> {
         duration: const Duration(seconds: 8),
         action: SnackBarAction(
           label: '查看',
-          onPressed: () => setState(() => _tab = 5),
+          onPressed: () => setState(() {
+            _tab = 5;
+            _visited.add(5);
+          }),
         ),
       ));
     } catch (_) {
@@ -138,14 +179,7 @@ class _HomePageState extends State<HomePage> {
               constraints: const BoxConstraints(maxWidth: 1080),
               child: IndexedStack(
                 index: _tab,
-                children: const [
-                  LocalLibraryPage(),
-                  DiscoveryPage(),
-                  PlaylistsPage(),
-                  PodcastsPage(),
-                  SearchPage(),
-                  SettingsPage(),
-                ],
+                children: [for (var i = 0; i < _items.length; i++) _pageAt(i)],
               ),
             ),
           ),
@@ -155,13 +189,14 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // —— Compact：底部 NavigationBar ——
+  // —— Compact：底部 NavigationBar（仅渲染可见页签）——
   Widget _bottomNav(BuildContext context) {
+    final tabs = _visibleTabs;
     return NavigationBar(
-      selectedIndex: _tab,
-      onDestinationSelected: _select,
+      selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
+      onDestinationSelected: (i) => _select(tabs[i]),
       destinations: [
-        for (var i = 0; i < _items.length; i++)
+        for (final i in tabs)
           NavigationDestination(
             icon: Icon(_items[i].$1),
             selectedIcon: Icon(_items[i].$2),
@@ -171,23 +206,24 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // —— Medium：NavigationRail ——
+  // —— Medium：NavigationRail（仅渲染可见页签）——
   Widget _rail(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tabs = _visibleTabs;
     return NavigationRail(
-      selectedIndex: _tab,
-      onDestinationSelected: _select,
+      selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
+      onDestinationSelected: (i) => _select(tabs[i]),
       extended: false,
       leading: Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Icon(Icons.graphic_eq_rounded, size: 30, color: scheme.primary),
       ),
       destinations: [
-        for (final it in _items)
+        for (final i in tabs)
           NavigationRailDestination(
-            icon: Icon(it.$1),
-            selectedIcon: Icon(it.$2),
-            label: Text(it.$3),
+            icon: Icon(_items[i].$1),
+            selectedIcon: Icon(_items[i].$2),
+            label: Text(_items[i].$3),
           ),
       ],
     );
@@ -221,11 +257,16 @@ class _HomePageState extends State<HomePage> {
           ),
           // —— 本地 ——
           _navItem(0, _items[0].$1, _items[0].$2, _items[0].$3),
-          // —— 流媒体 · 网易云音乐（当前唯一在线源）——
-          const _SectionLabel('流媒体 · 网易云音乐'),
-          for (var i = 1; i <= 5; i++)
-            _navItem(i, _items[i].$1, _items[i].$2, _items[i].$3),
+          // —— 在线：由插件提供，插件不存在时整组不渲染（设置 → 插件）——
+          if (SourceHub.instance.hasOnlineSource) ...[
+            const _SectionLabel('流媒体'),
+            for (var i = 1; i <= 4; i++)
+              _navItem(i, _items[i].$1, _items[i].$2, _items[i].$3),
+          ],
           const Spacer(),
+          // —— 设置：常驻，不随在线源消失 ——
+          _navItem(5, _items[5].$1, _items[5].$2, _items[5].$3),
+          const SizedBox(height: 6),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: _SideUser(),
@@ -309,22 +350,13 @@ class _SideUser extends StatelessWidget {
     return Consumer<AuthController>(
       builder: (context, auth, _) {
         final profile = auth.profile;
+        final phase = auth.phase;
+        final title = authChipTitle(phase, nickname: profile?.nickname);
+        final subtitle = authChipSubtitle(phase);
+        final hasAvatar = profile?.avatarUrl.isNotEmpty ?? false;
         return InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () {
-            if (profile == null) {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const LoginPage()),
-              );
-              return;
-            }
-            // 打开账号信息页（含退出登录入口）。
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const AccountPage()),
-            );
-          },
+          onTap: () => _onTap(context, phase),
           child: Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
@@ -336,26 +368,40 @@ class _SideUser extends StatelessWidget {
                 CircleAvatar(
                   radius: 16,
                   backgroundColor: scheme.surfaceContainerHighest,
-                  backgroundImage: (profile?.avatarUrl.isNotEmpty ?? false)
-                      ? ncmImageProvider(profile!.avatarUrl)
-                      : null,
-                  child: profile?.avatarUrl.isNotEmpty ?? false
-                      ? null
-                      : Icon(Icons.person, size: 18, color: scheme.onSurfaceVariant),
+                  backgroundImage:
+                      hasAvatar ? ncmImageProvider(profile!.avatarUrl) : null,
+                  child: hasAvatar ? null : _avatarIcon(phase, scheme),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    profile?.nickname ?? '未登录',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context)
-                        .textTheme
-                        .labelLarge
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelLarge
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      if (subtitle != null)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelSmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                    ],
                   ),
                 ),
-                if (profile == null)
+                // 只有「真的可以去登录」时才摆箭头；离线态点了只提示，不引导登录。
+                if (phase == AuthPhase.signedOut)
                   Icon(Icons.chevron_right_rounded,
                       size: 18, color: scheme.onSurfaceVariant),
               ],
@@ -364,6 +410,44 @@ class _SideUser extends StatelessWidget {
         );
       },
     );
+  }
+
+  /// 头像位的兜底图标。
+  ///
+  /// 这几个码位由 `_setup\make_icon_font.ps1` 显式追加进字体子集（脚本里有 `$extra`
+  /// 清单）。新增图标时**必须**同时更新那个清单并重跑脚本，否则画出来是空字形
+  /// （红线 52；2026-12-14 第一次就是这么踩的）。
+  Widget _avatarIcon(AuthPhase phase, ColorScheme scheme) {
+    final icon = switch (phase) {
+      AuthPhase.offline => Icons.cloud_off_rounded,
+      AuthPhase.booting => Icons.hourglass_top_rounded,
+      _ => Icons.person,
+    };
+    return Icon(icon, size: 18, color: scheme.onSurfaceVariant);
+  }
+
+  void _onTap(BuildContext context, AuthPhase phase) {
+    switch (authActionFor(phase)) {
+      case AuthAction.openAccount:
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const AccountPage()),
+        );
+      case AuthAction.openLogin:
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const LoginPage()),
+        );
+      case AuthAction.showOfflineHint:
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(kOfflineHint),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      case AuthAction.none:
+        break;
+    }
   }
 }
 
@@ -377,19 +461,36 @@ class _TopAccount extends StatelessWidget {
     return Consumer<AuthController>(
       builder: (context, auth, _) {
         final profile = auth.profile;
+        final phase = auth.phase;
         final hasAvatar = profile?.avatarUrl.isNotEmpty ?? false;
         return Tooltip(
-          message: profile?.nickname ?? '登录网易云账号',
+          message: phase == AuthPhase.offline
+              ? '离线（账号未确认）'
+              : (profile?.nickname ?? '登录网易云账号'),
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      profile == null ? const LoginPage() : const AccountPage(),
-                ),
-              );
+              switch (authActionFor(phase)) {
+                case AuthAction.openAccount:
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AccountPage()),
+                  );
+                case AuthAction.openLogin:
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const LoginPage()),
+                  );
+                case AuthAction.showOfflineHint:
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(kOfflineHint),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                case AuthAction.none:
+                  break;
+              }
             },
             child: CircleAvatar(
               radius: 15,
@@ -398,8 +499,13 @@ class _TopAccount extends StatelessWidget {
                   hasAvatar ? ncmImageProvider(profile!.avatarUrl) : null,
               child: hasAvatar
                   ? null
-                  : Icon(Icons.person,
-                      size: 18, color: scheme.onSurfaceVariant),
+                  : Icon(
+                      phase == AuthPhase.offline
+                          ? Icons.cloud_off_rounded
+                          : Icons.person,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    ),
             ),
           ),
         );

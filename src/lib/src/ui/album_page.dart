@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
@@ -36,7 +36,12 @@ class _AlbumPageState extends State<AlbumPage> {
       _error = null;
     });
     try {
-      final json = await context.read<NcmApi>().albumDetail(widget.albumId);
+      final res = await context
+          .read<MusicSource>()
+          .raw('albumDetail', {'id': widget.albumId});
+      final json = res is Map
+          ? Map<String, dynamic>.from(res)
+          : <String, dynamic>{};
       _album = (json['album'] as Map?)?.cast<String, dynamic>();
       final songs = json['songs'] as List? ?? const [];
       // 专辑接口的曲目常不带 al.picUrl（封面在 album.picUrl 上），

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 import '../state/player_controller.dart';
 import 'playlist_detail_page.dart';
 
@@ -77,7 +77,9 @@ class _DjTabState extends State<_DjTab> {
       _error = null;
     });
     try {
-      final list = await context.read<NcmApi>().djProgramRecommend(limit: 20);
+      final res =
+          await context.read<MusicSource>().raw('djProgramRecommend', {'limit': 20});
+      final list = res is List ? res : const [];
       if (mounted) setState(() => _items = list);
     } catch (e) {
       if (mounted) _error = '播客加载失败：$e';
@@ -163,10 +165,16 @@ class _DjTabState extends State<_DjTab> {
 
   Future<void> _openRadio(num radioId, String title) async {
     if (radioId == 0) return;
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     List<dynamic> programs = [];
     try {
-      programs = await api.djPrograms(radioId.toInt(), limit: 50, asc: true);
+      final res = await api.raw('djPrograms', {
+        'radioId': radioId.toInt(),
+        'limit': 50,
+        'offset': 0,
+        'asc': true,
+      });
+      programs = res is List ? res : [];
     } catch (_) {}
     if (!mounted) return;
     showModalBottomSheet<void>(
@@ -265,16 +273,28 @@ class _AudiobookTabState extends State<_AudiobookTab> {
       _loading = true;
       _error = null;
     });
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     try {
-      final pl = await api.search(kw, type: 1000, limit: 30);
+      final plRes = await api.raw('search', {
+        'keyword': kw,
+        'type': 1000,
+        'limit': 30,
+      });
+      final pl = plRes is Map ? Map<String, dynamic>.from(plRes) : <String, dynamic>{};
       if (!mounted) return;
       _playlists = ((pl['result'] as Map?)?['playlists'] as List?) ?? const [];
       _radios = ((pl['result'] as Map?)?['djRadios'] as List?) ?? const [];
       // djRadios 不在歌单搜索结果里时，单独搜一次电台。
       if (_radios.isEmpty) {
         try {
-          final dj = await api.search(kw, type: 1009, limit: 15);
+          final djRes = await api.raw('search', {
+            'keyword': kw,
+            'type': 1009,
+            'limit': 15,
+          });
+          final dj = djRes is Map
+              ? Map<String, dynamic>.from(djRes)
+              : <String, dynamic>{};
           if (mounted) {
             _radios = ((dj['result'] as Map?)?['djRadios'] as List?) ??
                 ((dj['result'] as Map?)?['djprograms'] as List?) ??
@@ -391,10 +411,16 @@ class _AudiobookTabState extends State<_AudiobookTab> {
 
   Future<void> _openRadio(int radioId, String title) async {
     if (radioId == 0) return;
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     List<dynamic> programs = [];
     try {
-      programs = await api.djPrograms(radioId, limit: 50, asc: true);
+      final res = await api.raw('djPrograms', {
+        'radioId': radioId,
+        'limit': 50,
+        'offset': 0,
+        'asc': true,
+      });
+      programs = res is List ? res : [];
     } catch (_) {}
     if (!mounted) return;
     showModalBottomSheet<void>(

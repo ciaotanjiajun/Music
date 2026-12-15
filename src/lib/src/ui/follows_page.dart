@@ -2,7 +2,7 @@ import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 
 /// “我的关注”页：列出关注的人。
 class FollowsPage extends StatefulWidget {
@@ -31,8 +31,11 @@ class _FollowsPageState extends State<FollowsPage> {
       _error = null;
     });
     try {
-      final list =
-          await context.read<NcmApi>().userFollows(widget.uid, limit: 100);
+      final res = await context.read<MusicSource>().raw('userFollows', {
+        'uid': widget.uid,
+        'limit': 100,
+      });
+      final list = res is List ? res : const [];
       if (mounted) _follows = list;
     } catch (e) {
       if (mounted) _error = '加载失败：$e';

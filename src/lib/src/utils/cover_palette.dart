@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -13,9 +14,15 @@ import '../ui/net_image.dart';
 /// 让全局强调色 / 进度条 / 播放页背景渐变都随封面变化。
 ///
 /// 取色为纯 Dart（dart:ui 解码 + 逐像素采样），不依赖额外插件。
+/// 本地曲目的封面是磁盘文件（`library\covers\`），走读盘；网络封面走 http。
 Future<Color?> extractAccentFromCover(String url) async {
   if (url.isEmpty) return null;
+  final local = isLocalImagePath(url);
   try {
+    if (local) {
+      final bytes = await File(url).readAsBytes();
+      return bytes.isEmpty ? null : await _accentFromBytes(bytes);
+    }
     final resp = await http
         .get(Uri.parse(ncmImgUrl(url)), headers: ncmImgHeaders)
         .timeout(const Duration(seconds: 8));

@@ -4,15 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_version.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
+import '../services/app_settings.dart';
 import '../services/download_manager.dart';
 import '../services/float_lyric_service.dart';
-import '../services/rust_core.dart';
 import '../services/update_service.dart';
 import '../state/lyric_controller.dart';
 import '../state/monet_controller.dart';
 import 'brand_mark.dart';
 import 'media_diag_page.dart';
+import 'plugins_page.dart';
+import '../framework/platform/platform_shell.dart';
 
 /// 设置页：音质、播放过渡、关于。
 class SettingsPage extends StatefulWidget {
@@ -146,7 +148,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final api = context.watch<NcmApi>();
+    final api = context.watch<AppSettings>();
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     return ListView(
@@ -405,7 +407,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         fontSize: 12, color: scheme.onSurfaceVariant)),
                 onChanged: (v) {
                   api.setCloseToTray(v);
-                  RustCore.shellSetCloseToTray(v);
+                  PlatformShell.instance.setCloseToTray(v);
                   setState(() {});
                 },
               ),
@@ -421,6 +423,20 @@ class _SettingsPageState extends State<SettingsPage> {
                     builder: (_) => const MediaSessionDiagPage())),
               ),
             ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        _sectionCard(
+          context,
+          title: '插件',
+          child: ListTile(
+            leading: Icon(Icons.extension_rounded, color: scheme.primary),
+            title: const Text('插件管理'),
+            subtitle: Text('在线能力由插件提供；安装插件后侧边栏才出现在线分组',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const PluginsPage())),
           ),
         ),
         const SizedBox(height: 16),
@@ -500,7 +516,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _showDownloads(BuildContext context) {
-    final api = context.read<NcmApi>();
+    final api = context.read<MusicSource>();
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -609,7 +625,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _floatStylePanel(BuildContext context, NcmApi api) {
+  Widget _floatStylePanel(BuildContext context, AppSettings api) {
     final scheme = Theme.of(context).colorScheme;
     const styles = ['简约单行', '双行歌词', '大字醒目'];
     Future<void> refresh() async {

@@ -1,3 +1,4 @@
+import 'dart:io' as io;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -91,8 +92,30 @@ class NcmImageProvider extends ImageProvider<NcmImageProvider> {
 /// 带网络图片的 Provider（`CircleAvatar.backgroundImage` 等使用）。
 ImageProvider<Object> ncmImageProvider(String url) => NcmImageProvider(url);
 
-/// 网络图片：修正协议相对地址 + 显式拉取字节解码，
-/// 加载失败或地址为空时回退到占位图。
+/// 这个地址是不是**磁盘上的图片文件**（而不是网络地址）。
+///
+/// 本地曲目的内嵌封面会落地到 `library\covers\`，`Song.coverUrl` 里放的就是
+/// 这个文件路径；这里统一判断，避免调用方到处写 if。
+bool isLocalImagePath(String u) {
+  if (u.isEmpty) return false;
+  final lower = u.toLowerCase();
+  if (lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      lower.startsWith('//') ||
+      lower.startsWith('data:')) {
+    return false;
+  }
+  try {
+    return io.File(u).existsSync();
+  } catch (_) {
+    return false;
+  }
+}
+
+/// 封面：网络地址走带防盗链的图片通道，本地文件直接读盘（同一个入口）。
+///
+/// 本地曲目以前在这里只能落占位图（歌曲封面在曲库落地成文件路径，网络组件不认），
+/// 现在播放页 / 迷你条 / 队列 / 弹层共用这一个入口，都能显示内嵌封面。
 Widget ncmImage(
   String url, {
   double? width,
@@ -111,6 +134,16 @@ Widget ncmImage(
       child: errorBuilder != null
           ? Builder(builder: (c) => errorBuilder(c, 'no-image', StackTrace.empty))
           : placeholder,
+    );
+  }
+  if (isLocalImagePath(u)) {
+    return Image.file(
+      io.File(u),
+      width: width,
+      height: height,
+      fit: fit,
+      cacheWidth: width == null ? null : (width * 2.5).round(),
+      errorBuilder: err,
     );
   }
   return Image(

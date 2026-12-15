@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../framework/platform/platform_shell.dart';
 import '../services/rust_core.dart';
 import '../state/player_controller.dart';
 
@@ -42,8 +43,8 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
     setState(() => _busy = true);
     final diag = RustCore.smtcDiag();
     final hwnd = RustCore.smtcDiagHwnd();
-    final tray = RustCore.shellTrayAlive();
-    final vis = RustCore.shellMainVisible();
+    final tray = PlatformShell.instance.trayAlive();
+    final vis = PlatformShell.instance.mainVisible();
     final path = RustCore.smtcLogPath();
     var lines = <String>[];
     if (path != null) {
@@ -161,7 +162,7 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
                 children: [
                   FilledButton.tonalIcon(
                     onPressed: () {
-                      RustCore.smtcInit();
+                      PlatformShell.instance.mediaInit();
                       _refresh();
                     },
                     icon: const Icon(Icons.restart_alt_rounded),

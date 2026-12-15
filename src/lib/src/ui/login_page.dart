@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
+import '../netease/ncm_exception.dart';
 import '../state/auth_controller.dart';
 import 'brand_mark.dart';
 
@@ -230,24 +231,23 @@ class _QrLoginTabState extends State<QrLoginTab> {
       final json = await auth.api.qrCheck(key);
       if (!mounted) return;
       _failCount = 0;
-      switch (json['code'] as int?) {
-        case 801:
+      switch (json.status) {
+        case QrStatus.waiting:
           // 等待扫码：保持现状。
           break;
-        case 802:
+        case QrStatus.scanned:
           setState(() {
             _error = null;
             _status = '已扫描，请在手机上点击确认';
           });
-        case 803:
+        case QrStatus.authorized:
           _poll?.cancel();
           setState(() {
             _error = null;
             _status = '登录成功，正在同步账号…';
           });
-          // 803 的登录 cookie 在响应体里，先并入会话再同步账号。
-          auth.api.captureQrCookies(json);
-          final ok = await auth.onQrLoginSuccess(json);
+          // 会话 cookie 由源侧落盘，这里只负责同步账号资料。
+          final ok = await auth.onQrLoginSuccess();
           if (!mounted) return;
           if (!ok) {
             setState(() {
@@ -257,13 +257,15 @@ class _QrLoginTabState extends State<QrLoginTab> {
           } else if (Navigator.of(context).canPop()) {
             Navigator.of(context).pop();
           }
-        case 800:
+        case QrStatus.expired:
           // 二维码过期：自动换新码，无需手动刷新。
           setState(() {
             _error = '二维码已过期，正在自动刷新…';
             _status = _error!;
           });
           await _refresh();
+        case QrStatus.failed:
+          break;
       }
     } on NcmException catch (e) {
       _failCount++;
@@ -279,7 +281,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
         if (_failCount == 3) {
           // 连续失败：清掉可能已损坏的会话 cookie 后自动重试。
           try {
-            context.read<AuthController>().api.clearCookies();
+            await context.read<AuthController>().api.logout();
           } catch (_) {}
         }
         setState(() {
