@@ -1,4 +1,4 @@
-/// 「N 首暂时找不到文件」的清单，带**重新定位**与**清理**两个出口。
+/// 「N 首暂时找不到文件」的清单，带**重新定位**、**撤销回填**与**清理**三个出口。
 ///
 /// 为什么需要它：歌单里的路径可以长期失效（外置盘没插、文件被移走、改了名），
 /// 老的实现只在页头报个数，用户既看不见是哪几首，也既不能救也不能清——坏歌单
@@ -6,24 +6,40 @@
 /// 一次性清理」。
 ///
 /// 只做呈现：数据由调用方给（`LocalPlaylistService.missingPathsOf`），动作通过
-/// [onRelink] / [onClean] 回传，所以这个文件不 import 任何服务，`flutter test`
-/// 直接可测（红线 65）。重新定位成功后就地把那一行从清单里去掉，标题数量同步
-/// 递减——用户能立刻看到「少了一条」。
+/// [onRelink] / [onRelinkMany] / [onUndo] / [onClean] 回传，所以这个文件不 import
+/// 任何服务，`flutter test` 直接可测（红线 65）。重新定位成功后就地把那一行从
+/// 清单里去掉，标题数量同步递减——用户能立刻看到「少了一条」。
+///
+/// 续57：**提示画在清单自己顶部，不再走 SnackBar**。清单是 `showModalBottomSheet`
+/// 弹出来的，Scaffold 的 SnackBar 画在它下面被挡住——续54/55 的「撤销」与失败
+/// 文案（没对上 / 没改动）用户根本看不见。现在：
+/// - 成功（单条或批量）：顶部常驻「已重新定位 N 首 · 撤销」，点了就**按原位置回填**，
+///   回填哪几行由 `onUndo` 返回的「真的撤回的旧路径」决定，不靠猜；
+/// - 撤回 0 条：明说「没撤回…」，行不回填；
+/// - 失败 / 没对上 / 平台不支持多选：顶部一条 4 秒后自动收起的提示（`RelinkNotice`）。
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../library/local_playlist.dart' show playlistFileName, playlistParentDir;
+import '../library/relink_flow.dart';
 
 /// 打开失效条目清单。
 ///
-/// [onRelink] 返回 true 表示这条已经修好（会从清单里消失）；[onClean] 由调用方
-/// 负责二次确认与落库。
+/// [onRelink] 返回单条结局：`applied` 会从清单里消失并给「撤销」；`rejected`
+/// 原地提示没改动；`pickedNothing` 什么都不说。
+/// [onRelinkMany] 返回批量结局（见 [RelinkResult]）。
+/// [onUndo] 撤销最近一次成功的重新定位：入参是「旧 → 新」，返回**真的撤回并
+/// 恢复原路径**的旧路径（按它逐行回填）。
+/// [onClean] 由调用方负责二次确认与落库。
 Future<void> showMissingTracksSheet(
   BuildContext context, {
   required List<String> paths,
-  required Future<bool> Function(String oldPath) onRelink,
-  Future<List<String>> Function()? onRelinkMany,
+  required Future<SingleRelinkResult> Function(String oldPath) onRelink,
+  Future<RelinkResult> Function()? onRelinkMany,
+  Future<List<String>> Function(Map<String, String> oldToNew)? onUndo,
   required Future<void> Function() onClean,
 }) {
   return showModalBottomSheet<void>(
@@ -34,6 +50,7 @@ Future<void> showMissingTracksSheet(
       paths: paths,
       onRelink: onRelink,
       onRelinkMany: onRelinkMany,
+      onUndo: onUndo,
       onClean: () async {
         Navigator.of(sheetCtx).pop();
         await onClean();
@@ -48,16 +65,20 @@ class MissingTracksSheet extends StatefulWidget {
     required this.paths,
     required this.onRelink,
     this.onRelinkMany,
+    this.onUndo,
     required this.onClean,
   });
 
-  /// 失效条目的**原始路径**（顺序与歌单一致）。
+  /// 失效条目的**原始路径**（顺序与歌单一致；撤销回填以它为准）。
   final List<String> paths;
 
-  final Future<bool> Function(String oldPath) onRelink;
+  final Future<SingleRelinkResult> Function(String oldPath) onRelink;
 
-  /// 一次选一批文件、按文件名自动配对；返回真正修好的旧路径（用于从清单里去掉）。
-  final Future<List<String>> Function()? onRelinkMany;
+  /// 一次选一批文件、按文件名自动配对；返回结局（`fixed` 是真正修好的旧路径）。
+  final Future<RelinkResult> Function()? onRelinkMany;
+
+  /// 撤销最近一次成功的重新定位。返回真的撤回的旧路径（空表 = 一条都没撤回来）。
+  final Future<List<String>> Function(Map<String, String> oldToNew)? onUndo;
 
   final Future<void> Function() onClean;
 
@@ -66,22 +87,91 @@ class MissingTracksSheet extends StatefulWidget {
 }
 
 class _MissingTracksSheetState extends State<MissingTracksSheet> {
-  late final List<String> _paths = List<String>.from(widget.paths);
+  late List<String> _paths = List<String>.from(widget.paths);
+
+  /// 顶部提示条（续57）：最近一次操作的结果；null = 不显示。
+  RelinkNotice? _notice;
+
+  /// 这次可撤销的「旧 → 新」；只含真的改成功的条目（`appliedPairsOf`）。
+  Map<String, String> _undoPairs = const <String, String>{};
+
+  Timer? _hideTimer;
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
+  /// 换一条提示（null = 收起）。可撤销的常驻，被动提示按 `seconds` 自动收起。
+  ///
+  /// `canUndo` 为真但手里没有任何配对（不该发生）时并入被动提示处理——
+  /// 给一个点下去什么都不做的「撤销」比不给更糟。
+  void _setNotice(RelinkNotice? notice, {Map<String, String> undoPairs = const {}}) {
+    _hideTimer?.cancel();
+    _hideTimer = null;
+    final canUndo = notice != null && notice.canUndo && undoPairs.isNotEmpty;
+    setState(() {
+      _notice = notice;
+      _undoPairs = canUndo ? undoPairs : const <String, String>{};
+    });
+    if (notice != null && !canUndo && notice.seconds > 0) {
+      _hideTimer = Timer(Duration(seconds: notice.seconds), () {
+        if (!mounted) return;
+        setState(() => _notice = null);
+      });
+    }
+  }
 
   Future<void> _relink(String path) async {
-    final ok = await widget.onRelink(path);
-    if (!ok || !mounted) return;
-    setState(() => _paths.remove(path));
+    final r = await widget.onRelink(path);
+    if (!mounted) return;
+    final spec = singleRelinkNoticeFor(r);
+    if (r.outcome == SingleRelinkOutcome.applied) {
+      setState(() => _paths.remove(path));
+      final newPath = r.newPath;
+      _setNotice(
+        spec,
+        undoPairs: newPath == null ? const {} : {path: newPath},
+      );
+      return;
+    }
+    // 取消（pickedNothing）什么都不说，也不动上一条还挂着的提示。
+    if (spec != null) _setNotice(spec);
   }
 
   Future<void> _relinkMany() async {
-    final fixed = await widget.onRelinkMany?.call() ?? const <String>[];
-    if (fixed.isEmpty || !mounted) return;
-    setState(() {
-      for (final p in fixed) {
-        _paths.remove(p);
-      }
-    });
+    final r = await widget.onRelinkMany?.call() ??
+        const RelinkResult(outcome: RelinkOutcome.cancelled);
+    if (!mounted) return;
+    final spec = relinkNoticeFor(r);
+    if (r.outcome == RelinkOutcome.applied && r.fixed.isNotEmpty) {
+      setState(() {
+        for (final p in r.fixed) {
+          _paths.remove(p);
+        }
+      });
+    }
+    if (spec != null) {
+      _setNotice(spec, undoPairs: appliedPairsOf(r));
+    }
+  }
+
+  Future<void> _undo() async {
+    final pairs = _undoPairs;
+    if (pairs.isEmpty) return;
+    final restored = await widget.onUndo?.call(pairs) ?? const <String>[];
+    if (!mounted) return;
+    if (restored.isNotEmpty) {
+      setState(() {
+        _paths = restoreMissingRows(
+          originalOrder: widget.paths,
+          current: _paths,
+          restored: restored,
+        );
+      });
+    }
+    _setNotice(undoRelinkNoticeFor(restored));
   }
 
   @override
@@ -114,6 +204,15 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
             ),
+            if (_notice != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: _NoticeBar(
+                  notice: _notice!,
+                  canUndo: _notice!.canUndo && _undoPairs.isNotEmpty,
+                  onUndo: _undo,
+                ),
+              ),
             if (n == 0)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -163,6 +262,61 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 清单顶部的提示条（续57）：一行字 + 可选「撤销」。
+///
+/// 用 `secondaryContainer` 的 M3 纯色块（无渐变），整条不挡列表；「撤销」是
+/// 行内唯一的文字按钮。
+class _NoticeBar extends StatelessWidget {
+  const _NoticeBar({
+    required this.notice,
+    required this.canUndo,
+    required this.onUndo,
+  });
+
+  final RelinkNotice notice;
+  final bool canUndo;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.secondaryContainer,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 40),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(12, 4, canUndo ? 4 : 12, 4),
+          child: Row(
+            children: [
+              Icon(Icons.check_circle_outline_rounded,
+                  size: 18, color: scheme.onSecondaryContainer),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  notice.message,
+                  style: TextStyle(
+                      fontSize: 13, color: scheme.onSecondaryContainer),
+                ),
+              ),
+              if (canUndo)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: onUndo,
+                  child: const Text('撤销', style: TextStyle(fontSize: 12)),
+                ),
+            ],
+          ),
         ),
       ),
     );

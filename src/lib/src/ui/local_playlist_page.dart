@@ -593,7 +593,12 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   ///
   /// 没有原生文件对话框的平台（macOS/Linux）退回手填路径，功能照常成立（S2.3）。
   /// 失败（新路径已指向歌单里另一条）如实说，不做静默替换。
-  Future<bool> _relinkOne(LocalPlaylist p, String oldPath) async {
+  ///
+  /// 续57：只回**结局**，不再在这里弹 SnackBar——它会被失效清单（modal sheet）
+  /// 挡住；提示与「撤销」统一由清单顶部那条给。成功时把新路径带回去，清单据此
+  /// 记下「旧 → 新」用于撤销回填。
+  Future<SingleRelinkResult> _relinkOne(
+      LocalPlaylist p, String oldPath) async {
     final svc = LocalPlaylistService.instance;
     const filter =
         '音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma)';
@@ -614,30 +619,34 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
         initial: oldPath,
       );
     }
-    if (picked == null || !mounted) return false;
+    if (picked == null || !mounted) {
+      return const SingleRelinkResult(SingleRelinkOutcome.pickedNothing);
+    }
     final ok = await svc.relinkTrack(p.id, oldPath, picked);
-    if (!mounted) return false;
-    _toast(ok
-        ? '已重新定位到 ${playlistFileName(picked)}'
-        : '没改动：这个路径已经指向歌单里的另一条');
-    return ok;
+    if (!mounted) {
+      return const SingleRelinkResult(SingleRelinkOutcome.pickedNothing);
+    }
+    return ok
+        ? SingleRelinkResult(SingleRelinkOutcome.applied, newPath: picked)
+        : const SingleRelinkResult(SingleRelinkOutcome.rejected);
   }
 
   /// 批量重新定位：一次选多个文件，按**文件名**自动配给失效条目。
   ///
   /// 只做无歧义配对（同名多份就不配），逐条仍走 `replaceTrackPath` 的四条规则。
-  /// 返回真正修好的旧路径，供清单把对应行去掉。
+  /// 返回结局（`fixed` 是真正修好的旧路径），供清单去掉对应行并挂「撤销」。
   ///
   /// 续53：流程（选文件 → 配对 → 预览 → 落库）交给 `RelinkFlow`，这里只提供
-  /// **只有页面层能提供**的东西：原生多选、磁盘大小、歌单快照、对话框、toast。
+  /// **只有页面层能提供**的东西：原生多选、磁盘大小、歌单快照、对话框。
   /// 顺序约束（没配上不弹确认、没确认不落库）由流程层守，`verify_relink_flow` 钉住。
-  Future<List<String>> _relinkMany(LocalPlaylist p, List<String> missing) async {
+  /// 续57：结局原样交回清单，由清单顶部的提示条出文案与「撤销」（SnackBar 在
+  /// modal sheet 下面看不见）；平台不支持多选也走同一条路（`unsupported`）。
+  Future<RelinkResult> _relinkMany(LocalPlaylist p, List<String> missing) async {
     const filter =
         '音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma)';
     const pattern = '*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma';
     if (!PlatformShell.instance.hasNativeFileDialog) {
-      _toast('这个平台暂不支持一次选多个文件，请逐条重新定位');
-      return const <String>[];
+      return const RelinkResult(outcome: RelinkOutcome.unsupported);
     }
     final flow = RelinkFlow(
       pick: (initialDir) => pickFiles(
@@ -659,31 +668,15 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       apply: (pairs) => LocalPlaylistService.instance.relinkTracks(p.id, pairs),
     );
     final r = await flow.run(missing: missing, existing: p.tracks);
-    if (!mounted) return const <String>[];
-    // 续54：批量应用后给一次「撤销」——配错专辑是这类操作最贵的错误。
-    // 撤销只针对**真的改成功**的条目，避免把没动过的路径也反向改坏。
-    // 续55：弹什么、给不给撤销、停几秒，全部由 `relinkToastFor` 决定，页面只照画。
-    _showRelinkToast(p, r);
-    return r.outcome == RelinkOutcome.applied ? r.fixed : const <String>[];
-  }
-
-  /// 按流程层给的规格弹提示（续55）；`relinkToastFor` 返回 null 就什么都不弹。
-  void _showRelinkToast(LocalPlaylist p, RelinkResult r) {
-    final spec = relinkToastFor(r);
-    if (spec == null) return;
-    final undo = appliedPairsOf(r);
-    if (spec.actionLabel != null && undo.isNotEmpty) {
-      _toastWithAction(spec.message, spec.actionLabel!, () async {
-        final n = await LocalPlaylistService.instance.undoRelink(p.id, undo);
-        if (!mounted) return;
-        _toast(n == 0 ? '没撤回：这些条目已经不在新位置上了' : '已撤销 $n 首，恢复原路径');
-      }, seconds: spec.seconds);
-    } else {
-      _toast(spec.message, seconds: spec.seconds);
-    }
+    if (!mounted) return const RelinkResult(outcome: RelinkOutcome.cancelled);
+    return r;
   }
 
   /// 打开「失效条目」清单；清理要二次确认，且只动歌单不动文件。
+  ///
+  /// 续57：撤销（单条与批量共用一条路）由清单顶部「撤销」触发 → 带着它记下的
+  /// 「旧 → 新」回到这里 → `svc.undoRelinkDetailed` 返回真的撤回的旧路径 →
+  /// 清单据此按原位置回填（不回填 0 条时明说没撤成）。
   Future<void> _openMissing(BuildContext context, LocalPlaylist p) async {
     final svc = LocalPlaylistService.instance;
     final paths = svc.missingPathsOf(p);
@@ -696,6 +689,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       paths: paths,
       onRelink: (oldPath) => _relinkOne(p, oldPath),
       onRelinkMany: () => _relinkMany(p, paths),
+      onUndo: (oldToNew) => svc.undoRelinkDetailed(p.id, oldToNew),
       onClean: () async {
         final ok = await _confirmCleanMissing(context, paths.length);
         if (!ok || !context.mounted) return;
@@ -788,30 +782,6 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
         content: Text(msg),
         behavior: SnackBarBehavior.floating,
         duration: Duration(seconds: seconds),
-      ));
-  }
-
-  /// 带一个动作按钮的提示（目前只用于「撤销重新定位」）。
-  ///
-  /// 停留时长由调用方给（流程层的规格默认 8 秒：批量改完要看清「N 首」和目录，
-  /// 3 秒来不及按）。动作只执行一次，点完立刻收起，避免连点触发两次撤回。
-  void _toastWithAction(String msg, String label, VoidCallback onAction,
-      {int seconds = 8}) {
-    final m = ScaffoldMessenger.maybeOf(context);
-    if (m == null) return;
-    m
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(msg),
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: seconds),
-        action: SnackBarAction(
-          label: label,
-          onPressed: () {
-            m.hideCurrentSnackBar();
-            onAction();
-          },
-        ),
       ));
   }
 }

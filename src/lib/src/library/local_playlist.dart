@@ -485,12 +485,23 @@ int revertRelink(
   LocalPlaylist p,
   Map<String, String> appliedOldToNew, {
   int nowMs = 0,
+}) =>
+    revertRelinkDetailed(p, appliedOldToNew, nowMs: nowMs).length;
+
+/// 纯函数：与 [revertRelink] 同一套规则，但**带回真的撤回的旧路径**（按入参顺序）。
+///
+/// 续57：失效清单撤销后要按原位置把行**逐条回填**——只知道「撤回了 3 条」
+/// 没法知道该把哪 3 行放回去。
+List<String> revertRelinkDetailed(
+  LocalPlaylist p,
+  Map<String, String> appliedOldToNew, {
+  int nowMs = 0,
 }) {
-  var n = 0;
+  final restored = <String>[];
   for (final e in appliedOldToNew.entries) {
-    if (replaceTrackPath(p, e.value, e.key, nowMs: nowMs)) n++;
+    if (replaceTrackPath(p, e.value, e.key, nowMs: nowMs)) restored.add(e.key);
   }
-  return n;
+  return restored;
 }
 
 /// 纯函数：给歌单里「能解析到、但还没有快照」的条目补记（续51）。

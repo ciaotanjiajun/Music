@@ -72,13 +72,21 @@ class LocalPlaylistService extends ChangeNotifier {
   ///
   /// `appliedOldToNew` 只应包含**真正改成功**的那些（`relinkTracks` 的返回值筛出来），
   /// 否则会把没动过的条目反向改坏。逐条走同一条 `replaceTrackPath`，只落盘一次。
-  Future<int> undoRelink(String id, Map<String, String> appliedOldToNew) async {
+  Future<int> undoRelink(String id, Map<String, String> appliedOldToNew) async =>
+      (await undoRelinkDetailed(id, appliedOldToNew)).length;
+
+  /// 与 [undoRelink] 同一套规则，但**带回真的撤回的旧路径**（续57）。
+  ///
+  /// 失效清单撤销后要按原位置逐条回填，只知道条数不够；其余调用方仍可用
+  /// [undoRelink] 拿条数。空映射、歌单不在：直接返回空表，一次 IO 都不做。
+  Future<List<String>> undoRelinkDetailed(
+      String id, Map<String, String> appliedOldToNew) async {
     final p = byId(id);
-    if (p == null || appliedOldToNew.isEmpty) return 0;
-    final n = model.revertRelink(p, appliedOldToNew,
+    if (p == null || appliedOldToNew.isEmpty) return const <String>[];
+    final restored = model.revertRelinkDetailed(p, appliedOldToNew,
         nowMs: DateTime.now().millisecondsSinceEpoch);
-    if (n > 0) await _persist();
-    return n;
+    if (restored.isNotEmpty) await _persist();
+    return restored;
   }
 
   /// 给存量条目补记「加入时快照」（续51）。

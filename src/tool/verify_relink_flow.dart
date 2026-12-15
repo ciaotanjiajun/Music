@@ -200,48 +200,135 @@ Future<void> main() async {
   check('撤销只用真的改成功的那几条',
       undo.length == 1 && undo['a'] == 'b', '$undo');
 
-  // ------------------------------------------------------ 提示规格（续55）
-  check('没选到文件：连提示都不弹',
-      relinkToastFor(const RelinkResult(outcome: RelinkOutcome.pickedNothing)) ==
+  // -------------------------------------- 清单内提示规格（续55 起，续57 改为 RelinkNotice）
+  check('批量·没选到文件：不提示',
+      relinkNoticeFor(const RelinkResult(outcome: RelinkOutcome.pickedNothing)) ==
           null);
-  check('取消：不弹',
-      relinkToastFor(const RelinkResult(outcome: RelinkOutcome.cancelled)) ==
+  check('批量·取消：不提示',
+      relinkNoticeFor(const RelinkResult(outcome: RelinkOutcome.cancelled)) ==
           null);
-  final noMatchToast =
-      relinkToastFor(const RelinkResult(outcome: RelinkOutcome.noMatch));
-  check('对不上：弹、无动作、3 秒',
-      noMatchToast != null &&
-          noMatchToast.message.startsWith('没对上：') &&
-          noMatchToast.actionLabel == null &&
-          noMatchToast.seconds == 3);
-  final fullToast = relinkToastFor(const RelinkResult(
+  final noMatchNotice =
+      relinkNoticeFor(const RelinkResult(outcome: RelinkOutcome.noMatch));
+  check('批量·对不上：被动提示、4 秒、无撤销',
+      noMatchNotice != null &&
+          noMatchNotice.message.startsWith('没对上：') &&
+          !noMatchNotice.canUndo &&
+          noMatchNotice.seconds == 4);
+  final unsupportedNotice =
+      relinkNoticeFor(const RelinkResult(outcome: RelinkOutcome.unsupported));
+  check('批量·平台不支持多选：明说原因、无撤销',
+      unsupportedNotice != null &&
+          unsupportedNotice.message == '这个平台暂不支持一次选多个文件，请逐条重新定位' &&
+          !unsupportedNotice.canUndo &&
+          unsupportedNotice.seconds == 4);
+  final fullNotice = relinkNoticeFor(const RelinkResult(
     outcome: RelinkOutcome.applied,
     pairs: {'a': 'b', 'c': 'd'},
     fixed: ['a', 'c'],
   ));
-  check('全部成功：带撤销、8 秒',
-      fullToast != null &&
-          fullToast.actionLabel == '撤销' &&
-          fullToast.seconds == 8 &&
-          fullToast.message == '已重新定位 2 首');
-  final partToast = relinkToastFor(const RelinkResult(
+  check('批量·全部成功：带撤销、常驻（不自动收起）',
+      fullNotice != null &&
+          fullNotice.canUndo &&
+          fullNotice.seconds == 0 &&
+          fullNotice.message == '已重新定位 2 首');
+  final partNotice = relinkNoticeFor(const RelinkResult(
     outcome: RelinkOutcome.applied,
     pairs: {'a': 'b', 'c': 'd'},
     fixed: ['a'],
   ));
-  check('部分成功：撤销仍在，文案带跳过数',
-      partToast != null &&
-          partToast.actionLabel == '撤销' &&
-          partToast.message.contains('1 首被跳过'));
-  final noneToast = relinkToastFor(const RelinkResult(
+  check('批量·部分成功：撤销仍在，文案带跳过数',
+      partNotice != null &&
+          partNotice.canUndo &&
+          partNotice.message.contains('1 首被跳过'));
+  final noneNotice = relinkNoticeFor(const RelinkResult(
     outcome: RelinkOutcome.applied,
     pairs: {'a': 'b', 'c': 'd'},
     fixed: [],
   ));
-  check('一条都没改成：不给撤销，明说没改',
-      noneToast != null &&
-          noneToast.actionLabel == null &&
-          noneToast.message.startsWith('没改成：'));
+  check('批量·一条都没改成：不给撤销，明说没改',
+      noneNotice != null &&
+          !noneNotice.canUndo &&
+          noneNotice.message.startsWith('没改成：') &&
+          noneNotice.seconds == 4);
+
+  // -------------------------------------- 单条结局（续57）
+  check('单条·没选文件：不提示',
+      singleRelinkNoticeFor(
+              const SingleRelinkResult(SingleRelinkOutcome.pickedNothing)) ==
+          null);
+  final rejectedNotice = singleRelinkNoticeFor(
+      const SingleRelinkResult(SingleRelinkOutcome.rejected));
+  check('单条·被拒：明说没改动、被动提示、无撤销',
+      rejectedNotice != null &&
+          rejectedNotice.message == '没改动：这个路径已经指向歌单里的另一条' &&
+          !rejectedNotice.canUndo &&
+          rejectedNotice.seconds == 4);
+  final singleApplied = singleRelinkNoticeFor(const SingleRelinkResult(
+      SingleRelinkOutcome.applied,
+      newPath: r'E:\New\01.flac'));
+  check('单条·成功：给撤销、常驻、文案是「已重新定位 1 首」',
+      singleApplied != null &&
+          singleApplied.canUndo &&
+          singleApplied.seconds == 0 &&
+          singleApplied.message == '已重新定位 1 首');
+
+  // -------------------------------------- 撤销之后的提示（续57）
+  final undoNone = undoRelinkNoticeFor(const <String>[]);
+  check('撤销·一条都没撤回来：明说没撤成',
+      undoNone.message == '没撤回：这些条目已经不在新位置上了' &&
+          !undoNone.canUndo &&
+          undoNone.seconds == 4);
+  final undoTwo = undoRelinkNoticeFor(const ['a', 'b']);
+  check('撤销·撤回来两条：报条数、不再带撤销',
+      undoTwo.message == '已撤销 2 首，恢复原路径' &&
+          !undoTwo.canUndo &&
+          undoTwo.seconds == 4);
+
+  // -------------------------------------- 撤销后按原位置回填（续57）
+  const o1 = r'D:\旧\1.flac';
+  const o2 = r'D:\旧\2.flac';
+  const o3 = r'D:\旧\3.flac';
+  final backMid = restoreMissingRows(
+      originalOrder: const [o1, o2, o3], current: const [o2], restored: const [o1]);
+  check('回填·中间那条回到原位置（不是追加到末尾）',
+      backMid.length == 2 && backMid[0] == o1 && backMid[1] == o2, '$backMid');
+  final backTail = restoreMissingRows(
+      originalOrder: const [o1, o2, o3], current: const [o2], restored: const [o3]);
+  check('回填·末尾那条回到末尾',
+      backTail.length == 2 && backTail[0] == o2 && backTail[1] == o3, '$backTail');
+  final backAll = restoreMissingRows(
+      originalOrder: const [o1, o2, o3],
+      current: const [],
+      restored: const [o1, o3]);
+  check('回填·清单清空后也能按原序放回',
+      backAll.length == 2 && backAll[0] == o1 && backAll[1] == o3, '$backAll');
+  final backFront = restoreMissingRows(
+      originalOrder: const [o1, o2, o3],
+      current: const [o2, o3],
+      restored: const [o1]);
+  check('回填·其余行顺序不变',
+      backFront.length == 3 &&
+          backFront[0] == o1 &&
+          backFront[1] == o2 &&
+          backFront[2] == o3,
+      '$backFront');
+  final backExtra = restoreMissingRows(
+      originalOrder: const [o1, o2],
+      current: const [o2],
+      restored: const [o1, r'Z:\不在原清单.flac']);
+  check('回填·原清单里没有的路径补在末尾不丢',
+      backExtra.length == 3 &&
+          backExtra[0] == o1 &&
+          backExtra[1] == o2 &&
+          backExtra[2] == r'Z:\不在原清单.flac',
+      '$backExtra');
+  final backNone = restoreMissingRows(
+      originalOrder: const [o1, o2, o3],
+      current: const [o2, o3],
+      restored: const []);
+  check('回填·一条没撤回来时清单原样不动',
+      backNone.length == 2 && backNone[0] == o2 && backNone[1] == o3,
+      '$backNone');
 
   stdout.writeln(_fail == 0 ? '\nALL DONE' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;

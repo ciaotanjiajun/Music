@@ -49,6 +49,12 @@ enum RelinkOutcome {
 
   /// 已调用落库（`fixed` 里是真正改掉的旧路径，可能少于配对数）。
   applied,
+
+  /// 这个平台不支持一次选多个文件（`PlatformShell.hasNativeFileDialog` 为假）。
+  ///
+  /// 续57：以前是页面里单独弹一句 SnackBar——在清单（modal bottom sheet）里
+  /// 看不见，现在收进结局里，由清单内提示条统一显示。
+  unsupported,
 }
 
 class RelinkResult {
@@ -77,6 +83,8 @@ String relinkOutcomeMessage(RelinkResult r) {
       return '';
     case RelinkOutcome.noMatch:
       return '没对上：选中的文件名和失效条目不匹配（同名多份或扩展名不同时需逐条指定）';
+    case RelinkOutcome.unsupported:
+      return '这个平台暂不支持一次选多个文件，请逐条重新定位';
     case RelinkOutcome.applied:
       if (r.fixed.isEmpty) {
         return '没改成：这些条目都会与歌单里已有条目重复';
@@ -87,39 +95,112 @@ String relinkOutcomeMessage(RelinkResult r) {
   }
 }
 
-/// 一条提示的完整规格（续55）：文案 + 可选动作 + 停留秒数。
+/// 单条重新定位的结局（续57）。
 ///
-/// 抽出来的理由是「什么时候给撤销、给多久」以前散在页面里，页面测不了（红线 65），
-/// 等于「跳过 0 条也弹撤销」「取消也弹一句」这类错没有任何东西拦。现在规格是纯函数，
-/// 页面只负责照着画。
-class RelinkToast {
-  const RelinkToast(this.message, {this.actionLabel, this.seconds = 3});
+/// 清单要靠它区分「用户取消（什么都别说）」与「落库被拒（要明说没改动）」——
+/// 以前 `_relinkOne` 只回 bool，这两种在界面看来一模一样。
+enum SingleRelinkOutcome {
+  /// 用户没选文件 / 取消了选择框。
+  pickedNothing,
+
+  /// 落库被拒：新路径已经指向歌单里另一条（`replaceTrackPath` 的拒绝规则）。
+  rejected,
+
+  /// 已改：`newPath` 是新位置。
+  applied,
+}
+
+class SingleRelinkResult {
+  const SingleRelinkResult(this.outcome, {this.newPath});
+
+  final SingleRelinkOutcome outcome;
+
+  /// 只在 [SingleRelinkOutcome.applied] 时有值。
+  final String? newPath;
+}
+
+/// 清单内一条提示的规格（续57，由续55 的 `RelinkToast` 升级而来）。
+///
+/// 为什么不再走 SnackBar：清单是 `showModalBottomSheet` 弹出来的，Scaffold 的
+/// SnackBar 画在 sheet **下面**被挡住——续54/55 的「撤销」在清单里根本点不到，
+/// 失败文案（没对上 / 没改动）用户也看不见。提示必须画在清单自己顶部。
+class RelinkNotice {
+  const RelinkNotice(this.message, {this.canUndo = false, this.seconds = 0});
 
   final String message;
 
-  /// null = 不给动作按钮。
-  final String? actionLabel;
+  /// 是否带「撤销」按钮。
+  final bool canUndo;
 
-  /// 停留秒数。带动作时给 8 秒：批量改完要看清「N 首」和目录，3 秒来不及按。
+  /// 被动提示自动收起的秒数；0 = 常驻。
+  ///
+  /// 可撤销的提示一律常驻（不催用户按）：在清单里它不挡任何操作，
+  /// 「8 秒来不及看清 N 首再找按钮」的问题也就不存在了。
   final int seconds;
 }
 
-/// 结局 → 提示规格；null 表示**什么都不弹**（没选文件、取消）。
+/// 批量结局 → 清单内提示规格；null 表示**什么都不提示**（没选文件、取消）。
 ///
 /// 只有「真的改成功了至少一条」才给「撤销」——给 0 条弹一个撤销按钮，
 /// 点下去只会撤不到东西，比不弹更让人怀疑数据被动了。
-RelinkToast? relinkToastFor(RelinkResult r) {
+RelinkNotice? relinkNoticeFor(RelinkResult r) {
   switch (r.outcome) {
     case RelinkOutcome.pickedNothing:
     case RelinkOutcome.cancelled:
       return null;
     case RelinkOutcome.noMatch:
-      return RelinkToast(relinkOutcomeMessage(r));
+    case RelinkOutcome.unsupported:
+      return RelinkNotice(relinkOutcomeMessage(r), seconds: 4);
     case RelinkOutcome.applied:
       final applied = r.fixed.length;
-      if (applied == 0) return RelinkToast(relinkOutcomeMessage(r));
-      return RelinkToast(relinkOutcomeMessage(r), actionLabel: '撤销', seconds: 8);
+      if (applied == 0) {
+        return RelinkNotice(relinkOutcomeMessage(r), seconds: 4);
+      }
+      return RelinkNotice(relinkOutcomeMessage(r), canUndo: true);
   }
+}
+
+/// 单条结局 → 清单内提示规格；null 表示不提示（没选文件 / 取消）。
+RelinkNotice? singleRelinkNoticeFor(SingleRelinkResult r) {
+  switch (r.outcome) {
+    case SingleRelinkOutcome.pickedNothing:
+      return null;
+    case SingleRelinkOutcome.rejected:
+      return const RelinkNotice('没改动：这个路径已经指向歌单里的另一条', seconds: 4);
+    case SingleRelinkOutcome.applied:
+      return const RelinkNotice('已重新定位 1 首', canUndo: true);
+  }
+}
+
+/// 「撤销」点完之后 → 清单内提示规格（续57）。
+///
+/// 撤回 0 条必须明说没撤成（与续54 的文案口径一致），不能把失败写成成功。
+RelinkNotice undoRelinkNoticeFor(List<String> restored) => restored.isEmpty
+    ? const RelinkNotice('没撤回：这些条目已经不在新位置上了', seconds: 4)
+    : RelinkNotice('已撤销 ${restored.length} 首，恢复原路径', seconds: 4);
+
+/// 撤销成功后把失效行按**原位置**回填（续57）。
+///
+/// 不能直接追加到末尾：歌单里的顺序是用户排过的，一条「本来在第 2 行」的
+/// 失效条目被修好又撤销后必须回到第 2 行，而不是掉到结尾让用户重新找。
+/// 以 `originalOrder`（弹清单那一刻的原始顺序）为准过滤：当前还在的 + 这次撤回来的。
+/// `restored` 里若有原清单没有的路径（不该发生），按传入顺序补在末尾，不能丢。
+List<String> restoreMissingRows({
+  required List<String> originalOrder,
+  required List<String> current,
+  required List<String> restored,
+}) {
+  final keep = current.toSet();
+  final back = restored.toSet();
+  final orig = originalOrder.toSet();
+  final out = <String>[
+    for (final p in originalOrder)
+      if (keep.contains(p) || back.contains(p)) p,
+  ];
+  for (final p in restored) {
+    if (!orig.contains(p)) out.add(p);
+  }
+  return out;
 }
 
 /// 只挑**真正改成功**的那些配对，供「撤销」用（旧 → 新）。

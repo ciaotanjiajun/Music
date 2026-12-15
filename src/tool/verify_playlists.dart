@@ -303,6 +303,31 @@ Future<void> main() async {
           rp2.tracks[0] == r'C:\n\1.flac');
   check('空撤回返回 0', revertRelink(rp2, const {}) == 0);
 
+  // ---------------------------------------- 撤回明细（续57：清单按它逐行回填）
+  final rd = LocalPlaylist(
+    id: 'rd',
+    name: '撤回明细',
+    tracks: [r'D:\x\1.flac', r'D:\x\2.flac', r'D:\x\3.flac'],
+    createdAtMs: 1,
+    updatedAtMs: 1,
+  );
+  replaceTrackPath(rd, r'D:\x\1.flac', r'E:\y\1.flac');
+  replaceTrackPath(rd, r'D:\x\2.flac', r'E:\y\2.flac');
+  final partial = revertRelinkDetailed(rd, {
+    r'D:\x\2.flac': r'E:\y\2.flac',
+    r'D:\x\1.flac': r'E:\y\错的.flac',
+  });
+  check('撤回明细只列真的撤回来的旧路径',
+      partial.length == 1 && partial.first == r'D:\x\2.flac', '$partial');
+  check('撤回明细恢复该条、没撤回的不动',
+      rd.tracks[1] == r'D:\x\2.flac' && rd.tracks[0] == r'E:\y\1.flac');
+  final detail = revertRelinkDetailed(rd, {r'D:\x\1.flac': r'E:\y\1.flac'});
+  check('撤回明细把旧路径按入参原样带回',
+      detail.length == 1 && detail.first == r'D:\x\1.flac', '$detail');
+  check('撤回明细·空映射返回空表', revertRelinkDetailed(rd, const {}).isEmpty);
+  check('撤回明细·全都撤不回时返回空表',
+      revertRelinkDetailed(rd, {r'D:\x\3.flac': r'E:\y\不存在.flac'}).isEmpty);
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);
