@@ -103,6 +103,29 @@ void main() {
     expect(checkInLine(svc.days), isEmpty);
   });
 
+  test('打卡：连续记账（每秒一次）最迟 6 秒也会落盘，不会被防抖饿死', () async {
+    final dir = _tempDir('periodic');
+    final svc = PlayStatsService.instance;
+    svc.bindDir(dir.path);
+    await svc.ensureLoaded();
+    svc.markPlayed('c.mp3',
+        nowMs: DateTime(2026, 12, 16, 9).millisecondsSinceEpoch);
+    final f = _statsFile(dir);
+    // 模拟连续播放：每 800ms 一次 noteListened，一直重置 1.2s 防抖计时器。
+    for (var i = 0; i < 12 && !f.existsSync(); i++) {
+      svc.noteListened('c.mp3', 500);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+    }
+    // 到期强制 flush 是异步写盘，最多再等 1.5 秒。
+    for (var i = 0; i < 15 && !f.existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(f.existsSync(), isTrue);
+    final raw = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+    expect(raw.containsKey('days'), isTrue);
+    expect((raw['stats'] as Map).containsKey('c.mp3'), isTrue);
+  });
+
   test('打卡：剪枝上限 400 天（超出直接丢弃，不落盘）', () {
     final keep = pruneDays({
       '2026-12-16': const PlayDay(plays: 1),

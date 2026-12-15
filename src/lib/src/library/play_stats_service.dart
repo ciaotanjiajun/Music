@@ -18,6 +18,14 @@ import 'package:flutter/foundation.dart';
 
 import 'play_stats.dart';
 
+/// 写盘防抖：最后一次记账后这么多毫秒内没有新记账就落盘。
+const int kStatsFlushDebounceMs = 1200;
+
+/// 最长不落盘时间（续69）：连续播放时 `noteListened` 每秒都会重置防抖计时器，
+/// 旧实现没有上限——一整首歌听完也不会落盘（24 秒冒烟实测 `play_stats.json`
+/// 纹丝不动）。到期强制 flush；也是「听歌打卡」今日次数/时长能存下来的前提。
+const int kStatsMaxFlushDelayMs = 6000;
+
 class PlayStatsService extends ChangeNotifier {
   PlayStatsService._();
 
@@ -28,6 +36,8 @@ class PlayStatsService extends ChangeNotifier {
   bool _loaded = false;
   Timer? _flushTimer;
   bool _dirty = false;
+  /// 本轮脏数据第一次写入的时刻（毫秒）；0 表示当前没有待落盘数据。
+  int _dirtyAtMs = 0;
   String? _dir;
 
   bool get loaded => _loaded;
@@ -103,10 +113,7 @@ class PlayStatsService extends ChangeNotifier {
     _days = addDayListened(
         _days, DateTime.now().millisecondsSinceEpoch, deltaMs);
     _dirty = true;
-    _flushTimer?.cancel();
-    _flushTimer = Timer(const Duration(milliseconds: 1200), () {
-      unawaited(flush());
-    });
+    _scheduleFlush();
   }
 
   /// 记一次播放。界面不需要 await——它只负责让列表排序跟着变。
@@ -127,15 +134,35 @@ class PlayStatsService extends ChangeNotifier {
     // 续69：每次开始播都通知——最近页签的「听歌打卡 · 今日已听 N 首」要跟着变，
     // 不再只限「新歌第一次出现」才重建。
     notifyListeners();
+    _scheduleFlush();
+  }
+
+  /// 防抖 + 最长等待（见 [kStatsMaxFlushDelayMs]）：连续记账时计时器按 1.2 s
+  /// 防抖不断顺延，但最迟 6 s 一定落一次盘。
+  void _scheduleFlush() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (_dirtyAtMs == 0) _dirtyAtMs = now;
+    final waited = now - _dirtyAtMs;
     _flushTimer?.cancel();
-    _flushTimer = Timer(const Duration(milliseconds: 1200), () {
+    if (waited >= kStatsMaxFlushDelayMs) {
+      unawaited(flush());
+      return;
+    }
+    final remain = kStatsMaxFlushDelayMs - waited;
+    final delay =
+        remain < kStatsFlushDebounceMs ? remain : kStatsFlushDebounceMs;
+    _flushTimer = Timer(Duration(milliseconds: delay), () {
       unawaited(flush());
     });
   }
 
   /// 清空全部播放记录（界面上要二次确认后再调）。
   Future<void> clear() async {
-    if (_stats.isEmpty && _days.isEmpty) return;
+    if (_stats.isEmpty && _days.isEmpty) {
+      _flushTimer?.cancel();
+      _dirtyAtMs = 0;
+      return;
+    }
     _stats = <String, PlayStat>{};
     _days = <String, PlayDay>{};
     _dirty = true;
@@ -163,10 +190,14 @@ class PlayStatsService extends ChangeNotifier {
   /// 立刻落盘（退出前、或自检里手动调）。
   Future<void> flush() async {
     _flushTimer?.cancel();
-    if (!_dirty) return;
+    if (!_dirty) {
+      _dirtyAtMs = 0;
+      return;
+    }
     final f = file;
     if (f == null || !_loaded) return; // 没读完就写 = 把历史覆盖成半份
     _dirty = false;
+    _dirtyAtMs = 0;
     try {
       final d = Directory(_dir!);
       if (!await d.exists()) await d.create(recursive: true);
@@ -182,6 +213,7 @@ class PlayStatsService extends ChangeNotifier {
     } catch (_) {
       // 写失败不该影响播放：统计是「有了更好」，不是「没有就不行」。
       _dirty = true;
+      if (_dirtyAtMs == 0) _dirtyAtMs = DateTime.now().millisecondsSinceEpoch;
     }
   }
 
