@@ -12,13 +12,20 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# 必须用 pwsh 7：`--set-version-string "音乐"` 这个中文参数经 PowerShell 5.1 传给
+# rcedit 会被按 ANSI 编码，rcedit 直接失败（2026-12-14 实测，报错还被同一编码搅成乱码，
+# 看着像「找不到文件」）。用 5.1 跑会在第一个 exe 上停住，别怀疑文件锁。
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+  throw '请用 pwsh 7（PowerShell 7）运行本脚本：5.1 会把中文版本字符串编坏，rcedit 必然失败。'
+}
+
 $proj   = Split-Path -Parent $PSScriptRoot                 # …\music
 $rcedit = 'C:\Users\Admin\Downloads\dev_tools\rcedit\rcedit-x64.exe'
 $ico    = Join-Path $PSScriptRoot 'app_icon.ico'
 
 # 版本口径与 lib\src\app_version.dart、pubspec.yaml、setup.iss 保持一致
-$fileVer = '2026.12.13.4'
-$prodVer = '2026.12.13.4'
+$fileVer = '2026.12.14.21'
+$prodVer = '2026.12.14.21'
 
 if (-not (Test-Path -LiteralPath $rcedit)) { throw "缺少 rcedit：$rcedit" }
 if (-not (Test-Path -LiteralPath $ico))    { throw "缺少图标：$ico" }

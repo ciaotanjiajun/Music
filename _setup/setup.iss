@@ -1,7 +1,8 @@
 #define AppName "音乐"
-; 版本号口径：CalVer 日期版（与 exe 资源 FileVersion 2026.12.13.0 对齐）
-; 规则：YYYY.MM.DD + 当日构建序号；发布日变更即改此值，并同步 exe 资源与 pubspec。
-#define AppVersion "2026.12.13"
+; 版本号口径：CalVer 日期版，与 exe 资源 FileVersion、pubspec、app_version.dart 对齐
+; 规则：YYYY.MM.DD + 当日构建序号；发布日变更即改 AppVersion / AppFull 两个值。
+#define AppVersion "2026.12.14"
+#define AppFull "2026.12.14.21"
 #define AppExeName "music.exe"
 #define SrcDir "C:\Users\Admin\Downloads\music\程序"
 
@@ -14,8 +15,9 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-OutputDir=C:\Users\Admin\Downloads\music\发布
-OutputBaseFilename=音乐-setup
+; 直接产出更新通道约定的资产名（ASCII、带版本），不再手工改名
+OutputDir=C:\Users\Admin\Downloads\music\发布\release
+OutputBaseFilename=music-setup-{#AppFull}
 Compression=lzma2
 SolidCompression=yes
 ; 升级方式：装之前强制关闭正在运行的播放器（解除文件占用），装完自动重启它；
@@ -27,9 +29,9 @@ SetupIconFile=app_icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 WizardStyle=modern
 ; 安装包自身的版本资源（四段纯数字，Windows 属性页与卸载列表读取）
-VersionInfoVersion=2026.12.13.4
+VersionInfoVersion={#AppFull}
 VersionInfoProductName={#AppName}
-VersionInfoProductVersion=2026.12.13.4
+VersionInfoProductVersion={#AppFull}
 VersionInfoCompany=Music
 VersionInfoDescription={#AppName} 安装程序
 VersionInfoCopyright=Copyright (C) 2026 Music
