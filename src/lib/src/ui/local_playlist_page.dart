@@ -688,12 +688,15 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       context,
       paths: paths,
       onRelink: (oldPath) => _relinkOne(p, oldPath),
-      onRelinkMany: () => _relinkMany(p, paths),
+      // 续58：批量与清理都用清单**此刻**剩下的条目（可能已经单条修好 / 撤销
+      // 回填过），不再用上面那份打开清单时的快照 `paths`——它只用来判断
+      // 「一开始有没有可修的」。
+      onRelinkMany: (missing) => _relinkMany(p, missing),
       onUndo: (oldToNew) => svc.undoRelinkDetailed(p.id, oldToNew),
-      onClean: () async {
-        final ok = await _confirmCleanMissing(context, paths.length);
+      onClean: (live) async {
+        final ok = await _confirmCleanMissing(context, live.length);
         if (!ok || !context.mounted) return;
-        final n = await svc.removeTracks(p.id, paths);
+        final n = await svc.removeTracks(p.id, live);
         if (!context.mounted) return;
         _toast(n == 0 ? '没有条目被移除' : '已清掉 $n 首失效条目 · 磁盘文件没动');
       },

@@ -17,6 +17,11 @@
 ///   回填哪几行由 `onUndo` 返回的「真的撤回的旧路径」决定，不靠猜；
 /// - 撤回 0 条：明说「没撤回…」，行不回填；
 /// - 失败 / 没对上 / 平台不支持多选：顶部一条 4 秒后自动收起的提示（`RelinkNotice`）。
+///
+/// 续58：**批量与清理拿到的是清单此刻剩下的条目，而不是打开那一刻的快照**。
+/// 清单开着的时候，单条修好 / 撤销回填都会改变 `_paths`；若外部动作还用初始
+/// `paths`，会把已经不在歌单里的旧路径也送去配对（同名项还会把能配的挤成
+/// 「同名多份都不配」），清理确认的数量也会和清单上写的对不上。
 library;
 
 import 'dart:async';
@@ -26,21 +31,28 @@ import 'package:flutter/material.dart';
 import '../library/local_playlist.dart' show playlistFileName, playlistParentDir;
 import '../library/relink_flow.dart';
 
+/// 可撤销提示却没有可撤销配对时的兜底停留秒数（续58）。
+///
+/// `RelinkNotice` 里可撤销的一份 `seconds` 是 0（常驻）；真让它常驻就会永远
+/// 占着一条没有按钮的提示条，所以这里按被动提示的 4 秒收起。
+const int _kPassiveFallbackSeconds = 4;
+
 /// 打开失效条目清单。
 ///
 /// [onRelink] 返回单条结局：`applied` 会从清单里消失并给「撤销」；`rejected`
 /// 原地提示没改动；`pickedNothing` 什么都不说。
-/// [onRelinkMany] 返回批量结局（见 [RelinkResult]）。
+/// [onRelinkMany] 入参是**清单此刻还剩的条目**（续58），返回批量结局（见
+/// [RelinkResult]）。
 /// [onUndo] 撤销最近一次成功的重新定位：入参是「旧 → 新」，返回**真的撤回并
 /// 恢复原路径**的旧路径（按它逐行回填）。
-/// [onClean] 由调用方负责二次确认与落库。
+/// [onClean] 入参是**清单此刻还剩的条目**（续58），由调用方负责二次确认与落库。
 Future<void> showMissingTracksSheet(
   BuildContext context, {
   required List<String> paths,
   required Future<SingleRelinkResult> Function(String oldPath) onRelink,
-  Future<RelinkResult> Function()? onRelinkMany,
+  Future<RelinkResult> Function(List<String> missing)? onRelinkMany,
   Future<List<String>> Function(Map<String, String> oldToNew)? onUndo,
-  required Future<void> Function() onClean,
+  required Future<void> Function(List<String> paths) onClean,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -51,9 +63,9 @@ Future<void> showMissingTracksSheet(
       onRelink: onRelink,
       onRelinkMany: onRelinkMany,
       onUndo: onUndo,
-      onClean: () async {
+      onClean: (live) async {
         Navigator.of(sheetCtx).pop();
-        await onClean();
+        await onClean(live);
       },
     ),
   );
@@ -75,12 +87,17 @@ class MissingTracksSheet extends StatefulWidget {
   final Future<SingleRelinkResult> Function(String oldPath) onRelink;
 
   /// 一次选一批文件、按文件名自动配对；返回结局（`fixed` 是真正修好的旧路径）。
-  final Future<RelinkResult> Function()? onRelinkMany;
+  ///
+  /// 入参是**清单此刻还剩下的条目**（续58）：打开清单后可能已经单条修好或撤销
+  /// 回填过，还拿打开那一刻的快照会把已不在歌单里的旧路径也送去配对。
+  final Future<RelinkResult> Function(List<String> missing)? onRelinkMany;
 
   /// 撤销最近一次成功的重新定位。返回真的撤回的旧路径（空表 = 一条都没撤回来）。
   final Future<List<String>> Function(Map<String, String> oldToNew)? onUndo;
 
-  final Future<void> Function() onClean;
+  /// 清理：入参是**清单此刻还剩下的条目**（续58）。确认框里的数量与要删的
+  /// 列表必须来自同一份列表，否则会出现「清单写清理 2 首、对话框说 3 首」。
+  final Future<void> Function(List<String> paths) onClean;
 
   @override
   State<MissingTracksSheet> createState() => _MissingTracksSheetState();
@@ -106,7 +123,8 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
   /// 换一条提示（null = 收起）。可撤销的常驻，被动提示按 `seconds` 自动收起。
   ///
   /// `canUndo` 为真但手里没有任何配对（不该发生）时并入被动提示处理——
-  /// 给一个点下去什么都不做的「撤销」比不给更糟。
+  /// 给一个点下去什么都不做的「撤销」比不给更糟；续58 起还要按兜底秒数收起，
+  /// 不能因为可撤销提示的 `seconds == 0` 就永远占着提示条。
   void _setNotice(RelinkNotice? notice, {Map<String, String> undoPairs = const {}}) {
     _hideTimer?.cancel();
     _hideTimer = null;
@@ -115,8 +133,10 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
       _notice = notice;
       _undoPairs = canUndo ? undoPairs : const <String, String>{};
     });
-    if (notice != null && !canUndo && notice.seconds > 0) {
-      _hideTimer = Timer(Duration(seconds: notice.seconds), () {
+    if (notice != null && !canUndo) {
+      final seconds =
+          notice.seconds > 0 ? notice.seconds : _kPassiveFallbackSeconds;
+      _hideTimer = Timer(Duration(seconds: seconds), () {
         if (!mounted) return;
         setState(() => _notice = null);
       });
@@ -141,8 +161,10 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
   }
 
   Future<void> _relinkMany() async {
-    final r = await widget.onRelinkMany?.call() ??
-        const RelinkResult(outcome: RelinkOutcome.cancelled);
+    final many = widget.onRelinkMany;
+    if (many == null) return;
+    // 续58：交出去的是**此刻**清单里还剩的条目（单条修好的已移除、撤销的已回填）。
+    final r = await many(List<String>.unmodifiable(_paths));
     if (!mounted) return;
     final spec = relinkNoticeFor(r);
     if (r.outcome == RelinkOutcome.applied && r.fixed.isNotEmpty) {
@@ -252,7 +274,9 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
                           backgroundColor: scheme.errorContainer,
                           foregroundColor: scheme.onErrorContainer,
                         ),
-                        onPressed: widget.onClean,
+                        // 续58：交出去的是此刻清单里还剩的条目，与按钮上的数量同源。
+                        onPressed: () =>
+                            widget.onClean(List<String>.unmodifiable(_paths)),
                         icon: const Icon(Icons.delete_outline_rounded, size: 18),
                         label: Text('清理这 $n 首'),
                       ),
