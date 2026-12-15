@@ -1,0 +1,11 @@
+{
+  "id": "demo",
+  "name": "示例源",
+  "version": "0.1.0",
+  "protocol": 1,
+  "entry": "demo_echo.exe",
+  "args": [],
+  "capabilities": ["search", "track", "stream", "lyric"],
+  "description": "插件协议的最小实现，只有假数据，用来验证宿主链路。",
+  "homepage": "https://github.com/ciaotanjiajun/music"
+}

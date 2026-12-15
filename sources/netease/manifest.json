@@ -1,0 +1,25 @@
+{
+  "id": "netease",
+  "name": "网易云音乐",
+  "version": "0.1.1",
+  "protocol": 1,
+  "entry": "netease_source.exe",
+  "args": [],
+  "capabilities": [
+    "api",
+    "search",
+    "track",
+    "stream",
+    "lyric",
+    "playlist",
+    "recommend",
+    "auth"
+  ],
+  "description": "网易云在线源：搜索 / 歌单 / 每日推荐 / 播放地址 / 歌词 / 扫码登录",
+  "homepage": "https://github.com/ciaotanjiajun/music",
+  "update": {
+    "kind": "github-release",
+    "repo": "ciaotanjiajun/music",
+    "asset": "netease-plugin-{version}.zip"
+  }
+}
