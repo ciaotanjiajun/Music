@@ -1,6 +1,5 @@
 // 诊断脚本12：验证 eapi PC 扫码登录（type=3）的各种加密组合（调试用）
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';

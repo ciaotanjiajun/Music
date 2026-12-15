@@ -1,7 +1,6 @@
 // 歌词字段探针：抓 song/lyric 原始响应，看有哪些字段（romalrc 罗马音 / klyric 假名 / yrc 逐字）。
 // 用法： dart run tool\lyric_probe.dart <songId>
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
