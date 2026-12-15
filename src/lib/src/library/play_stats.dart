@@ -54,6 +54,46 @@ class PlayStat {
 /// 路径（小写）→ 统计。
 typedef PlayStats = Map<String, PlayStat>;
 
+/// 某一天的收听打卡（续69 · 听歌打卡）。
+///
+/// 口径与 [PlayStat] 同源：`plays` = 当天「开始播」的次数（`markPlayed` 记），
+/// `listenedMs` = 当天真正听了多久（`noteListened` 按 [kListenDeltaGuardMs] 口径累加）。
+/// 只看当天有没有 `plays > 0` 就算「这天打过卡」，聆听时长不参与打卡判定。
+class PlayDay {
+  const PlayDay({this.plays = 0, this.listenedMs = 0});
+
+  final int plays;
+  final int listenedMs;
+
+  bool get isEmpty => plays <= 0 && listenedMs <= 0;
+
+  Map<String, Object?> toJson() => {
+        if (plays > 0) 'p': plays,
+        if (listenedMs > 0) 'm': listenedMs,
+      };
+
+  static PlayDay? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    int intOf(Object? v) {
+      final n = v is num ? v.toInt() : int.tryParse(v?.toString().trim() ?? '') ?? 0;
+      return n < 0 ? 0 : n;
+    }
+
+    var p = intOf(raw['p']);
+    var m = intOf(raw['m']);
+    if (p > kMaxPlayCount) p = kMaxPlayCount;
+    if (m > kMaxListenedMs) m = kMaxListenedMs;
+    if (p == 0 && m == 0) return null;
+    return PlayDay(plays: p, listenedMs: m);
+  }
+}
+
+/// 本地日期键 `yyyy-MM-dd` → 当天打卡。
+typedef PlayDays = Map<String, PlayDay>;
+
+/// 每日打卡默认只留最近这么多天（约 13 个月），避免文件无限膨胀。
+const int kDefaultKeepDays = 400;
+
 const int kPlayStatsSchema = 2;
 
 /// 单曲累计时长上限（2^40 ms ≈ 34 年）：防止被改坏的文件把界面撑爆。
@@ -224,6 +264,148 @@ int totalPlays(PlayStats stats) {
   return n;
 }
 
+String _two(int v) => v.toString().padLeft(2, '0');
+
+String _dayKeyOfDate(DateTime t) =>
+    '${t.year.toString().padLeft(4, '0')}-${_two(t.month)}-${_two(t.day)}';
+
+/// 毫秒时间戳 → **本地**日期键 `yyyy-MM-dd`；`ms <= 0` 返回空串。
+String dayKeyOf(int ms) {
+  if (ms <= 0) return '';
+  return _dayKeyOfDate(DateTime.fromMillisecondsSinceEpoch(ms));
+}
+
+/// 解析 `yyyy-MM-dd`；非法（格式不对、2 月 30 日这种会被 DateTime 归一）返回 null。
+DateTime? _parseDayKey(String key) {
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(key)) return null;
+  final t = DateTime.tryParse(key);
+  if (t == null) return null;
+  if (_dayKeyOfDate(t) != key) return null;
+  return t;
+}
+
+/// 记一次「开始播」到当天。**返回新表，不改入参**。
+PlayDays bumpDay(PlayDays days, int nowMs) {
+  final key = dayKeyOf(nowMs);
+  if (key.isEmpty) return days;
+  final cur = days[key] ?? const PlayDay();
+  final plays = cur.plays >= kMaxPlayCount ? kMaxPlayCount : cur.plays + 1;
+  final out = PlayDays.from(days);
+  out[key] = PlayDay(plays: plays, listenedMs: cur.listenedMs);
+  return out;
+}
+
+/// 把一段「真正听了多久」记到当天。**返回新表，不改入参**。
+///
+/// delta 口径与 [addListenedMs] 完全一致：`<= 0` 返回原表（`identical` 可判），
+/// 超过 [kListenDeltaGuardMs] 封顶为守卫值（拖进度条不能白送时长）。
+PlayDays addDayListened(PlayDays days, int nowMs, int deltaMs) {
+  if (deltaMs <= 0) return days;
+  final key = dayKeyOf(nowMs);
+  if (key.isEmpty) return days;
+  final cur = days[key] ?? const PlayDay();
+  final add = deltaMs > kListenDeltaGuardMs ? kListenDeltaGuardMs : deltaMs;
+  var next = cur.listenedMs + add;
+  if (next > kMaxListenedMs) next = kMaxListenedMs;
+  final out = PlayDays.from(days);
+  out[key] = PlayDay(plays: cur.plays, listenedMs: next);
+  return out;
+}
+
+/// 合并两份每日打卡（同一天取「次数较大、时长较大」，与 [mergeStats] 同口径）。
+PlayDays mergeDays(PlayDays a, PlayDays b) {
+  if (b.isEmpty) return a;
+  if (a.isEmpty) return b;
+  final out = PlayDays.from(a);
+  for (final e in b.entries) {
+    final cur = out[e.key];
+    if (cur == null) {
+      out[e.key] = e.value;
+      continue;
+    }
+    out[e.key] = PlayDay(
+      plays: cur.plays >= e.value.plays ? cur.plays : e.value.plays,
+      listenedMs: cur.listenedMs >= e.value.listenedMs
+          ? cur.listenedMs
+          : e.value.listenedMs,
+    );
+  }
+  return out;
+}
+
+/// 只留最近 [keepDays] 天（相对 [today] 含端点）的打卡。返回新表；无可删时返回原表。
+///
+/// - [today] 传空用当前本地日期；非法日期按当前日期算；
+/// - 非法日期键直接丢弃；未来日期（时钟回拨）保留，与 [recentWithin] 一致；
+/// - `keepDays <= 0` 返回空表。
+/// - 用日历减法（`DateTime(y, m, d - n)`）而不是 `subtract(Duration(days:))`，
+///   跨夏令时也不会差一小时。
+PlayDays pruneDays(PlayDays days,
+    {String today = '', int keepDays = kDefaultKeepDays}) {
+  if (days.isEmpty) return days;
+  if (keepDays <= 0) return const <String, PlayDay>{};
+  final t = today.isNotEmpty ? _parseDayKey(today) : null;
+  final anchor = t ?? DateTime.now();
+  final cutoff =
+      DateTime(anchor.year, anchor.month, anchor.day - (keepDays - 1));
+  final out = <String, PlayDay>{};
+  var changed = false;
+  for (final e in days.entries) {
+    final d = _parseDayKey(e.key);
+    if (d == null || d.isBefore(cutoff)) {
+      changed = true;
+      continue;
+    }
+    out[e.key] = e.value;
+  }
+  return changed ? out : days;
+}
+
+/// 连续打卡天数：从今天往回数「plays > 0」的连续天数。
+///
+/// 今天还没听不算断签——从昨天开始数（当天还没过完）；昨天也没听才是 0。
+/// 只累计 `listenedMs` 但 `plays == 0` 的日子不算打过卡。
+int streakDays(PlayDays days, {String today = ''}) {
+  if (days.isEmpty) return 0;
+  final t = today.isNotEmpty ? _parseDayKey(today) : null;
+  final anchor = t ?? DateTime.now();
+  var cursor = DateTime(anchor.year, anchor.month, anchor.day);
+  bool punched(DateTime d) => (days[_dayKeyOfDate(d)]?.plays ?? 0) > 0;
+  if (!punched(cursor)) {
+    cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+    if (!punched(cursor)) return 0;
+  }
+  var n = 0;
+  while (punched(cursor)) {
+    n++;
+    cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+  }
+  return n;
+}
+
+/// 「听歌打卡」整行文案（最近页签顶部）。没有任何每日记录返回空串。
+///
+/// 例：`听歌打卡 · 今日已听 3 首 · 共听 12 分钟 · 已连续打卡 5 天`
+/// 今天还没听：`听歌打卡 · 今日还没听 · 已连续打卡 5 天`（昨天也没听则不带打卡段）。
+String checkInLine(PlayDays days, {String today = ''}) {
+  if (days.isEmpty) return '';
+  final t = today.isNotEmpty ? _parseDayKey(today) : null;
+  final key = t != null
+      ? today
+      : dayKeyOf(DateTime.now().millisecondsSinceEpoch);
+  final d = days[key];
+  final parts = <String>['听歌打卡'];
+  if (d == null || d.plays <= 0) {
+    parts.add('今日还没听');
+  } else {
+    parts.add('今日已听 ${d.plays} 首');
+    if (d.listenedMs > 0) parts.add(formatListenSummary(d.listenedMs));
+  }
+  final streak = streakDays(days, today: key);
+  if (streak > 0) parts.add('已连续打卡 $streak 天');
+  return parts.join(' · ');
+}
+
 String _normPath(String p) => p.replaceAll(r'\', '/').toLowerCase();
 
 bool _underRoot(String key, List<String> roots) {
@@ -334,9 +516,31 @@ PlayStats statsFromJson(Object? raw) {
   return out;
 }
 
-Map<String, Object?> statsToJson(PlayStats stats) => {
+/// 解析 `days` 段（`play_stats.json` 的 `days`）。缺省/脏数据 → 空表；
+/// 日期键非法或单条脏只丢那条，不整体失败（与 [statsFromJson] 同口径）。
+PlayDays daysFromJson(Object? raw) {
+  final out = <String, PlayDay>{};
+  if (raw is! Map) return out;
+  final body = raw['days'];
+  if (body is! Map) return out;
+  for (final e in body.entries) {
+    final key = e.key.toString();
+    if (_parseDayKey(key) == null) continue;
+    final d = PlayDay.fromJson(e.value);
+    if (d == null || d.isEmpty) continue;
+    out[key] = d;
+  }
+  return out;
+}
+
+Map<String, Object?> statsToJson(PlayStats stats, {PlayDays days = const {}}) => {
       'schema': kPlayStatsSchema,
       'stats': {
         for (final e in stats.entries) e.key: e.value.toJson(),
       },
+      // `days` 为空不写：老版本读到未知键会忽略，但没必要多占一行。
+      if (days.isNotEmpty)
+        'days': {
+          for (final e in days.entries) e.key: e.value.toJson(),
+        },
     };

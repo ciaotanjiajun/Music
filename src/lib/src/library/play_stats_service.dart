@@ -24,6 +24,7 @@ class PlayStatsService extends ChangeNotifier {
   static final PlayStatsService instance = PlayStatsService._();
 
   PlayStats _stats = <String, PlayStat>{};
+  PlayDays _days = <String, PlayDay>{};
   bool _loaded = false;
   Timer? _flushTimer;
   bool _dirty = false;
@@ -37,6 +38,9 @@ class PlayStatsService extends ChangeNotifier {
   /// 只读快照：调用方不要原地改它（纯函数都返回新表）。
   PlayStats get stats => _stats;
 
+  /// 每日打卡快照（`yyyy-MM-dd` → [PlayDay]）；只读，纯函数返回新表。
+  PlayDays get days => _days;
+
   File? get file => _dir == null ? null : File(_join(_dir!, 'play_stats.json'));
 
   /// 绑定曲库目录。重复调用同一个值无副作用。
@@ -48,6 +52,7 @@ class PlayStatsService extends ChangeNotifier {
     if (_loaded) {
       _loaded = false;
       _stats = <String, PlayStat>{};
+      _days = <String, PlayDay>{};
     }
   }
 
@@ -57,15 +62,20 @@ class PlayStatsService extends ChangeNotifier {
     if (f == null) return; // 还没 bind：什么都不做，等绑上来再读
     _loaded = true;
     PlayStats disk = <String, PlayStat>{};
+    PlayDays diskDays = <String, PlayDay>{};
     try {
       if (await f.exists()) {
-        disk = statsFromJson(jsonDecode(await f.readAsString()));
+        final raw = jsonDecode(await f.readAsString());
+        disk = statsFromJson(raw);
+        diskDays = daysFromJson(raw);
       }
     } catch (_) {
       disk = <String, PlayStat>{};
+      diskDays = <String, PlayDay>{};
     }
     // 读盘期间可能已经记了一笔（markPlayed），取并集而不是覆盖。
     _stats = mergeStats(_stats, disk);
+    _days = mergeDays(_days, diskDays);
     notifyListeners();
   }
 
@@ -89,6 +99,9 @@ class PlayStatsService extends ChangeNotifier {
     final next = addListenedMs(_stats, key, deltaMs);
     if (identical(next, _stats)) return; // 没播过 / 被守卫丢掉：不写盘
     _stats = next;
+    // 续69：同一段聆听时长也记到当天打卡（同守卫、同封顶口径）。
+    _days = addDayListened(
+        _days, DateTime.now().millisecondsSinceEpoch, deltaMs);
     _dirty = true;
     _flushTimer?.cancel();
     _flushTimer = Timer(const Duration(milliseconds: 1200), () {
@@ -102,17 +115,18 @@ class PlayStatsService extends ChangeNotifier {
   void markPlayed(String path, {int? nowMs}) {
     final key = statKey(path.trim());
     if (key.isEmpty) return;
-    final before = _stats[key];
-    _stats = bump(_stats, key, nowMs ?? DateTime.now().millisecondsSinceEpoch);
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    _stats = bump(_stats, key, now);
+    // 续69：当天打卡次数跟着 +1；超过保留天数就剪掉最老的。
+    _days = pruneDays(bumpDay(_days, now));
     _dirty = true;
     // 曲库可能有几千首，统计表跟着长；超过上限就按最近截断。
     if (_stats.length > kDefaultKeep * 2) {
       _stats = trim(_stats);
     }
-    if (before == null || before.count == 0) {
-      // 「最近播放」列表会因此多一首，得让监听者重建。
-      notifyListeners();
-    }
+    // 续69：每次开始播都通知——最近页签的「听歌打卡 · 今日已听 N 首」要跟着变，
+    // 不再只限「新歌第一次出现」才重建。
+    notifyListeners();
     _flushTimer?.cancel();
     _flushTimer = Timer(const Duration(milliseconds: 1200), () {
       unawaited(flush());
@@ -121,8 +135,9 @@ class PlayStatsService extends ChangeNotifier {
 
   /// 清空全部播放记录（界面上要二次确认后再调）。
   Future<void> clear() async {
-    if (_stats.isEmpty) return;
+    if (_stats.isEmpty && _days.isEmpty) return;
     _stats = <String, PlayStat>{};
+    _days = <String, PlayDay>{};
     _dirty = true;
     await flush();
     notifyListeners();
@@ -156,7 +171,8 @@ class PlayStatsService extends ChangeNotifier {
       final d = Directory(_dir!);
       if (!await d.exists()) await d.create(recursive: true);
       final tmp = File(_join(_dir!, 'play_stats.json.tmp'));
-      await tmp.writeAsString(jsonEncode(statsToJson(_stats)), flush: true);
+      await tmp.writeAsString(jsonEncode(statsToJson(_stats, days: _days)),
+          flush: true);
       if (await f.exists()) {
         try {
           await f.delete();

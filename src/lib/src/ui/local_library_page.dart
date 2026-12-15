@@ -750,9 +750,23 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               ),
           ]);
           final weekly = _weeklyReview(weekEntries, scheme);
+          // 续69 听歌打卡：今日已听 N 首 · 共听 X · 已连续打卡 M 天（没有每日记录则整行不出现）。
+          final checkIn = checkInLine(PlayStatsService.instance.days);
           final listenedText = formatListenSummary(listened);
           return Column(
             children: [
+              if (checkIn.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      checkIn,
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ),
               if (weekly != null) weekly,
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 8, 2),

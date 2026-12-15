@@ -352,6 +352,204 @@ Future<void> main() async {
   check('review.sum', sumListened(reviewWk) == 1050000, '${sumListened(reviewWk)}');
   check('review.sum.skipsZero', sumListened([e('甲', 'a', 0), e('乙', 'b', 2000)]) == 2000);
 
+  // ------------------------------------------------ 听歌打卡（续69）
+  int msAt(int y, int m, int d, [int h = 12, int mi = 0]) =>
+      DateTime(y, m, d, h, mi).millisecondsSinceEpoch;
+  final k16 = msAt(2026, 12, 16);
+  final k15 = msAt(2026, 12, 15);
+
+  // dayKeyOf：本地日期、补零、非正数空串
+  check('checkin.day.pad', dayKeyOf(msAt(2026, 1, 5)) == '2026-01-05',
+      dayKeyOf(msAt(2026, 1, 5)));
+  check('checkin.day.zeroEmpty', dayKeyOf(0).isEmpty);
+  check('checkin.day.negEmpty', dayKeyOf(-1).isEmpty);
+  check('checkin.day.endOfDay',
+      dayKeyOf(msAt(2026, 12, 16, 23, 59)) == '2026-12-16',
+      dayKeyOf(msAt(2026, 12, 16, 23, 59)));
+  check('checkin.day.midnight',
+      dayKeyOf(msAt(2026, 12, 16, 0, 0)) == '2026-12-16');
+
+  // bumpDay：计次、不改入参、分日、0 时间戳不记、封顶
+  var dd = <String, PlayDay>{};
+  dd = bumpDay(dd, k16);
+  check('checkin.bump.first', dd['2026-12-16']?.plays == 1);
+  final ddOnce = dd;
+  check('checkin.bump.emptyListened', dd['2026-12-16']?.listenedMs == 0);
+  dd = bumpDay(dd, k16);
+  check('checkin.bump.again', dd['2026-12-16']?.plays == 2);
+  check('checkin.bump.pureInputUntouched', ddOnce['2026-12-16']!.plays == 1);
+  dd = bumpDay(dd, k15);
+  check('checkin.bump.separateDays',
+      dd.length == 2 && dd['2026-12-15']?.plays == 1);
+  check('checkin.bump.zeroNoop', identical(bumpDay(dd, 0), dd));
+  check('checkin.bump.keepListened',
+      bumpDay({'2026-12-16': const PlayDay(plays: 1, listenedMs: 5000)}, k16)['2026-12-16']!.listenedMs ==
+          5000);
+  check('checkin.bump.cap',
+      bumpDay({'2026-12-16': const PlayDay(plays: kMaxPlayCount)}, k16)['2026-12-16']!.plays ==
+          kMaxPlayCount);
+
+  // addDayListened：累计、守卫封顶、<=0 原表返回、保留 plays、纯函数
+  var dl = <String, PlayDay>{};
+  dl = addDayListened(dl, k16, 1000);
+  check('checkin.listen.first', dl['2026-12-16']?.listenedMs == 1000);
+  check('checkin.listen.firstPlaysZero', dl['2026-12-16']?.plays == 0);
+  dl = addDayListened(dl, k16, 1500);
+  check('checkin.listen.accumulate', dl['2026-12-16']?.listenedMs == 2500);
+  final dlBefore = dl;
+  final dlJump = addDayListened(dl, k16, 60000);
+  check('checkin.listen.guardCap',
+      dlJump['2026-12-16']!.listenedMs == 2500 + kListenDeltaGuardMs,
+      '${dlJump['2026-12-16']!.listenedMs}');
+  check('checkin.listen.pureInputUntouched',
+      dlBefore['2026-12-16']!.listenedMs == 2500);
+  check('checkin.listen.negNoop', identical(addDayListened(dl, k16, -500), dl));
+  check('checkin.listen.zeroNoop', identical(addDayListened(dl, k16, 0), dl));
+  check('checkin.listen.zeroMsNoop', identical(addDayListened(dl, 0, 1000), dl));
+  check('checkin.listen.preservePlays',
+      addDayListened({'2026-12-16': const PlayDay(plays: 3)}, k16, 800)['2026-12-16']!.plays == 3);
+  check('checkin.listen.cap',
+      addDayListened({'2026-12-16': const PlayDay(plays: 1, listenedMs: kMaxListenedMs)}, k16, 1000)['2026-12-16']!.listenedMs ==
+          kMaxListenedMs);
+  final separate = addDayListened(dl, k15, 400);
+  check('checkin.listen.separateDays',
+      separate.length == 2 && separate['2026-12-15']!.listenedMs == 400 &&
+          separate['2026-12-16']!.listenedMs == 2500);
+
+  // mergeDays：同日取大、并集、空表恒等
+  final mA = <String, PlayDay>{
+    '2026-12-16': const PlayDay(plays: 2, listenedMs: 9000),
+    '2026-12-15': const PlayDay(plays: 1, listenedMs: 500),
+  };
+  final mB = <String, PlayDay>{
+    '2026-12-16': const PlayDay(plays: 5, listenedMs: 3000),
+    '2026-12-14': const PlayDay(plays: 1, listenedMs: 100),
+  };
+  final mAB = mergeDays(mA, mB);
+  check('checkin.merge.maxPlays', mAB['2026-12-16']!.plays == 5);
+  check('checkin.merge.maxListened', mAB['2026-12-16']!.listenedMs == 9000);
+  check('checkin.merge.unionKeys', mAB.length == 3 && mAB['2026-12-14'] != null);
+  check('checkin.merge.emptyRight', identical(mergeDays(mA, {}), mA));
+  check('checkin.merge.emptyLeft', identical(mergeDays({}, mA), mA));
+
+  // pruneDays：端点保留、非法键丢、keepDays<=0 空、未来保留、无删返回原表
+  final pd = <String, PlayDay>{
+    '2026-12-16': const PlayDay(plays: 1),
+    '2026-12-14': const PlayDay(plays: 1),
+    '2026-12-13': const PlayDay(plays: 1),
+  };
+  final pd3 = pruneDays(pd, today: '2026-12-16', keepDays: 3);
+  check('checkin.prune.keepToday', pd3.containsKey('2026-12-16'));
+  check('checkin.prune.keepBoundary', pd3.containsKey('2026-12-14'));
+  check('checkin.prune.dropBeyond', !pd3.containsKey('2026-12-13'));
+  check('checkin.prune.zeroDays',
+      pruneDays(pd, today: '2026-12-16', keepDays: 0).isEmpty);
+  check('checkin.prune.futureKept', pruneDays(
+      {'2099-01-01': const PlayDay(plays: 1)},
+      today: '2026-12-16',
+      keepDays: 3).containsKey('2099-01-01'));
+  check('checkin.prune.invalidKeyDropped', !pruneDays(
+      {'bad': const PlayDay(plays: 1), '2026-02-30': const PlayDay(plays: 1)},
+      today: '2026-12-16',
+      keepDays: 400).containsKey('bad'));
+  final pdFresh = <String, PlayDay>{'2026-12-16': const PlayDay(plays: 1)};
+  check('checkin.prune.unchangedIdentity',
+      identical(pruneDays(pdFresh, today: '2026-12-16', keepDays: 3), pdFresh));
+  const pAll = <String, PlayDay>{};
+  check('checkin.prune.emptyIdentity', identical(pruneDays(pAll), pAll));
+
+  // streakDays：今天算、今天没听从昨天算、断签 0、只算 plays、跨月跨年
+  PlayDays daysOf(List<String> keys, {int plays = 1}) => {
+        for (final k in keys) k: PlayDay(plays: plays, listenedMs: 60000),
+      };
+  check('checkin.streak.today',
+      streakDays(daysOf(['2026-12-16', '2026-12-15', '2026-12-14']), today: '2026-12-16') == 3);
+  check('checkin.streak.fromYesterday',
+      streakDays(daysOf(['2026-12-15', '2026-12-14']), today: '2026-12-16') == 2);
+  check('checkin.streak.brokenZero',
+      streakDays(daysOf(['2026-12-14']), today: '2026-12-16') == 0);
+  check('checkin.streak.gapStops',
+      streakDays(daysOf(['2026-12-16', '2026-12-15', '2026-12-13']), today: '2026-12-16') == 2);
+  check('checkin.streak.emptyZero', streakDays(const <String, PlayDay>{}, today: '2026-12-16') == 0);
+  check('checkin.streak.listenedOnlyNotPunched',
+      streakDays({'2026-12-16': const PlayDay(plays: 0, listenedMs: 5000)}, today: '2026-12-16') == 0);
+  check('checkin.streak.monthBoundary',
+      streakDays(daysOf(['2026-03-01', '2026-02-28', '2026-02-27']), today: '2026-03-01') == 3);
+  check('checkin.streak.yearBoundary',
+      streakDays(daysOf(['2026-01-01', '2025-12-31']), today: '2026-01-01') == 2);
+  check('checkin.streak.singleToday',
+      streakDays(daysOf(['2026-12-16']), today: '2026-12-16') == 1);
+  check('checkin.streak.invalidTodayFallsBack',
+      streakDays(daysOf(['2026-12-16']), today: 'bad') >= 0);
+
+  // checkInLine：整行文案
+  check('checkin.line.empty', checkInLine(const <String, PlayDay>{}, today: '2026-12-16').isEmpty);
+  final fullDays = <String, PlayDay>{
+    '2026-12-16': const PlayDay(plays: 2, listenedMs: 12 * 60000),
+    '2026-12-15': const PlayDay(plays: 1, listenedMs: 60000),
+    '2026-12-14': const PlayDay(plays: 1, listenedMs: 60000),
+  };
+  check('checkin.line.full',
+      checkInLine(fullDays, today: '2026-12-16') ==
+          '听歌打卡 · 今日已听 2 首 · 共听 12 分钟 · 已连续打卡 3 天',
+      checkInLine(fullDays, today: '2026-12-16'));
+  check('checkin.line.noListened',
+      checkInLine({'2026-12-16': const PlayDay(plays: 1)}, today: '2026-12-16') ==
+          '听歌打卡 · 今日已听 1 首 · 已连续打卡 1 天',
+      checkInLine({'2026-12-16': const PlayDay(plays: 1)}, today: '2026-12-16'));
+  check('checkin.line.underMinute',
+      checkInLine({'2026-12-16': const PlayDay(plays: 1, listenedMs: 30000)}, today: '2026-12-16') ==
+          '听歌打卡 · 今日已听 1 首 · 共听不到 1 分钟 · 已连续打卡 1 天',
+      checkInLine({'2026-12-16': const PlayDay(plays: 1, listenedMs: 30000)}, today: '2026-12-16'));
+  check('checkin.line.todayMissing',
+      checkInLine({'2026-12-15': const PlayDay(plays: 1)}, today: '2026-12-16') ==
+          '听歌打卡 · 今日还没听 · 已连续打卡 1 天',
+      checkInLine({'2026-12-15': const PlayDay(plays: 1)}, today: '2026-12-16'));
+  check('checkin.line.todayMissingNoStreak',
+      checkInLine({'2026-12-13': const PlayDay(plays: 1)}, today: '2026-12-16') ==
+          '听歌打卡 · 今日还没听',
+      checkInLine({'2026-12-13': const PlayDay(plays: 1)}, today: '2026-12-16'));
+
+  // JSON：days 落盘与容错
+  final sJson = bump(<String, PlayStat>{}, 'a.mp3', k16);
+  check('checkin.json.noDaysKeyWhenEmpty', !statsToJson(sJson).containsKey('days'));
+  final dJson = addDayListened(bumpDay(<String, PlayDay>{}, k16), k16, 2000);
+  final rawJson = statsToJson(sJson, days: dJson);
+  check('checkin.json.daysKeyPresent', rawJson.containsKey('days'));
+  final backDays = daysFromJson(rawJson);
+  check('checkin.json.daysRoundtrip',
+      backDays['2026-12-16']?.plays == 1 && backDays['2026-12-16']?.listenedMs == 2000,
+      '${backDays['2026-12-16']?.toJson()}');
+  check('checkin.json.statsStillRoundtrip', statsFromJson(rawJson).length == 1);
+  check('checkin.json.missingDaysEmpty', daysFromJson({'schema': 2}).isEmpty);
+  check('checkin.json.garbageEmpty', daysFromJson('nope').isEmpty);
+  check('checkin.json.garbageDaysEmpty', daysFromJson({'days': 'x'}).isEmpty);
+  final dirtyDays = daysFromJson({
+    'days': {
+      '2026-02-30': {'p': 1},
+      'bad': {'p': 2},
+      '2026-12-16': {'p': 3, 'm': 2000},
+      '2026-12-15': {'p': 0, 'm': 0},
+      '2026-12-14': {'p': -3, 'm': 1000},
+      '2026-12-13': {'p': '7', 'm': 'abc'},
+    },
+  });
+  check('checkin.json.invalidKeyDropped', !dirtyDays.containsKey('2026-02-30') && !dirtyDays.containsKey('bad'));
+  check('checkin.json.zeroEntryDropped', !dirtyDays.containsKey('2026-12-15'));
+  check('checkin.json.negativeClamped',
+      dirtyDays['2026-12-14']?.plays == 0 && dirtyDays['2026-12-14']?.listenedMs == 1000);
+  check('checkin.json.stringNumbers',
+      dirtyDays['2026-12-13']?.plays == 7 && dirtyDays['2026-12-13']?.listenedMs == 0);
+  check('checkin.json.validKept',
+      dirtyDays['2026-12-16']?.plays == 3 && dirtyDays['2026-12-16']?.listenedMs == 2000);
+  check('checkin.json.dayToJsonOmitsZeros',
+      const PlayDay(plays: 2).toJson().length == 1 &&
+          const PlayDay(plays: 2).toJson()['p'] == 2);
+  check('checkin.json.dayFromJsonNonMapNull', PlayDay.fromJson('x') == null);
+  check('checkin.json.oldFileNoDays',
+      statsFromJson({'schema': 2, 'stats': {'a.mp3': {'c': 2, 't': t0}}}).length == 1 &&
+          daysFromJson({'schema': 2, 'stats': {'a.mp3': {'c': 2, 't': t0}}}).isEmpty);
+
   stdout.writeln(_fail == 0 ? '\nALL DONE' : '\nFAILED $_fail');
   if (_fail != 0) exitCode = 1;
 }
