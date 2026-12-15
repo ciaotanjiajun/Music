@@ -45,3 +45,8 @@ Thumbs.db
 # Rust 调试符号与自测产物
 *.pdb
 /src/rust/vendor/crt_shim/_selftest.*
+
+# 本机测试样本与插件二进制：可由 _setup / sources 重建，体积大，不进库
+/_setup/samples/
+*.exe
+*.zip
