@@ -199,15 +199,21 @@ class PlatformFacts {
 
   /// 解压 zip 包的命令（`[可执行, 参数...]`）。
   ///
-  /// - Windows：`powershell.exe … Expand-Archive`（系统自带，不引第三方依赖）
+  /// - Windows：`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe … Expand-Archive`
+  ///   （系统自带，不引第三方依赖）。**必须用绝对路径**：裸 `powershell.exe` 依赖
+  ///   PATH 里带 `WindowsPowerShell\v1.0`，PATH 被裁剪的进程（自检/精简启动器）
+  ///   会直接 ProcessException「系统找不到指定的文件」。
   /// - macOS / Linux：`unzip -oq`
   /// - 移动端 / 路径里含引号：null（没有可信的 unzip；也不把引号拼进 `-Command`）
   List<String>? unzipCommand(String zipPath, String destPath) {
     if (zipPath.isEmpty || destPath.isEmpty) return null;
     if (zipPath.contains('"') || destPath.contains('"')) return null;
     if (isWindows) {
+      final root = (envValue('SystemRoot') ?? envValue('WINDIR') ?? r'C:\Windows')
+          .replaceFirst(RegExp(r'[\\/]+$'), '');
+      final ps = '$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
       return [
-        'powershell.exe',
+        ps,
         '-NoProfile',
         '-NonInteractive',
         '-Command',

@@ -187,8 +187,15 @@ Future<void> main() async {
   check('facts.kill.emptyName', win.killByNameCommand('') == null);
 
   final winUnzip = win.unzipCommand(r'C:\t\a.zip', r'C:\t\out')!;
-  check('facts.win.unzip.powershell', winUnzip.first == 'powershell.exe',
-      winUnzip.join('|'));
+  final winUnzipRoot = mk('windows', {'SystemRoot': r'D:\Win'})
+      .unzipCommand(r'C:\t\a.zip', r'C:\t\out')!;
+  check(
+      'facts.win.unzip.powershell',
+      winUnzip.first ==
+              r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' &&
+          winUnzipRoot.first ==
+              r'D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe',
+      '${winUnzip.first} | ${winUnzipRoot.first}');
   check('facts.win.unzip.expandArchive',
       winUnzip.last.contains(r'Expand-Archive -LiteralPath "C:\t\a.zip"') &&
           winUnzip.last.contains(r'-DestinationPath "C:\t\out"') &&

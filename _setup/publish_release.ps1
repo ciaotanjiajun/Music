@@ -44,6 +44,14 @@ if ($NotesFile) {
 $r = Invoke-WebRequest -Uri "https://api.github.com/repos/$repo/releases/tags/$Tag" -Headers $h -SkipHttpErrorCheck -TimeoutSec 30
 if ($r.StatusCode -eq 200) {
   $rel = $r.Content | ConvertFrom-Json
+  # 重跑发布时把标题/说明同步成这次传入的（资产重传了，说明也得跟上）。
+  if (($rel.name -ne $Title) -or ($Notes -ne '' -and $rel.body -ne $Notes)) {
+    $patch = @{ name = $Title; body = $Notes } | ConvertTo-Json -Depth 5
+    $u = Invoke-WebRequest -Uri "https://api.github.com/repos/$repo/releases/$($rel.id)" -Method Patch -Headers $h `
+      -Body ([Text.Encoding]::UTF8.GetBytes($patch)) -ContentType 'application/json' -SkipHttpErrorCheck -TimeoutSec 30
+    if ($u.StatusCode -ne 200) { throw "更新 release 说明失败 HTTP $($u.StatusCode): $($u.Content)" }
+    Write-Host "UPDATED release id=$($rel.id) name/body"
+  }
   Write-Host "REUSE release id=$($rel.id) tag=$Tag"
 } elseif ($r.StatusCode -eq 404) {
   $body = @{
