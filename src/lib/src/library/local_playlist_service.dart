@@ -164,13 +164,34 @@ class LocalPlaylistService extends ChangeNotifier {
   }
 
   Future<void> rename(String id, String name) async {
+    await renameDetailed(id, name);
+  }
+
+  /// 歌单改名，并带回「改名存根」（原名 → 新名），供「撤销改名」（续63）。
+  ///
+  /// 返回 null = 歌单不在 / 清洗后与原名相同（不落盘、不通知）；
+  /// 成功时落盘并返回存根（撤销时按 newName 核对、改回 oldName）。
+  Future<model.RenamedPlaylist?> renameDetailed(String id, String name) async {
     final p = byId(id);
-    if (p == null) return;
-    final n = _cleanName(name);
-    if (p.name == n) return;
-    p.name = n;
-    p.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
+    if (p == null) return null;
+    final r = model.renamePlaylist(p, name,
+        nowMs: DateTime.now().millisecondsSinceEpoch);
+    if (r == null) return null;
     await _persist();
+    return r;
+  }
+
+  /// 撤销改名（续63）：只有名字仍是当时改成的那个才改回原名。
+  ///
+  /// 歌单不在 / 名字之后又改过 → false、不落盘不通知；成功落盘并返回 true。
+  Future<bool> restoreRenamed(model.RenamedPlaylist rename) async {
+    final p = byId(rename.playlistId);
+    if (p == null) return false;
+    final ok = model.restorePlaylistName(p, rename,
+        nowMs: DateTime.now().millisecondsSinceEpoch);
+    if (!ok) return false;
+    await _persist();
+    return true;
   }
 
   Future<void> delete(String id) async {
@@ -365,10 +386,7 @@ class LocalPlaylistService extends ChangeNotifier {
     return true;
   }
 
-  String _cleanName(String raw) {
-    final n = raw.trim();
-    return n.isEmpty ? '新建歌单' : n;
-  }
+  String _cleanName(String raw) => model.cleanPlaylistName(raw);
 
   // ------------------------------------------------------------ M3U 互通（S1.4.2）
 

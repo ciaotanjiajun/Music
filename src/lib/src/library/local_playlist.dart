@@ -491,6 +491,62 @@ bool attachPlaylist(List<LocalPlaylist> items, DeletedPlaylist deleted) {
   return true;
 }
 
+/// 歌单名的清洗口径（续63）：trim 后为空回落「新建歌单」。
+///
+/// 与 `create` 用同一口径——空名不静默保留成空白标题，也不会因为改名把
+/// 标题删成空串。纯函数，可 `dart run` 直接测。
+String cleanPlaylistName(String raw) {
+  final n = raw.trim();
+  return n.isEmpty ? '新建歌单' : n;
+}
+
+/// 一次改名的「存根」：改名前后的名字 + 歌单 id（续63）。
+///
+/// 改名本身不丢任何数据，但「撤销改名」得知道改**回**什么、以及要撤的
+/// 是不是「把名字改成现在这个」的那一次——两者都在这里。
+class RenamedPlaylist {
+  const RenamedPlaylist({
+    required this.playlistId,
+    required this.oldName,
+    required this.newName,
+  });
+
+  /// 被改名的歌单 id（撤销时按它找回歌单）。
+  final String playlistId;
+
+  /// 改名前的名字（撤销时改回它）。
+  final String oldName;
+
+  /// 改成的名字（撤销时核对此刻名字是否仍是它——又改过就拒绝覆盖）。
+  final String newName;
+}
+
+/// 纯函数：给歌单改名，成功返回存根；清洗后与原名相同 → null 一字节不改（续63）。
+///
+/// 名字先过 [cleanPlaylistName]（trim + 空名回落），所以「首尾多几个空格」
+/// 不算改名：不会推 `updatedAtMs`，也不会给撤销提示。
+RenamedPlaylist? renamePlaylist(LocalPlaylist p, String name, {int nowMs = 0}) {
+  final n = cleanPlaylistName(name);
+  if (n == p.name) return null;
+  final old = p.name;
+  p.name = n;
+  if (nowMs > 0) p.updatedAtMs = nowMs;
+  return RenamedPlaylist(playlistId: p.id, oldName: old, newName: n);
+}
+
+/// 纯函数：撤销改名——只有名字仍是 [rename] 改成的那个才改回原名（续63）。
+///
+/// - `p.name != rename.newName`（之后又改过名，或已经被别的入口改掉）→ false、
+///   名字与 `updatedAtMs` 一个字节都不动；
+/// - 对得上 → 改回 `rename.oldName`，`nowMs > 0` 时推 `updatedAtMs`，返回 true。
+bool restorePlaylistName(LocalPlaylist p, RenamedPlaylist rename,
+    {int nowMs = 0}) {
+  if (p.name != rename.newName) return false;
+  p.name = rename.oldName;
+  if (nowMs > 0) p.updatedAtMs = nowMs;
+  return true;
+}
+
 /// 纯函数：挑出「当前解析不到」的条目（按原顺序、保留落盘时的大小写）。
 ///
 /// 为什么需要有这一条：歌单里可以长期存着找不到文件的条目（外置盘没插、文件被

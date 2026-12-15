@@ -581,6 +581,51 @@ Future<void> main() async {
       pEmpty && pitems3.length == 1 && identical(pitems3[0], pa),
       pitems3.map((e) => e.id).join(','));
 
+  // -------------------------------------------- 改名存根 + 撤销改名（续63）
+  final rpl = LocalPlaylist(
+      id: 'r-a',
+      name: '旧名',
+      tracks: ['x.mp3', 'y.mp3'],
+      createdAtMs: 1,
+      updatedAtMs: 1);
+  final rSame = renamePlaylist(rpl, '  旧名  ', nowMs: 500);
+  check(
+      '改名·只有首尾空格不同 → 清洗后同名，null 且名字/时间戳不动',
+      rSame == null && rpl.name == '旧名' && rpl.updatedAtMs == 1,
+      '${rpl.name}/${rpl.updatedAtMs}');
+  final rOk = renamePlaylist(rpl, '  夜跑  ', nowMs: 600);
+  check(
+      '改名·返回存根（原名 → 新名），名字 trim 后写入并推 updatedAtMs',
+      rOk != null &&
+          rOk.oldName == '旧名' &&
+          rOk.newName == '夜跑' &&
+          rOk.playlistId == 'r-a' &&
+          rpl.name == '夜跑' &&
+          rpl.updatedAtMs == 600,
+      '${rOk?.oldName}->${rOk?.newName}');
+  check(
+      '改名·空白名与 create 同口径回落「新建歌单」',
+      cleanPlaylistName('   ') == '新建歌单' &&
+          cleanPlaylistName(' 夜跑 ') == '夜跑');
+  final rBack = restorePlaylistName(rpl, rOk!, nowMs: 700);
+  check(
+      '撤销改名·名字仍是当时改成的那个 → 改回原名并推 updatedAtMs、曲目不动',
+      rBack &&
+          rpl.name == '旧名' &&
+          rpl.updatedAtMs == 700 &&
+          rpl.tracks.join(',') == 'x.mp3,y.mp3',
+      '${rpl.name}/${rpl.updatedAtMs}');
+  final rAgain = restorePlaylistName(rpl, rOk, nowMs: 800);
+  check(
+      '撤销改名·重复撤销（名字已是原名）→ false 不推时间戳',
+      rAgain == false && rpl.name == '旧名' && rpl.updatedAtMs == 700);
+  renamePlaylist(rpl, '又名', nowMs: 900);
+  final rStale = restorePlaylistName(rpl, rOk, nowMs: 1000);
+  check(
+      '撤销改名·之后又改过名 → false 一字节不改（名字与时间戳都不动）',
+      rStale == false && rpl.name == '又名' && rpl.updatedAtMs == 900,
+      '${rpl.name}/${rpl.updatedAtMs}');
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);

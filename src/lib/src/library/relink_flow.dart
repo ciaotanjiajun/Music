@@ -256,6 +256,21 @@ RelinkNotice undoDeletePlaylistNoticeFor(bool restored, String name) => restored
     ? RelinkNotice('已恢复歌单「$name」', seconds: 4)
     : const RelinkNotice('没撤回：这张歌单已经在列表里了', seconds: 4);
 
+/// 歌单改名成功 → SnackBar 提示规格（续63）。
+///
+/// 文案沿用原来自动飘过的那句「已重命名为「name」」，现在多给一个「撤销」
+/// （可撤销 → SnackBar 8 秒）。
+RelinkNotice renameNoticeFor(String name) =>
+    RelinkNotice('已重命名为「$name」', canUndo: true);
+
+/// 「撤销改名」点完之后 → 提示规格（续63）。
+///
+/// 恢复成功报原名（让用户确认改回去的是哪个名字）；[restored] false 说明
+/// 歌单不在或名字之后又被改过，明说没撤成、不假装成功。
+RelinkNotice undoRenameNoticeFor(bool restored, String oldName) => restored
+    ? RelinkNotice('已恢复原名「$oldName」', seconds: 4)
+    : const RelinkNotice('没撤回：歌单的名字又改过了', seconds: 4);
+
 /// 撤销成功后把失效行按**原位置**回填（续57）。
 ///
 /// 不能直接追加到末尾：歌单里的顺序是用户排过的，一条「本来在第 2 行」的

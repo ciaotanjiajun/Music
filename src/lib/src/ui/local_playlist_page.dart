@@ -115,7 +115,13 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                       onSelected: (v) async {
                         if (v == 'rename') {
                           final name = await askPlaylistName(context, p.name);
-                          if (name != null) await svc.rename(p.id, name);
+                          if (name == null || !mounted) return;
+                          // 续63：改名也能撤销——存根（原名 → 新名）交给提示条，
+                          // 点「撤销」改回原名（页面还在，走本页 _showNotice）。
+                          final renamed = await svc.renameDetailed(p.id, name);
+                          if (renamed == null || !mounted) return;
+                          _showNotice(renameNoticeFor(renamed.newName),
+                              onUndo: () => _undoRename(renamed));
                         } else if (v == 'export') {
                           await _export(context, p);
                         } else if (v == 'delete') {
@@ -648,6 +654,16 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
         await LocalPlaylistService.instance.restoreRemovedTracks(p.id, removed);
     if (!mounted) return;
     _showNotice(undoRemoveNoticeFor(restored));
+  }
+
+  /// 撤销「重命名歌单」（续63）：名字仍是当时改成的那个才改回原名，明说结果。
+  ///
+  /// 页面还在（改名不关页），直接走本页 `_showNotice`；歌单不在或名字又改过 →
+  /// `restoreRenamed` 返回 false，提示「没撤回」，不假装成功。
+  Future<void> _undoRename(RenamedPlaylist renamed) async {
+    final ok = await LocalPlaylistService.instance.restoreRenamed(renamed);
+    if (!mounted) return;
+    _showNotice(undoRenameNoticeFor(ok, renamed.oldName));
   }
 
   /// 撤销「删除歌单」（续62）：按原位置放回，结果交给 App 级 [messenger] 回报。

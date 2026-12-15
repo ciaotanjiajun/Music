@@ -1063,10 +1063,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (action == 'rename') {
       final name = await askPlaylistName(context, p.name);
       if (name == null || !context.mounted) return;
-      await _lists.rename(p.id, name);
-      if (!context.mounted) return;
-      final now = _lists.byId(p.id)?.name ?? name;
-      _toast(context, '已重命名为「$now」');
+      // 续63：改名也能撤销——存根（原名 → 新名）交给提示条，点「撤销」改回原名。
+      final renamed = await _lists.renameDetailed(p.id, name);
+      if (renamed == null || !context.mounted) return;
+      _toastNotice(context, renameNoticeFor(renamed.newName),
+          onUndo: () => _undoRename(context, renamed));
       return;
     }
 
@@ -1081,6 +1082,14 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     }
   }
 
+  /// 撤销「重命名歌单」（续63）：名字仍是当时改成的那个才改回原名，明说结果。
+  Future<void> _undoRename(
+      BuildContext context, RenamedPlaylist renamed) async {
+    final ok = await _lists.restoreRenamed(renamed);
+    if (!context.mounted) return;
+    _toastNotice(context, undoRenameNoticeFor(ok, renamed.oldName));
+  }
+
   /// 撤销「删除歌单」（续62）：按原位置放回，明说结果。
   Future<void> _undoDeletePlaylist(
       BuildContext context, DeletedPlaylist deleted) async {
@@ -1088,9 +1097,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (!context.mounted) return;
     _toastNotice(context, undoDeletePlaylistNoticeFor(ok, deleted.playlist.name));
   }
-
-  void _toast(BuildContext context, String msg) =>
-      _toastNotice(context, RelinkNotice(msg, seconds: 3));
 
   /// 页面级提示条（可选「撤销」，续62；构建逻辑与歌单页共用 playlistUndoSnackBar）。
   void _toastNotice(BuildContext context, RelinkNotice notice,

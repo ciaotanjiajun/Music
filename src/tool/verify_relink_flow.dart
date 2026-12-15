@@ -411,6 +411,22 @@ Future<void> main() async {
           !undoDelNo.canUndo &&
           undoDelNo.seconds == 4);
 
+  // -------------------------------------- 改名与撤销改名的提示（续63）
+  final rn = renameNoticeFor('夜跑');
+  check('改名·给撤销、常驻、文案「已重命名为「夜跑」」',
+      rn.message == '已重命名为「夜跑」' && rn.canUndo && rn.seconds == 0);
+  check('改名·SnackBar 时长 8 秒', snackSecondsFor(rn) == 8);
+  final undoRnOk = undoRenameNoticeFor(true, '旧名');
+  check('撤销改名·成功：报回原名、4 秒无撤销',
+      undoRnOk.message == '已恢复原名「旧名」' &&
+          !undoRnOk.canUndo &&
+          undoRnOk.seconds == 4);
+  final undoRnNo = undoRenameNoticeFor(false, '旧名');
+  check('撤销改名·又改过名没撤成：明说没撤回、4 秒',
+      undoRnNo.message == '没撤回：歌单的名字又改过了' &&
+          !undoRnNo.canUndo &&
+          undoRnNo.seconds == 4);
+
   stdout.writeln(_fail == 0 ? '\nALL DONE' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
 }
