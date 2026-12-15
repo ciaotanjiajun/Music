@@ -377,6 +377,22 @@ Future<void> main() async {
   check('SnackBar 时长·被动写了 3 秒就 3 秒',
       snackSecondsFor(const RelinkNotice('x', seconds: 3)) == 3);
 
+  // -------------------------------------- 排序与撤销排序的提示（续61）
+  final rd = reorderNoticeFor();
+  check('排序·给撤销、常驻、文案「已调整顺序」',
+      rd.message == '已调整顺序' && rd.canUndo && rd.seconds == 0);
+  check('排序·SnackBar 时长 8 秒', snackSecondsFor(rd) == 8);
+  final undoRdOk = undoReorderNoticeFor(true);
+  check('撤销排序·恢复成功：报「已撤销排序，恢复原来的顺序」、4 秒无撤销',
+      undoRdOk.message == '已撤销排序，恢复原来的顺序' &&
+          !undoRdOk.canUndo &&
+          undoRdOk.seconds == 4);
+  final undoRdNo = undoReorderNoticeFor(false);
+  check('撤销排序·歌变了没撤成：明说没撤回、4 秒无撤销',
+      undoRdNo.message == '没撤回：歌单里的歌已经变了' &&
+          !undoRdNo.canUndo &&
+          undoRdNo.seconds == 4);
+
   stdout.writeln(_fail == 0 ? '\nALL DONE' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
 }

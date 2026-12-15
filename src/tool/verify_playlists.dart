@@ -445,6 +445,85 @@ Future<void> main() async {
           r2.updatedAtMs == 9,
       r2.tracks.join(','));
 
+  // ---------------------------------------- 撤销排序（续61）
+  final s1 = LocalPlaylist(
+    id: 's1',
+    name: '排序撤回',
+    tracks: ['a.mp3', 'b.mp3', 'c.mp3', 'd.mp3'],
+    createdAtMs: 1,
+    updatedAtMs: 1,
+  );
+  putSnapshot(s1, 'c.mp3',
+      const TrackSnapshot(sizeBytes: 7, durationMs: 70, title: '丙'));
+  final beforeS1 = List<String>.from(s1.tracks);
+  // 模拟拖拽：把 d 拖到最前 —— a,b,c,d → d,a,b,c
+  final dragged = List<String>.from(s1.tracks)
+    ..removeAt(3)
+    ..insert(0, 'd.mp3');
+  final okDrag = applyVisibleOrder(s1, dragged, nowMs: 20);
+  check(
+      '排序后撤销·准备：重排生效',
+      okDrag &&
+          s1.tracks.join(',') == 'd.mp3,a.mp3,b.mp3,c.mp3' &&
+          s1.updatedAtMs == 20,
+      s1.tracks.join(','));
+  final okBack = restoreTracksOrder(s1, beforeS1, nowMs: 30);
+  check(
+      '撤销排序·恢复原顺序并推 updatedAtMs',
+      okBack &&
+          s1.tracks.join(',') == 'a.mp3,b.mp3,c.mp3,d.mp3' &&
+          s1.updatedAtMs == 30,
+      s1.tracks.join(','));
+  check('撤销排序·快照原样不动', snapshotOf(s1, 'c.mp3')?.durationMs == 70);
+  check(
+      '撤销排序·顺序本来一致 → true 且不推时间戳',
+      restoreTracksOrder(s1, ['a.mp3', 'b.mp3', 'c.mp3', 'd.mp3'],
+              nowMs: 99) ==
+          true &&
+          s1.updatedAtMs == 30 &&
+          s1.tracks.join(',') == 'a.mp3,b.mp3,c.mp3,d.mp3');
+  removeTrackAt(s1, 3);
+  check(
+      '撤销排序·排序后又删了一首 → false 且歌单不动',
+      restoreTracksOrder(s1, beforeS1, nowMs: 110) == false &&
+          s1.tracks.join(',') == 'a.mp3,b.mp3,c.mp3' &&
+          s1.updatedAtMs == 30,
+      s1.tracks.join(','));
+  final s2 = LocalPlaylist(
+      id: 's2',
+      name: '换歌',
+      tracks: ['a.mp3', 'x.mp3', 'c.mp3'],
+      createdAtMs: 1,
+      updatedAtMs: 1);
+  check(
+      '撤销排序·同一批但换了一条 → false 且不动',
+      restoreTracksOrder(s2, ['a.mp3', 'b.mp3', 'c.mp3'], nowMs: 50) ==
+              false &&
+          s2.tracks.join(',') == 'a.mp3,x.mp3,c.mp3' &&
+          s2.updatedAtMs == 1,
+      s2.tracks.join(','));
+  check(
+      '撤销排序·旧顺序自身有重复 → false 且不动',
+      restoreTracksOrder(s2, ['a.mp3', 'a.mp3', 'c.mp3'], nowMs: 50) ==
+              false &&
+          s2.tracks.join(',') == 'a.mp3,x.mp3,c.mp3',
+      s2.tracks.join(','));
+  final s3 = LocalPlaylist(
+      id: 's3',
+      name: '大小写',
+      tracks: ['A.mp3', 'b.mp3', 'C.mp3'],
+      createdAtMs: 1,
+      updatedAtMs: 1);
+  applyVisibleOrder(s3, ['C.mp3', 'A.mp3', 'b.mp3'], nowMs: 10);
+  final okCase =
+      restoreTracksOrder(s3, ['a.mp3', 'B.mp3', 'c.mp3'], nowMs: 20);
+  check(
+      '撤销排序·大小写不同但同批 → 按原顺序且保留当前写法',
+      okCase &&
+          s3.tracks.join(',') == 'A.mp3,b.mp3,C.mp3' &&
+          s3.updatedAtMs == 20,
+      s3.tracks.join(','));
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);

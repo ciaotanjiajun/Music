@@ -226,6 +226,21 @@ int snackSecondsFor(
   return notice.seconds > 0 ? notice.seconds : passiveSeconds;
 }
 
+/// 歌单页排序（拖拽 / 上移 / 下移）成功 → SnackBar 提示规格（续61）。
+///
+/// 排序没有「条数」可报，只说「已调整顺序」；`canUndo` 让 [snackSecondsFor]
+/// 给足 8 秒让用户点得到「撤销」。
+RelinkNotice reorderNoticeFor() =>
+    const RelinkNotice('已调整顺序', canUndo: true);
+
+/// 「撤销排序」点完之后 → 提示规格（续61）。
+///
+/// [restored] false 说明排序之后歌单里的歌又变了（同一批条目对不上），数据层
+/// 拒绝整表覆盖——此时必须明说没撤成，不能假装恢复了原顺序。
+RelinkNotice undoReorderNoticeFor(bool restored) => restored
+    ? const RelinkNotice('已撤销排序，恢复原来的顺序', seconds: 4)
+    : const RelinkNotice('没撤回：歌单里的歌已经变了', seconds: 4);
+
 /// 撤销成功后把失效行按**原位置**回填（续57）。
 ///
 /// 不能直接追加到末尾：歌单里的顺序是用户排过的，一条「本来在第 2 行」的

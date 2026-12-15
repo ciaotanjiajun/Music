@@ -319,6 +319,31 @@ class LocalPlaylistService extends ChangeNotifier {
     return ok;
   }
 
+  /// 撤销排序：把条目顺序恢复成 [previousOrder]（改动前记下的整表顺序，续61）。
+  ///
+  /// 返回是否恢复成功：歌单不在、或排序之后歌单里的歌又变了（不再是同一批条目）
+  /// 返回 false 且不落盘；成功时只有顺序真的变了才落盘（本来就已经是那个顺序
+  /// 也返回 true，不写文件）。
+  Future<bool> restoreTracksOrder(String id, List<String> previousOrder) async {
+    final p = byId(id);
+    if (p == null) return false;
+    final before = List<String>.from(p.tracks);
+    final ok = model.restoreTracksOrder(p, previousOrder,
+        nowMs: DateTime.now().millisecondsSinceEpoch);
+    if (!ok) return false;
+    var changed = before.length != p.tracks.length;
+    if (!changed) {
+      for (var i = 0; i < before.length; i++) {
+        if (before[i] != p.tracks[i]) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) await _persist();
+    return true;
+  }
+
   String _cleanName(String raw) {
     final n = raw.trim();
     return n.isEmpty ? '新建歌单' : n;

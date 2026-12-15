@@ -402,6 +402,54 @@ bool applyVisibleOrder(
   return true;
 }
 
+/// 纯函数：把歌单的条目顺序恢复成 [previousOrder]（撤销排序，续61）。
+///
+/// 排序的撤销与移除不同：没有「一条」可插回原位，能回到原样的唯一办法是记住
+/// **改动前整张表的顺序**。但整表覆盖有风险——如果排序之后用户又加/删过歌，
+/// 盲目套用旧顺序会把新加的歌抹掉、把已删的歌塞回来。所以先核对「此刻的歌单
+/// 与那段顺序是不是同一批条目」（忽略顺序与大小写，条数必须相同）：
+/// - 对不上（条数不同 / 有任一条不在当前歌单里 / 旧顺序自身有重复）→ 返回
+///   false、歌单一个字节都不改——宁可不撤，也不把歌单改成一份错的；
+/// - 对得上 → 按 [previousOrder] 重排，但每条保留**当前**的写法（只改大小写的
+///   重新定位不会被撤销倒回去），快照与其它字段不动；真的改了顺序才推
+///   `updatedAtMs`；
+/// - 顺序本来就一致 → 返回 true、不推 `updatedAtMs`（「已恢复原顺序」仍成立）。
+bool restoreTracksOrder(
+  LocalPlaylist p,
+  List<String> previousOrder, {
+  int nowMs = 0,
+}) {
+  if (previousOrder.length != p.tracks.length) return false;
+  final current = <String, String>{};
+  for (final t in p.tracks) {
+    if (current.containsKey(t.toLowerCase())) return false; // 理论上有重复：保守拒绝
+    current[t.toLowerCase()] = t;
+  }
+  final keys = <String>[];
+  for (final raw in previousOrder) {
+    final k = raw.trim().toLowerCase();
+    if (k.isEmpty || !current.containsKey(k)) return false;
+    keys.add(k);
+  }
+  if (keys.toSet().length != keys.length) return false;
+
+  final next = <String>[for (final k in keys) current[k]!];
+  var changed = false;
+  for (var i = 0; i < next.length; i++) {
+    if (next[i] != p.tracks[i]) {
+      changed = true;
+      break;
+    }
+  }
+  if (changed) {
+    p.tracks
+      ..clear()
+      ..addAll(next);
+    if (nowMs > 0) p.updatedAtMs = nowMs;
+  }
+  return true;
+}
+
 /// 纯函数：挑出「当前解析不到」的条目（按原顺序、保留落盘时的大小写）。
 ///
 /// 为什么需要有这一条：歌单里可以长期存着找不到文件的条目（外置盘没插、文件被

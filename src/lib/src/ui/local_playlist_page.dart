@@ -521,12 +521,21 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
         newIndex >= tracks.length) {
       return;
     }
+    final p = LocalPlaylistService.instance.byId(widget.playlistId);
+    if (p == null) return;
+    // 续61：排序也能撤销——先记住改动前整表顺序（含缺失条目），撤销时整表放回。
+    final before = List<String>.from(p.tracks);
     final paths = [for (final t in tracks) t.path];
     final moved = paths.removeAt(oldIndex);
     paths.insert(newIndex, moved);
     final ok =
         await LocalPlaylistService.instance.reorderVisible(widget.playlistId, paths);
-    if (!ok && mounted) _toast('顺序没保存成功，已还原');
+    if (!mounted) return;
+    if (!ok) {
+      _toast('顺序没保存成功，已还原');
+      return;
+    }
+    _showNotice(reorderNoticeFor(), onUndo: () => _undoReorder(p, before));
   }
 
   // ------------------------------------------------------------------ 行菜单
@@ -587,9 +596,16 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     );
     switch (action) {
       case 'up':
-        await svc.moveTrack(p.id, rawIndex, rawIndex - 1);
-      case 'down':
-        await svc.moveTrack(p.id, rawIndex, rawIndex + 1);
+      case 'down': {
+        // 续61：上移 / 下移与拖拽共用同一套「撤销排序」——记住改动前整表顺序。
+        final before = List<String>.from(p.tracks);
+        final to = action == 'up' ? rawIndex - 1 : rawIndex + 1;
+        final ok = await svc.moveTrack(p.id, rawIndex, to);
+        if (ok && mounted) {
+          _showNotice(reorderNoticeFor(),
+              onUndo: () => _undoReorder(p, before));
+        }
+      }
       case 'remove': {
         // 续60：单条移除也给「撤销」——拿回带原下标 + 快照的明细，按原位置放回。
         final removed = await svc.removeTrackAtDetailed(p.id, rawIndex);
@@ -598,6 +614,17 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
             onUndo: () => _undoRemove(p, [removed]));
       }
     }
+  }
+
+  /// 撤销排序（拖拽 / 上移 / 下移共用，续61）。
+  ///
+  /// 把改动前记下的整表顺序交回数据层：只有此刻歌单仍是同一批条目才会真的
+  /// 重排（排序之后又加/删过歌就拒绝覆盖，返回 false、明说没撤成）。
+  Future<void> _undoReorder(LocalPlaylist p, List<String> previousOrder) async {
+    final ok = await LocalPlaylistService.instance
+        .restoreTracksOrder(p.id, previousOrder);
+    if (!mounted) return;
+    _showNotice(undoReorderNoticeFor(ok));
   }
 
   /// 撤销「从歌单移除」（单条 / 多选共用，续60）。
