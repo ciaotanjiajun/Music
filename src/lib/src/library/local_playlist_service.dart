@@ -174,8 +174,29 @@ class LocalPlaylistService extends ChangeNotifier {
   }
 
   Future<void> delete(String id) async {
-    _items.removeWhere((p) => p.id == id);
+    await deleteDetailed(id);
+  }
+
+  /// 删除歌单，并带回「存根」（删除前下标 + 整张歌单），供「撤销删除」放回（续62）。
+  ///
+  /// 返回 null = 没有这张歌单（不落盘、不通知）。歌单里存的只是路径，磁盘上的
+  /// 音频文件从头到尾都没动过——撤销放回后原样可用。
+  Future<model.DeletedPlaylist?> deleteDetailed(String id) async {
+    final d = model.detachPlaylist(_items, id);
+    if (d == null) return null;
     await _persist();
+    return d;
+  }
+
+  /// 撤销删除：把 [deleteDetailed] 带回的存根按**原位置**放回（续62）。
+  ///
+  /// 返回是否真的恢复了：列表里已有同 id 的歌单（比如已经撤回过一次）→ false、
+  /// 不落盘不通知；成功 → 插回原下标（越界夹到末尾）、落盘并返回 true。
+  Future<bool> restoreDeleted(model.DeletedPlaylist deleted) async {
+    final ok = model.attachPlaylist(_items, deleted);
+    if (!ok) return false;
+    await _persist();
+    return true;
   }
 
   /// 加歌，返回实际新增数（已存在的自动跳过）。

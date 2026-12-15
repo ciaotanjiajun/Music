@@ -120,10 +120,22 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                           await _export(context, p);
                         } else if (v == 'delete') {
                           final ok = await confirmDeletePlaylist(context, p.name);
-                          if (ok) {
-                            await svc.delete(p.id);
-                            if (context.mounted) Navigator.of(context).maybePop();
+                          if (!ok || !context.mounted) return;
+                          // 续62：删整张歌单也能撤销。提示挂在 App 级 ScaffoldMessenger
+                          // 上——本页马上 pop 掉，SnackBar 会跟着回到上一页继续显示。
+                          final messenger = ScaffoldMessenger.maybeOf(context);
+                          final deleted = await svc.deleteDetailed(p.id);
+                          if (deleted == null || !context.mounted) return;
+                          if (messenger != null) {
+                            messenger
+                              ..hideCurrentSnackBar()
+                              ..showSnackBar(playlistUndoSnackBar(
+                                deletePlaylistNoticeFor(deleted.playlist.name),
+                                onUndo: () =>
+                                    _undoDeletePlaylist(messenger, deleted),
+                              ));
                           }
+                          Navigator.of(context).maybePop();
                         }
                       },
                       itemBuilder: (_) => const [
@@ -636,6 +648,19 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
         await LocalPlaylistService.instance.restoreRemovedTracks(p.id, removed);
     if (!mounted) return;
     _showNotice(undoRemoveNoticeFor(restored));
+  }
+
+  /// 撤销「删除歌单」（续62）：按原位置放回，结果交给 App 级 [messenger] 回报。
+  ///
+  /// 做成静态、不碰本页 State：删完本页已经 pop 了，点「撤销」时本页早已卸载；
+  /// 根 ScaffoldMessenger 是 App 级、一直活着。
+  static Future<void> _undoDeletePlaylist(
+      ScaffoldMessengerState messenger, DeletedPlaylist deleted) async {
+    final ok = await LocalPlaylistService.instance.restoreDeleted(deleted);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(playlistUndoSnackBar(
+          undoDeletePlaylistNoticeFor(ok, deleted.playlist.name)));
   }
 
   // ------------------------------------------------------------------ 导出 / 命名 / 删除

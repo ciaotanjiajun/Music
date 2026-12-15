@@ -241,6 +241,21 @@ RelinkNotice undoReorderNoticeFor(bool restored) => restored
     ? const RelinkNotice('已撤销排序，恢复原来的顺序', seconds: 4)
     : const RelinkNotice('没撤回：歌单里的歌已经变了', seconds: 4);
 
+/// 删除歌单成功 → SnackBar 提示规格（续62）。
+///
+/// 文案沿用原来那句「已删除「name」· 磁盘文件没动」——磁盘上的音频从来不归
+/// 歌单管，删歌单只是删掉这份路径清单；现在多给一个「撤销」（SnackBar 8 秒）。
+RelinkNotice deletePlaylistNoticeFor(String name) =>
+    RelinkNotice('已删除「$name」· 磁盘文件没动', canUndo: true);
+
+/// 「撤销删除歌单」点完之后 → 提示规格（续62）。
+///
+/// 恢复成功报歌单名（让用户确认回来的是哪一张）；[restored] false 说明列表里
+/// 已经有同 id 的歌单（多半是已经撤回过一次），明说没撤成、不假装成功。
+RelinkNotice undoDeletePlaylistNoticeFor(bool restored, String name) => restored
+    ? RelinkNotice('已恢复歌单「$name」', seconds: 4)
+    : const RelinkNotice('没撤回：这张歌单已经在列表里了', seconds: 4);
+
 /// 撤销成功后把失效行按**原位置**回填（续57）。
 ///
 /// 不能直接追加到末尾：歌单里的顺序是用户排过的，一条「本来在第 2 行」的

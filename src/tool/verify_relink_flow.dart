@@ -393,6 +393,24 @@ Future<void> main() async {
           !undoRdNo.canUndo &&
           undoRdNo.seconds == 4);
 
+  // -------------------------------------- 删除与撤销删除歌单的提示（续62）
+  final delN = deletePlaylistNoticeFor('夜跑');
+  check('删除歌单·给撤销、常驻、文案保留「已删除「夜跑」· 磁盘文件没动」',
+      delN.message == '已删除「夜跑」· 磁盘文件没动' &&
+          delN.canUndo &&
+          delN.seconds == 0);
+  check('删除歌单·SnackBar 时长 8 秒', snackSecondsFor(delN) == 8);
+  final undoDelOk = undoDeletePlaylistNoticeFor(true, '夜跑');
+  check('撤销删除·恢复成功：报歌单名、4 秒无撤销',
+      undoDelOk.message == '已恢复歌单「夜跑」' &&
+          !undoDelOk.canUndo &&
+          undoDelOk.seconds == 4);
+  final undoDelNo = undoDeletePlaylistNoticeFor(false, '夜跑');
+  check('撤销删除·已在列表里没撤成：明说没撤回、4 秒',
+      undoDelNo.message == '没撤回：这张歌单已经在列表里了' &&
+          !undoDelNo.canUndo &&
+          undoDelNo.seconds == 4);
+
   stdout.writeln(_fail == 0 ? '\nALL DONE' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
 }

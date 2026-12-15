@@ -450,6 +450,47 @@ bool restoreTracksOrder(
   return true;
 }
 
+/// 被删除歌单的「存根」：删掉前在列表里的下标 + 整张歌单对象（续62）。
+///
+/// 删除歌单只是把它从歌单列表里摘掉——曲目只是路径、磁盘上的音频文件从来没
+/// 动过；要能「撤销删除」，就必须把摘掉的那一刻原样留住（原位置 + 原 id +
+/// 原来的曲目 / 快照 / 时间戳），放回去还是同一张歌单。
+class DeletedPlaylist {
+  const DeletedPlaylist({required this.index, required this.playlist});
+
+  /// 被摘掉前在列表里的下标（放回时按它回原位）。
+  final int index;
+
+  /// 被摘掉的那张歌单本身（同一对象，字段一个不少）。
+  final LocalPlaylist playlist;
+}
+
+/// 纯函数：从歌单列表里按 id 摘掉一张，返回存根（原下标 + 整张歌单）（续62）。
+///
+/// 没有这张歌单 → 返回 null、列表不动。命中时只摘这一张，其余顺序不变。
+DeletedPlaylist? detachPlaylist(List<LocalPlaylist> items, String id) {
+  final i = items.indexWhere((p) => p.id == id);
+  if (i < 0) return null;
+  final p = items.removeAt(i);
+  return DeletedPlaylist(index: i, playlist: p);
+}
+
+/// 纯函数：把 [detachPlaylist] 摘掉的歌单按原下标放回列表（续62）。
+///
+/// - 列表里已经有一张同 id 的歌单（比如已经撤回过一次）→ 返回 false、不动列表，
+///   不造重复；
+/// - 原下标夹到 `[0, 当前长度]`：删掉中间那张之后列表又变短了，就放到末尾，
+///   至少不会因为越界抛错或悄悄丢歌单；
+/// - 成功插入返回 true。
+bool attachPlaylist(List<LocalPlaylist> items, DeletedPlaylist deleted) {
+  if (items.any((p) => p.id == deleted.playlist.id)) return false;
+  final at = deleted.index < 0
+      ? 0
+      : (deleted.index > items.length ? items.length : deleted.index);
+  items.insert(at, deleted.playlist);
+  return true;
+}
+
 /// 纯函数：挑出「当前解析不到」的条目（按原顺序、保留落盘时的大小写）。
 ///
 /// 为什么需要有这一条：歌单里可以长期存着找不到文件的条目（外置盘没插、文件被

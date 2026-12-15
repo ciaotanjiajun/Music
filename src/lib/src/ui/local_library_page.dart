@@ -14,6 +14,7 @@ import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
 import '../library/resume_point.dart';
 import '../library/resume_service.dart';
+import '../library/relink_flow.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'local_album_page.dart';
@@ -24,6 +25,7 @@ import 'local_widgets.dart';
 import 'path_prompt.dart';
 import 'playlist_actions.dart';
 import 'playlist_tile.dart';
+import 'playlist_undo_snackbar.dart';
 import 'tick.dart';
 
 /// 本地曲库（播放器主体）。
@@ -1071,21 +1073,31 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (action == 'delete') {
       final ok = await confirmDeletePlaylist(context, p.name);
       if (!ok || !context.mounted) return;
-      final gone = p.name;
-      await _lists.delete(p.id);
-      if (!context.mounted) return;
-      _toast(context, '已删除「$gone」· 磁盘文件没动');
+      // 续62：删整张歌单也能撤销——拿回存根（原下标 + 整张歌单），撤销时放回原位。
+      final deleted = await _lists.deleteDetailed(p.id);
+      if (deleted == null || !context.mounted) return;
+      _toastNotice(context, deletePlaylistNoticeFor(deleted.playlist.name),
+          onUndo: () => _undoDeletePlaylist(context, deleted));
     }
   }
 
-  void _toast(BuildContext context, String msg) {
+  /// 撤销「删除歌单」（续62）：按原位置放回，明说结果。
+  Future<void> _undoDeletePlaylist(
+      BuildContext context, DeletedPlaylist deleted) async {
+    final ok = await _lists.restoreDeleted(deleted);
+    if (!context.mounted) return;
+    _toastNotice(context, undoDeletePlaylistNoticeFor(ok, deleted.playlist.name));
+  }
+
+  void _toast(BuildContext context, String msg) =>
+      _toastNotice(context, RelinkNotice(msg, seconds: 3));
+
+  /// 页面级提示条（可选「撤销」，续62；构建逻辑与歌单页共用 playlistUndoSnackBar）。
+  void _toastNotice(BuildContext context, RelinkNotice notice,
+      {VoidCallback? onUndo}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(msg),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
-      ));
+      ..showSnackBar(playlistUndoSnackBar(notice, onUndo: onUndo));
   }
 
   /// 导入 M3U（S1.4.2）：只收曲库里认得的文件，跳过的条数如实报出来。

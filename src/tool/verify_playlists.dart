@@ -524,6 +524,63 @@ Future<void> main() async {
           s3.updatedAtMs == 20,
       s3.tracks.join(','));
 
+  // ---------------------------------------- 删除歌单存根 + 撤销（续62）
+  final pa = LocalPlaylist(
+      id: 'p-a', name: '甲', tracks: ['1.mp3'], createdAtMs: 1, updatedAtMs: 1);
+  final pb = LocalPlaylist(
+      id: 'p-b', name: '乙', tracks: ['2.mp3'], createdAtMs: 2, updatedAtMs: 2);
+  final pc = LocalPlaylist(
+      id: 'p-c', name: '丙', tracks: ['3.mp3'], createdAtMs: 3, updatedAtMs: 3);
+  putSnapshot(pb, '2.mp3',
+      const TrackSnapshot(sizeBytes: 22, durationMs: 222, title: '二'));
+  final pitems = <LocalPlaylist>[pa, pb, pc];
+  final pMiss = detachPlaylist(pitems, 'nope');
+  check('删除存根·没有这张歌单 → null 且列表不动',
+      pMiss == null && pitems.length == 3 && identical(pitems[1], pb));
+  final pDet = detachPlaylist(pitems, 'p-b');
+  check(
+      '删除存根·带回原下标与整张歌单、其余顺序不变',
+      pDet != null &&
+          pDet.index == 1 &&
+          identical(pDet.playlist, pb) &&
+          pitems.length == 2 &&
+          identical(pitems[0], pa) &&
+          identical(pitems[1], pc),
+      '$pDet');
+  final pAtt = attachPlaylist(pitems, pDet!);
+  check(
+      '撤销删除·按原位置放回、同一对象原样回来（曲目与快照都在）',
+      pAtt &&
+          pitems.length == 3 &&
+          identical(pitems[0], pa) &&
+          identical(pitems[1], pb) &&
+          identical(pitems[2], pc) &&
+          pb.tracks.join(',') == '2.mp3' &&
+          snapshotOf(pb, '2.mp3')?.durationMs == 222);
+  final pAgain = attachPlaylist(pitems, pDet);
+  check(
+      '撤销删除·重复撤销（同 id 已在）→ false 不造重复',
+      pAgain == false && pitems.length == 3 && identical(pitems[1], pb));
+  final pitems2 = <LocalPlaylist>[pa, pb, pc];
+  final pTail = detachPlaylist(pitems2, 'p-c')!;
+  pitems2.removeAt(1);
+  final pClamp = attachPlaylist(pitems2, pTail);
+  check(
+      '撤销删除·原下标超出当前长度时夹到末尾',
+      pClamp &&
+          pitems2.length == 2 &&
+          identical(pitems2[0], pa) &&
+          identical(pitems2[1], pc),
+      pitems2.map((e) => e.id).join(','));
+  final pitems3 = <LocalPlaylist>[pa, pb];
+  final pFirst = detachPlaylist(pitems3, 'p-a')!;
+  pitems3.removeAt(0);
+  final pEmpty = attachPlaylist(pitems3, pFirst);
+  check(
+      '撤销删除·列表已空时也能放回（下标夹到 0）',
+      pEmpty && pitems3.length == 1 && identical(pitems3[0], pa),
+      pitems3.map((e) => e.id).join(','));
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);
