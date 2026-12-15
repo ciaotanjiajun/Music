@@ -282,12 +282,20 @@ class UpdateService {
   }
 
   /// 启动安装器。Inno Setup 参数：静默 + 关闭占用应用 + 装完重启。
-  Future<void> launchInstaller(File setup) async {
-    await Process.start(
-      setup.path,
-      const ['/SILENT', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS'],
-      mode: ProcessStartMode.detached,
-    );
+  ///
+  /// **续68**：返回启动的 [Process] 并允许覆盖参数 / 启动模式——给
+  /// `tool\verify_app_update_live.dart` 做真实端到端（`/VERYSILENT` + 等退出码）用；
+  /// 设置页调用不带参数，行为与之前完全一致（detached，不等安装结束）。
+  Future<Process> launchInstaller(
+    File setup, {
+    List<String> args = const [
+      '/SILENT',
+      '/CLOSEAPPLICATIONS',
+      '/RESTARTAPPLICATIONS',
+    ],
+    ProcessStartMode mode = ProcessStartMode.detached,
+  }) {
+    return Process.start(setup.path, args, mode: mode);
   }
 
   static String _join(String a, String b) =>

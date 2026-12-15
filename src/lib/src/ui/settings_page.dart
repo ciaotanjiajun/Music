@@ -35,12 +35,14 @@ class _SettingsPageState extends State<SettingsPage> {
   // ---- 更新检查状态 ----
   bool _checking = false;
   bool _downloading = false;
+  bool _verifying = false;
   double _progress = 0;
   UpdateInfo? _latest;
   String? _updateError;
   DateTime? _lastCheckAt;
 
   String get _updateTitle {
+    if (_verifying) return '正在校验安装包…';
     if (_downloading) {
       return _progress > 0
           ? '正在下载 ${(_progress * 100).toStringAsFixed(0)}%'
@@ -99,7 +101,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _startUpdate() async {
     final info = _latest;
-    if (info == null || _downloading) return;
+    if (info == null || _downloading || _verifying) return;
     final asset = info.setup ?? info.portable;
     if (asset == null) {
       await _launchSettings(info.pageUrl);
@@ -118,10 +120,14 @@ class _SettingsPageState extends State<SettingsPage> {
           setState(() => _progress = received / total);
         },
       );
+      // 续68：下载完先切到「正在校验安装包…」，别让进度条停在 100% 下载态。
+      if (!mounted) return;
+      setState(() => _verifying = true);
       final ok = await UpdateService.instance.verifyChecksum(file, info);
       if (ok == false) {
         if (!mounted) return;
         setState(() {
+          _verifying = false;
           _downloading = false;
           _updateError = '安装包校验失败，已中止（请到 Release 页手动下载）';
         });
@@ -131,7 +137,10 @@ class _SettingsPageState extends State<SettingsPage> {
         // 没有安装包时只下载便携包并定位到文件，交给用户手动替换。
         await Process.start('explorer.exe', ['/select,', file.path]);
         if (!mounted) return;
-        setState(() => _downloading = false);
+        setState(() {
+          _verifying = false;
+          _downloading = false;
+        });
         return;
       }
       await UpdateService.instance.launchInstaller(file);
@@ -140,6 +149,7 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _verifying = false;
         _downloading = false;
         _updateError = '下载失败：$e';
       });
@@ -466,7 +476,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 subtitle: Text(_updateSubtitle,
                     style: TextStyle(
                         fontSize: 12, color: scheme.onSurfaceVariant)),
-                trailing: _checking || _downloading
+                trailing: _checking || _downloading || _verifying
                     ? SizedBox(
                         width: 20,
                         height: 20,
@@ -475,7 +485,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             value: _downloading && _progress > 0 ? _progress : null,
                             color: scheme.primary))
                     : Icon(Icons.chevron_right_rounded, size: 20),
-                onTap: _checking || _downloading
+                onTap: _checking || _downloading || _verifying
                     ? null
                     : (_latest != null ? _startUpdate : () => _checkUpdate()),
               ),
