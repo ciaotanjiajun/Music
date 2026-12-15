@@ -684,6 +684,67 @@ Future<void> main() async {
           removePathsDetailed(addp2, a2).isEmpty,
       addp2.tracks.join(','));
 
+  // -------------------------------------------- 新建存根与撤销新建（续65）
+  final crp = LocalPlaylist(
+      id: 'cr-a',
+      name: '新建',
+      tracks: ['a.mp3', 'b.mp3'],
+      createdAtMs: 500,
+      updatedAtMs: 500);
+  final crStub = createdPlaylistOf(crp);
+  check(
+      '新建存根·记下 id/名字/条数/updatedAtMs',
+      crStub.playlistId == 'cr-a' &&
+          crStub.name == '新建' &&
+          crStub.count == 2 &&
+          crStub.updatedAtMs == 500);
+  final crList = [
+    LocalPlaylist(id: 'cr-x', name: '别的', createdAtMs: 1, updatedAtMs: 1),
+    crp,
+    LocalPlaylist(id: 'cr-y', name: '别的二', createdAtMs: 1, updatedAtMs: 1),
+  ];
+  check(
+      '撤销新建·建完没再动过 → 整张摘掉、其余顺序不变',
+      undoCreatedPlaylist(crList, crStub) == CreateUndoOutcome.undone &&
+          crList.map((e) => e.id).join(',') == 'cr-x,cr-y');
+  check(
+      '撤销新建·已经摘过（再点一次）→ missing、列表不动',
+      undoCreatedPlaylist(crList, crStub) == CreateUndoOutcome.missing &&
+          crList.map((e) => e.id).join(',') == 'cr-x,cr-y');
+  final crRn = LocalPlaylist(
+      id: 'cr-b',
+      name: '新建',
+      tracks: ['a.mp3'],
+      createdAtMs: 500,
+      updatedAtMs: 500);
+  final crRnStub = createdPlaylistOf(crRn);
+  renamePlaylist(crRn, '改过', nowMs: 600);
+  check(
+      '撤销新建·期间改过名 → changed、歌单保留新名字',
+      undoCreatedPlaylist([crRn], crRnStub) == CreateUndoOutcome.changed &&
+          crRn.name == '改过' &&
+          crRn.tracks.length == 1);
+  final crAdd = LocalPlaylist(
+      id: 'cr-c',
+      name: '新建',
+      tracks: ['a.mp3'],
+      createdAtMs: 500,
+      updatedAtMs: 500);
+  final crAddStub = createdPlaylistOf(crAdd);
+  addTracksDetailed(crAdd, ['b.mp3'], nowMs: 700);
+  check(
+      '撤销新建·期间加过歌 → changed、歌单保留新加的那首',
+      undoCreatedPlaylist([crAdd], crAddStub) == CreateUndoOutcome.changed &&
+          crAdd.tracks.join(',') == 'a.mp3,b.mp3');
+  final crCnt = LocalPlaylist(
+      id: 'cr-d', name: '新建', createdAtMs: 500, updatedAtMs: 500);
+  final crCntStub = createdPlaylistOf(crCnt);
+  crCnt.tracks.add('a.mp3'); // 同毫秒加减：updatedAtMs 没变，但条数对不上
+  check(
+      '撤销新建·条数对不上（updatedAtMs 没变）→ changed、不删',
+      undoCreatedPlaylist([crCnt], crCntStub) == CreateUndoOutcome.changed &&
+          crCnt.tracks.length == 1);
+
   // ---------------------------------------------------------------- 落盘往返
   final f = LocalPlaylistFile(tmp.path);
   check('空文件读取为空列表', (await f.load()).isEmpty);

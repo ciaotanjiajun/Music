@@ -93,8 +93,18 @@ Future<void> showLocalTrackMenu(
   if (action == 'new') {
     final name = await _askName(context);
     if (name == null || !context.mounted) return;
-    final p = await svc.create(name, tracks: paths);
-    _toast(context, '已新建「${p.name}」· ${p.count} 首');
+    // 续65：新建歌单并添加也能撤销——拿回新建存根，点「撤销」把整张歌单删掉
+    // （前提是建完没再动过；动过由数据层拒绝并明说没撤成）。
+    final created = await svc.createDetailed(name, tracks: paths);
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(playlistUndoSnackBar(
+        createPlaylistNoticeFor(created.name, created.count),
+        onUndo: () => _undoCreate(messenger, created),
+      ));
     return;
   }
 
@@ -126,6 +136,19 @@ Future<void> _undoAdd(ScaffoldMessengerState messenger, String playlistId,
     ..hideCurrentSnackBar()
     ..showSnackBar(playlistUndoSnackBar(
         undoAddTracksNoticeFor([for (final r in removed) r.path])));
+}
+
+/// 撤销「新建歌单并添加」（续65）：把刚建好的整张歌单删掉。
+///
+/// 只撤「建完就没再动过」的那张：期间改过名 / 加过歌 / 移除过 / 排过序 →
+/// `changed`，已经不在了 → `missing`，都明说没撤成，不替用户动歌单。
+/// 与 [_undoAdd] 一样只认 messenger，不碰可能已卸载的 context。
+Future<void> _undoCreate(
+    ScaffoldMessengerState messenger, CreatedPlaylist created) async {
+  final out = await LocalPlaylistService.instance.undoCreated(created);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(playlistUndoSnackBar(undoCreatePlaylistNoticeFor(out)));
 }
 
 void _toast(BuildContext context, String msg) {

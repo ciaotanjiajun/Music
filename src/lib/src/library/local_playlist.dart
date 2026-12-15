@@ -559,6 +559,66 @@ bool restorePlaylistName(LocalPlaylist p, RenamedPlaylist rename,
   return true;
 }
 
+/// 一张刚新建歌单的「存根」（续65）：建好那一刻的 id / 名字 / 条数 / `updatedAtMs`。
+///
+/// 「撤销新建」= 把刚建好的整张歌单删掉。但只有歌单**还是刚建好时的样子**才能删：
+/// 用户若已经给它改过名、加过歌、移除过、排过序、重新定位过（这些都会推
+/// `updatedAtMs`，条数或名字也对不上），撤销就不该替用户把它连同后续改动一起删掉。
+class CreatedPlaylist {
+  const CreatedPlaylist({
+    required this.playlistId,
+    required this.name,
+    required this.count,
+    required this.updatedAtMs,
+  });
+
+  /// 新建歌单的 id（撤销时按它找回歌单）。
+  final String playlistId;
+
+  /// 建好时的名字（撤销时核对此刻名字是否仍是它）。
+  final String name;
+
+  /// 建好时的曲目条数（含新建时一起加进去的；撤销时核对条数是否仍是它）。
+  final int count;
+
+  /// 建好时的 `updatedAtMs`（任何改名 / 加歌 / 移除 / 排序 / 重新定位都会推它）。
+  final int updatedAtMs;
+}
+
+/// 纯函数：给刚建好的歌单拍一张存根（续65），供「撤销新建」核对用。
+CreatedPlaylist createdPlaylistOf(LocalPlaylist p) => CreatedPlaylist(
+      playlistId: p.id,
+      name: p.name,
+      count: p.tracks.length,
+      updatedAtMs: p.updatedAtMs,
+    );
+
+/// 「撤销新建」的结局（续65）。
+///
+/// [undone] 真删掉了；[changed] 歌单还在但已被改过（名字 / 条数 / `updatedAtMs`
+/// 对不上）；[missing] 歌单已经不在了。后两种都不动歌单，由提示层明说没撤成。
+enum CreateUndoOutcome { undone, changed, missing }
+
+/// 纯函数：撤销新建歌单（续65）——只有歌单仍是 [created] 那一刻的样子才整张摘掉。
+///
+/// - 同 id 的歌单不在列表里 → [CreateUndoOutcome.missing]，列表不动；
+/// - 名字、条数或 `updatedAtMs` 任一项对不上（期间改过名 / 加减过歌 / 排过序 /
+///   重新定位过）→ [CreateUndoOutcome.changed]，列表不动（不覆盖后续改动）；
+/// - 全部对得上 → 从列表摘掉，返回 [CreateUndoOutcome.undone]。
+CreateUndoOutcome undoCreatedPlaylist(
+    List<LocalPlaylist> items, CreatedPlaylist created) {
+  final i = items.indexWhere((p) => p.id == created.playlistId);
+  if (i < 0) return CreateUndoOutcome.missing;
+  final p = items[i];
+  if (p.name != created.name ||
+      p.tracks.length != created.count ||
+      p.updatedAtMs != created.updatedAtMs) {
+    return CreateUndoOutcome.changed;
+  }
+  items.removeAt(i);
+  return CreateUndoOutcome.undone;
+}
+
 /// 纯函数：挑出「当前解析不到」的条目（按原顺序、保留落盘时的大小写）。
 ///
 /// 为什么需要有这一条：歌单里可以长期存着找不到文件的条目（外置盘没插、文件被

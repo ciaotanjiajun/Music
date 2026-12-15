@@ -163,6 +163,29 @@ class LocalPlaylistService extends ChangeNotifier {
     return p;
   }
 
+  /// 新建歌单，并带回「新建存根」（续65），供「撤销新建」核对后整张删掉。
+  ///
+  /// 与 [create] 走同一条创建路径（名字同样经 [model.cleanPlaylistName] 清洗、
+  /// [tracks] 同样去重后加入并记快照）；返回的存根记下此刻的 id / 名字 / 条数
+  /// （含一起加进去的）/ `updatedAtMs`。
+  Future<model.CreatedPlaylist> createDetailed(String name,
+      {Iterable<String> tracks = const []}) async {
+    final p = await create(name, tracks: tracks);
+    return model.createdPlaylistOf(p);
+  }
+
+  /// 撤销新建（续65）：歌单仍是刚建好时的样子才整张删掉。
+  ///
+  /// 只有 [model.CreateUndoOutcome.undone] 才落盘；`changed`（期间改过名 / 加过歌 /
+  /// 移除过 / 排过序 / 重新定位过）或 `missing`（已经不在了）→ 不落盘不通知，
+  /// 由提示层明说没撤成。磁盘上的音频文件从头到尾不归歌单管，不会动到。
+  Future<model.CreateUndoOutcome> undoCreated(
+      model.CreatedPlaylist created) async {
+    final out = model.undoCreatedPlaylist(_items, created);
+    if (out == model.CreateUndoOutcome.undone) await _persist();
+    return out;
+  }
+
   Future<void> rename(String id, String name) async {
     await renameDetailed(id, name);
   }

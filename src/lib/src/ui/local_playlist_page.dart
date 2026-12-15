@@ -506,32 +506,41 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     );
     if (target == null || !mounted) return;
 
-    String targetId;
-    var createdNew = false;
     if (target == '#new') {
       final name = await askPlaylistName(context, '', title: '新建歌单', confirmLabel: '创建');
       if (name == null || !mounted) return;
-      final np = await svc.create(name);
-      targetId = np.id;
-      createdNew = true;
-    } else {
-      targetId = target as String;
+      // 续65：新建歌单并加入也能撤销——一步建好（与曲目行菜单同一条
+      // createDetailed），拿回新建存根，点「撤销」把整张歌单删掉。
+      final created = await svc.createDetailed(name, tracks: paths);
+      if (!mounted) return;
+      _exitSelection();
+      _showNotice(
+        createPlaylistNoticeFor(created.name, created.count),
+        onUndo: () => _undoCreate(created),
+      );
+      return;
     }
+    final targetId = target as String;
     // 续64：加进已有歌单也能撤销——拿回真的加进去的那几条，点「撤销」按路径移出。
     final added = await svc.addTracksDetailed(targetId, paths);
     if (!mounted) return;
     final name = svc.byId(targetId)?.name ?? '';
     _exitSelection();
-    if (createdNew) {
-      // 新建歌单这条路仍不可撤销：撤销「添加」只会留下一个空歌单，语义不对。
-      _toast('已新建「$name」并加入 ${added.length} 首');
-      return;
-    }
     _showNotice(
       addTracksNoticeFor(added.length, name,
           skipped: paths.length - added.length),
       onUndo: () => _undoAddTracks(targetId, added),
     );
+  }
+
+  /// 撤销「新建歌单并加入」（续65）：刚建好的歌单没再被动过才整张删掉。
+  ///
+  /// 期间改过名 / 加减过歌 / 排过序 / 重新定位过 → 数据层拒绝（changed），
+  /// 已经不在了 → missing；都走 `undoCreatePlaylistNoticeFor` 出回执。
+  Future<void> _undoCreate(CreatedPlaylist created) async {
+    final out = await LocalPlaylistService.instance.undoCreated(created);
+    if (!mounted) return;
+    _showNotice(undoCreatePlaylistNoticeFor(out));
   }
 
   /// 撤销「加入其他歌单」（续64）：把当时真加进去的那几条按路径移出目标歌单。

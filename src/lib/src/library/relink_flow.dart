@@ -292,6 +292,31 @@ RelinkNotice undoAddTracksNoticeFor(List<String> removed) => removed.isEmpty
     ? const RelinkNotice('没撤回：这些歌已经不在歌单里了', seconds: 4)
     : RelinkNotice('已撤销添加，移出 ${removed.length} 首', seconds: 4);
 
+/// 新建歌单（并加入）成功 → SnackBar 提示规格（续65）。
+///
+/// 两个入口（曲目「⋯」菜单「新建歌单并添加」、歌单页多选「加入其他歌单…」→
+/// 「新建歌单…」）统一口径：有歌一起加进去 →「已新建「name」· N 首」（沿用
+/// 曲目菜单原来那句），空歌单 →「已新建「name」」。可撤销（SnackBar 8 秒）——
+/// 「撤销」= 把刚建好的整张歌单删掉（前提是建完没再动过，见 [undoCreatedPlaylist]）。
+RelinkNotice createPlaylistNoticeFor(String name, int count) => RelinkNotice(
+    count > 0 ? '已新建「$name」· $count 首' : '已新建「$name」',
+    canUndo: true);
+
+/// 「撤销新建」点完之后 → SnackBar 提示规格（续65）。
+///
+/// 真删掉了才说「已撤销新建，歌单已删掉」；歌单后来被改过 → 明说没撤回、
+/// 不替用户删掉后续改动；已经不在了 → 明说没撤回。均 4 秒无撤销。
+RelinkNotice undoCreatePlaylistNoticeFor(CreateUndoOutcome outcome) {
+  switch (outcome) {
+    case CreateUndoOutcome.undone:
+      return const RelinkNotice('已撤销新建，歌单已删掉', seconds: 4);
+    case CreateUndoOutcome.changed:
+      return const RelinkNotice('没撤回：这张歌单后来改过了', seconds: 4);
+    case CreateUndoOutcome.missing:
+      return const RelinkNotice('没撤回：这张歌单已经不在了', seconds: 4);
+  }
+}
+
 /// 撤销成功后把失效行按**原位置**回填（续57）。
 ///
 /// 不能直接追加到末尾：歌单里的顺序是用户排过的，一条「本来在第 2 行」的

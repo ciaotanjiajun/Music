@@ -451,6 +451,32 @@ Future<void> main() async {
           !undoAddNo.canUndo &&
           undoAddNo.seconds == 4);
 
+  // -------------------------------------- 新建歌单与撤销新建的提示（续65）
+  final crN = createPlaylistNoticeFor('夜跑', 3);
+  check('新建歌单·给撤销、常驻、文案「已新建「夜跑」· 3 首」',
+      crN.message == '已新建「夜跑」· 3 首' && crN.canUndo && crN.seconds == 0);
+  final crZero = createPlaylistNoticeFor('夜跑', 0);
+  check('新建空歌单·不报首数、仍可撤销',
+      crZero.message == '已新建「夜跑」' && crZero.canUndo);
+  check('新建歌单·SnackBar 时长 8 秒', snackSecondsFor(crN) == 8);
+  final undoCrOk = undoCreatePlaylistNoticeFor(CreateUndoOutcome.undone);
+  check('撤销新建·真删掉：报「已撤销新建，歌单已删掉」、4 秒无撤销',
+      undoCrOk.message == '已撤销新建，歌单已删掉' &&
+          !undoCrOk.canUndo &&
+          undoCrOk.seconds == 4);
+  final undoCrChanged =
+      undoCreatePlaylistNoticeFor(CreateUndoOutcome.changed);
+  check('撤销新建·后来改过：明说没撤回、4 秒',
+      undoCrChanged.message == '没撤回：这张歌单后来改过了' &&
+          !undoCrChanged.canUndo &&
+          undoCrChanged.seconds == 4);
+  final undoCrMissing =
+      undoCreatePlaylistNoticeFor(CreateUndoOutcome.missing);
+  check('撤销新建·已经不在了：明说没撤回、4 秒',
+      undoCrMissing.message == '没撤回：这张歌单已经不在了' &&
+          !undoCrMissing.canUndo &&
+          undoCrMissing.seconds == 4);
+
   stdout.writeln(_fail == 0 ? '\nALL DONE' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
 }
