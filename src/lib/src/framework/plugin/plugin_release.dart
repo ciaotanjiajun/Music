@@ -1,0 +1,168 @@
+/// 插件发布（GitHub Release）的纯规则：tag 约定、候选筛选、版本比较、摘要校验。
+///
+/// 为什么不能直接读 `/releases/latest`：仓库里同时存在主程序发布
+/// （tag 形如 `v2026.12.14.32`，CalVer）与插件发布（tag 形如 `netease-v0.1.2`）。
+/// `latest` 只按创建时间给最近一条：插件检查更新拿到主程序的 CalVer 去和
+/// 自己的 0.1.1 比，永远「有新版」，再去找 `netease-plugin-2026.12.14.32.zip`
+/// 必然缺失。所以插件只看带自己 tag 前缀 `<id>-v` 的 release，主程序的
+/// `update_service.dart` 也只认 `v<CalVer>` 形状的 tag（`isAppReleaseTag`）。
+///
+/// 本文件不 import Flutter、不碰磁盘，`dart run tool\verify_plugin_release.dart` 直接可测。
+library;
+
+import 'package:crypto/crypto.dart';
+
+/// 插件发布的 tag 约定：`<id>-v<version>`，如 `netease-v0.1.2`。
+String pluginReleaseTag(String id, String version) => '$id-v$version';
+
+/// 从 tag 取版本号：必须以 `<id>-v` 开头、后面是 2–4 段数字版本。
+///
+/// 不是这个插件的 tag（主程序的 `v2026.x.y`、别的插件）一律返回 null。
+String? pluginVersionFromTag(String id, String tag) {
+  final prefix = '$id-v';
+  final t = tag.trim();
+  if (!t.startsWith(prefix)) return null;
+  final v = t.substring(prefix.length);
+  if (!RegExp(r'^\d+(\.\d+){1,3}$').hasMatch(v)) return null;
+  return v;
+}
+
+/// 主程序发布的 tag 形状：`v` + 四位年份开头的 CalVer（`v2026.12.14.32`）。
+///
+/// 插件 tag（`netease-v0.1.2`）不以年份开头，不匹配。
+bool isAppReleaseTag(String tag) =>
+    RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}(\.\d+)?$').hasMatch(tag.trim());
+
+/// 一条插件自己的 release（已经从 release 列表里筛出来的候选）。
+class PluginRelease {
+  const PluginRelease({
+    required this.id,
+    required this.version,
+    required this.tag,
+    required this.assetName,
+    required this.assetUrl,
+    this.sizeBytes = 0,
+    this.digest,
+  });
+
+  final String id;
+  final String version;
+  final String tag;
+  final String assetName;
+  final String assetUrl;
+  final int sizeBytes;
+
+  /// GitHub 给的资产摘要，形如 `sha256:<64 位十六进制>`；老资产可能为 null。
+  final String? digest;
+}
+
+/// 把 `/releases` 返回的 JSON 列表筛成该插件自己的候选版本。
+///
+/// 跳过：draft / prerelease、tag 不是 `<id>-v<ver>` 的（含主程序发布）、
+/// 以及资产列表里找不到 `assetTemplate`（`{version}` 已替换）的 release。
+List<PluginRelease> pluginReleasesFromJson(
+  String id,
+  String assetTemplate,
+  Object? decoded,
+) {
+  final out = <PluginRelease>[];
+  if (decoded is! List) return out;
+  for (final raw in decoded) {
+    if (raw is! Map) continue;
+    if (raw['draft'] == true || raw['prerelease'] == true) continue;
+    final tag = (raw['tag_name'] as String? ?? '').trim();
+    final version = pluginVersionFromTag(id, tag);
+    if (version == null) continue;
+    final assetName = assetTemplate.replaceAll('{version}', version);
+    Map<dynamic, dynamic>? hit;
+    for (final a in (raw['assets'] as List? ?? const [])) {
+      if (a is Map && (a['name'] as String?) == assetName) {
+        hit = a;
+        break;
+      }
+    }
+    if (hit == null) continue;
+    final url = (hit['browser_download_url'] as String? ?? '').trim();
+    if (url.isEmpty) continue;
+    out.add(PluginRelease(
+      id: id,
+      version: version,
+      tag: tag,
+      assetName: assetName,
+      assetUrl: url,
+      sizeBytes: (hit['size'] as num?)?.toInt() ?? 0,
+      digest: hit['digest'] as String?,
+    ));
+  }
+  return out;
+}
+
+/// 从候选里挑出可升级的最新一版：必须比 [currentVersion] 新，多版并存取最高。
+PluginRelease? pickPluginUpdate(
+  List<PluginRelease> releases,
+  String currentVersion,
+) {
+  PluginRelease? best;
+  for (final r in releases) {
+    if (comparePluginVersions(r.version, currentVersion) <= 0) continue;
+    if (best == null || comparePluginVersions(r.version, best.version) > 0) {
+      best = r;
+    }
+  }
+  return best;
+}
+
+/// 版本比较：按 `.` `-` `+` `_` 拆段，取每段开头的数字，不足 4 段补 0。
+///
+/// 返回 >0 表示 [a] 更新；<=0 表示不是。与主程序 CalVer 的比较口径一致。
+int comparePluginVersions(String a, String b) {
+  List<int> seg(String v) {
+    final out = <int>[];
+    final parts =
+        v.trim().replaceFirst(RegExp(r'^[vV]'), '').split(RegExp(r'[.\-+_]'));
+    for (final p in parts) {
+      final m = RegExp(r'^\d+').firstMatch(p);
+      if (m == null) break;
+      out.add(int.parse(m.group(0)!));
+      if (out.length == 4) break;
+    }
+    while (out.length < 4) {
+      out.add(0);
+    }
+    return out;
+  }
+
+  final x = seg(a);
+  final y = seg(b);
+  for (var i = 0; i < 4; i++) {
+    if (x[i] != y[i]) return x[i] - y[i];
+  }
+  return 0;
+}
+
+/// `sha256:<64 位 hex>` → 小写 hex；格式不对返回 null（当没有摘要）。
+String? sha256HexFromDigest(String? digest) {
+  if (digest == null) return null;
+  final d = digest.trim().toLowerCase();
+  if (!d.startsWith('sha256:')) return null;
+  final hex = d.substring(7);
+  return RegExp(r'^[0-9a-f]{64}$').hasMatch(hex) ? hex : null;
+}
+
+/// 下载完的插件包是否可信：体积对得上（release 给了非 0 大小时），
+/// 且摘要对得上（release 给了合法 `sha256:` 摘要时）。两项都缺省视为无法核对 → 放行。
+bool pluginArchiveOk(
+  PluginRelease release, {
+  required int bytes,
+  required String actualSha256,
+}) {
+  if (release.sizeBytes > 0 && bytes != release.sizeBytes) return false;
+  final expect = sha256HexFromDigest(release.digest);
+  if (expect != null && expect != actualSha256.trim().toLowerCase()) {
+    return false;
+  }
+  return true;
+}
+
+/// 把字节数组算成小写 hex（与 GitHub 摘要同口径）。
+String sha256HexOf(List<int> bytes) => sha256.convert(bytes).toString().toLowerCase();

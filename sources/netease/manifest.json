@@ -1,7 +1,7 @@
 {
   "id": "netease",
   "name": "网易云音乐",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "protocol": 1,
   "entry": "netease_source.exe",
   "args": [],

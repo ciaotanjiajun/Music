@@ -12,6 +12,7 @@ import '../platform/platform_facts.dart';
 import '../source/music_source.dart';
 import 'plugin_manifest.dart';
 import 'plugin_process.dart';
+import 'plugin_release.dart';
 
 /// 一个已发现插件的宿主条目。
 class PluginEntry {
@@ -23,6 +24,10 @@ class PluginEntry {
   PluginState state = PluginState.discovered;
   String? error;
   String? availableUpdate; // 远端最新版本（仅检查过才有）
+
+  /// 续67：检查更新时选中的那条插件发布（带资产地址 / 体积 / 摘要），
+  /// `updatePlugin` 直接用它下载；没有可用更新时为 null。
+  PluginRelease? availableRelease;
 
   String get id => manifest.id;
 
@@ -275,7 +280,9 @@ class PluginHost {
   /// 安装一个 `.plugin.zip`：解压到插件目录，校验清单，覆盖旧版本。
   ///
   /// zip 内部必须直接包含 `manifest.json`（不允许多套一层目录）。
-  Future<PluginEntry> installZip(File zip) async {
+  /// [expectVersion] 非空时要求包内清单的版本号与它一致（续67：自动更新用发布
+  /// 版本核对包内容，避免挂错资产），不一致在动旧目录之前就抛错。
+  Future<PluginEntry> installZip(File zip, {String? expectVersion}) async {
     final tmp = Directory('${pluginsDir}${Platform.pathSeparator}.tmp_${DateTime.now().millisecondsSinceEpoch}');
     tmp.createSync(recursive: true);
     try {
@@ -286,6 +293,10 @@ class PluginHost {
       }
       final manifest = PluginManifest.parse(manifestFile.readAsStringSync());
       if (manifest == null) throw StateError('manifest.json 不合法');
+      if (expectVersion != null && manifest.version != expectVersion) {
+        throw StateError(
+            '插件包版本不符：发布写 $expectVersion，清单写 ${manifest.version}');
+      }
 
       final target =
           Directory('${pluginsDir}${Platform.pathSeparator}${manifest.id}');
@@ -316,74 +327,93 @@ class PluginHost {
     }
   }
 
-  /// 检查插件更新：读 manifest.update 指向的 GitHub Release，比对版本号。
+  /// 拉取仓库最近 50 条 Release（GitHub 按创建时间倒序）。
+  ///
+  /// 失败返回 null 并记日志（不抛：检查更新失败不该把插件页打断）。
+  Future<List<dynamic>?> _fetchReleases(String repo) async {
+    final uri =
+        Uri.parse('https://api.github.com/repos/$repo/releases?per_page=50');
+    try {
+      final resp = await http.get(uri, headers: {
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'Music-Desktop/${AppVersion.full}',
+      }).timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) {
+        _log('拉取发布列表失败 $repo: HTTP ${resp.statusCode}');
+        return null;
+      }
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+      return decoded is List ? decoded : null;
+    } catch (e) {
+      _log('拉取发布列表失败 $repo: $e');
+      return null;
+    }
+  }
+
+  /// 检查插件更新：读 manifest.update 指向的 GitHub 仓库里的 Release，比对版本号。
+  ///
+  /// **续67**：不再读 `/releases/latest`——同一仓库里主程序发布（`v2026.12.14.32`）
+  /// 与插件发布（`netease-v0.1.2`）混在一起，`latest` 会把主程序的 CalVer 当插件版本。
+  /// 改为读列表、只认本插件自己的 tag 前缀（纯规则在 `plugin_release.dart`）。
   ///
   /// 返回远端最新版本；没有更新或检查失败返回 null。
   Future<String?> checkUpdate(PluginEntry entry) async {
     final m = entry.manifest;
     if (!m.canUpdate) return null;
-    final repo = m.updateRepo!;
-    final uri = Uri.parse('https://api.github.com/repos/$repo/releases/latest');
-    try {
-      final resp = await http.get(uri, headers: {
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': 'Music-Desktop/${AppVersion.full}',
-      }).timeout(const Duration(seconds: 10));
-      if (resp.statusCode != 200) return null;
-      final map = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
-      final tag = (map['tag_name'] as String? ?? '').replaceFirst(RegExp(r'^[vV]'), '');
-      if (tag.isEmpty) return null;
-      if (!_isNewer(tag, m.version)) return null;
-      entry.availableUpdate = tag;
-      _emit();
-      return tag;
-    } catch (e) {
-      _log('检查插件更新失败 ${entry.id}: $e');
-      return null;
-    }
+    final list = await _fetchReleases(m.updateRepo!);
+    if (list == null) return null;
+    final releases = pluginReleasesFromJson(m.id, m.updateAsset!, list);
+    final pick = pickPluginUpdate(releases, m.version);
+    entry.availableRelease = pick;
+    entry.availableUpdate = pick?.version;
+    _emit();
+    return pick?.version;
   }
 
   /// 下载并安装插件更新（zip 资产名支持 `{version}` 占位）。
+  ///
+  /// **续67**：用 `availableRelease` 里选好的那条资产地址；下完先核对体积与
+  /// GitHub 给的 sha256 摘要（`digest`），解压后还要求包内 manifest 版本等于发布
+  /// 版本（`installZip(expectVersion:)`）——三道闸门任一不过都不动已装目录。
   Future<PluginEntry?> updatePlugin(PluginEntry entry) async {
     final m = entry.manifest;
     if (!m.canUpdate) return null;
-    final version = entry.availableUpdate ?? await checkUpdate(entry);
-    if (version == null) return null;
-
-    final assetName =
-        m.updateAsset!.replaceAll('{version}', version);
-    final api = Uri.parse(
-        'https://api.github.com/repos/${m.updateRepo}/releases/latest');
-    final resp = await http.get(api, headers: {
-      'Accept': 'application/vnd.github+json',
-      'User-Agent': 'Music-Desktop/${AppVersion.full}',
-    }).timeout(const Duration(seconds: 10));
-    if (resp.statusCode != 200) return null;
-    final map = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
-    String? url;
-    for (final a in (map['assets'] as List<dynamic>? ?? const [])) {
-      final am = a as Map<String, dynamic>;
-      if ((am['name'] as String?) == assetName) {
-        url = am['browser_download_url'] as String?;
-        break;
-      }
+    var rel = entry.availableRelease;
+    if (rel == null) {
+      final v = await checkUpdate(entry);
+      if (v == null) return null;
+      rel = entry.availableRelease;
     }
-    if (url == null) {
-      _log('更新资产缺失 ${m.id}: $assetName');
-      return null;
-    }
+    if (rel == null) return null;
 
     final tmpDir = Directory('${pluginsDir}${Platform.pathSeparator}update');
     tmpDir.createSync(recursive: true);
-    final file = File('${tmpDir.path}${Platform.pathSeparator}${m.id}_$version.zip');
+    final file =
+        File('${tmpDir.path}${Platform.pathSeparator}${m.id}_${rel.version}.zip');
     final client = http.Client();
     try {
-      final dl = await client.send(http.Request('GET', Uri.parse(url))
-        ..headers['User-Agent'] = 'Music-Desktop/${AppVersion.full}');
-      if (dl.statusCode != 200) return null;
+      final req = http.Request('GET', Uri.parse(rel.assetUrl));
+      req.headers['User-Agent'] = 'Music-Desktop/${AppVersion.full}';
+      final dl = await client.send(req).timeout(const Duration(seconds: 30));
+      if (dl.statusCode != 200) {
+        _log('更新包下载失败 ${m.id}: HTTP ${dl.statusCode}');
+        return null;
+      }
       final sink = file.openWrite();
-      await dl.stream.pipe(sink);
-      return await installZip(file);
+      await dl.stream.timeout(const Duration(minutes: 3)).pipe(sink);
+      final actualSha = (await sha256.bind(file.openRead()).first).toString();
+      final actualBytes = file.lengthSync();
+      if (!pluginArchiveOk(rel, bytes: actualBytes, actualSha256: actualSha)) {
+        _log('更新包校验失败 ${m.id}: 期望 ${rel.digest ?? '大小 ${rel.sizeBytes}'}'
+            ' 实际 $actualSha / $actualBytes B');
+        return null;
+      }
+      final updated = await installZip(file, expectVersion: rel.version);
+      entry.availableRelease = null;
+      entry.availableUpdate = null;
+      _log('插件已更新 ${m.id}: ${m.version} -> ${updated.manifest.version}');
+      return updated;
     } finally {
       client.close();
       if (file.existsSync()) {
@@ -392,28 +422,6 @@ class PluginHost {
         } catch (_) {}
       }
     }
-  }
-
-  static bool _isNewer(String remote, String local) {
-    List<int> seg(String v) {
-      final out = <int>[];
-      for (final p in v.split(RegExp(r'[.\-+_]'))) {
-        final m = RegExp(r'^\d+').firstMatch(p);
-        if (m == null) break;
-        out.add(int.parse(m.group(0)!));
-      }
-      while (out.length < 4) {
-        out.add(0);
-      }
-      return out;
-    }
-
-    final a = seg(remote);
-    final b = seg(local);
-    for (var i = 0; i < 4; i++) {
-      if (a[i] != b[i]) return a[i] > b[i];
-    }
-    return false;
   }
 
   Future<void> _extract(File zip, Directory dest) async {

@@ -79,8 +79,11 @@ class UpdateService {
   static const String owner = 'ciaotanjiajun';
   static const String repo = 'music';
 
+  /// **续67**：读发布列表而不是 `/releases/latest`——同一仓库里还发插件
+  /// （tag 形如 `netease-v0.1.2`），`latest` 可能给回一条插件发布。
+  /// 这里只认 `v<CalVer>` 形状的 tag（见 `isAppReleaseTag`）。
   static String get releasesApi =>
-      'https://api.github.com/repos/$owner/$repo/releases/latest';
+      'https://api.github.com/repos/$owner/$repo/releases';
   static String get repoUrl => 'https://github.com/$owner/$repo';
   static String get releasesUrl => '$repoUrl/releases';
 
@@ -93,7 +96,7 @@ class UpdateService {
     final client = http.Client();
     try {
       final resp = await client.get(
-        Uri.parse(releasesApi),
+        Uri.parse('$releasesApi?per_page=50'),
         headers: {
           'Accept': 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
@@ -111,8 +114,18 @@ class UpdateService {
         throw UpdateException('GitHub 返回 HTTP ${resp.statusCode}');
       }
 
-      final map = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
-      if (map['draft'] == true || map['prerelease'] == true) return null;
+      final rawList = jsonDecode(utf8.decode(resp.bodyBytes));
+      final list = rawList is List ? rawList : const <dynamic>[];
+      Map<String, dynamic>? map;
+      for (final e in list) {
+        if (e is! Map) continue;
+        if (e['draft'] == true || e['prerelease'] == true) continue;
+        final name = (e['tag_name'] as String?) ?? '';
+        if (!isAppReleaseTag(name)) continue;
+        map = Map<String, dynamic>.from(e);
+        break;
+      }
+      if (map == null) throw UpdateException('仓库还没有发布版本');
 
       final rawTag = (map['tag_name'] as String?) ?? '';
       final assets = <UpdateAsset>[];
@@ -152,6 +165,13 @@ class UpdateService {
   /// `v2026.12.13.3` → `2026.12.13.3`
   static String normalize(String raw) =>
       raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+
+  /// 主程序发布的 tag 形状：`v` + 四位年份开头的 CalVer（`v2026.12.14.32`）。
+  ///
+  /// 与 `framework\plugin\plugin_release.dart` 的 `isAppReleaseTag` 同一条正则；
+  /// 这里留一份是因为 `update_service.dart` 不依赖插件层。
+  static bool isAppReleaseTag(String tag) =>
+      RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}(\.\d+)?$').hasMatch(tag.trim());
 
   /// 四段 CalVer 逐段比较：>0 表示 [remote] 更新。
   static int compare(String remote, String local) {

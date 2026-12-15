@@ -117,6 +117,28 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
+  /// 续67：把「检查更新」找到的那一版下载、校验、热更进插件目录。
+  ///
+  /// 走 `PluginHost.updatePlugin`（体积 + sha256 摘要 + 包内版本三道闸门），
+  /// 成功后宿主 `changes` 会把在线请求切到新进程——主程序不动。
+  Future<void> _applyUpdate(PluginEntry e) async {
+    setState(() {
+      _busy = true;
+      _notice = '正在更新 ${e.manifest.name}…';
+    });
+    try {
+      final updated = await PluginHost.instance.updatePlugin(e);
+      if (!mounted) return;
+      setState(() => _notice = updated == null
+          ? '${e.manifest.name} 更新没装成（下载或校验失败，已保持原版）'
+          : '已更新 ${updated.manifest.name} 到 ${updated.manifest.version}');
+    } catch (err) {
+      if (mounted) setState(() => _notice = '更新失败：$err');
+    } finally {
+      await _reload();
+    }
+  }
+
   /// 卸载确认：默认保留插件数据，勾选后才清登录态与缓存。
   Future<void> _confirmUninstall(PluginEntry e) async {
     final scheme = Theme.of(context).colorScheme;
@@ -544,8 +566,11 @@ class _PluginsPageState extends State<PluginsPage> {
               if (e.availableUpdate != null)
                 Padding(
                   padding: const EdgeInsets.only(left: 4),
-                  child: Text('可升级到 ${e.availableUpdate}',
-                      style: TextStyle(fontSize: 12, color: scheme.primary)),
+                  child: TextButton(
+                    onPressed: _busy ? null : () => _applyUpdate(e),
+                    child: Text('更新到 ${e.availableUpdate}',
+                        style: const TextStyle(fontSize: 12)),
+                  ),
                 ),
               const Spacer(),
               if (e.state == PluginState.failed)
