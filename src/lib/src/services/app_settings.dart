@@ -1,0 +1,207 @@
+import 'package:flutter/foundation.dart';
+
+import 'profile_store.dart';
+
+/// 应用偏好设置（唯一持久化入口）。
+///
+/// 从原来的 `NcmApi` 里抽出来的：音质、智能过渡、歌词译文、悬浮歌词、
+/// 莫奈取色、封面样式、关闭到托盘 —— 这些是**界面偏好**，与"从哪个源取歌"
+/// 没有关系，放在网络客户端里会让换源时连带重写一遍设置页。
+///
+/// 键名保持 `ncm_*` 前缀不变，避免升级后用户设置全部丢失。
+class AppSettings extends ChangeNotifier {
+  AppSettings._();
+  static final AppSettings instance = AppSettings._();
+
+  static const _kQuality = 'ncm_quality_br';
+  static const _kSmartFade = 'ncm_smart_fade';
+  static const _kShowTranslation = 'ncm_show_translation';
+  static const _kFloatLyric = 'ncm_float_lyric';
+  static const _kFloatStyle = 'ncm_float_style';
+  static const _kFloatFontSize = 'ncm_float_font_size';
+  static const _kFloatShowSub = 'ncm_float_show_sub';
+  static const _kFloatOpacity = 'ncm_float_opacity';
+  static const _kFloatOnTop = 'ncm_float_on_top';
+  static const _kFloatWeight = 'ncm_float_weight';
+  static const _kFloatX = 'ncm_float_x';
+  static const _kFloatY = 'ncm_float_y';
+  static const _kMonet = 'ncm_monet';
+  static const _kCoverStyle = 'ncm_cover_style';
+  static const _kCoverSpin = 'ncm_cover_spin';
+  static const _kCloseToTray = 'ncm_close_to_tray';
+
+  int _qualityBr = 320000;
+  bool _smartFade = true;
+  bool _showTranslation = true;
+  bool _floatLyric = false;
+  int _floatStyle = 1;
+  double _floatFontSize = 22;
+  bool _floatShowSub = true;
+  double _floatOpacity = 1.0;
+  bool _floatOnTop = true;
+  int _floatWeight = 2;
+  int? _floatPosX;
+  int? _floatPosY;
+  bool _monet = true;
+  String _coverStyle = 'square';
+  bool _coverSpin = true;
+  bool _closeToTray = true;
+
+  /// 播放音质（码率上限，无损 = 999000）。
+  int get qualityBr => _qualityBr;
+
+  /// 智能过渡：切歌时自动淡入淡出。
+  bool get smartFade => _smartFade;
+
+  /// 歌词译文显示。
+  bool get showTranslation => _showTranslation;
+
+  /// 桌面悬浮歌词窗。
+  bool get floatLyric => _floatLyric;
+
+  /// 悬浮歌词样式：0 简约单行 / 1 双行 / 2 大字醒目。
+  int get floatStyle => _floatStyle;
+
+  /// 悬浮歌词字号。
+  double get floatFontSize => _floatFontSize;
+
+  /// 悬浮歌词是否显示副行（译文/歌手）。
+  bool get floatShowSub => _floatShowSub;
+
+  /// 悬浮歌词透明度 0~1。
+  double get floatOpacity => _floatOpacity;
+
+  /// 悬浮歌词是否置顶。
+  bool get floatOnTop => _floatOnTop;
+
+  /// 悬浮歌词字粗细（0 细 ~ 4 粗）。
+  int get floatWeight => _floatWeight;
+
+  /// 悬浮歌词窗口位置（歌词卡片左上角屏幕坐标；null = 未保存过，居中开）。
+  int? get floatPosX => _floatPosX;
+  int? get floatPosY => _floatPosY;
+
+  /// 莫奈取色：主题色随封面动态变化。
+  bool get monet => _monet;
+
+  /// 专辑封面样式：'square' 方形静止 / 'round' 圆形唱片。
+  String get coverStyle => _coverStyle;
+
+  /// 圆形唱片是否旋转（仅 coverStyle='round' 时生效）。
+  bool get coverSpin => _coverSpin;
+
+  /// 关闭窗口时最小化到托盘（音乐继续播放）。
+  bool get closeToTray => _closeToTray;
+
+  Future<void> load() async {
+    final p = ProfileStore.instance;
+    _qualityBr = p.getInt(_kQuality) ?? 320000;
+    _smartFade = p.getBool(_kSmartFade) ?? true;
+    _showTranslation = p.getBool(_kShowTranslation) ?? true;
+    _floatLyric = p.getBool(_kFloatLyric) ?? false;
+    _floatStyle = p.getInt(_kFloatStyle) ?? 1;
+    _floatFontSize = p.getDouble(_kFloatFontSize) ?? 22;
+    _floatShowSub = p.getBool(_kFloatShowSub) ?? true;
+    _floatOpacity = p.getDouble(_kFloatOpacity) ?? 1.0;
+    _floatOnTop = p.getBool(_kFloatOnTop) ?? true;
+    _floatWeight = p.getInt(_kFloatWeight) ?? 2;
+    _floatPosX = p.getInt(_kFloatX);
+    _floatPosY = p.getInt(_kFloatY);
+    _monet = p.getBool(_kMonet) ?? true;
+    _coverStyle = p.getString(_kCoverStyle) ?? 'square';
+    _coverSpin = p.getBool(_kCoverSpin) ?? true;
+    _closeToTray = p.getBool(_kCloseToTray) ?? true;
+  }
+
+  Future<void> setQualityBr(int v) async {
+    _qualityBr = v;
+    await ProfileStore.instance.setInt(_kQuality, v);
+    notifyListeners();
+  }
+
+  Future<void> setSmartFade(bool v) async {
+    _smartFade = v;
+    await ProfileStore.instance.setBool(_kSmartFade, v);
+    notifyListeners();
+  }
+
+  Future<void> setShowTranslation(bool v) async {
+    _showTranslation = v;
+    await ProfileStore.instance.setBool(_kShowTranslation, v);
+    notifyListeners();
+  }
+
+  Future<void> setFloatLyric(bool v) async {
+    _floatLyric = v;
+    await ProfileStore.instance.setBool(_kFloatLyric, v);
+    notifyListeners();
+  }
+
+  Future<void> setFloatStyle(int v) async {
+    _floatStyle = v.clamp(0, 2);
+    await ProfileStore.instance.setInt(_kFloatStyle, _floatStyle);
+    notifyListeners();
+  }
+
+  Future<void> setFloatFontSize(double v) async {
+    _floatFontSize = v.clamp(12, 72).toDouble();
+    await ProfileStore.instance.setDouble(_kFloatFontSize, _floatFontSize);
+    notifyListeners();
+  }
+
+  Future<void> setFloatShowSub(bool v) async {
+    _floatShowSub = v;
+    await ProfileStore.instance.setBool(_kFloatShowSub, v);
+    notifyListeners();
+  }
+
+  Future<void> setFloatOpacity(double v) async {
+    _floatOpacity = v.clamp(0.10, 1.0).toDouble();
+    await ProfileStore.instance.setDouble(_kFloatOpacity, _floatOpacity);
+    notifyListeners();
+  }
+
+  Future<void> setFloatWeight(int v) async {
+    _floatWeight = v.clamp(0, 4);
+    await ProfileStore.instance.setInt(_kFloatWeight, _floatWeight);
+    notifyListeners();
+  }
+
+  /// 保存悬浮歌词窗口位置（拖动后回写，重启时恢复）。
+  Future<void> setFloatPos(int x, int y) async {
+    _floatPosX = x;
+    _floatPosY = y;
+    await ProfileStore.instance.setInt(_kFloatX, x);
+    await ProfileStore.instance.setInt(_kFloatY, y);
+  }
+
+  Future<void> setFloatOnTop(bool v) async {
+    _floatOnTop = v;
+    await ProfileStore.instance.setBool(_kFloatOnTop, v);
+    notifyListeners();
+  }
+
+  Future<void> setMonet(bool v) async {
+    _monet = v;
+    await ProfileStore.instance.setBool(_kMonet, v);
+    notifyListeners();
+  }
+
+  Future<void> setCoverStyle(String v) async {
+    _coverStyle = v == 'round' ? 'round' : 'square';
+    await ProfileStore.instance.setString(_kCoverStyle, _coverStyle);
+    notifyListeners();
+  }
+
+  Future<void> setCoverSpin(bool v) async {
+    _coverSpin = v;
+    await ProfileStore.instance.setBool(_kCoverSpin, v);
+    notifyListeners();
+  }
+
+  Future<void> setCloseToTray(bool v) async {
+    _closeToTray = v;
+    await ProfileStore.instance.setBool(_kCloseToTray, v);
+    notifyListeners();
+  }
+}

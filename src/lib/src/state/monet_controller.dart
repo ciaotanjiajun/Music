@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../netease/ncm_api.dart';
+import '../services/app_settings.dart';
 import '../utils/cover_palette.dart';
 import 'player_controller.dart';
 
@@ -10,7 +10,7 @@ import 'player_controller.dart';
 /// 全局强调色 / 播放页背景渐变随之变化。取色失败或无封面时回退到品牌紫。
 /// 全局默认开启，可在设置里关闭（关闭后固定品牌紫）。
 class MonetController extends ChangeNotifier {
-  MonetController(this._player, this._api) {
+  MonetController(this._player) {
     _player.addListener(_onSongChanged);
     _onSongChanged();
   }
@@ -18,17 +18,16 @@ class MonetController extends ChangeNotifier {
   static const fallback = Color(0xFF8B5CF6);
 
   final PlayerController _player;
-  final NcmApi _api;
   Color? _accent;
   String _lastUrl = '';
   int _token = 0;
 
   /// 当前动态强调色；关闭取色或未取到时为 null（主题侧回退品牌紫）。
-  Color? get accent => _api.monet ? _accent : null;
+  Color? get accent => AppSettings.instance.monet ? _accent : null;
 
   /// 设置里开关「莫奈取色」后调用，立即按新设置重算。
   void reevaluate() {
-    if (!_api.monet) {
+    if (!AppSettings.instance.monet) {
       _accent = null;
       notifyListeners();
       return;
@@ -38,7 +37,7 @@ class MonetController extends ChangeNotifier {
   }
 
   void _onSongChanged() {
-    if (!_api.monet) {
+    if (!AppSettings.instance.monet) {
       if (_accent != null) {
         _accent = null;
         notifyListeners();

@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+
+import '../framework/platform/platform_facts.dart';
 
 typedef _WeapiEncryptNative = Int32 Function(
     Pointer<Utf8> json,
@@ -255,14 +256,15 @@ class RustCore {
   }
 
   static DynamicLibrary _open() {
-    if (Platform.isWindows) return DynamicLibrary.open('music_core.dll');
-    if (Platform.isAndroid || Platform.isLinux) {
-      return DynamicLibrary.open('libmusic_core.so');
+    // 库文件名由 PlatformFacts 统一给（S2.3）：Windows `music_core.dll`、
+    // Linux/Android `libmusic_core.so`、macOS/iOS `libmusic_core.dylib`。
+    final name = PlatformFacts.current().nativeLibFileName;
+    try {
+      return DynamicLibrary.open(name);
+    } on ArgumentError {
+      // 未知系统：保持原来的显式报错口径，不要退化成「随便找个库」。
+      throw UnsupportedError('unsupported platform: $name');
     }
-    if (Platform.isMacOS || Platform.isIOS) {
-      return DynamicLibrary.open('libmusic_core.dylib');
-    }
-    throw UnsupportedError('unsupported platform');
   }
 
   /// weapi 加密；库不可用或调用失败返回 null。

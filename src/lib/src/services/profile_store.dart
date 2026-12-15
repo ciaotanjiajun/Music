@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../framework/platform/platform_facts.dart';
+
 /// 唯一用户数据仓库（配置 + 登录态）。
 ///
 /// ## 为什么不用 SharedPreferences
@@ -74,7 +76,8 @@ class ProfileStore {
 
     _loadFromDisk();
 
-    if (Platform.isWindows) {
+    // 早期版本把配置放在 %APPDATA%\音乐 的老位置，只在 Windows 上有这份历史包袱。
+    if (PlatformFacts.current().isWindows) {
       _migrateLegacyWindows();
     }
     _data[schemaKey] = schemaVersion;
@@ -190,18 +193,14 @@ class ProfileStore {
   }
 
   String _resolveRoot() {
-    if (Platform.isWindows) {
-      final base = Platform.environment['LOCALAPPDATA'];
-      if (base != null && base.isNotEmpty) return _pathJoin(base, folderName);
-      final profile = Platform.environment['USERPROFILE'];
-      if (profile != null && profile.isNotEmpty) {
-        return _pathJoin(profile, 'AppData', 'Local', folderName);
-      }
-    }
-    final home = Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        Directory.current.path;
-    return _pathJoin(home, folderName);
+    // 规则在 PlatformFacts.dataRoot（S2.3）：Windows 是 %LOCALAPPDATA%\音乐，
+    // macOS 是 ~/Library/Application Support/音乐，Linux 是 XDG_DATA_HOME 或
+    // ~/.local/share/音乐。移动端拿不到沙箱目录（要 path_provider），返回空串，
+    // 这里退回「当前工作目录」保证仍能写。
+    final facts = PlatformFacts.current();
+    final root = facts.dataRoot(folderName);
+    if (root.isNotEmpty) return root;
+    return _pathJoin(Directory.current.path, folderName);
   }
 
   String _pathJoin(String a, [String? b, String? c, String? d]) {
@@ -220,9 +219,10 @@ class ProfileStore {
   /// 历史 `shared_preferences.json` 的候选位置。
   /// 公司名/产品名的组合全部来自真实发过的版本，新增品牌名时在此追加。
   List<File> _legacyCandidates() {
+    final facts = PlatformFacts.current();
     final bases = <String?>[
-      Platform.environment['APPDATA'],
-      Platform.environment['LOCALAPPDATA'],
+      facts.envValue('APPDATA'),
+      facts.envValue('LOCALAPPDATA'),
     ];
     const companies = <String>[
       'com.example', // Flutter 模板默认（最早版本）

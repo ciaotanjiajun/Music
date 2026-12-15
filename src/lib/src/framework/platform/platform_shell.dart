@@ -1,0 +1,147 @@
+/// 平台壳层契约（S2）：把「桌面/移动系统的外壳能力」从业务代码里摘出去。
+///
+/// 为什么要有这一层：现在 SMTC（Windows 媒体会话）、托盘、悬浮歌词、单实例转发
+/// 全是一套 Rust FFI，直接散在 `PlayerController` / `main` / `FloatLyricService`
+/// 里。这些能力**每个平台都不一样**（Linux 是 MPRIS + StatusNotifier，macOS 是
+/// MPNowPlayingInfoCenter + NSStatusItem，移动端是 `audio_service` 的通知栏），
+/// 只要业务代码还在直连 FFI，跨平台就只能靠改业务代码。
+///
+/// 契约的设计口径：
+/// 1. **只描述意图，不描述实现**——`mediaUpdate` 不叫 `smtcUpdate`；
+///    浮层也不叫 float lyric window，但为了少改调用点，名字保持现状。
+/// 2. **缺能力必须安全降级**：任何平台上调用任何方法都不能抛异常，
+///    「没有媒体会话」就返回 false / 空操作，业务侧不写 `if (Platform.isXxx)`。
+/// 3. **单一入口**：`PlatformShell.instance` 是全局唯一取法。
+library;
+
+import 'dart:typed_data';
+
+import 'noop_shell.dart';
+import 'windows_shell.dart';
+
+abstract class PlatformShell {
+  /// 选一个实现。当前只有 Windows 有原生壳；其它平台走 [NoopShell]，
+  /// 等 Linux（MPRIS）/ macOS（NowPlaying）/ 移动端（audio_service）落地再分派。
+  static PlatformShell? _instance;
+
+  static PlatformShell get instance => _instance ??= _create();
+
+  static PlatformShell _create() {
+    if (windowsShellSupported) return WindowsShell();
+    return NoopShell();
+  }
+
+  /// 仅供自检/测试替换实现，生产代码不要调用。
+  static void debugOverride(PlatformShell? shell) => _instance = shell;
+
+  /// 实现标识（日志与诊断用）：`windows` / `none`。
+  String get id;
+
+  /// 原生核是否装载成功（不是「平台是不是 Windows」）。
+  bool get hasNativeCore;
+
+  /// 是否有可用的系统媒体会话（SMTC / MPRIS / NowPlaying / 通知栏）。
+  bool get hasMediaSession;
+
+  /// 是否有托盘/状态栏图标。
+  bool get hasTray;
+
+  /// 是否有能力画歌词浮层。
+  bool get hasFloatLyric;
+
+  /// 是否有**原生文件选择 / 另存为对话框**。
+  ///
+  /// 没有时界面不能直接调 [pickFile] 然后「什么都不发生」——那些入口要么隐藏，
+  /// 要么改用「手动输入路径」对话框（ui/path_prompt.dart）。
+  bool get hasNativeFileDialog;
+
+  /// 有没有**系统级空闲时长**查询（睡眠自动暂停用）。
+  ///
+  /// Windows 由 `user32!GetLastInputInfo` 提供；Linux 要 XScreenSaver 扩展、
+  /// macOS 要 `CGEventSource`，都还没实现。为 false 时调用方退化为
+  /// 「应用内无交互计时」——功能降级但不消失，也绝不去 `DynamicLibrary.open`
+  /// 一个本平台没有的库。
+  bool get hasSystemIdle;
+
+  // ---------------------------------------------------------------- 进程与窗口
+
+  /// 单实例判定。返回 true 表示「我是唯一实例，继续启动」；
+  /// 返回 false 表示已有实例在跑（实现方负责把它置前并转发待打开文件），本进程应退出。
+  ///
+  /// **任何情况下都不能因为壳层缺失而返回 false**，否则用户双击打不开程序。
+  bool singleInstance();
+
+  /// 装上托盘、把主窗的关闭行为改成「隐藏到托盘」。
+  void start({bool closeToTray = true});
+
+  void setCloseToTray(bool v);
+
+  bool trayAlive();
+
+  bool mainVisible();
+
+  void showMain();
+
+  /// 托盘悬浮提示（一般写「歌名 - 歌手」）。
+  void setTip(String text);
+
+  /// 取走别的实例转发来的待打开文件路径（没有则 null）。
+  String? takeOpenPath();
+
+  // ---------------------------------------------------------------- 媒体会话
+
+  bool mediaInit();
+
+  void mediaUpdate(String title, String artist, String album, int durationMs,
+      [String coverUrl = '']);
+
+  void mediaStatus(bool playing);
+
+  void mediaPosition(int posMs, int durationMs);
+
+  void mediaThumb(Uint8List bytes);
+
+  /// 取一个待处理的系统媒体键动作：
+  /// 0 无 / 1 切换 / 2 播放 / 3 暂停 / 4 下一首 / 5 上一首 / 6 停止 / 7 快进 / 8 快退。
+  int takeMediaAction();
+
+  void mediaShutdown();
+
+  // ---------------------------------------------------------------- 歌词浮层
+
+  bool floatStart({int x = -1, int y = -1, int w = 860, int h = 120});
+
+  void floatUpdate(String main, String sub);
+
+  void floatUpdateEx(String main, String sub, double progress);
+
+  void floatSetPos(int x, int y);
+
+  void floatStop();
+
+  bool floatAlive();
+
+  void floatSetConfig({
+    int fontSize = 22,
+    int opacity = 100,
+    bool showSub = true,
+    bool onTop = true,
+    int style = 1,
+    int weight = 2,
+  });
+
+  Map<String, int>? floatGetConfig();
+
+  bool floatSetColors({required int base, required int hi, required int sub});
+
+  // ---------------------------------------------------------------- 平台细节
+
+  /// 系统 UI 字体名（Windows 是 Segoe UI / Microsoft YaHei UI 一条链）。
+  String? systemFontFace();
+
+  /// 系统 UI 字体文件绝对路径（把字体装进引擎字体族时用）。
+  String? systemFontFile();
+
+  /// 抑制平台无障碍栈对主窗的探询（Windows 上是规避引擎 use-after-free 的补丁）。
+  void quietA11y();
+}

@@ -1,0 +1,531 @@
+/// 本地自建歌单的**纯数据层**（纯 Dart，无 Flutter 依赖）。
+///
+/// 为什么单独一层：歌单是「主体」的功能，必须断网可用、与插件无关；同时它的
+/// 增删改序是唯一容易写错的部分（去重、越界、并发落盘），抽成纯 Dart 才能用
+/// `dart run tool/verify_playlists.dart` 直接跑断言，不用起 Flutter 引擎。
+///
+/// 落盘：`<数据根>\library\playlists.json`，与曲库索引同目录、同原子写入法
+/// （先写 `.tmp` 再改名）。**以路径为准**——曲目字段的事实来源永远是
+/// index.json / 磁盘标签；续50 起额外存一份「加入时快照」（大小/时长/标题），
+/// 只用于重新定位时核对是不是同一首，**不供界面展示**，避免标签改了显示过期值。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+/// 歌单文件结构版本：不兼容时丢弃重建（歌单丢了比读崩溃好，但版本内必须稳）。
+///
+/// - **1**：`tracks` 只有路径；
+/// - **2**（续50）：多一份 `snapshots`（路径 → 加入时的文件大小/时长/标题）。
+///   只为「重新定位」提供**内容参照**，**不作为界面元数据来源**——标签改了不会回写，
+///   展示永远走 index.json / 磁盘标签。读取时 1 和 2 都认，写入统一写 2。
+const kPlaylistSchema = 2;
+
+/// 加入歌单那一刻的文件快照（只用于核对「换位置后还是不是这首」）。
+///
+/// 不是元数据副本：标题/时长会过期，界面不读它；重新定位时拿它和新文件比对，
+/// 差得太多就提醒用户确认，避免同名不同歌被批量配错。
+class TrackSnapshot {
+  const TrackSnapshot({
+    this.sizeBytes = 0,
+    this.durationMs = 0,
+    this.title = '',
+  });
+
+  final int sizeBytes;
+  final int durationMs;
+  final String title;
+
+  bool get isEmpty => sizeBytes == 0 && durationMs == 0 && title.isEmpty;
+
+  Map<String, Object?> toJson() => {
+        if (sizeBytes != 0) 'sizeBytes': sizeBytes,
+        if (durationMs != 0) 'durationMs': durationMs,
+        if (title.isNotEmpty) 'title': title,
+      };
+
+  static TrackSnapshot? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    int intOf(Object? v) => v is num ? v.toInt() : 0;
+    final s = TrackSnapshot(
+      sizeBytes: intOf(raw['sizeBytes']),
+      durationMs: intOf(raw['durationMs']),
+      title: raw['title']?.toString() ?? '',
+    );
+    return s.isEmpty ? null : s;
+  }
+}
+
+/// 一个本地歌单。
+///
+/// `tracks` 存的是**原始路径**（不是小写 key）：小写只用于比较，落盘保留原样，
+/// 否则「在文件夹中显示」之类的后续操作拿到的路径大小写就不对了。
+class LocalPlaylist {
+  LocalPlaylist({
+    required this.id,
+    required this.name,
+    List<String>? tracks,
+    Map<String, TrackSnapshot>? snapshots,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+  })  : tracks = tracks ?? <String>[],
+        snapshots = snapshots ?? <String, TrackSnapshot>{};
+
+  final String id;
+  String name;
+  final List<String> tracks;
+
+  /// 路径（小写）→ 加入时的快照。只在重新定位时当参照，不供界面展示。
+  final Map<String, TrackSnapshot> snapshots;
+
+  final int createdAtMs;
+  int updatedAtMs;
+
+  int get count => tracks.length;
+
+  /// 是否已含该路径（大小写不敏感，与索引主键口径一致）。
+  bool contains(String path) {
+    final k = path.toLowerCase();
+    for (final t in tracks) {
+      if (t.toLowerCase() == k) return true;
+    }
+    return false;
+  }
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'name': name,
+        'createdAtMs': createdAtMs,
+        'updatedAtMs': updatedAtMs,
+        'tracks': tracks,
+        if (snapshots.isNotEmpty)
+          'snapshots': {
+            for (final e in snapshots.entries) e.key: e.value.toJson(),
+          },
+      };
+
+  static LocalPlaylist? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id']?.toString() ?? '';
+    if (id.isEmpty) return null;
+    final list = <String>[];
+    final t = raw['tracks'];
+    if (t is List) {
+      for (final e in t) {
+        final s = e?.toString() ?? '';
+        if (s.isNotEmpty) list.add(s);
+      }
+    }
+    final snaps = <String, TrackSnapshot>{};
+    final rawSnaps = raw['snapshots'];
+    if (rawSnaps is Map) {
+      rawSnaps.forEach((key, value) {
+        final k = key.toString().toLowerCase();
+        final s = TrackSnapshot.fromJson(value);
+        if (k.isNotEmpty && s != null) snaps[k] = s;
+      });
+    }
+    int intOf(Object? v) => v is num ? v.toInt() : 0;
+    return LocalPlaylist(
+      id: id,
+      name: (raw['name']?.toString() ?? '').isEmpty
+          ? '未命名歌单'
+          : raw['name'].toString(),
+      tracks: list,
+      snapshots: snaps,
+      createdAtMs: intOf(raw['createdAtMs']),
+      updatedAtMs: intOf(raw['updatedAtMs']),
+    );
+  }
+}
+
+/// 歌单文件的读写（纯 IO，不含业务规则）。
+class LocalPlaylistFile {
+  LocalPlaylistFile(this.dir);
+
+  final String dir;
+
+  File get file => File(_join(dir, 'playlists.json'));
+
+  Future<List<LocalPlaylist>> load() async {
+    try {
+      if (!await file.exists()) return <LocalPlaylist>[];
+      final raw = jsonDecode(await file.readAsString());
+      if (raw is! Map) return <LocalPlaylist>[];
+      // schema 1（只有 tracks）继续可读：升级不能把用户已有歌单读没。
+      final schema = (raw['schema'] as num?)?.toInt() ?? 0;
+      if (schema != 1 && schema != kPlaylistSchema) {
+        return <LocalPlaylist>[];
+      }
+      final out = <LocalPlaylist>[];
+      final list = raw['playlists'];
+      if (list is List) {
+        for (final e in list) {
+          final p = LocalPlaylist.fromJson(e);
+          if (p != null) out.add(p);
+        }
+      }
+      return out;
+    } catch (_) {
+      // 文件坏了不是灾难：歌单是轻数据，重新建比弹错误框体面。
+      return <LocalPlaylist>[];
+    }
+  }
+
+  Future<void> save(List<LocalPlaylist> playlists) async {
+    final d = Directory(dir);
+    if (!await d.exists()) await d.create(recursive: true);
+    final tmp = File(_join(dir, 'playlists.json.tmp'));
+    await tmp.writeAsString(
+      jsonEncode({
+        'schema': kPlaylistSchema,
+        'playlists': [for (final p in playlists) p.toJson()],
+      }),
+      flush: true,
+    );
+    if (await file.exists()) {
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
+    await tmp.rename(file.path);
+  }
+}
+
+/// 纯函数：往歌单里加一批路径，返回实际新增条数。
+///
+/// 规则：跳过已存在（大小写不敏感）、跳过空串、保留传入顺序。
+int addTracksTo(LocalPlaylist p, Iterable<String> paths, {int nowMs = 0}) {
+  var added = 0;
+  for (final raw in paths) {
+    final path = raw.trim();
+    if (path.isEmpty) continue;
+    if (p.contains(path)) continue;
+    p.tracks.add(path);
+    added++;
+  }
+  if (added > 0 && nowMs > 0) p.updatedAtMs = nowMs;
+  return added;
+}
+
+/// 纯函数：按索引移除，返回是否真的移除了（越界一律 false，不抛）。
+bool removeTrackAt(LocalPlaylist p, int index, {int nowMs = 0}) {
+  if (index < 0 || index >= p.tracks.length) return false;
+  final gone = p.tracks.removeAt(index);
+  p.snapshots.remove(gone.toLowerCase());
+  if (nowMs > 0) p.updatedAtMs = nowMs;
+  return true;
+}
+
+/// 纯函数：把第 [from] 条移到第 [to] 条，返回是否发生了移动。
+///
+/// 越界一律 false。`to` 按「移动后」的下标理解（与拖拽语义一致）。
+bool moveTrack(LocalPlaylist p, int from, int to, {int nowMs = 0}) {
+  final n = p.tracks.length;
+  if (from < 0 || from >= n || to < 0 || to >= n || from == to) return false;
+  final item = p.tracks.removeAt(from);
+  p.tracks.insert(to, item);
+  if (nowMs > 0) p.updatedAtMs = nowMs;
+  return true;
+}
+
+/// 纯函数：按路径批量移除（大小写不敏感），返回实际移除条数。
+///
+/// 多选删除走这里：界面上选中的是一批可见曲目，逐条 `removeTrackAt` 会因为下标
+/// 在移除过程中整体前移而删错歌，所以必须一次性按路径匹配。
+int removePaths(LocalPlaylist p, Iterable<String> paths, {int nowMs = 0}) {
+  final keys = <String>{};
+  for (final raw in paths) {
+    final k = raw.trim().toLowerCase();
+    if (k.isNotEmpty) keys.add(k);
+  }
+  if (keys.isEmpty) return 0;
+  final before = p.tracks.length;
+  p.tracks.removeWhere((t) => keys.contains(t.toLowerCase()));
+  final removed = before - p.tracks.length;
+  if (removed > 0) {
+    for (final k in keys) {
+      p.snapshots.remove(k);
+    }
+    if (nowMs > 0) p.updatedAtMs = nowMs;
+  }
+  return removed;
+}
+
+/// 纯函数：按「界面上看得见的顺序」重排歌单。
+///
+/// 为什么需要它：歌单里可能存着暂时找不到文件的条目（外置盘没插、文件被移走）。
+/// 这些条目界面上不显示、也拖不动，**它们的槽位必须冻结**——否则用户拖一次歌，
+/// 那首「丢了的歌」就跑到别的位置去了，插回磁盘后顺序全乱。
+///
+/// 做法：把 [ordered] 依次填回「原本属于可解析曲目」的槽位，其余槽位原样不动。
+///
+/// [ordered] 必须与当前可解析子集一一对应（数量相同、集合相同、无重复，大小写不敏感），
+/// 否则视为界面传了脏数据：返回 false 且**一个字节都不改**。调用方能给出可解析集合时
+/// 一并传 [resolvable]，这样「少传了一首」也能被发现（只靠 ordered 自己看不出来）。
+bool applyVisibleOrder(
+  LocalPlaylist p,
+  List<String> ordered, {
+  Set<String>? resolvable,
+  int nowMs = 0,
+}) {
+  final order = <String>[];
+  for (final raw in ordered) {
+    final k = raw.trim().toLowerCase();
+    if (k.isEmpty) return false;
+    order.add(k);
+  }
+  if (order.length != order.toSet().length) return false;
+
+  final wanted = order.toSet();
+  if (resolvable != null) {
+    final res = <String>{};
+    for (final raw in resolvable) {
+      final k = raw.trim().toLowerCase();
+      if (k.isNotEmpty) res.add(k);
+    }
+    if (res.length != wanted.length || !res.containsAll(wanted)) return false;
+  }
+
+  // 原条目里「大小写原样」的映射：界面的路径来自曲库索引，大小写未必与歌单一致，
+  // 落盘要保留歌单里的写法（否则「在文件夹中显示」拿到的路径就变了）。
+  final original = <String, String>{};
+  for (final t in p.tracks) {
+    original.putIfAbsent(t.toLowerCase(), () => t);
+  }
+  final next = <String>[];
+  for (final k in order) {
+    final o = original[k];
+    if (o == null) return false;
+    next.add(o);
+  }
+
+  final slots = <int>[];
+  for (var i = 0; i < p.tracks.length; i++) {
+    if (wanted.contains(p.tracks[i].toLowerCase())) slots.add(i);
+  }
+  // 槽位数必须与传入条数相同：少了说明歌单里没有这首歌，多了说明有重复条目。
+  if (slots.length != next.length) return false;
+
+  var changed = false;
+  for (var j = 0; j < slots.length; j++) {
+    final i = slots[j];
+    if (p.tracks[i] != next[j]) changed = true;
+    p.tracks[i] = next[j];
+  }
+  if (changed && nowMs > 0) p.updatedAtMs = nowMs;
+  return true;
+}
+
+/// 纯函数：挑出「当前解析不到」的条目（按原顺序、保留落盘时的大小写）。
+///
+/// 为什么需要有这一条：歌单里可以长期存着找不到文件的条目（外置盘没插、文件被
+/// 移走），界面以前只报个数，用户既看不见是哪几首，也没有任何办法清掉它们——
+/// 一个坏歌单会永远带着这些「影子条目」。要清理就得先能精确列出它们。
+///
+/// [resolves] 由调用方给（服务层用曲库索引判定），纯 Dart 层不碰 IO 才能自检。
+List<String> unresolvedTracks(
+  Iterable<String> tracks,
+  bool Function(String path) resolves,
+) {
+  final out = <String>[];
+  for (final path in tracks) {
+    if (!resolves(path)) out.add(path);
+  }
+  return out;
+}
+
+/// 纯函数：取文件名（最后一个分隔符之后）；无分隔符或结尾是分隔符时返回原串。
+///
+/// 用于「失效条目」列表：一屏只有路径时，用户认不出是哪首歌，得先给名字。
+String playlistFileName(String path) {
+  final s = path.trim();
+  if (s.isEmpty) return '';
+  final i = s.lastIndexOf(RegExp(r'[\\/]'));
+  if (i < 0 || i == s.length - 1) return s;
+  return s.substring(i + 1);
+}
+
+/// 纯函数：取父目录（最后一个分隔符之前）；无分隔符返回空串。
+///
+/// 失效条目要告诉用户「它在哪个盘/文件夹」，否则光看文件名分不清是哪一张专辑。
+String playlistParentDir(String path) {
+  final s = path.trim();
+  final i = s.lastIndexOf(RegExp(r'[\\/]'));
+  if (i < 0) return '';
+  if (i == 0) return s.substring(0, 1);
+  // `C:\a\b.mp3` → `C:\a`；`/mnt/x/b.mp3` → `/mnt/x`
+  return s.substring(0, i);
+}
+
+/// 纯函数：把「用户一次选中的一批文件」按文件名配给失效条目（批量重新定位）。
+///
+/// 只做**无歧义**匹配，宁可少配也不猜：
+/// - 同名文件在 [picked] 里出现多次（不同目录都有 `01.flac`）→ 这一名不配；
+/// - 同名条目在 [missing] 里出现多次（同一张专辑被拆成两处）→ 这几条不配；
+/// - 选中的文件已经在歌单里别的条目上（[existing]）→ 不配，避免制造重复项。
+/// - **扩展名不同**（`.flac` vs `.mp3`）→ 不配：同名不同格式几乎必然是另一份文件，
+///   真换了格式就逐条指定，别让批量功能替用户猜。
+///
+/// 返回 `旧路径 → 新路径`，顺序与 [missing] 一致；调用方再逐条走
+/// [replaceTrackPath]，这样「四条拒绝规则」仍然只有一处实现。
+Map<String, String> matchRelinkTargets(
+  List<String> missing,
+  List<String> picked, {
+  List<String> existing = const [],
+}) {
+  String nameOf(String p) => playlistFileName(p).trim().toLowerCase();
+  String extOf(String p) {
+    final n = playlistFileName(p).trim();
+    final dot = n.lastIndexOf('.');
+    return dot <= 0 ? '' : n.substring(dot).toLowerCase();
+  }
+
+  final byName = <String, List<String>>{};
+  for (final p in picked) {
+    final key = nameOf(p);
+    if (key.isEmpty) continue;
+    byName.putIfAbsent(key, () => <String>[]).add(p.trim());
+  }
+  final missingCount = <String, int>{};
+  for (final p in missing) {
+    final key = nameOf(p);
+    if (key.isEmpty) continue;
+    missingCount[key] = (missingCount[key] ?? 0) + 1;
+  }
+  final taken = <String>{
+    for (final p in existing) p.trim().toLowerCase(),
+  };
+  final out = <String, String>{};
+  for (final oldPath in missing) {
+    final key = nameOf(oldPath);
+    if (key.isEmpty || (missingCount[key] ?? 0) != 1) continue;
+    final candidates = byName[key];
+    if (candidates == null || candidates.length != 1) continue;
+    final next = candidates.single;
+    if (extOf(oldPath) != extOf(next)) continue;
+    if (taken.contains(next.toLowerCase())) continue;
+    out[oldPath] = next;
+    taken.add(next.toLowerCase());
+  }
+  return out;
+}
+
+/// 纯函数：把某条路径改指向新路径（文件被移动/改名后的「重新定位」）。
+///
+/// 规则（任何一条不满足都返回 false，且**一个字节都不改**）：
+/// - [oldPath] 必须存在于歌单（大小写不敏感，匹配第一条）；
+/// - [newPath] trim 后不能为空；
+/// - 新路径不能已经指向歌单里的**另一条**（否则会出现两条同指一首歌，播放队列
+///   里就是重复项）。如果新路径就是旧条目本身（仅大小写不同），允许通过并保留新写法。
+///
+/// 顺序不变：替换发生在原槽位，用户排好的顺序不会因为修一条路径而重排。
+bool replaceTrackPath(
+  LocalPlaylist p,
+  String oldPath,
+  String newPath, {
+  int nowMs = 0,
+}) {
+  final oldKey = oldPath.trim().toLowerCase();
+  final next = newPath.trim();
+  if (oldKey.isEmpty || next.isEmpty) return false;
+  final nextKey = next.toLowerCase();
+
+  var index = -1;
+  for (var i = 0; i < p.tracks.length; i++) {
+    if (p.tracks[i].toLowerCase() == oldKey) {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) return false;
+
+  for (var i = 0; i < p.tracks.length; i++) {
+    if (i == index) continue;
+    if (p.tracks[i].toLowerCase() == nextKey) return false;
+  }
+
+  if (p.tracks[index] == next) return false;
+  final moved = p.snapshots.remove(oldKey);
+  p.tracks[index] = next;
+  if (moved != null) p.snapshots[nextKey] = moved;
+  if (nowMs > 0) p.updatedAtMs = nowMs;
+  return true;
+}
+
+/// 纯函数：写入一条快照（路径按小写做键；空快照直接忽略）。
+void putSnapshot(LocalPlaylist p, String path, TrackSnapshot snapshot) {
+  final k = path.trim().toLowerCase();
+  if (k.isEmpty || snapshot.isEmpty) return;
+  p.snapshots[k] = snapshot;
+}
+
+/// 纯函数：取某条路径的快照；没有就返回 null。
+TrackSnapshot? snapshotOf(LocalPlaylist p, String path) =>
+    p.snapshots[path.trim().toLowerCase()];
+
+/// 纯函数：新文件大小与记录相差的百分比；没有记录或记录为 0 时返回 null。
+///
+/// 只做「要不要提醒」的判断，不做自动拒绝：重编码会让大小变化，用户该有最终决定权。
+int? snapshotSizeDeltaPercent(TrackSnapshot? snapshot, int newSizeBytes) {
+  final old = snapshot?.sizeBytes ?? 0;
+  if (old <= 0 || newSizeBytes <= 0) return null;
+  final diff = (newSizeBytes - old).abs();
+  return (diff * 100 / old).round();
+}
+
+/// 纯函数：把一批**已经应用过**的重新定位撤回（新路径 → 旧路径）。
+///
+/// 参数形状与「配对」一致（旧 → 新），内部逐条反过来调 [replaceTrackPath]：
+/// 因此撤回也遵守同样的四条拒绝规则（目标已被别的条目占用、旧路径不在了等）。
+/// 逐条尽力，返回真的撤回的条数——批量操作里有一条撤不回来，不该拖累其余。
+///
+/// 用途：用户点了「应用 N 条」之后发现配错专辑，能一键回到操作前。
+int revertRelink(
+  LocalPlaylist p,
+  Map<String, String> appliedOldToNew, {
+  int nowMs = 0,
+}) {
+  var n = 0;
+  for (final e in appliedOldToNew.entries) {
+    if (replaceTrackPath(p, e.value, e.key, nowMs: nowMs)) n++;
+  }
+  return n;
+}
+
+/// 纯函数：给歌单里「能解析到、但还没有快照」的条目补记（续51）。
+///
+/// 为什么需要：续50 的快照只在「加入歌单那一刻」写。schema 1 时代存下来的歌单
+/// （以及从 m3u 导入后又被重扫过的条目）没有基线，重新定位时就看不出新旧差多少。
+/// 这里用当时的曲库记录补一份——虽然晚于加入时刻，但比没有强。
+///
+/// 规则：
+/// - 已有快照的**不覆盖**（用户可能已经按自己的判断重定位过，基线该保留最早的）；
+/// - [lookup] 返回 null（文件不在 / 曲库还没扫完）就跳过，留给下次调用，不写空快照；
+/// - **不动 `updatedAtMs`**：这是元数据维护，不该让歌单在列表里跳到最前面；
+/// - 幂等：没有可补的条目时返回 0，调用方据此决定要不要落盘。
+int backfillSnapshots(
+    LocalPlaylist p, TrackSnapshot? Function(String path) lookup) {
+  var added = 0;
+  for (final raw in p.tracks) {
+    if (snapshotOf(p, raw) != null) continue;
+    final s = lookup(raw);
+    if (s == null || s.isEmpty) continue;
+    putSnapshot(p, raw, s);
+    added++;
+  }
+  return added;
+}
+
+/// 纯函数：生成一个不重复的 id。
+///
+/// 用「毫秒时间戳 + 自增序号」的 36 进制：同一毫秒内连建多个也不会撞，
+/// 且不依赖随机数（便于自检复现）。
+String newPlaylistId(int nowMs, int seq) =>
+    'p${nowMs.toRadixString(36)}${seq.toRadixString(36)}';
+
+String _join(String a, String b) {
+  final sep = Platform.pathSeparator;
+  if (a.endsWith(sep) || a.endsWith('/')) return '$a$b';
+  return '$a$sep$b';
+}

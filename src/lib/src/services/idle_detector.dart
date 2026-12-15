@@ -1,7 +1,8 @@
 import 'dart:ffi';
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+
+import '../framework/platform/platform_shell.dart';
 
 final class _LastInputInfo extends Struct {
   @Uint32()
@@ -26,8 +27,11 @@ class IdleDetector {
       : DateTime.now().difference(_lastAppActivity!);
 
   /// 系统级（鼠标/键盘）空闲时长；不支持的平台返回 null。
+  ///
+  /// 判据是**能力位**而不是 `Platform.isWindows`：能力位可以被自检注入/断言，
+  /// 也不会在非 Windows 上去 `DynamicLibrary.open('user32.dll')`。
   static Duration? get systemIdle {
-    if (!Platform.isWindows) return null;
+    if (!PlatformShell.instance.hasSystemIdle) return null;
     try {
       final lastInput = _lastInputTick();
       if (lastInput == null) return null;

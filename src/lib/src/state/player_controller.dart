@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -7,19 +9,53 @@ import 'package:just_audio/just_audio.dart';
 import '../services/profile_store.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
-import '../services/rust_core.dart';
+import '../framework/source/music_source.dart';
+import '../services/app_settings.dart';
+import '../netease/ncm_exception.dart';
+import '../library/play_stats.dart';
+import '../library/play_stats_service.dart';
+import '../library/queue_order.dart';
+import '../library/shuffle_history.dart';
+import '../library/play_mode.dart';
+import '../library/next_preview.dart';
+import '../library/completed_gate.dart';
+import '../library/first_sound.dart';
+import '../library/resume_service.dart';
 import '../ui/net_image.dart';
+import '../framework/platform/platform_shell.dart';
+
+// 播放模式搬到纯文件里了（S1.13 起自检脚本要 import 它）。这里 re-export，
+// 老的 `import '...player_controller.dart'` 调用点不必改。
+export '../library/play_mode.dart';
+
+/// release 里 `debugPrint` 无处可看：设了环境变量 `MUSIC_PLAYER_LOG=<文件>`
+/// 就把同一行日志追加到文件（诊断用，不设就不碰磁盘）。
+final String? _playerLogPath = () {
+  try {
+    final p = Platform.environment['MUSIC_PLAYER_LOG'];
+    final t = p?.trim();
+    return (t == null || t.isEmpty) ? null : t;
+  } catch (_) {
+    return null;
+  }
+}();
 
 void _log(String m) {
   debugPrint('[player] $m');
+  final path = _playerLogPath;
+  if (path == null) return;
+  try {
+    File(path).writeAsStringSync(
+      '${DateTime.now().toIso8601String()}  $m\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {}
 }
-
-enum PlayMode { sequence, loopOne, shuffle }
 
 /// 播放队列与播放控制。
 class PlayerController extends ChangeNotifier {
-  final NcmApi api;
+  final MusicSource api;
   AudioPlayer _player = AudioPlayer();
   AudioPlayer _preload = AudioPlayer(); // 预载下一首，供无缝接续（gapless）
   final _rand = Random();
@@ -35,7 +71,7 @@ class PlayerController extends ChangeNotifier {
   StreamSubscription<Duration>? _fadeSub;
 
   PlayerController(this.api) {
-    RustCore.smtcInit(); // 注册 Windows SMTC 媒体会话（识别为媒体软件）
+    PlatformShell.instance.mediaInit(); // 注册 Windows SMTC 媒体会话（识别为媒体软件）
     _wireActive();
     _restorePlayMode();
   }
@@ -70,7 +106,12 @@ class PlayerController extends ChangeNotifier {
     _posFwd = _player.positionStream.listen((p) => _posCtrl.add(p));
     _durFwd = _player.durationStream.listen((d) => _durCtrl.add(d));
     _playingSub = _player.playingStream.listen((playing) {
-      RustCore.smtcStatus(playing); // 上报播放/暂停给媒体会话
+      PlatformShell.instance.mediaStatus(playing); // 上报播放/暂停给媒体会话
+      // 「命令发出」到「真的出声」的偏差：只兑现一次，日志里能看到数字。
+      final latency = _firstSound.onPlaying(playing, DateTime.now());
+      if (latency != null) {
+        _log('first-sound in ${latency.inMilliseconds}ms id=${current?.id}');
+      }
       notifyListeners();
     });
     _procSub = _player.processingStateStream.listen((state) {
@@ -82,8 +123,12 @@ class PlayerController extends ChangeNotifier {
   // 智能过渡（淡入淡出）
   Timer? _fadeTimer;
   int _fadeInSongId = -1;
-  int _fadeOutSongId = -1;
   int _lastSmtcPosMs = -999999;
+  // 「听了多久」记账的锚点（S1.7 第三批）：上一次 fade 回调的曲目与位置。
+  // 位置自然前进才累加；切歌/拖进度条/暂停恢复都靠「路径变了」或
+  // 「delta 超守卫」自动作废，不需要额外的播放状态判断。
+  String? _listenPath;
+  int _listenAnchorMs = 0;
   // 交叠淡入淡出（crossfade）：旧曲末段渐弱 + 新曲渐入，二者短暂重叠衔接。
   bool _crossfading = false;
   Timer? _crossfadeTimer;
@@ -91,7 +136,7 @@ class PlayerController extends ChangeNotifier {
   /// 把当前曲目元数据上报给 SMTC 媒体会话。
   void _smtcAnnounce(Song song) {
     final cover = _normalizeCover(song.coverUrl);
-    RustCore.smtcUpdate(
+    PlatformShell.instance.mediaUpdate(
       song.name,
       song.artists.join(' / '),
       song.album,
@@ -101,16 +146,24 @@ class PlayerController extends ChangeNotifier {
     _pushCoverThumb(cover); // 异步取封面字节→缩略图（绕防盗链）
   }
 
-  /// 带 Referer 取封面字节，喂给 SMTC 缩略图（CreateFromUri 直连会被 CDN 拒）。
+  /// 取封面字节喂给 SMTC 缩略图。
+  ///
+  /// 两条来源：网络封面（网易云 CDN 需 Referer，`CreateFromUri` 直连会被拒）
+  /// 与**本地文件**（曲库落地在 `library\covers\` 的内嵌封面，直接读盘）。
   Future<void> _pushCoverThumb(String cover) async {
     if (cover.isEmpty) return;
     try {
-      final resp = await http
-          .get(Uri.parse(cover), headers: ncmImgHeaders)
-          .timeout(const Duration(seconds: 8));
-      if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-        RustCore.smtcSetThumb(resp.bodyBytes);
+      Uint8List bytes;
+      if (isLocalImagePath(cover)) {
+        bytes = await File(cover).readAsBytes();
+      } else {
+        final resp = await http
+            .get(Uri.parse(cover), headers: ncmImgHeaders)
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return;
+        bytes = resp.bodyBytes;
       }
+      if (bytes.isNotEmpty) PlatformShell.instance.mediaThumb(bytes);
     } catch (_) {}
   }
 
@@ -130,18 +183,59 @@ class PlayerController extends ChangeNotifier {
     // 上报进度给媒体会话（约 1 秒一次）。
     if ((pos.inMilliseconds - _lastSmtcPosMs).abs() >= 1000) {
       _lastSmtcPosMs = pos.inMilliseconds;
-      RustCore.smtcPosition(pos.inMilliseconds, total.inMilliseconds);
+      PlatformShell.instance.mediaPosition(pos.inMilliseconds, total.inMilliseconds);
+    }
+    // 断点续播（S1.10）：本地曲目记住听到哪儿。服务内部节流，
+    // 这里每秒调一次是安全的；在线曲目 filePath 为空，不记。
+    //
+    // 队列（续23）：只有**整个队列都是本地文件**时才存——混着在线曲目的队列
+    // 下次启动没法原样还原（要靠插件和登录态），存了只会错位。
+    final localPath = song.filePath;
+    if (localPath != null && localPath.isNotEmpty) {
+      var allLocal = queue.isNotEmpty;
+      final paths = <String>[];
+      if (allLocal) {
+        for (final s in queue) {
+          final f = s.filePath;
+          if (f == null || f.isEmpty) {
+            allLocal = false;
+            break;
+          }
+          paths.add(f);
+        }
+      }
+      ResumeService.instance.noteLocal(
+        path: localPath,
+        posMs: pos.inMilliseconds,
+        durMs: total.inMilliseconds,
+        title: song.name,
+        artist: song.artistText,
+        queuePaths: allLocal ? paths : const <String>[],
+        queueIndex: allLocal ? index : 0,
+      );
+      // 听了多久（S1.7 第三批）：只累加「同一首、位置自然前进 ≤2.5 秒」的差值。
+      // 首次进歌、切歌、拖进度条、从暂停恢复跳了位置，都会落在这条判据之外。
+      final anchor = _listenAnchorMs;
+      final sameSong = _listenPath == localPath;
+      if (sameSong) {
+        final delta = pos.inMilliseconds - anchor;
+        if (delta > 0 && delta <= kListenDeltaGuardMs) {
+          PlayStatsService.instance.noteListened(localPath, delta);
+        }
+      }
+      _listenPath = localPath;
+      _listenAnchorMs = pos.inMilliseconds;
     }
     // 临近结尾预载下一首，供无缝接续（与是否开启智能过渡无关）。
     if (total > Duration.zero) {
       final remainMs = total.inMilliseconds - pos.inMilliseconds;
       if (remainMs > 0 && remainMs <= 7500) _ensurePreloaded();
       // 智能过渡：末段开启交叠淡入淡出（旧曲渐弱 + 新曲渐入）。
-      if (api.smartFade && !_crossfading && remainMs > 0 && remainMs <= 5500) {
+      if (AppSettings.instance.smartFade && !_crossfading && remainMs > 0 && remainMs <= 5500) {
         _beginCrossfade(remainMs);
       }
     }
-    if (!api.smartFade) {
+    if (!AppSettings.instance.smartFade) {
       if (_player.volume != 1.0) _player.setVolume(1.0);
       return;
     }
@@ -218,12 +312,46 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
+  /// 最近一次「发出 play」的时刻：`completed` 判定「是不是旧事件」要用它
+  /// （本机后端 eof 时 position 归 0，位置不能当唯一证据，见 `completed_gate.dart`）。
+  DateTime? _playStartedAt;
+
+  /// 量「命令→出声」的偏差（诊断；规则在 `library\first_sound.dart`）。
+  final _firstSound = FirstSoundProbe();
+
+  /// 起播：**不 await**。
+  ///
+  /// `just_audio` 的 `play()` Future 在原生实现里要等「播放结束」才 resolve
+  /// （`_sendPlayRequest` 里 `platform.play()` 返回才 complete），而 Windows 这套
+  /// media_kit 后端是立即返回。同一份代码要在两种后端上都成立，就不能把「开播后
+  /// 要干的事」挂在它后面——否则 Android/iOS 上淡入、SMTC 元数据、notify 全都会
+  /// 拖到曲末才发生（红线 58）。
+  ///
+  /// 错误不再冒泡给 `_playCurrentInner` 的 try：这里自己收，记录并（若仍是当前
+  /// 代际）把错误摆到界面上。
+  void _beginPlayback({required Song song, required int epoch}) {
+    _playStartedAt = DateTime.now();
+    _firstSound.markIssued(_playStartedAt!);
+    final sw = Stopwatch()..start();
+    final future = _player.play();
+    future.then((_) {
+      _log('play: play() future resolved in ${sw.elapsedMilliseconds}ms id=${song.id}');
+    });
+    unawaited(future.catchError((Object e) {
+      _log('play: play() failed $e id=${song.id}');
+      if (epoch == _playEpoch) {
+        error = '播放失败：$e';
+        notifyListeners();
+      }
+    }));
+  }
+
   /// 新歌开始后确保音量恢复（防止上一首淡出把音量停在 0 → 切歌没声）。
   void _startFadeIn() {
     final song = current;
     if (song == null) return;
     _fadeInSongId = song.id;
-    if (api.smartFade) {
+    if (AppSettings.instance.smartFade) {
       _ramp(_player.volume, 1.0, 1500);
     } else if (_player.volume != 1.0) {
       _player.setVolume(1.0);
@@ -254,19 +382,31 @@ class PlayerController extends ChangeNotifier {
 
   // ---------------------------------------------------------------- 播放
 
+  /// 随机模式的历史（S1.12）：让「上一首」真的是上一首，而不是再抽一次。
+  final PlayHistory _history = PlayHistory();
+
+  /// 只读快照，自检/调试用。
+  int get shuffleDepth => _history.depth;
+
   Future<void> playQueue(List<Song> songs, int start) async {
     if (songs.isEmpty) return;
     queue = List.of(songs);
     index = start.clamp(0, songs.length - 1);
     error = null;
+    _forcedNextKey = null;
+    _history.reset(index);
     notifyListeners();
     await _playCurrent();
   }
 
-  Future<void> playAt(int i) async {
+  /// 切到第 [i] 首。[record] = false 用于「历史前进/后退」：
+  /// 那一步已经由 `_history` 自己移动游标，再记一次会把 redo 分支截断。
+  Future<void> playAt(int i, {bool record = true}) async {
     if (i < 0 || i >= queue.length) return;
     index = i;
     error = null;
+    _forcedNextKey = null;
+    if (record) _history.record(i);
     notifyListeners();
     await _playCurrent();
   }
@@ -275,12 +415,14 @@ class PlayerController extends ChangeNotifier {
   Future<void> removeFromQueue(int i) async {
     if (i < 0 || i >= queue.length) return;
     final removingCurrent = i == index;
+    final nextIndex = indexAfterRemove(index, i, queue.length);
     queue.removeAt(i);
     // 队列变了：预载目标是按下标记的，必须作废，
     // 否则稍后无缝接续会把「已删除/已移位」的歌当下一首接棒（歌画面对不上）。
     await _killOrphanPreload();
     if (queue.isEmpty) {
       index = -1;
+      _history.clear();
       _crossfadeTimer?.cancel();
       _crossfading = false;
       await _killOrphanPreload();
@@ -288,10 +430,9 @@ class PlayerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (i < index) {
-      index--;
-    } else if (removingCurrent) {
-      index = index.clamp(0, queue.length - 1);
+    index = nextIndex.clamp(0, queue.length - 1);
+    _history.reset(index); // 删歌会让历史里的下标全部错位：只保留当前
+    if (removingCurrent) {
       notifyListeners();
       await _playCurrent();
       return;
@@ -299,15 +440,103 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 队列内重排（`to` 是**已移除后**的插入位）。
+  ///
+  /// 当前曲目跟着自己的歌走：只改下标、不重新起播——用户拖的是列表，
+  /// 不该听到声音断一下。预载必须作废，因为「下一首」换了。
+  Future<void> moveInQueue(int from, int to) async {
+    if (from == to) return;
+    final view = moveQueueView<Song>(queue, index, from, to);
+    if (identical(view.items, queue)) return;
+    queue
+      ..clear()
+      ..addAll(view.items);
+    index = view.index;
+    _history.reset(index); // 重排后历史下标失效：只保留当前
+    await _killOrphanPreload();
+    notifyListeners();
+  }
+
   /// 清空播放队列并停止播放。
   Future<void> clearQueue() async {
+    _playEpoch++; // 作废在飞的 _playCurrent，别让它在清空后又把歌放出来
     queue.clear();
     index = -1;
+    _history.clear();
+    _forcedNextKey = null;
+    _firstSound.reset();
     _crossfadeTimer?.cancel();
     _crossfading = false;
     await _killOrphanPreload();
     await _player.stop();
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- 下一首播放
+
+  /// 被「下一首播放」钉住的曲目（`id|filePath` 键）。
+  ///
+  /// 为什么按歌而不是按下标：队列随时会被拖动/删除，「第 3 位」明天就指到别的歌；
+  /// 按歌找位置，重排、删歌之后仍然指向同一首。真正切过去时清掉。
+  String? _forcedNextKey;
+
+  String _songKey(Song s) => '${s.id}|${s.filePath ?? ''}';
+
+  /// 钉住的那首当前在第几位；歌没了、或者它就是正在播的那首，返回 null。
+  int? _forcedNextIndex() {
+    final key = _forcedNextKey;
+    if (key == null || queue.isEmpty) return null;
+    final j = queue.indexWhere((s) => _songKey(s) == key);
+    if (j < 0 || j == index) return null;
+    return j;
+  }
+
+  /// 把 [songs] 设成「下一首播放」。
+  ///
+  /// - 已在队列里：移动，不复制（多选按给定顺序排在当前曲之后）；
+  /// - 队列为空：直接开播第一首（主流播放器的口径，避免「点了没反应」）；
+  /// - 只有当前曲被选中：返回 false，界面据此提示「就是当前这首」。
+  ///
+  /// 随机模式下也保证真的下一首就是它：`_nextIndex` 会先认这个钉子。
+  Future<bool> playNext(List<Song> songs) async {
+    if (songs.isEmpty) return false;
+    final currentSong = current;
+    final pickedOnlyCurrent = currentSong != null &&
+        songs.every((s) => _songKey(s) == _songKey(currentSong));
+    if (pickedOnlyCurrent) return false;
+
+    final wasEmpty = queue.isEmpty;
+    final same = (Song a, Song b) => _songKey(a) == _songKey(b);
+    final view = movePicksNextView<Song>(queue, index, songs, same);
+    if (view.items.isEmpty) return false;
+
+    if (wasEmpty) {
+      queue
+        ..clear()
+        ..addAll(view.items);
+      index = 0;
+      _history.reset(0);
+      _forcedNextKey = null;
+      await _killOrphanPreload();
+      notifyListeners();
+      await _playCurrent();
+      return true;
+    }
+
+    queue
+      ..clear()
+      ..addAll(view.items);
+    index = view.index;
+    _history.reset(index);
+    final nextIdx = index + 1;
+    _forcedNextKey =
+        nextIdx < queue.length ? _songKey(queue[nextIdx]) : null;
+    // 「下一首」换了：预载必须作废，否则接棒还会接旧目标。
+    await _killOrphanPreload();
+    notifyListeners();
+    // 立刻按新目标重新预载：这样曲末仍能无缝接棒，而不是退化成常规切歌。
+    unawaited(_ensurePreloaded());
+    return true;
   }
 
   int _skipCount = 0;
@@ -318,23 +547,42 @@ class PlayerController extends ChangeNotifier {
   Future<void> _playCurrent() async {
     final song = current;
     if (song == null) return;
+    final epoch = ++_playEpoch;
+    _loadingMedia = true;
+    try {
+      await _playCurrentInner(song, epoch);
+    } finally {
+      // 只有「还是最新那次调用」才允许关掉装载标记：被后发调用顶掉的旧任务
+      // 一旦把标记清掉，新媒体装载期间的完成事件就会被误当成真的播完。
+      if (epoch == _playEpoch) _loadingMedia = false;
+    }
+  }
+
+  Future<void> _playCurrentInner(Song song, int epoch) async {
     // 手动切歌：取消可能残留的交叠淡入淡出状态，并停掉「正在出声」的预载播放器
     // （交叠被打断时它会变成孤儿音频 → 两首歌同时播放）。详见 _killOrphanPreload。
     _crossfadeTimer?.cancel();
     _crossfading = false;
     await _killOrphanPreload();
-    _log('play: start id=${song.id} name=${song.name} quality=${api.qualityBr}');
+    if (epoch != _playEpoch) return;
+    _log('play: start id=${song.id} name=${song.name} quality=${AppSettings.instance.qualityBr}');
     try {
       // 本地文件：直接播，不走取地址/探测流程。
       if (song.filePath != null) {
         _skipCount = 0;
         _retriedOnce = false;
         await _player.setUrl(Uri.file(song.filePath!).toString(), headers: {});
+        if (epoch != _playEpoch) return;
+        // 媒体已装好，位置判据从这一刻起可信（`play()` 的 Future 要等播完才
+        // 返回，不能拿它当「开始播」的信号）。
+        _loadingMedia = false;
         _log('play: setUrl(local) done');
-        await _player.play();
+        _beginPlayback(song: song, epoch: epoch);
+        // 真的出声了才算一次播放（取地址失败、无版权跳过的都不计）。
+        PlayStatsService.instance.markPlayed(song.filePath!);
         _startFadeIn();
         _smtcAnnounce(song);
-        _log('play: play() done (local)');
+        _log('play: started (local)');
         notifyListeners();
         return;
       }
@@ -343,13 +591,15 @@ class PlayerController extends ChangeNotifier {
       String? url = _urlCache.remove(song.id);
       if (url != null && !await api.probeStream(url)) url = null;
       for (var attempt = 0; attempt < 8 && url == null; attempt++) {
-        final urls = await api.songUrls([song.id], br: api.qualityBr);
+        final urls = await api.songUrls([song.id], br: AppSettings.instance.qualityBr);
+        if (epoch != _playEpoch) return;
         final u = urls[song.id];
         if (u == null) break; // 无版权/需要会员：重取也没用
         if (await api.probeStream(u)) {
           url = u;
         }
       }
+      if (epoch != _playEpoch) return;
       if (url == null) {
         _log('play: no playable url, skip/error');
         _skipCount++;
@@ -363,9 +613,18 @@ class PlayerController extends ChangeNotifier {
             return;
           }
         }
-        error = api.hasLoginCookie
+        var loggedIn = false;
+        try {
+          loggedIn = (await api.account()).loggedIn;
+        } catch (_) {}
+        // 在线曲目放不出来时，先分清「没登录」和「离线」：cookie 还在却告诉用户
+        // 「未登录」，会把人赶去重扫码（本地播放其实完好无损）。
+        final hasSession = api.hasLoginCookie;
+        error = loggedIn
             ? '《${song.name}》暂时无法播放（无版权或需要会员）'
-            : '未登录只能播放少部分歌曲，登录后可正常播放';
+            : hasSession
+                ? '《${song.name}》需要联网确认账号后才能播放；本地曲库不受影响'
+                : '未登录只能播放少部分歌曲，登录后可正常播放';
         notifyListeners();
         return;
       }
@@ -378,18 +637,22 @@ class PlayerController extends ChangeNotifier {
                 '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
         'Referer': 'https://music.163.com/',
       });
+      if (epoch != _playEpoch) return;
+      _loadingMedia = false; // 同上：装载完成即解除「事件不可信」窗口
       _log('play: setUrl(net) done');
-      await _player.play();
+      _beginPlayback(song: song, epoch: epoch);
       _startFadeIn();
       _smtcAnnounce(song);
-      _log('play: play() done (net)');
+      _log('play: started (net)');
       _prefetchNext(); // 后台预取下一首，切歌更快
     } on NcmException catch (e) {
       _log('play: NcmException $e');
+      if (epoch != _playEpoch) return;
       error = e.message;
       notifyListeners();
     } catch (e) {
       _log('play: EXCEPTION $e');
+      if (epoch != _playEpoch) return;
       if (!_retriedOnce) {
         // 播放失败自动重试一次（网络抖动 / 地址过期）。
         _retriedOnce = true;
@@ -409,7 +672,7 @@ class PlayerController extends ChangeNotifier {
     if (queue.length < 2) return;
     final nextId = queue[(index + 1) % queue.length].id;
     if (_urlCache.containsKey(nextId)) return;
-    api.songUrls([nextId], br: api.qualityBr).then((urls) async {
+    api.songUrls([nextId], br: AppSettings.instance.qualityBr).then((urls) async {
       final u = urls[nextId];
       if (u != null && await api.probeStream(u)) {
         _urlCache[nextId] = u;
@@ -434,17 +697,49 @@ class PlayerController extends ChangeNotifier {
       if (_player.processingState == ProcessingState.idle) {
         await _playCurrent();
       } else {
-        await _player.play();
+        // 恢复播放也不 await：原生后端要等播完才 resolve（红线 58），挂在这后面
+        // 会让媒体卡与界面状态都晚一整首。
+        _playStartedAt = DateTime.now();
+        _firstSound.markIssued(_playStartedAt!);
+        unawaited(_player.play().catchError((Object e) {
+          _log('play: resume failed $e');
+        }));
         // 恢复播放：幂等重推元数据 + 状态，防止暂停期间媒体卡丢曲目信息。
         final s = current;
         if (s != null) _smtcAnnounce(s);
-        RustCore.smtcStatus(true);
+        PlatformShell.instance.mediaStatus(true);
       }
     }
     notifyListeners();
   }
 
+  /// 播放页「下一首」预告（S1.13）。纯规则在 `library\next_preview.dart`，
+  /// 这里只负责把控制器现状（模式 / 下标 / 随机历史）喂进去。
+  /// [auto] = true 表示「这首放完会自动去哪」，false 表示「按一下下一首去哪」。
+  NextPreview nextPreview({bool auto = false}) => previewNext(
+        index: index,
+        queueLength: queue.length,
+        mode: playMode,
+        redoIndex: playMode == PlayMode.shuffle ? _history.forwardEntry : null,
+        auto: auto,
+      );
+
+  /// 预告里那首歌；没有确定目标（none / unknown / endOfQueue）返回 null。
+  Song? get nextUp {
+    final p = nextPreview();
+    if (p.index < 0 || p.index >= queue.length) return null;
+    return queue[p.index];
+  }
+
   Future<void> next() async {
+    // 随机模式：先走「刚才退回去的那首」（redo 分支），没有再抽新的。
+    if (playMode == PlayMode.shuffle) {
+      final fwd = _history.forward();
+      if (fwd != null) {
+        await playAt(fwd, record: false);
+        return;
+      }
+    }
     final i = _nextIndex();
     if (i == index && playMode != PlayMode.loopOne) return;
     await playAt(i);
@@ -452,20 +747,45 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> previous() async {
     if (queue.isEmpty) return;
-    final i = playMode == PlayMode.shuffle
-        ? _shuffleOther()
-        : (index - 1 + queue.length) % queue.length;
+    // 随机模式：回到历史里的上一首。没有历史才退化为「下标 -1」——
+    // 退化成「再随机抽一首」是以前的行为，等于把「上一首」变成「下一首」。
+    if (playMode == PlayMode.shuffle) {
+      final backTo = _history.back();
+      if (backTo != null) {
+        await playAt(backTo, record: false);
+        return;
+      }
+    }
+    final i = (index - 1 + queue.length) % queue.length;
     await playAt(i);
   }
 
   Future<void> seek(Duration position) => _player.seek(position);
 
-  int _nextIndex({bool auto = false}) {
+  /// 算「下一首」的下标。
+  ///
+  /// [consumeHistory]：只有**真的要播**时才允许把随机历史的 redo 分支消费掉。
+  /// 预载/取地址这类「只是先看一眼下一首是谁」的调用必须传 false——
+  /// 否则预载一次就把历史游标偷偷往前挪一格，用户再按「下一首」会跳过一首。
+  int _nextIndex({bool auto = false, bool consumeHistory = false}) {
     if (queue.isEmpty) return index;
+    // 「下一首播放」的钉子优先于顺序/随机：用户明确指定了下一首，就放它。
+    // loopOne 例外——单曲循环的语义就是反复放当前这首。
+    final forced = _forcedNextIndex();
+    if (forced != null && playMode != PlayMode.loopOne) return forced;
     switch (playMode) {
       case PlayMode.loopOne:
         return index;
       case PlayMode.shuffle:
+        // 用户按过「上一首」的话，redo 分支先走完，再接新的随机。
+        if (consumeHistory) {
+          final fwd = _history.forward();
+          if (fwd != null) return fwd;
+        } else {
+          // 只是「看一眼下一首是谁」（预载）：不许动游标，否则历史会被吃掉。
+          final peek = _history.forwardEntry;
+          if (peek != null) return peek;
+        }
         return _shuffleOther();
       case PlayMode.sequence:
         final next = index + 1;
@@ -485,15 +805,63 @@ class PlayerController extends ChangeNotifier {
     return r;
   }
 
+  // 「换歌代际」：每次真正要播一首新歌就 +1。
+  //
+  // 为什么需要：`_playCurrent` 里有多处 await（取地址、探测、setUrl、play），
+  // 快速连点切歌会让多份 `_playCurrent` 同时在飞。旧的那份如果不作废，会在新的
+  // 那份之后接着 `play()`，把界面/出声搞成两首不同的歌（2026-12-14 的取证）。
+  // 每个 await 之后比对一次代际，过期就直接放弃，后发的调用永远赢。
+  int _playEpoch = 0;
+
+  /// 新媒体装载中（`setUrl` ~ `play`）：这期间到达的 `completed` 一律不可信。
+  bool _loadingMedia = false;
+
   void _onCompleted() {
-    if (_handoffBusy) return; // 交叠结束的换手已在进行，不重复处理
+    // 流回调里抛异常会被静默吞掉（release 里连控制台都没有），因此整段包一层。
+    try {
+      _handleCompleted();
+    } catch (e) {
+      _log('completed: EXCEPTION $e');
+    }
+  }
+
+  void _handleCompleted() {
+    // 事件到达时播放器自报的位置/时长只是**辅助**证据：本机 media_kit 后端在 eof
+    // 会把 position 归 0，光看位置会把真播完判成旧事件（2026-12-15 实测）。
+    final pos = _player.position;
+    final dur = _player.duration ?? Duration.zero;
+    final started = _playStartedAt;
+    final elapsed =
+        started == null ? Duration.zero : DateTime.now().difference(started);
+    final verdict = gateCompleted(
+      loading: _loadingMedia,
+      handoffBusy: _handoffBusy,
+      elapsed: elapsed,
+      position: pos,
+      duration: dur,
+    );
+    if (!verdict.accepts) {
+      // 旧媒体的完成事件会在这里被拦掉。留一行日志，方便用户报「跳歌」时定位。
+      _log('completed: ignored(${verdict.name}) '
+          'pos=${pos.inMilliseconds} dur=${dur.inMilliseconds} '
+          'elapsed=${elapsed.inMilliseconds}');
+      return;
+    }
+    _log('completed: accepted pos=${pos.inMilliseconds} '
+        'dur=${dur.inMilliseconds} elapsed=${elapsed.inMilliseconds}');
+    _log('completed: mode=${playMode.name} index=$index '
+        'queue=${queue.length} intercept=${interceptTrackEnd?.call()}');
     if (interceptTrackEnd?.call() == true) return;
     if (playMode == PlayMode.loopOne) {
+      _playStartedAt = DateTime.now();
+      _firstSound.markIssued(_playStartedAt!);
       _player.seek(Duration.zero);
       _player.play();
       return;
     }
-    final i = _nextIndex(auto: true);
+    final i = _nextIndex(auto: true, consumeHistory: true);
+    _log('completed: next=$i preloadReady=$_preloadReady '
+        'preloadFor=$_preloadForIndex busy=$_preloadBusy');
     if (i != index) {
       // 下一首已预载且确为目标歌 → 无缝接续（无空挡）；否则回退为常规切歌。
       final preloaded = _preloadReady &&
@@ -575,7 +943,7 @@ class PlayerController extends ChangeNotifier {
         if (url == null || !await api.probeStream(url)) {
           url = null;
           for (var attempt = 0; attempt < 3 && url == null; attempt++) {
-            final urls = await api.songUrls([song.id], br: api.qualityBr);
+            final urls = await api.songUrls([song.id], br: AppSettings.instance.qualityBr);
             final u = urls[song.id];
             if (u == null) break;
             if (await api.probeStream(u)) url = u;
@@ -618,6 +986,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     _handoffBusy = true;
+    _playEpoch++; // 作废在飞的 _playCurrent：它要播的那首已经不是「当前的」了
     _crossfadeTimer?.cancel();
     _crossfadeTimer = null;
     _crossfading = false;
@@ -633,11 +1002,19 @@ class PlayerController extends ChangeNotifier {
       _preloadBusy = false;
       index = i;
       error = null;
+      _forcedNextKey = null; // 钉子已经兑现（这一首就是它），别留给下一轮
+      _history.record(i); // 无缝接续也是「真的换了一首」，历史要记
       final song = current;
       if (song != null) {
         _fadeInSongId = song.id;
-        _fadeOutSongId = song.id;
+        // 接棒也是「真的出声了一次」：以前只有 _playCurrent 记账，
+        // 走交叠/预载接棒自动切过去的歌在「听过次数」和「听了多久」里会整段漏掉
+        // （时长记账的锚点靠路径变化重置，但前提是这份统计表里有这首歌）。
+        final path = song.filePath;
+        if (path != null) PlayStatsService.instance.markPlayed(path);
       }
+      _skipCount = 0;
+      _retriedOnce = false;
       // 旧播放器立即停播并静音，杜绝与接棒的新歌同时出声（串音）。
       try {
         await old.stop();
@@ -645,8 +1022,33 @@ class PlayerController extends ChangeNotifier {
       } catch (_) {}
       // 交叠淡入淡出结束时新曲已在满音量；硬接（未交叠）则直接拉满接棒。
       await _player.setVolume(1.0);
-      if (!_player.playing) await _player.play();
-      _wireActive(); // 重新绑定监听/稳定流到新的活动播放器
+      // 接棒是「新的一首」的开始：无论后端此刻自报 playing 与否都要重新打点。
+      // 曾经只在 `!_player.playing` 时才打点 —— media_kit 后端在 pause() 后仍可能
+      // 自报 playing=true，于是接棒这一首既没有首声日志、`_playStartedAt` 还是
+      // 上一首的，completed 的 elapsed 直接算成跨曲累计（2026-12-15 实测 54 s）。
+      // 预载器还有一个更隐蔽的问题：`setUrl` + `pause()` 之后它仍会自己往前走
+      // （实测接棒时已吞掉 5.5 s，第二首从第 5.5 秒开始放）。接棒前必须归零。
+      final prePos = _player.position;
+      if (prePos > const Duration(milliseconds: 300)) {
+        _log('handoff: preroll drift=${prePos.inMilliseconds}ms -> seek(0)');
+        await _player.seek(Duration.zero);
+      }
+      _playStartedAt = DateTime.now();
+      _firstSound.markIssued(_playStartedAt!);
+      _log('play: handoff id=${song?.id} name=${song?.name} '
+          'playing=${_player.playing}');
+      // 先把监听绑到新活动播放器，再发 play()：顺序反了会漏掉 false→true 的跳变。
+      _wireActive();
+      // 同上：不 await，接棒后的监听/元数据/界面立刻生效（红线 58）。
+      unawaited(_player.play().catchError((Object e) {
+        _log('play: handoff failed $e');
+      }));
+      if (_player.playing) {
+        // 后端在 play() 之前就已自报 true：不会再有跳变事件，首声这一刻不可测，
+        // 明确记成 skipped，别伪造一个 0 ms 的假数字。
+        _firstSound.reset();
+        _log('first-sound: skipped(alreadyPlaying) id=${song?.id}');
+      }
       if (song != null) _smtcAnnounce(song); // 无缝接续：更新媒体会话曲目
       notifyListeners();
       _prefetchNext();
@@ -677,7 +1079,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> shutdown() async {
-    RustCore.smtcShutdown();
+    PlatformShell.instance.mediaShutdown();
     _posFwd?.cancel();
     _durFwd?.cancel();
     _playingSub?.cancel();

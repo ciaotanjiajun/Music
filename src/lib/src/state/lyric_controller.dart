@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
+import '../library/local_lyrics.dart';
+import '../services/app_settings.dart';
 import '../services/float_lyric_service.dart';
 import '../utils/lrc_parser.dart';
 import 'player_controller.dart';
@@ -12,7 +13,7 @@ import 'player_controller.dart';
 /// 歌词状态：按当前歌曲加载歌词（含译文），跟踪当前行，
 /// 并驱动桌面悬浮歌词窗（后台也持续更新）。
 class LyricController extends ChangeNotifier {
-  final NcmApi api;
+  final MusicSource api;
   final PlayerController player;
 
   List<LyricLine> lines = [];
@@ -21,15 +22,29 @@ class LyricController extends ChangeNotifier {
   bool loading = false;
   String? error;
 
+  /// 未同步歌词：没有时间轴，滚不了、也不能逐句高亮，只能整段静态展示。
+  String plain = '';
+
+  List<String> get plainLines => plain.isEmpty
+      ? const []
+      : plain
+          .split('\n')
+          .map((e) => e.trim())
+          // LRC 里的 [ar:] [ti:] [by:] 之类元信息行，纯文本展示时没有意义。
+          .where((e) => e.isNotEmpty && !_metaLine.hasMatch(e))
+          .toList(growable: false);
+
+  static final _metaLine = RegExp(r'^\[[a-zA-Z]+:.*\]$');
+
   StreamSubscription<Duration>? _posSub;
 
   LyricController(this.api, this.player) {
     player.addListener(_onPlayerChanged);
     _posSub = player.positionStream.listen(_onPosition);
-    if (api.floatLyric) {
+    if (AppSettings.instance.floatLyric) {
       // 延迟创建悬浮窗：避开与主窗口/音频引擎启动的竞态，等应用稳定后再开。
       Timer(const Duration(seconds: 2), () {
-        if (api.floatLyric) FloatLyricService.instance.open();
+        if (AppSettings.instance.floatLyric) FloatLyricService.instance.open();
       });
     }
     _onPlayerChanged();
@@ -47,6 +62,7 @@ class LyricController extends ChangeNotifier {
       if (songId != -1) {
         songId = -1;
         lines = [];
+        plain = '';
         index = -1;
         notifyListeners();
         _pushFloat();
@@ -65,6 +81,7 @@ class LyricController extends ChangeNotifier {
     loading = true;
     error = null;
     lines = [];
+    plain = '';
     index = -1;
     notifyListeners();
 
@@ -72,21 +89,21 @@ class LyricController extends ChangeNotifier {
     String tlyric = '';
     try {
       if (song.filePath != null) {
-        // 本地歌曲：读取同名 .lrc 文件。
-        final lrcPath =
-            song.filePath!.replaceAll(RegExp(r'\.[^.]+$'), '.lrc');
-        final f = File(lrcPath);
-        if (f.existsSync()) lrc = f.readAsStringSync();
+        // 本地歌曲：同名 .lrc 优先，其次内嵌歌词（ID3 USLT / Vorbis LYRICS / ©lyr）。
+        lrc = await LocalLyrics.load(song.filePath!);
       } else {
         final m = await api.lyric(song.id);
-        lrc = m['lrc'] ?? '';
-        tlyric = m['tlyric'] ?? '';
+        lrc = m.lrc;
+        tlyric = m.translated;
       }
     } catch (e) {
       error = '歌词加载失败';
     }
     if (songId != song.id) return; // 已经切到别的歌
     lines = LrcParser.parseWithTranslation(lrc, tlyric);
+    // 有时间轴就逐行滚；没有时间轴（纯文本内嵌歌词）就整段静态展示，
+    // 不编造时间戳——假时间轴会让逐句高亮乱跳，比不显示更糟。
+    if (lines.isEmpty) plain = lrc.trim();
     loading = false;
     notifyListeners();
     _pushFloat();
@@ -113,7 +130,7 @@ class LyricController extends ChangeNotifier {
 
   /// 把当前歌词行推送到悬浮窗（含逐字进度）。
   void _pushFloat([Duration? pos]) {
-    if (!api.floatLyric) return;
+    if (!AppSettings.instance.floatLyric) return;
     final song = current;
     String main;
     String sub;
@@ -138,13 +155,13 @@ class LyricController extends ChangeNotifier {
   Future<bool> setFloating(bool v) async {
     if (v) {
       final ok = await FloatLyricService.instance.open();
-      await api.setFloatLyric(ok);
+      await AppSettings.instance.setFloatLyric(ok);
       if (ok) _pushFloat();
       notifyListeners();
       return ok;
     }
     await FloatLyricService.instance.close();
-    await api.setFloatLyric(false);
+    await AppSettings.instance.setFloatLyric(false);
     notifyListeners();
     return true;
   }

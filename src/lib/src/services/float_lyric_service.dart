@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../netease/ncm_api.dart';
-import 'rust_core.dart';
+import 'app_settings.dart';
+import '../framework/platform/platform_shell.dart';
 
 /// 桌面悬浮歌词（原生独立渲染窗，SPlayer 式）。
 ///
@@ -15,26 +15,24 @@ import 'rust_core.dart';
 /// 三档样式 + 逐字进度），并作为 [ChangeNotifier] 供播放页/设置页监听开关状态。
 ///
 /// 持久化闭环：原生悬停工具条改的设置只进 Rust 内存配置，这里每秒回读
-/// （[RustCore.floatLyricGetConfig]）差异并写进 SharedPreferences，窗口位置
+/// （[PlatformShell.floatGetConfig]）差异并写进 SharedPreferences，窗口位置
 /// 同理——否则重启后工具条上调的字号/粗细/样式/译文/透明度/置顶/位置全丢。
 class FloatLyricService extends ChangeNotifier {
   FloatLyricService._();
 
   static final FloatLyricService instance = FloatLyricService._();
 
-  NcmApi? _api;
   bool _open = false;
   Timer? _persistTimer;
 
   /// 原生悬浮歌词窗是否可用（Windows + 新版核心库）。
-  bool get isApiAvailable => RustCore.floatLyricAvailable;
+  bool get isApiAvailable => PlatformShell.instance.hasFloatLyric;
 
   /// 当前是否已打开（且进程内窗口存活）。
-  bool get isOpen => _open && RustCore.floatLyricAlive();
+  bool get isOpen => _open && PlatformShell.instance.floatAlive();
 
-  /// 绑定设置来源，并把当前配置推给原生窗。
-  void attach(NcmApi api) {
-    _api = api;
+  /// 绑定设置来源（AppSettings），并把当前配置推给原生窗。
+  void attach() {
     refreshConfig();
     _persistTimer ??= Timer.periodic(
       const Duration(seconds: 1),
@@ -44,17 +42,15 @@ class FloatLyricService extends ChangeNotifier {
 
   /// 从设置读取样式并即时生效。
   void refreshConfig() {
-    final api = _api;
-    if (api != null) {
-      RustCore.floatLyricSetConfig(
-        fontSize: api.floatFontSize.round(),
-        opacity: (api.floatOpacity * 100).round().clamp(10, 100),
-        showSub: api.floatShowSub,
-        onTop: api.floatOnTop,
-        style: api.floatStyle,
-        weight: api.floatWeight,
-      );
-    }
+    final s = AppSettings.instance;
+    PlatformShell.instance.floatSetConfig(
+      fontSize: s.floatFontSize.round(),
+      opacity: (s.floatOpacity * 100).round().clamp(10, 100),
+      showSub: s.floatShowSub,
+      onTop: s.floatOnTop,
+      style: s.floatStyle,
+      weight: s.floatWeight,
+    );
     notifyListeners();
   }
 
@@ -62,26 +58,25 @@ class FloatLyricService extends ChangeNotifier {
   /// 只从 Rust 读、往 SharedPreferences 写，**不回推 Rust**——
   /// 差异本身就来自原生侧，回推会和用户的操作打架。
   void _syncFromNative() {
-    final api = _api;
-    if (api == null) return;
-    final c = RustCore.floatLyricGetConfig(); // 窗口未开时为 null
+    final s = AppSettings.instance;
+    final c = PlatformShell.instance.floatGetConfig(); // 窗口未开时为 null
     if (c == null) return;
-    if (c['fontSize'] != api.floatFontSize.round()) {
-      api.setFloatFontSize(c['fontSize']!.toDouble());
+    if (c['fontSize'] != s.floatFontSize.round()) {
+      s.setFloatFontSize(c['fontSize']!.toDouble());
     }
-    if (c['opacity'] != (api.floatOpacity * 100).round().clamp(10, 100)) {
-      api.setFloatOpacity(c['opacity']! / 100);
+    if (c['opacity'] != (s.floatOpacity * 100).round().clamp(10, 100)) {
+      s.setFloatOpacity(c['opacity']! / 100);
     }
-    if ((c['showSub'] == 1) != api.floatShowSub) {
-      api.setFloatShowSub(c['showSub'] == 1);
+    if ((c['showSub'] == 1) != s.floatShowSub) {
+      s.setFloatShowSub(c['showSub'] == 1);
     }
-    if ((c['onTop'] == 1) != api.floatOnTop) {
-      api.setFloatOnTop(c['onTop'] == 1);
+    if ((c['onTop'] == 1) != s.floatOnTop) {
+      s.setFloatOnTop(c['onTop'] == 1);
     }
-    if (c['style'] != api.floatStyle) api.setFloatStyle(c['style']!);
-    if (c['weight'] != api.floatWeight) api.setFloatWeight(c['weight']!);
-    if (c['x'] != api.floatPosX || c['y'] != api.floatPosY) {
-      api.setFloatPos(c['x']!, c['y']!);
+    if (c['style'] != s.floatStyle) s.setFloatStyle(c['style']!);
+    if (c['weight'] != s.floatWeight) s.setFloatWeight(c['weight']!);
+    if (c['x'] != s.floatPosX || c['y'] != s.floatPosY) {
+      s.setFloatPos(c['x']!, c['y']!);
     }
   }
 
@@ -89,11 +84,10 @@ class FloatLyricService extends ChangeNotifier {
   /// 位置优先恢复上次保存的坐标（null = 没保存过，居中开）。
   Future<bool> open() async {
     if (!isApiAvailable) return false;
-    if (!RustCore.floatLyricAlive()) {
-      final api = _api;
-      final px = api?.floatPosX ?? -1;
-      final py = api?.floatPosY ?? -1;
-      final ok = RustCore.floatLyricStart(x: px, y: py, w: 880, h: 116);
+    if (!PlatformShell.instance.floatAlive()) {
+      final px = AppSettings.instance.floatPosX ?? -1;
+      final py = AppSettings.instance.floatPosY ?? -1;
+      final ok = PlatformShell.instance.floatStart(x: px, y: py, w: 880, h: 116);
       if (!ok) return false;
     }
     _open = true;
@@ -104,19 +98,19 @@ class FloatLyricService extends ChangeNotifier {
   /// 更新歌词。main=当前行，sub=译文/歌手，progress=当前行逐字进度(0..1)。
   void updateLyric(String main, String sub, [double progress = 0]) {
     if (!isApiAvailable) return;
-    RustCore.floatLyricUpdateEx(main, sub, progress);
+    PlatformShell.instance.floatUpdateEx(main, sub, progress);
   }
 
   /// 移动窗口（屏幕坐标）。
   void moveTo(int x, int y) {
     if (!isApiAvailable) return;
-    RustCore.floatLyricSetPos(x, y);
+    PlatformShell.instance.floatSetPos(x, y);
   }
 
   /// 关闭悬浮歌词窗。
   Future<void> close() async {
     _open = false;
-    RustCore.floatLyricStop();
+    PlatformShell.instance.floatStop();
     notifyListeners();
   }
 }

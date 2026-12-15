@@ -1,0 +1,704 @@
+/// 本地曲库服务：扫描、索引、聚合、搜索。
+///
+/// 定位（产品口径 S1）：**这是播放器的「主体」**。任何在线源缺席、断网、插件被
+/// 卸载，本地曲库都必须完整可用。因此本文件不 import 任何在线源、不 import
+/// `NcmApi`，只认磁盘与 [ProfileStore] 的数据根。
+///
+/// 扫描在独立 isolate 里跑：几千个文件的标签解析不能让 UI 掉帧，也不能让
+/// 主 isolate 的播放器时钟被拖慢。
+library;
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:flutter/foundation.dart';
+
+import '../framework/platform/platform_facts.dart';
+import '../services/profile_store.dart';
+import 'library_index.dart';
+import 'local_track.dart';
+import 'play_stats_service.dart';
+import 'resume_service.dart';
+import 'tag_reader.dart';
+
+class LibraryService extends ChangeNotifier {
+  LibraryService._();
+
+  static final LibraryService instance = LibraryService._();
+
+  static const _rootsPrefKey = 'local_scan_paths';
+
+  final Map<String, LocalTrack> _tracks = <String, LocalTrack>{};
+  final List<String> _customRoots = <String>[];
+
+  bool _loaded = false;
+  bool _scanning = false;
+  int _done = 0;
+  int _total = 0;
+  int _errors = 0;
+  String? _error;
+  int _rev = 0;
+
+  bool get loaded => _loaded;
+  bool get scanning => _scanning;
+  int get scannedCount => _done;
+  int get scanTotal => _total;
+  int get scanErrors => _errors;
+  String? get error => _error;
+
+  /// 曲目总数。
+  int get count => _tracks.length;
+
+  /// 用户自定义根目录（持久化）。
+  List<String> get customRoots => List.unmodifiable(_customRoots);
+
+  /// 数据根下的曲库目录。
+  String get dir =>
+      '${ProfileStore.instance.rootPath}${Platform.pathSeparator}library';
+
+  String get coverDir => '$dir${Platform.pathSeparator}covers';
+
+  // ------------------------------------------------------------ 加载
+
+  /// 首次进页面调用：读索引 → 剪掉不再合法的条目 → 扫一遍。
+  ///
+  /// **每次启动都扫**：增量扫描对未变化文件只做 stat（不解析标签），几千首也就
+  /// 一两秒；换来的是「删掉的文件立刻消失、新丢进来的歌立刻出现」。索引只用来
+  /// 省掉重复解析，不作为事实来源。
+  Future<void> ensureLoaded() async {
+    if (_loaded) return;
+    _loaded = true;
+    final idx = LibraryIndex(dir);
+    final data = await idx.load();
+    _tracks
+      ..clear()
+      ..addAll(data.tracks);
+    // 旧索引可能含已从白名单移除的扩展名（如 .mp4），加载时先剪掉。
+    _tracks.removeWhere(
+        (_, t) => !AudioTagReader.extensions.contains(t.extension));
+    _loadCustomRoots();
+    // 统计文件与曲库同目录；这里绑一次，播放统计服务才知道往哪写。
+    PlayStatsService.instance.bindDir(dir);
+    ResumeService.instance.bindDir(dir);
+    _rev++;
+    notifyListeners();
+    await scan();
+    startWatching();
+  }
+
+  void _loadCustomRoots() {
+    try {
+      final raw = ProfileStore.instance.getString(_rootsPrefKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = raw.split('\u0001');
+      for (final p in list) {
+        final s = p.trim();
+        if (s.isNotEmpty && !_customRoots.contains(s)) _customRoots.add(s);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveCustomRoots() async {
+    await ProfileStore.instance
+        .setString(_rootsPrefKey, _customRoots.join('\u0001'));
+  }
+
+  Future<void> addRoot(String path) async {
+    final p = path.trim();
+    if (p.isEmpty) return;
+    if (_customRoots.any((e) => e.toLowerCase() == p.toLowerCase())) return;
+    _customRoots.add(p);
+    await _saveCustomRoots();
+    notifyListeners();
+    await scan();
+    startWatching();
+  }
+
+  Future<void> removeRoot(String path) async {
+    _customRoots.removeWhere((e) => e.toLowerCase() == path.toLowerCase());
+    await _saveCustomRoots();
+    notifyListeners();
+    await scan();
+    startWatching();
+  }
+
+  /// 参与扫描的根目录：自定义优先，其后是各平台默认目录。
+  List<String> get roots => <String>[
+        ..._customRoots,
+        ...defaultRoots().where((d) => !_customRoots.any(
+            (c) => c.toLowerCase() == d.toLowerCase())),
+      ];
+
+  /// 平台默认目录。
+  ///
+  /// 口径：**只扫「音乐」语义的目录**——用户主目录下的 `Music` / `音乐`，以及
+  /// Windows 各盘的 `Music` / `音乐` / `歌曲`。规则本体在
+  /// `PlatformFacts.defaultMusicRoots()`（S2.3 提出来是为了能对 macOS/Linux
+  /// 分支跑断言，不用真有一台那样的机器）。
+  ///
+  /// 为什么不把「下载 / 桌面 / 文档」纳入默认：那三个目录是杂货铺，递归扫描会把
+  /// 聊天软件缓存、录屏、语音消息整片吞进曲库（实测把腾讯的天气视频缓存扫成了
+  /// 4 首歌）。需要就手动添加，别替用户做决定。
+  static List<String> defaultRoots() =>
+      PlatformFacts.current().defaultMusicRoots();
+
+  // ------------------------------------------------------------ 文件监听（S1.3）
+
+  /// 递归监听扫描根：外部新增 / 删除 / 改名不必等重启，也不用点刷新。
+  ///
+  /// 为什么用 `Directory.watch` 而不是定时轮询：轮询几千个目录要么很贵、要么很慢；
+  /// `ReadDirectoryChangesW`（Linux 是 inotify，macOS 是 FSEvents）是内核推送，
+  /// 空转成本接近 0。代价是「递归」在各平台实现不一致，所以逐根 try：递归建不起来
+  /// 就退化成只监听根目录本身——至少「把歌丢进根目录」能立刻看到。
+  final List<StreamSubscription<FileSystemEvent>> _watchSubs = [];
+  Timer? _watchTimer;
+  bool _rescanQueued = false;
+  int _watchEventCount = 0;
+
+  /// 当前是否在监听（至少一个根挂上了）。
+  bool get watching => _watchSubs.isNotEmpty;
+
+  /// 累计收到的文件事件数：能直接看出监听是不是真的活着。
+  int get watchEventCount => _watchEventCount;
+
+  void startWatching() {
+    stopWatching();
+    for (final root in roots) {
+      if (!PlatformFacts.current().dirExists(root)) continue;
+      void onEvent(FileSystemEvent e) => _onFsEvent(e);
+      try {
+        _watchSubs.add(Directory(root)
+            .watch(recursive: true, events: FileSystemEvent.all)
+            .listen(onEvent, onError: (Object _) {}, cancelOnError: true));
+        continue;
+      } catch (_) {
+        // 落下去试「只监听根目录」。
+      }
+      try {
+        _watchSubs.add(Directory(root)
+            .watch(events: FileSystemEvent.all)
+            .listen(onEvent, onError: (Object _) {}, cancelOnError: true));
+      } catch (_) {
+        // 这个根就是不支持监听（网络盘 / 特殊文件系统）：跳过，不影响其它根。
+      }
+    }
+    notifyListeners();
+    _watchLog('watch start roots=${roots.length} subs=${_watchSubs.length}'
+        '${_watchSubs.isEmpty ? ' (没有可监听的根)' : ''}');
+  }
+
+  void stopWatching() {
+    for (final s in _watchSubs) {
+      s.cancel();
+    }
+    _watchSubs.clear();
+    _watchTimer?.cancel();
+    _watchTimer = null;
+  }
+
+  /// 事件过滤：**只认音频文件与目录本身**。
+  ///
+  /// 不这么收口会被自己刷屏：把封面/索引写进曲库目录、或者用户在里面放张图片，
+  /// 都会触发事件，白扫一遍。目录事件要留——删掉一张专辑时，文件夹页签跟着变。
+  void _onFsEvent(FileSystemEvent e) {
+    _watchEventCount++;
+    final audio = AudioTagReader.extensions.contains(_extOf(e.path));
+    if (!audio && !e.isDirectory) return;
+    _scheduleRescan();
+  }
+
+  /// 合并抖动：拖一批文件进去会连着来几十个事件，等安静 1.2 s 再扫一次。
+  void _scheduleRescan() {
+    _watchTimer?.cancel();
+    _watchTimer = Timer(const Duration(milliseconds: 1200), () {
+      unawaited(_rescanQuietly());
+    });
+  }
+
+  /// 监听诊断日志：`%TEMP%\音乐_watch.log`。
+  ///
+  /// 只在「建监听 / 合并后真正重扫 / 重扫完成」三处写，量很小，但排障时是唯一
+  /// 能证明「监听活着且真的扫了」的东西（release 里 `debugPrint` 什么都不输出）。
+  void _watchLog(String msg) {
+    try {
+      final line = '${DateTime.now().toIso8601String()}\t$msg\n';
+      File(watchLogPath).writeAsStringSync(line,
+          mode: FileMode.append, flush: true);
+    } catch (_) {}
+  }
+
+  String get watchLogPath =>
+      '${Directory.systemTemp.path}${Platform.pathSeparator}音乐_watch.log';
+
+  Future<void> _rescanQuietly() async {
+    if (_scanning) {
+      // 扫描途中来的事件：等这一轮结束再补一次，不要丢。
+      _rescanQueued = true;
+      return;
+    }
+    _watchLog('rescan begin events=$_watchEventCount roots=${roots.length}');
+    await scan(silent: true);
+    _watchLog('rescan done tracks=${_tracks.length} errors=$_errors'
+        '${_error == null ? '' : ' error=$_error'}');
+    if (_rescanQueued) {
+      _rescanQueued = false;
+      _scheduleRescan();
+    }
+  }
+
+  @override
+  void dispose() {
+    stopWatching();
+    super.dispose();
+  }
+
+  // ------------------------------------------------------------ 扫描
+
+  /// 全量扫描（增量复用未变化的条目）。
+  ///
+  /// [silent] 为 true 时不报进度（后台监听触发的重扫）：曲库页靠 `scanTotal`
+  /// 判断要不要画进度条，静默重扫不会让进度条在丢文件时闪一下。
+  Future<void> scan({bool silent = false}) async {
+    if (_scanning) return;
+    _scanning = true;
+    _done = 0;
+    _total = 0;
+    _errors = 0;
+    _error = null;
+    notifyListeners();
+
+    final existing = <String, Map<String, Object?>>{
+      for (final t in _tracks.values) t.key: t.toJson(),
+    };
+
+    ReceivePort? port;
+    Isolate? isolate;
+    try {
+      port = ReceivePort();
+      final scanRoots = roots;
+      if (scanRoots.isEmpty) {
+        _scanning = false;
+        _error = '没有可扫描的目录，请先添加一个音乐文件夹';
+        notifyListeners();
+        return;
+      }
+      isolate = await Isolate.spawn(
+        _scanWorker,
+        <String, Object?>{
+          'roots': scanRoots,
+          'existing': existing,
+          'coverDir': coverDir,
+          'reply': port.sendPort,
+        },
+        debugName: 'library-scan',
+      );
+
+      final done = Completer<Map<String, Object?>>();
+      final sub = port.listen((msg) {
+        if (msg is! Map) return;
+        if (msg['type'] == 'progress') {
+          if (silent) return;
+          _done = (msg['done'] as num?)?.toInt() ?? _done;
+          _total = (msg['total'] as num?)?.toInt() ?? _total;
+          notifyListeners();
+        } else if (msg['type'] == 'done') {
+          if (!done.isCompleted) done.complete(msg.cast<String, Object?>());
+        } else if (msg['type'] == 'error') {
+          if (!done.isCompleted) {
+            done.completeError(msg['message']?.toString() ?? '扫描失败');
+          }
+        }
+      });
+
+      final result = await done.future;
+      await sub.cancel();
+
+      final list = result['tracks'];
+      final next = <String, LocalTrack>{};
+      if (list is List) {
+        for (final e in list) {
+          final t = LocalTrack.fromJson(e);
+          if (t != null) next[t.key] = t;
+        }
+      }
+      _tracks
+        ..clear()
+        ..addAll(next);
+      _errors = (result['errors'] as num?)?.toInt() ?? 0;
+      _rev++;
+      await LibraryIndex(dir).save(LibraryIndexData(
+        roots: roots,
+        tracks: _tracks,
+        lastScanMs: DateTime.now().millisecondsSinceEpoch,
+      ));
+      // 扫完顺手剪掉「这次扫过、但文件已经不在」的播放统计（S1.7）。
+      // roots 传的是本次真实扫的根：外置盘没插时它不在列表里，统计不会被误删。
+      unawaited(PlayStatsService.instance
+          .pruneToScanned(_tracks.keys, roots)
+          .catchError((Object _) => 0));
+    } catch (e) {
+      _error = '扫描失败：$e';
+    } finally {
+      port?.close();
+      isolate?.kill(priority: Isolate.immediate);
+      _scanning = false;
+      notifyListeners();
+    }
+  }
+
+  // ------------------------------------------------------------ 查询
+
+  /// 全部曲目，按 专辑 → 碟号 → 音轨号 → 标题 排序。
+  ///
+  /// 结果按 [revision] 缓存：扫描过程中每 40 个文件就会 notify 一次，
+  /// 每次都重排几千条会把 UI 拖垮。
+  List<LocalTrack> get tracks {
+    if (_tracksRev == _rev && _tracksCache != null) return _tracksCache!;
+    final list = _tracks.values.toList();
+    list.sort((a, b) {
+      final byAlbum = a.albumKey.toLowerCase().compareTo(b.albumKey.toLowerCase());
+      if (byAlbum != 0) return byAlbum;
+      if (a.discNo != b.discNo) return a.discNo.compareTo(b.discNo);
+      if (a.trackNo != b.trackNo) return a.trackNo.compareTo(b.trackNo);
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    });
+    _tracksCache = list;
+    _tracksRev = _rev;
+    return list;
+  }
+
+  int _tracksRev = -1;
+  List<LocalTrack>? _tracksCache;
+
+  /// 按标题/歌手/专辑/文件名搜索，空关键词返回全部。
+  List<LocalTrack> search(String keyword) {
+    final q = keyword.trim().toLowerCase();
+    final all = tracks;
+    if (q.isEmpty) return all;
+    final tokens = q.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    return [
+      for (final t in all)
+        if (_matches(t, tokens)) t,
+    ];
+  }
+
+  bool _matches(LocalTrack t, List<String> tokens) {
+    if (tokens.isEmpty) return true;
+    final hay = <String>[
+      t.title.toLowerCase(),
+      t.album.toLowerCase(),
+      t.albumArtist.toLowerCase(),
+      t.fileName.toLowerCase(),
+      for (final a in t.artists) a.toLowerCase(),
+    ].join('\u0000');
+    for (final token in tokens) {
+      if (!hay.contains(token)) return false;
+    }
+    return true;
+  }
+
+  List<AlbumBucket> get albums {
+    if (_albumsRev == _rev && _albumsCache != null) return _albumsCache!;
+    final map = <String, List<LocalTrack>>{};
+    for (final t in _tracks.values) {
+      map.putIfAbsent(t.albumKey, () => <LocalTrack>[]).add(t);
+    }
+    final list = <AlbumBucket>[];
+    map.forEach((_, tracks) {
+      tracks.sort((a, b) {
+        if (a.discNo != b.discNo) return a.discNo.compareTo(b.discNo);
+        if (a.trackNo != b.trackNo) return a.trackNo.compareTo(b.trackNo);
+        return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      });
+      final first = tracks.first;
+      list.add(AlbumBucket(
+        name: first.album.isEmpty ? '未知专辑' : first.album,
+        artist: first.sortArtist.isEmpty ? '未知歌手' : first.sortArtist,
+        tracks: tracks,
+      ));
+    });
+    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    _albumsCache = list;
+    _albumsRev = _rev;
+    return list;
+  }
+
+  int _albumsRev = -1;
+  List<AlbumBucket>? _albumsCache;
+
+  List<ArtistBucket> get artists {
+    if (_artistsRev == _rev && _artistsCache != null) return _artistsCache!;
+    final map = <String, List<LocalTrack>>{};
+    for (final t in _tracks.values) {
+      final names = t.artists.isEmpty ? <String>['未知歌手'] : t.artists;
+      for (final n in names) {
+        map.putIfAbsent(n, () => <LocalTrack>[]).add(t);
+      }
+    }
+    final list = [
+      for (final e in map.entries)
+        ArtistBucket(name: e.key, tracks: e.value),
+    ];
+    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    _artistsCache = list;
+    _artistsRev = _rev;
+    return list;
+  }
+
+  int _artistsRev = -1;
+  List<ArtistBucket>? _artistsCache;
+
+  List<FolderBucket> get folders {
+    if (_foldersRev == _rev && _foldersCache != null) return _foldersCache!;
+    final map = <String, List<LocalTrack>>{};
+    for (final t in _tracks.values) {
+      map.putIfAbsent(t.folder, () => <LocalTrack>[]).add(t);
+    }
+    final list = [
+      for (final e in map.entries)
+        FolderBucket(path: e.key, tracks: e.value),
+    ];
+    list.sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
+    _foldersCache = list;
+    _foldersRev = _rev;
+    return list;
+  }
+
+  int _foldersRev = -1;
+  List<FolderBucket>? _foldersCache;
+
+  /// 数据版本号：曲目集合变动即自增，页面据此决定要不要重建聚合结果。
+  int get revision => _rev;
+
+  /// 取某首歌的当前记录（扫描后对象会换新，按 key 取）。
+  LocalTrack? trackOf(String path) => _tracks[path.toLowerCase()];
+
+  /// 解析**单个文件**（文件关联 / 双击打开 / 拖放用）。
+  ///
+  /// 与扫描同一套规则，所以打开进来的歌与曲库里的那一条完全一致：同样的
+  /// 标题优先级、同样的封面落地目录、同样的稳定 id。
+  ///
+  /// 顺序：索引命中且磁盘状态未变 → 直接用（零 IO）；否则现场解析一次。
+  /// 返回 null 表示文件不存在或读不出来，调用方负责退回「按文件名拆」。
+  Future<LocalTrack?> readOne(String path) async {
+    final f = File(path);
+    if (!f.existsSync()) return null;
+    final hit = trackOf(path);
+    if (hit != null) {
+      try {
+        final st = f.statSync();
+        if (st.size == hit.sizeBytes &&
+            st.modified.millisecondsSinceEpoch == hit.modifiedMs) {
+          return hit;
+        }
+      } catch (_) {}
+    }
+    Directory(coverDir).createSync(recursive: true);
+    final st = f.statSync();
+    final json = await _buildTrack(path, st.size,
+        st.modified.millisecondsSinceEpoch, coverDir, <String>{});
+    return LocalTrack.fromJson(json);
+  }
+
+  /// 把一批本地曲目转成播放器认识的 `Song`。
+  List<T> mapSongs<T>(Iterable<LocalTrack> list, T Function(LocalTrack) build) =>
+      [for (final t in list) build(t)];
+}
+
+// ============================================================ isolate 侧
+
+/// 扫描工作线程。
+///
+/// 只做三件事：枚举文件 → 复用未变化条目 / 解析新条目 → 落地封面。
+/// 与主线程只通过可序列化的 Map 通信（原生对象不能跨 isolate 传）。
+Future<void> _scanWorker(Map<String, Object?> msg) async {
+  final reply = msg['reply'] as SendPort;
+  try {
+    final roots = (msg['roots'] as List).cast<String>();
+    final existing = (msg['existing'] as Map).cast<String, Object?>();
+    final coverDir = msg['coverDir'] as String;
+
+    final files = <String, List<int>>{}; // path -> [size, mtimeMs]
+    for (final root in roots) {
+      final dir = Directory(root);
+      if (!dir.existsSync()) continue;
+      try {
+        await for (final entity in dir.list(recursive: true, followLinks: false)) {
+          if (entity is! File) continue;
+          final ext = _extOf(entity.path);
+          if (!AudioTagReader.extensions.contains(ext)) continue;
+          final key = entity.path.toLowerCase();
+          if (files.containsKey(key)) continue;
+          try {
+            final st = entity.statSync();
+            files[key] = [st.size, st.modified.millisecondsSinceEpoch];
+          } catch (_) {}
+        }
+      } catch (_) {
+        // 单个目录无权限 / 被占用：跳过，不让整盘扫描失败。
+      }
+    }
+
+    final total = files.length;
+    reply.send({'type': 'progress', 'done': 0, 'total': total});
+
+    Directory(coverDir).createSync(recursive: true);
+    final usedCovers = <String>{};
+    final out = <Map<String, Object?>>[];
+    var errors = 0;
+    var done = 0;
+
+    for (final entry in files.entries) {
+      final key = entry.key;
+      final size = entry.value[0];
+      final mtime = entry.value[1];
+      var track = _reuse(existing[key], key, size, mtime, usedCovers);
+      if (track == null) {
+        try {
+          track = await _buildTrack(key, size, mtime, coverDir, usedCovers);
+        } catch (_) {
+          errors++;
+        }
+      }
+      if (track != null) out.add(track);
+      done++;
+      if (done % 40 == 0) {
+        reply.send({'type': 'progress', 'done': done, 'total': total});
+      }
+    }
+
+    // 清掉不再被引用的封面缓存。
+    try {
+      for (final f in Directory(coverDir).listSync()) {
+        if (f is File && !usedCovers.contains(f.uri.pathSegments.last)) {
+          try {
+            f.deleteSync();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+
+    reply.send({
+      'type': 'done',
+      'tracks': out,
+      'errors': errors,
+      'total': total,
+    });
+  } catch (e) {
+    reply.send({'type': 'error', 'message': '$e'});
+  }
+}
+
+Map<String, Object?>? _reuse(
+  Object? old,
+  String key,
+  int size,
+  int mtime,
+  Set<String> usedCovers,
+) {
+  if (old is! Map) return null;
+  final s = (old['sizeBytes'] as num?)?.toInt() ?? -1;
+  final m = (old['modifiedMs'] as num?)?.toInt() ?? -1;
+  if (s != size || m != mtime) return null;
+  final cover = old['coverPath']?.toString() ?? '';
+  if (cover.isNotEmpty) {
+    if (!File(cover).existsSync()) return null; // 缓存被清过，重解析
+    usedCovers.add(cover.split(RegExp(r'[\\/]')).last);
+  }
+  final t = LocalTrack.fromJson(old);
+  if (t == null) return null;
+  return t.toJson();
+}
+
+Future<Map<String, Object?>> _buildTrack(
+  String path,
+  int size,
+  int mtime,
+  String coverDir,
+  Set<String> usedCovers,
+) async {
+  final tag = await AudioTagReader.read(path);
+
+  var title = tag.title.trim();
+  var artists = List<String>.from(tag.artists);
+  if (title.isEmpty) {
+    final base = _baseName(path);
+    final parts = base.split(' - ');
+    if (parts.length > 1) {
+      if (artists.isEmpty) artists = [parts.first.trim()];
+      title = parts.sublist(1).join(' - ').trim();
+    } else {
+      title = base.trim();
+    }
+  }
+  if (title.isEmpty) title = _baseName(path);
+
+  var coverPath = '';
+  final cover = tag.cover;
+  if (cover != null && cover.isNotEmpty) {
+    final ext = tag.coverMime.contains('png')
+        ? '.png'
+        : (tag.coverMime.contains('webp') ? '.webp' : '.jpg');
+    final name = '${fnv1a(path.toLowerCase()).toRadixString(16)}$ext';
+    final out = File('$coverDir${Platform.pathSeparator}$name');
+    try {
+      out.writeAsBytesSync(cover, flush: true);
+      coverPath = out.path;
+      usedCovers.add(name);
+    } catch (_) {
+      coverPath = '';
+    }
+  }
+
+  var durationMs = tag.durationMs;
+  var bitrate = tag.bitrate;
+  // FLAC / MP4 没给码率时按大小与时长估算（界面上够用，且不谎报精确值）。
+  if (bitrate == 0 && durationMs > 0 && size > 0) {
+    bitrate = (size * 8 * 1000 / durationMs).round();
+  }
+
+  final track = LocalTrack(
+    path: path,
+    title: title,
+    artists: artists,
+    album: tag.album.trim(),
+    albumArtist: tag.albumArtist.trim(),
+    genre: tag.genre.trim(),
+    trackNo: tag.trackNo,
+    discNo: tag.discNo,
+    year: tag.year,
+    durationMs: durationMs,
+    bitrate: bitrate,
+    sampleRate: tag.sampleRate,
+    channels: tag.channels,
+    sizeBytes: size,
+    modifiedMs: mtime,
+    coverPath: coverPath,
+    hasLyrics: tag.lyrics.trim().isNotEmpty || _hasSidecarLrc(path),
+  );
+  return track.toJson();
+}
+
+/// 同名 `.lrc` 是否存在（只 stat，不读内容）。
+bool _hasSidecarLrc(String path) {
+  final dot = path.lastIndexOf('.');
+  if (dot <= 0) return false;
+  try {
+    return File('${path.substring(0, dot)}.lrc').existsSync();
+  } catch (_) {
+    return false;
+  }
+}
+
+String _extOf(String path) {
+  final dot = path.lastIndexOf('.');
+  return dot < 0 ? '' : path.substring(dot).toLowerCase();
+}
+
+String _baseName(String path) {
+  final i = path.lastIndexOf(RegExp(r'[\\/]'));
+  final name = i < 0 ? path : path.substring(i + 1);
+  final dot = name.lastIndexOf('.');
+  return dot <= 0 ? name : name.substring(0, dot);
+}

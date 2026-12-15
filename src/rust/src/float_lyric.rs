@@ -518,6 +518,25 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// 悬浮窗诊断日志：`%TEMP%\音乐_float.log`。
+/// 只在关键事件（建窗 / 开始拖动 / 结束拖动 / 收到关闭 / 吞掉 panic）写，
+/// 不做逐消息落盘——拖动时每秒几十条消息，写盘会拖慢消息循环。
+fn log_line(s: &str) {
+    use std::io::Write;
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join("音乐_float.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{}\t{}", ms, s);
+    }
+}
+
 /// 按字重档位生成“手工加粗”偏移点阵：档位 w 在 x/y 各方向加粗约 w 像素。
 /// 同色多点重绘、硬边纯色叠加——无描边、无彩边（每个像素仍是实色或抠像底）。
 fn bold_offsets(weight: c_int) -> Vec<(c_int, c_int)> {
@@ -663,6 +682,51 @@ unsafe fn draw_scene(hdc: HDC, rc: &RECT, white: bool, cfg: &Config, texts: &Tex
     let n = main_text.len() as c_int - 1;
     GetTextExtentPoint32W(hdc, main_text.as_ptr(), n, &mut sz);
     let text_x = rc_main.left + ((rc_main.right - rc_main.left) - sz.cx) / 2;
+
+    // 拖拽热区：本窗是逐像素透明窗，系统的鼠标命中测试按 alpha 判定——
+    // 只有 alpha>0 的像素才收得到消息。此前只有字形笔画本身可点，
+    // 字缝一笔点空就漏到下层窗口（实测 704×86 的卡片里只有约 40×52 的字形区可点），
+    // 而没有歌词时整窗完全不可抓。这里在蒙版里给「歌词文字 + 少量留白」涂一层
+    // alpha≈4 的近黑（肉眼不可见），整行歌词都能抓；无歌词时给一个居中抓手。
+    if white {
+        let pad_x = 6;
+        let pad_y = 4;
+        let (zl, zr) = if sz.cx > 0 {
+            (
+                (text_x - pad_x).max(rc.left + 4),
+                (text_x + sz.cx + pad_x).min(rc.right - 4),
+            )
+        } else {
+            let cx = (rc.left + rc.right) / 2;
+            (
+                (cx - 120).max(rc.left + 4),
+                (cx + 120).min(rc.right - 4),
+            )
+        };
+        let (zt, zb) = if sz.cx > 0 {
+            (
+                (main_top - pad_y).max(card_top),
+                (if show_sub { sub_bot + pad_y } else { main_bot + pad_y }).min(card_bot),
+            )
+        } else {
+            let cy = (card_top + card_bot) / 2;
+            (
+                (cy - 22).max(card_top),
+                (cy + 22).min(card_bot),
+            )
+        };
+        if zr > zl && zb > zt {
+            let zone = RECT {
+                left: zl,
+                top: zt,
+                right: zr,
+                bottom: zb,
+            };
+            let ghost = CreateSolidBrush(rgb(4, 4, 4));
+            FillRect(hdc, &zone, ghost);
+            DeleteObject(ghost);
+        }
+    }
 
     // SPlayer 式纯色卡拉OK：已唱/未唱分区绘制、互不叠加，纯填充、无描边、无投影。
     let base_fill = cfg.base_color;
@@ -836,24 +900,33 @@ unsafe fn render_layered(hwnd: HWND) {
     draw_scene(color_dc, &rc, false, &cfg, &texts, prog);
     draw_scene(mask_dc, &rc, true, &cfg, &texts, prog);
 
-    // alpha = 白蒙版亮度（覆盖度）；真色在黑底上已等于「颜色×覆盖度」= 预乘色。
+    // alpha = 白蒙版亮度（覆盖度）× 全局透明度百分比；真色在黑底上已等于「颜色×覆盖度」= 预乘色。
+    // 透明度在这里并入逐像素 alpha（而不是走 SourceConstantAlpha）：
+    // 否则拖拽热区那层 alpha≈4 的「幽灵像素」在低透明度下会被再次乘积压成 0，
+    // 热区随透明度一起消失，窗口又变得抓不住。任何画过的像素至少保留 alpha=1。
+    // op 是百分比（10..100），不是 0..255：100% 时必须逐像素等于蒙版值。
+    let op = cfg.opacity.clamp(10, 100) as u32;
     let px = (w as usize) * (h as usize);
     for i in 0..px {
         let o = i * 4;
         let b = *mask_bits.add(o);
         let g = *mask_bits.add(o + 1);
         let r = *mask_bits.add(o + 2);
-        *color_bits.add(o + 3) = b.max(g).max(r);
+        let m = b.max(g).max(r) as u32;
+        let mut a = (m * op + 50) / 100;
+        if m > 0 && a == 0 {
+            a = 1;
+        }
+        *color_bits.add(o + 3) = a as u8;
     }
 
-    let alpha = ((cfg.opacity.clamp(10, 100) as u32 * 255) / 100) as u8;
     let dst = POINT { x: wr.left, y: wr.top };
     let sz = SIZE { cx: w, cy: h };
     let src = POINT { x: 0, y: 0 };
     let bf = BLENDFUNCTION {
         blend_op: AC_SRC_OVER,
         blend_flags: 0,
-        source_constant_alpha: alpha,
+        source_constant_alpha: 255,
         alpha_format: AC_SRC_ALPHA,
     };
     UpdateLayeredWindow(
@@ -965,6 +1038,21 @@ unsafe fn clamp_to_work_area(hwnd: HWND, wp: &mut WINDOWPOS) {
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT {
+    // Rust 的 panic 穿过 extern "system" 边界会直接 abort 整个进程（在用户眼里
+    // 就是「拖一下歌词，播放器没了」）。这里兜住：panic 只丢这一条消息并记日志，
+    // 进程与音频线程继续活着。
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unsafe { wnd_dispatch(hwnd, msg, wParam, lParam) }
+    })) {
+        Ok(v) => v,
+        Err(_) => {
+            log_line(&format!("PANIC suppressed msg=0x{:04X}", msg));
+            0
+        }
+    }
+}
+
+unsafe fn wnd_dispatch(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => 1,
         // Whole window is draggable (caption) except the hover-toolbar buttons.
@@ -1010,6 +1098,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wParam: WPARAM, lParam:
         WM_LBUTTONUP => {
             if DRAGGING.swap(0, Ordering::SeqCst) != 0 {
                 ReleaseCapture();
+                log_line("drag end");
             }
             0
         }
@@ -1092,6 +1181,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wParam: WPARAM, lParam:
                 DRAG_WY.store(wr.top as isize, Ordering::SeqCst);
                 DRAGGING.store(1, Ordering::SeqCst);
                 SetCapture(hwnd);
+                log_line(&format!("drag start at {},{}", wr.left, wr.top));
             }
             0
         }
@@ -1148,7 +1238,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wParam: WPARAM, lParam:
             0
         }
         WM_DESTROY => {
+            // 拖动到一半被关闭时，全局拖动状态与鼠标捕获必须一起清掉：
+            // 否则下次开窗会带着「已按下」的状态，鼠标一动新窗口就跟着跳。
+            if DRAGGING.swap(0, Ordering::SeqCst) != 0 {
+                ReleaseCapture();
+            }
+            HOVERED.store(0, Ordering::SeqCst);
+            SETTINGS_PAGE.store(0, Ordering::SeqCst);
             HWND_CELL.store(0, Ordering::SeqCst);
+            log_line("window destroyed");
             PostQuitMessage(0);
             0
         }
@@ -1176,6 +1274,11 @@ unsafe fn run_window(x: c_int, y: c_int, w: c_int, h: c_int) {
         hIconSm: std::ptr::null_mut(),
     };
     RegisterClassExW(&wc);
+
+    // 新窗口从干净状态开始：上一次关闭若发生在拖动中途，全局拖动位会残留，
+    // 新窗一收到鼠标移动就会「自己跟着跑」。
+    DRAGGING.store(0, Ordering::SeqCst);
+    HOVERED.store(0, Ordering::SeqCst);
 
     let title = wide("音乐 歌词");
     let mut px = x;
@@ -1230,6 +1333,14 @@ unsafe fn run_window(x: c_int, y: c_int, w: c_int, h: c_int) {
     // 不再依赖易失真的 WM_MOUSELEAVE（解决「一到设置就消失 / 一直显示」）。
     SetTimer(hwnd, TIMER_HOVER, 120, std::ptr::null_mut());
     HWND_CELL.store(hwnd as isize, Ordering::SeqCst);
+    log_line(&format!(
+        "window created hwnd={} {}x{} at {},{}",
+        hwnd as isize,
+        w,
+        h + TB_STRIP_H,
+        px,
+        win_y
+    ));
 
     let mut msg: MSG = std::mem::zeroed();
     while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -1641,6 +1752,7 @@ pub extern "C" fn float_lyric_stop() -> c_int {
     if hwnd == 0 {
         return 0;
     }
+    log_line("stop requested");
     unsafe {
         PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0);
     }

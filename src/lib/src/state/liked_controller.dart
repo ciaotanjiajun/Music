@@ -1,12 +1,12 @@
 import 'package:flutter/foundation.dart';
 
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
 
 /// 「我喜欢的音乐」状态：维护已喜欢歌曲 id 集合，并提供喜欢/取消喜欢切换。
 class LikedController extends ChangeNotifier {
   LikedController(this._api);
 
-  final NcmApi _api;
+  final MusicSource _api;
   final Set<int> _ids = {};
   bool _loaded = false;
 

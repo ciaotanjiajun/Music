@@ -5,7 +5,8 @@ import 'package:http/http.dart' as http;
 import 'profile_store.dart';
 
 import '../models/models.dart';
-import '../netease/ncm_api.dart';
+import '../framework/source/music_source.dart';
+import 'app_settings.dart';
 
 /// 下载任务状态。
 enum DownloadStatus { waiting, downloading, done, error }
@@ -56,7 +57,7 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// 加入下载队列（重复任务忽略；失败任务可 [retry] 重试）。
-  void enqueue(Song song, NcmApi api) {
+  void enqueue(Song song, MusicSource api) {
     if (song.filePath != null) return; // 本地歌无需下载
     if (tasks.any((t) =>
         t.song.id == song.id && t.status != DownloadStatus.error)) {
@@ -68,7 +69,7 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// 重试失败任务。
-  void retry(DownloadTask t, NcmApi api) {
+  void retry(DownloadTask t, MusicSource api) {
     if (t.status != DownloadStatus.error) return;
     t
       ..status = DownloadStatus.waiting
@@ -90,7 +91,7 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _pump(NcmApi api) async {
+  Future<void> _pump(MusicSource api) async {
     if (_working) return;
     _working = true;
     try {
@@ -114,11 +115,11 @@ class DownloadManager extends ChangeNotifier {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
-  Future<void> _download(DownloadTask t, NcmApi api) async {
+  Future<void> _download(DownloadTask t, MusicSource api) async {
     t.status = DownloadStatus.downloading;
     notifyListeners();
     try {
-      final urls = await api.songUrls([t.song.id], br: api.qualityBr);
+      final urls = await api.songUrls([t.song.id], br: AppSettings.instance.qualityBr);
       final url = urls[t.song.id];
       if (url == null || url.isEmpty) {
         throw Exception('无可用音源（无版权或需要会员）');

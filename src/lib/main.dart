@@ -7,13 +7,18 @@ import 'package:flutter/services.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:provider/provider.dart';
 
-import 'src/models/models.dart';
+import 'src/framework/plugin/plugin_host.dart';
+import 'src/framework/source/music_source.dart';
+import 'src/library/open_paths.dart';
 import 'src/netease/ncm_api.dart';
+import 'src/netease/netease_source.dart';
+import 'src/services/app_settings.dart';
+import 'src/services/cover_resolver.dart';
 import 'src/services/download_manager.dart';
 import 'src/services/idle_detector.dart';
 import 'src/services/float_lyric_service.dart';
 import 'src/services/profile_store.dart';
-import 'src/services/rust_core.dart';
+import 'src/services/source_hub.dart';
 import 'src/state/auth_controller.dart';
 import 'src/state/liked_controller.dart';
 import 'src/state/lyric_controller.dart';
@@ -22,13 +27,14 @@ import 'src/state/player_controller.dart';
 import 'src/state/sleep_timer_controller.dart';
 import 'src/ui/home_page.dart';
 import 'src/ui/theme.dart';
+import 'src/framework/platform/platform_shell.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // 单实例：已有「音乐」在跑时，Rust 侧会把旧窗口置前、把本次命令行的音频
   // 文件转发过去，本进程直接退出（避免多开导致多个 SMTC 会话抢媒体卡）。
-  if (!RustCore.shellSingleInstance()) {
+  if (!PlatformShell.instance.singleInstance()) {
     io.exit(0);
   }
 
@@ -40,15 +46,20 @@ Future<void> main(List<String> args) async {
   // 文件关联诊断日志：记录启动时收到的命令行参数与解析结果（%TEMP%\音乐_open.log）。
   _openLog('start argc=${args.length} args=${args.join(' | ')}');
 
+  // 在线源插件：扫描 %LOCALAPPDATA%\音乐\plugins 并拉起已启用的插件进程。
+  // 必须在这里等它起完 —— 后面的 NcmApi 要据此决定「走插件」还是「内置直连」，
+  // 半路切换会让 cookie 分裂在两个进程里。
+  final host = await _bootPlugins();
+
   // 尽早吞掉主窗 WM_GETOBJECT，阻止 Flutter 创建 UIA 无障碍提供器——
   // 规避引擎在 UIA 查询（拖动悬浮窗 / 媒体控件等）时的 use-after-free 崩溃。
   // 幂等；窗口尚未就绪则稍后重试几次直到挂钩成功。
   // 同时在窗口就绪后注册 SMTC 媒体会话（构造期窗口尚未创建，注册会失败）。
   Future<void>(() async {
     for (var i = 0; i < 6; i++) {
-      RustCore.winQuietA11y();
+      PlatformShell.instance.quietA11y();
       // 会话就绪即停：重复启用会刷日志、也会与已上报的播放状态抢写。
-      if (RustCore.smtcInit()) break;
+      if (PlatformShell.instance.mediaInit()) break;
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
   });
@@ -58,26 +69,67 @@ Future<void> main(List<String> args) async {
   JustAudioMediaKit.ensureInitialized();
   final api = NcmApi();
   await api.loadSettings(); // 必须等设置加载完，否则悬浮窗等开关读到默认值。
+  // 网易云在线源：**只走插件**。没有插件就没有在线能力（不回退内置直连），
+  // 界面据此隐藏在线分组；这是「插件就是插件」的产品口径，见 SourceHub 注释。
+  api.requireRemote = true;
+  await api.attach(host.processOf('netease'));
+  // 在线源可用性：当前以唯一真实在线源插件（netease）是否就绪为判据。
+  // 将来支持多源时，这里改成「默认源是否就绪」即可，界面无需再改。
+  SourceHub.instance.setOnline(host.processOf('netease') != null);
+  _openLog('plugins: netease remote=${api.remoteMode}');
+
+  // 统一的音乐源：界面只认识 MusicSource，不认识 NcmApi。
+  final source = NeteaseSource(api);
+  SourceHub.instance.install(source);
+  CoverResolver.instance.attach(source);
+
+  // 插件在运行期被安装 / 更新 / 启用 / 卸载后即时切换承载方，不需要重启主程序。
+  host.changes.listen((_) async {
+    final want = host.processOf('netease');
+    SourceHub.instance.setOnline(want != null);
+    if ((want != null) == api.remoteMode) return;
+    await api.attach(want);
+    _openLog('plugins: netease switched remote=${api.remoteMode}');
+  });
   await DownloadManager.instance.init(); // 下载目录设置。
   // 桌面壳层：托盘图标 + 关闭到托盘（关窗后音乐继续播，媒体会话不消失）。
-  RustCore.shellStart(closeToTray: api.closeToTray);
+  PlatformShell.instance.start(closeToTray: AppSettings.instance.closeToTray);
   // 把「系统当前字体」装进引擎字体族（kWinSysFontFamily）：全部文字（含歌词）
   // 跟随系统当前字体，换过系统字体（含一键替换工具）也走对。失败静默走回退链。
   await _loadSystemFont();
-  final auth = AuthController(api);
-  final player = PlayerController(api);
+  // 界面与状态层只依赖 MusicSource 接口。
+  final auth = AuthController(source);
+  final player = PlayerController(source);
   final timer = SleepTimerController(player);
-  final lyric = LyricController(api, player);
-  final monet = MonetController(player, api);
-  final liked = LikedController(api);
+  final lyric = LyricController(source, player);
+  final monet = MonetController(player);
+  final liked = LikedController(source);
   // 命令行传入的音频文件（文件关联「打开方式 / 双击」带 %1 进来）→ 启动后直接播放。
-  final startupSongs = _songsFromArgs(args);
+  // **读标签再入队**：与曲库同一套解析，双击打开的歌显示的是标签里的歌名/歌手/专辑，
+  // 不是「文件名拆出来的本地音乐」。解析失败会自动退回按文件名拆，不会打不开。
+  final startupSongs = await songsFromOpenPaths(args);
   // 登录态落盘取证：排查「登录状态丢失」时，这行日志能区分
   // 「cookie 没读到」与「cookie 读到了但账号接口拒绝」。
   _openLog('profile root=${ProfileStore.instance.rootPath} '
       'keys=${ProfileStore.instance.snapshot.keys.join(",")}');
-  auth.init().then((_) => _openLog('auth: loggedIn=${auth.isLoggedIn} '
-      'uid=${auth.profile?.userId} nick=${auth.profile?.nickname}'));
+  // `init()` 现在最多等 5 秒（`AuthController.kInitTimeout`）：网络抽风时先开门，
+  // 账号信息迟到了再补。所以这里分两条日志——`init done` 是「启动闸门已开」，
+  // `late` 只记**真的晚于闸门**才到的账号结果（别把快速路径也写成 late）。
+  var initDone = false;
+  var loggedLate = false;
+  auth.init().then((_) {
+    initDone = true;
+    _openLog('auth: init done loggedIn=${auth.isLoggedIn} '
+        'uid=${auth.profile?.userId} nick=${auth.profile?.nickname}');
+  });
+  void logLateAuth() {
+    if (!initDone || loggedLate || !auth.isLoggedIn) return;
+    loggedLate = true;
+    _openLog('auth: late loggedIn=true uid=${auth.profile?.userId} '
+        'nick=${auth.profile?.nickname}');
+  }
+
+  auth.addListener(logLateAuth);
   // 登录后拉取「我喜欢的音乐」id 集合，供红心按钮显示/切换。
   void loadLiked() {
     final uid = auth.profile?.userId ?? 0;
@@ -87,11 +139,12 @@ Future<void> main(List<String> args) async {
   auth.addListener(loadLiked);
   loadLiked();
   // 桌面悬浮歌词（Rust 原生独立窗，与音频彻底隔离）。
-  FloatLyricService.instance.attach(api);
+  FloatLyricService.instance.attach();
   runApp(
     MultiProvider(
       providers: [
-        Provider<NcmApi>.value(value: api),
+        Provider<MusicSource>.value(value: source),
+        Provider<AppSettings>.value(value: AppSettings.instance),
         ChangeNotifierProvider.value(value: auth),
         ChangeNotifierProvider.value(value: player),
         ChangeNotifierProvider.value(value: timer),
@@ -105,7 +158,7 @@ Future<void> main(List<String> args) async {
   // 托盘菜单与系统媒体键：Rust 侧把动作写进单槽队列，这里定时取走执行。
   // 用轮询而不是原生回调，避免在 Win32 / COM 回调线程里碰 Dart isolate。
   Timer.periodic(const Duration(milliseconds: 250), (_) {
-    final a = RustCore.smtcTakeAction();
+    final a = PlatformShell.instance.takeMediaAction();
     if (a == 0) return;
     switch (a) {
       case 1:
@@ -131,19 +184,29 @@ Future<void> main(List<String> args) async {
 
   // 已有实例运行时，第二个实例会把「双击的音频文件」转发过来，这里接住播放。
   String? lastOpenPath;
-  Timer.periodic(const Duration(milliseconds: 400), (_) {
-    final p = RustCore.shellTakeOpenPath();
-    if (p == null || p == lastOpenPath) return;
+  var opening = false;
+  Timer.periodic(const Duration(milliseconds: 400), (_) async {
+    final p = PlatformShell.instance.takeOpenPath();
+    if (p == null || p == lastOpenPath || opening) return;
     lastOpenPath = p;
-    _openLog('open from peer: $p');
-    final songs = _songsFromArgs([p]);
-    if (songs.isNotEmpty) player.playQueue(songs, 0);
+    opening = true;
+    try {
+      _openLog('open from peer: $p');
+      final songs = await songsFromOpenPaths([p]);
+      _openLog('open from peer parsed=${songs.length} '
+          '${songs.map((s) => '${s.name}/${s.artists.join("/")}/${s.album}').join(" | ")}');
+      if (songs.isNotEmpty) await player.playQueue(songs, 0);
+    } catch (e) {
+      _openLog('open from peer ERROR $e');
+    } finally {
+      opening = false;
+    }
   });
 
   // 托盘悬浮提示跟随当前歌曲。
   player.addListener(() {
     final s = player.current;
-    RustCore.shellSetTip(
+    PlatformShell.instance.setTip(
         s == null ? '音乐' : '${s.name} - ${s.artists.join('/')}');
   });
 
@@ -166,6 +229,24 @@ Future<void> main(List<String> args) async {
   }
 }
 
+/// 启动已启用的在线源插件，并把结果写进启动日志。
+///
+/// 插件是独立可执行文件（见 docs/PLUGIN_PROTOCOL.md），升级插件不需要重装主程序。
+/// 任何单个插件失败都不能影响播放器本身，所以整段包在 try/catch 里。
+Future<PluginHost> _bootPlugins() async {
+  final host = PluginHost.instance;
+  try {
+    await host.scan();
+    await host.startEnabled();
+    final ready = host.ready;
+    _openLog('plugins: total=${host.entries.length} ready=${ready.length} '
+        '${ready.map((e) => '${e.id}@${e.manifest.version}').join(',')}');
+  } catch (e) {
+    _openLog('plugins: boot failed $e');
+  }
+  return host;
+}
+
 /// 文件关联诊断日志（%TEMP%\音乐_open.log）：排查「选择应用打开没反应」。
 void _openLog(String m) {
   try {
@@ -173,40 +254,6 @@ void _openLog(String m) {
     f.writeAsStringSync('${DateTime.now()}\t$m\n',
         mode: io.FileMode.append);
   } catch (_) {}
-}
-
-/// 解析命令行参数里的音频文件路径（文件关联 / 拖放），过滤不存在与非音频项。
-List<Song> _songsFromArgs(List<String> args) {
-  const exts = {
-    '.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.wma',
-  };
-  final songs = <Song>[];
-  for (var p in args) {
-    p = p.trim().replaceAll('"', '');
-    if (p.isEmpty) continue;
-    final lower = p.toLowerCase();
-    if (!exts.any(lower.endsWith)) continue;
-    final f = io.File(p);
-    if (!f.existsSync()) continue;
-    final name = f.uri.pathSegments.isEmpty ? p : f.uri.pathSegments.last;
-    final base = name.replaceAll(RegExp(r'\.[^.]+$'), '');
-    // “歌手 - 歌名” 命名的文件拆开显示（与本地曲库一致）。
-    final parts = base.split(' - ');
-    final artist = parts.length > 1 ? parts.first.trim() : '本地音乐';
-    final title = parts.length > 1
-        ? parts.sublist(1).join(' - ').trim()
-        : base.trim();
-    songs.add(Song(
-      id: p.hashCode & 0x7fffffff,
-      name: title,
-      artists: [artist],
-      album: '本地曲库',
-      coverUrl: '',
-      durationMs: 0,
-      filePath: f.path,
-    ));
-  }
-  return songs;
 }
 
 class MusicApp extends StatelessWidget {
@@ -264,7 +311,7 @@ void _syncFloatLyricColors(ColorScheme cs) {
   }
   if (base == _lyricBase && hi == _lyricHi && sub == _lyricSub) return;
   // 仅在真正写入成功后才缓存；失败（库未就绪）则下次重试，避免“改了没生效”。
-  if (RustCore.floatLyricSetColors(base: base, hi: hi, sub: sub)) {
+  if (PlatformShell.instance.floatSetColors(base: base, hi: hi, sub: sub)) {
     _lyricBase = base;
     _lyricHi = hi;
     _lyricSub = sub;
@@ -285,7 +332,7 @@ const _kStockFontFiles = {
 /// 任何失败都静默跳过，主题的字体回退链兜底。
 Future<void> _loadSystemFont() async {
   try {
-    final path = RustCore.winSystemFontFile();
+    final path = PlatformShell.instance.systemFontFile();
     if (path == null) return;
     final name = path.split(RegExp(r'[\\/]')).last.toLowerCase();
     if (_kStockFontFiles.contains(name)) return;
