@@ -5,14 +5,17 @@ import 'package:provider/provider.dart';
 
 import '../app_version.dart';
 import '../framework/source/music_source.dart';
+import '../library/playback_speed.dart';
 import '../services/app_settings.dart';
 import '../services/download_manager.dart';
 import '../services/float_lyric_service.dart';
 import '../services/update_service.dart';
 import '../state/lyric_controller.dart';
 import '../state/monet_controller.dart';
+import '../state/player_controller.dart';
 import 'brand_mark.dart';
 import 'media_diag_page.dart';
+import 'playback_speed_sheet.dart';
 import 'plugins_page.dart';
 import '../framework/platform/platform_shell.dart';
 
@@ -159,6 +162,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final api = context.watch<AppSettings>();
+    final player = context.watch<PlayerController>();
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     return ListView(
@@ -186,6 +190,26 @@ class _SettingsPageState extends State<SettingsPage> {
                   },
                 ),
             ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        _sectionCard(
+          context,
+          title: '播放速度',
+          subtitle: '对当前与之后播放的歌曲生效，重启后保持',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.speed_rounded, color: scheme.primary),
+            title: Text('当前倍速  ${playbackSpeedLabel(player.playbackSpeed)}'),
+            subtitle: Text(
+                isDefaultPlaybackSpeed(player.playbackSpeed)
+                    ? '原速播放'
+                    : '已开启倍速，人声自动保持音高',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            trailing: TextButton(
+              onPressed: () => showPlaybackSpeedSheet(context, player),
+              child: const Text('调整'),
+            ),
           ),
         ),
         const SizedBox(height: 16),

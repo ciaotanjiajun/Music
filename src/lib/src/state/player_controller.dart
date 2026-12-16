@@ -17,6 +17,7 @@ import '../library/play_stats_service.dart';
 import '../library/queue_order.dart';
 import '../library/shuffle_history.dart';
 import '../library/play_mode.dart';
+import '../library/playback_speed.dart';
 import '../library/next_preview.dart';
 import '../library/completed_gate.dart';
 import '../library/first_sound.dart';
@@ -74,6 +75,52 @@ class PlayerController extends ChangeNotifier {
     PlatformShell.instance.mediaInit(); // 注册 Windows SMTC 媒体会话（识别为媒体软件）
     _wireActive();
     _restorePlayMode();
+    _restorePlaybackSpeed();
+  }
+
+  // ------------------------------------------------------------ 播放倍速
+  static const String _kPlaybackSpeed = 'ncm_playback_speed';
+  double _playbackSpeed = kPlaybackSpeedDefault;
+
+  /// 当前播放倍速（0.5x～2.0x，默认 1.0x）。
+  double get playbackSpeed => _playbackSpeed;
+
+  /// 启动时恢复上次播放倍速，并同步给活动播放器与预载播放器。
+  void _restorePlaybackSpeed() {
+    try {
+      final raw = ProfileStore.instance.getDouble(_kPlaybackSpeed);
+      _playbackSpeed = normalizePlaybackSpeed(raw);
+    } catch (_) {
+      _playbackSpeed = kPlaybackSpeedDefault;
+    }
+    unawaited(_applyPlaybackSpeed());
+  }
+
+  /// 修改播放倍速：先落内存与界面，再同步到活动 / 预载两个播放器，最后持久化。
+  Future<void> setPlaybackSpeed(double speed) async {
+    final next = normalizePlaybackSpeed(speed);
+    if (next == _playbackSpeed) return;
+    _playbackSpeed = next;
+    notifyListeners();
+    await _applyPlaybackSpeed();
+    try {
+      await ProfileStore.instance.setDouble(_kPlaybackSpeed, _playbackSpeed);
+    } catch (_) {}
+  }
+
+  /// 把当前倍速套到活动播放器与预载播放器上（setUrl / 无缝接续后会再补一次，
+  /// 避免后端重新装载媒体时把倍速重置回 1.0）。
+  Future<void> _applyPlaybackSpeed() async {
+    try {
+      await _player.setSpeed(_playbackSpeed);
+    } catch (e) {
+      _log('speed: apply active failed $e');
+    }
+    try {
+      await _preload.setSpeed(_playbackSpeed);
+    } catch (e) {
+      _log('speed: apply preload failed $e');
+    }
   }
 
   /// 启动时恢复上次的播放顺序（顺序/单曲循环/随机），免得每次打开都重调。
@@ -219,8 +266,12 @@ class PlayerController extends ChangeNotifier {
       final sameSong = _listenPath == localPath;
       if (sameSong) {
         final delta = pos.inMilliseconds - anchor;
-        if (delta > 0 && delta <= kListenDeltaGuardMs) {
-          PlayStatsService.instance.noteListened(localPath, delta);
+        if (delta > 0 && delta <= kListenDeltaGuardMs * _playbackSpeed) {
+          // 倍速播放时曲目时间轴走得快，换算成真实听歌时长再记账。
+          final realDelta = (delta / _playbackSpeed).round();
+          if (realDelta > 0) {
+            PlayStatsService.instance.noteListened(localPath, realDelta);
+          }
         }
       }
       _listenPath = localPath;
@@ -573,6 +624,7 @@ class PlayerController extends ChangeNotifier {
         _retriedOnce = false;
         await _player.setUrl(Uri.file(song.filePath!).toString(), headers: {});
         if (epoch != _playEpoch) return;
+        await _player.setSpeed(_playbackSpeed); // 新装载媒体后重申倍速
         // 媒体已装好，位置判据从这一刻起可信（`play()` 的 Future 要等播完才
         // 返回，不能拿它当「开始播」的信号）。
         _loadingMedia = false;
@@ -638,6 +690,7 @@ class PlayerController extends ChangeNotifier {
         'Referer': 'https://music.163.com/',
       });
       if (epoch != _playEpoch) return;
+      await _player.setSpeed(_playbackSpeed); // 新装载媒体后重申倍速
       _loadingMedia = false; // 同上：装载完成即解除「事件不可信」窗口
       _log('play: setUrl(net) done');
       _beginPlayback(song: song, epoch: epoch);
@@ -966,6 +1019,7 @@ class PlayerController extends ChangeNotifier {
       if (gen != _loadGen) return;
       await target.setVolume(0.0); // 装入后再静音一次（setUrl 可能重置音量）
       await target.pause(); // 确保预载曲处于暂停、绝不提前出声
+      await target.setSpeed(_playbackSpeed); // 预载器也带上当前倍速
       _preloadReady = true;
     } catch (_) {
       _preloadReady = false;
@@ -1022,6 +1076,7 @@ class PlayerController extends ChangeNotifier {
       } catch (_) {}
       // 交叠淡入淡出结束时新曲已在满音量；硬接（未交叠）则直接拉满接棒。
       await _player.setVolume(1.0);
+      await _player.setSpeed(_playbackSpeed); // 接棒后保持当前倍速
       // 接棒是「新的一首」的开始：无论后端此刻自报 playing 与否都要重新打点。
       // 曾经只在 `!_player.playing` 时才打点 —— media_kit 后端在 pause() 后仍可能
       // 自报 playing=true，于是接棒这一首既没有首声日志、`_playStartedAt` 还是

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
+import '../library/playback_speed.dart';
 import '../library/next_preview.dart';
 import '../models/models.dart';
 import '../services/app_settings.dart';
@@ -19,6 +20,7 @@ import '../utils/lrc_parser.dart';
 import 'comments_sheet.dart';
 import 'lyric_text.dart';
 import 'like_button.dart';
+import 'playback_speed_sheet.dart';
 import 'queue_sheet.dart';
 import 'song_sheets.dart';
 import 'home_page.dart' show formatDuration;
@@ -354,6 +356,17 @@ class _PlayerPageState extends State<PlayerPage> {
                                     trailing: song.filePath == null
                                         ? Icons.expand_more_rounded
                                         : null,
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onTap: () =>
+                                      showPlaybackSpeedSheet(context, player),
+                                  child: _infoTag(
+                                    scheme,
+                                    playbackSpeedLabel(player.playbackSpeed),
+                                    trailing: Icons.expand_more_rounded,
+                                    highlight: !isDefaultPlaybackSpeed(
+                                        player.playbackSpeed),
                                   ),
                                 ),
                               ],
@@ -837,11 +850,15 @@ class _PlayerPageState extends State<PlayerPage> {
       };
 
   /// 小胶囊标签（参考图 NETEASE / Lossless / QRC 那一排）。
-  Widget _infoTag(ColorScheme scheme, String label, {IconData? trailing}) =>
+  Widget _infoTag(ColorScheme scheme, String label,
+          {IconData? trailing, bool highlight = false}) =>
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
         decoration: BoxDecoration(
-          border: Border.all(color: scheme.outlineVariant),
+          color: highlight ? scheme.primaryContainer : null,
+          border: highlight
+              ? null
+              : Border.all(color: scheme.outlineVariant),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Row(
@@ -849,12 +866,19 @@ class _PlayerPageState extends State<PlayerPage> {
           children: [
             Text(label,
                 style: TextStyle(
-                    color: scheme.onSurfaceVariant,
+                    color: highlight
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurfaceVariant,
                     fontSize: 11,
+                    fontWeight: highlight ? FontWeight.w700 : FontWeight.w400,
                     letterSpacing: 0.4)),
             if (trailing != null) ...[
               const SizedBox(width: 2),
-              Icon(trailing, size: 13, color: scheme.onSurfaceVariant),
+              Icon(trailing,
+                  size: 13,
+                  color: highlight
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurfaceVariant),
             ],
           ],
         ),
@@ -969,7 +993,21 @@ class _PlayerPageState extends State<PlayerPage> {
                     style:
                         TextStyle(color: scheme.outline, fontSize: 11.5)),
               ],
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
+              // 播放倍速徽标：点击选择档位，非原速时用主色胶囊高亮。
+              Center(
+                child: GestureDetector(
+                  onTap: () => showPlaybackSpeedSheet(context, player),
+                  child: _infoTag(
+                    scheme,
+                    playbackSpeedLabel(player.playbackSpeed),
+                    trailing: Icons.expand_more_rounded,
+                    highlight:
+                        !isDefaultPlaybackSpeed(player.playbackSpeed),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
               // 一行当前歌词（纯展示）：稳定单行 + 译文 + 卡拉OK逐句填充。
               _mobileLyricStrip(player, lyric, lines, scheme),
               const SizedBox(height: 10),
