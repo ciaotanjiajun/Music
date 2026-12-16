@@ -6,6 +6,7 @@ import '../framework/source/music_source.dart';
 import '../library/ab_repeat.dart';
 import '../library/library_service.dart';
 import '../library/local_track.dart';
+import '../library/lyric_file.dart';
 import '../library/lyric_offset.dart';
 import '../services/download_manager.dart';
 import '../state/auth_controller.dart';
@@ -17,6 +18,7 @@ import 'artist_page.dart';
 import 'album_page.dart';
 import 'local_album_page.dart';
 import 'local_artist_page.dart';
+import 'lyric_file_sheet.dart';
 import 'lyric_offset_sheet.dart';
 import 'track_info_sheet.dart';
 
@@ -39,9 +41,10 @@ void showSongActions(BuildContext context, Song song,
     context: context,
     showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           ListTile(
             leading: ClipRRect(
               borderRadius: BorderRadius.circular(8),
@@ -111,6 +114,24 @@ void showSongActions(BuildContext context, Song song,
                 showLyricOffsetSheet(context, lyric);
               },
             ),
+          if (song.filePath != null && song.filePath!.trim().isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.lyrics_outlined),
+              title: const Text('歌词文件…'),
+              subtitle: Text(
+                lyric.lyricFileFor(song).isEmpty
+                    ? '为本地歌曲指定外部 .lrc / .txt'
+                    : '已关联：${lyricFileName(lyric.lyricFileFor(song))}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                showLyricFileSheet(context, song);
+              },
+            ),
           ListTile(
             leading: const Icon(Icons.info_outline_rounded),
             title: const Text('歌曲信息'),
@@ -142,7 +163,8 @@ void showSongActions(BuildContext context, Song song,
               },
             ),
           const SizedBox(height: 8),
-        ],
+          ],
+        ),
       ),
     ),
   );

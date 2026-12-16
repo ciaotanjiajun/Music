@@ -13,6 +13,7 @@ import '../library/local_playlist_service.dart';
 import '../library/local_track.dart';
 import '../library/relink_flow.dart';
 import '../state/player_controller.dart';
+import 'lyric_file_sheet.dart';
 import 'playlist_undo_snackbar.dart';
 import 'track_info_sheet.dart';
 
@@ -27,9 +28,10 @@ Future<void> showLocalTrackMenu(
     context: context,
     showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Row(
@@ -72,17 +74,32 @@ Future<void> showLocalTrackMenu(
           ),
           if (tracks.length == 1)
             ListTile(
+              leading: const Icon(Icons.lyrics_outlined),
+              title: const Text('歌词文件…'),
+              subtitle: const Text('为这首歌指定外部 .lrc / .txt 歌词'),
+              onTap: () => Navigator.of(sheetCtx).pop('lyric'),
+            ),
+          if (tracks.length == 1)
+            ListTile(
               leading: const Icon(Icons.info_outline_rounded),
               title: const Text('歌曲信息'),
               subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
               onTap: () => Navigator.of(sheetCtx).pop('info'),
             ),
           const SizedBox(height: 8),
-        ],
+          ],
+        ),
       ),
     ),
   );
   if (action == null || !context.mounted) return;
+
+  if (action == 'lyric') {
+    if (tracks.length == 1) {
+      await showLyricFileSheet(context, tracks.first.toSong());
+    }
+    return;
+  }
 
   if (action == 'info') {
     if (tracks.length == 1) {

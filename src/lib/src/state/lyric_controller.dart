@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../library/local_lyrics.dart';
+import '../library/lyric_file.dart';
 import '../library/lyric_offset.dart';
 import '../services/app_settings.dart';
 import '../services/float_lyric_service.dart';
@@ -92,8 +93,85 @@ class LyricController extends ChangeNotifier {
     _pushFloat(_lastPos);
   }
 
+  // ------------------------------------------------------------ 自定义歌词文件
+  static const String _kFilesKey = 'ncm_lyric_files';
+  final Map<String, String> _lyricFileByPath = <String, String>{};
+
+  String _audioPathOf(Song song) {
+    final path = song.filePath;
+    if (path == null || path.trim().isEmpty) return '';
+    return path.trim();
+  }
+
+  /// 这首歌当前关联的外部歌词路径；没有返回空串。
+  String lyricFileFor(Song song) {
+    final audio = _audioPathOf(song);
+    if (audio.isEmpty) return '';
+    return lyricPathForBinding(_lyricFileByPath, audio);
+  }
+
+  void _loadLyricFiles() {
+    try {
+      final raw = ProfileStore.instance.getString(_kFilesKey);
+      final parsed = decodeLyricBindings(raw);
+      _lyricFileByPath
+        ..clear()
+        ..addAll(parsed);
+    } catch (_) {}
+  }
+
+  bool _isCurrentSong(Song song) {
+    final cur = current;
+    return cur != null && cur.id == song.id && cur.filePath == song.filePath;
+  }
+
+  Future<void> _saveLyricFiles() async {
+    try {
+      await ProfileStore.instance
+          .setString(_kFilesKey, encodeLyricBindings(_lyricFileByPath));
+    } catch (_) {}
+  }
+
+  /// 给一首本地歌曲关联外部歌词文件（`.lrc` / `.txt`）。
+  ///
+  /// 先完整校验文件（存在、类型、体积、非空、可解码），失败时不改任何绑定并
+  /// 返回具体问题；成功后立刻落盘，若正是当前歌曲则马上重新加载歌词。
+  Future<LyricFileIssue> setLyricFileFor(Song song, String lyricPath) async {
+    final audio = _audioPathOf(song);
+    if (audio.isEmpty) return LyricFileIssue.emptyAudio;
+    final check = await readLyricFile(lyricPath);
+    if (check.issue != LyricFileIssue.none) return check.issue;
+    final path = lyricPath.trim();
+    final next = withLyricBinding(_lyricFileByPath, audio, path);
+    _lyricFileByPath
+      ..clear()
+      ..addAll(next);
+    await _saveLyricFiles();
+    LocalLyrics.clear();
+    if (_isCurrentSong(song)) await _load(song);
+    notifyListeners();
+    return LyricFileIssue.none;
+  }
+
+  /// 清除关联并恢复默认歌词来源；本来没有关联返回 false。
+  Future<bool> clearLyricFileFor(Song song) async {
+    final audio = _audioPathOf(song);
+    if (audio.isEmpty) return false;
+    if (lyricPathForBinding(_lyricFileByPath, audio).isEmpty) return false;
+    final next = withoutLyricBinding(_lyricFileByPath, audio);
+    _lyricFileByPath
+      ..clear()
+      ..addAll(next);
+    await _saveLyricFiles();
+    LocalLyrics.clear();
+    if (_isCurrentSong(song)) await _load(song);
+    notifyListeners();
+    return true;
+  }
+
   LyricController(this.api, this.player) {
     _loadOffsets();
+    _loadLyricFiles();
     player.addListener(_onPlayerChanged);
     _posSub = player.positionStream.listen(_onPosition);
     if (AppSettings.instance.floatLyric) {
@@ -147,8 +225,11 @@ class LyricController extends ChangeNotifier {
     String tlyric = '';
     try {
       if (song.filePath != null) {
-        // 本地歌曲：同名 .lrc 优先，其次内嵌歌词（ID3 USLT / Vorbis LYRICS / ©lyr）。
-        lrc = await LocalLyrics.load(song.filePath!);
+        // 本地歌曲：外部指定歌词优先，其次同名 .lrc，最后内嵌歌词。
+        lrc = await LocalLyrics.load(
+          song.filePath!,
+          customPath: lyricFileFor(song),
+        );
       } else {
         final m = await api.lyric(song.id);
         lrc = m.lrc;
