@@ -19,6 +19,7 @@ import '../library/play_stats_service.dart';
 import '../library/queue_append.dart';
 import '../library/queue_clear.dart';
 import '../library/queue_order.dart';
+import '../library/queue_trim.dart';
 import '../library/shuffle_history.dart';
 import '../library/play_mode.dart';
 import '../library/playback_speed.dart';
@@ -826,6 +827,24 @@ class PlayerController extends ChangeNotifier {
     _history.reset(index); // 重排后历史下标失效：只保留当前
     await _killOrphanPreload();
     notifyListeners();
+  }
+
+  /// 「清除已播」（续89）：剪掉当前曲之前的已播曲目，保留当前曲及后续。
+  ///
+  /// 只改队列与下标，不重新起播、不打断正在播的当前曲；返回被清除的曲目数
+  /// （0 表示当前曲已在队首 / 队列为空 / 没有有效当前曲）。
+  Future<int> clearPlayedQueue() async {
+    final view = trimPlayedQueueView<Song>(queue, index);
+    if (!view.changed) return 0;
+    queue
+      ..clear()
+      ..addAll(view.items);
+    index = view.index;
+    _history.reset(index); // 前缀被剪掉，历史下标全部失效：只保留当前（新 0）
+    await _killOrphanPreload();
+    notifyListeners();
+    unawaited(_ensurePreloaded());
+    return view.removed;
   }
 
   /// 清空播放队列并停止播放；返回清空前的快照供「撤销」使用（续88）。

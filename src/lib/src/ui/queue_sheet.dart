@@ -47,7 +47,8 @@ class _PlayQueueSheet extends StatelessWidget {
           child: Row(
             children: [
               Text('播放列表',
-                  style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  style:
+                      text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
               const SizedBox(width: 8),
               Text('共 ${queue.length} 首',
                   style:
@@ -63,12 +64,23 @@ class _PlayQueueSheet extends StatelessWidget {
         ),
         if (queue.length > 1)
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text('长按任意一首可拖动调整顺序',
-                  style:
-                      text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+            padding: const EdgeInsets.fromLTRB(20, 0, 8, 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('长按任意一首可拖动调整顺序',
+                      style: text.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant)),
+                ),
+                _QueueAction(
+                  key: const ValueKey('queue-clear-played'),
+                  label: '清除已播',
+                  onPressed: currentIndex > 0
+                      ? () =>
+                          context.read<PlayerController>().clearPlayedQueue()
+                      : null,
+                ),
+              ],
             ),
           ),
         Expanded(
@@ -110,9 +122,8 @@ class _PlayQueueSheet extends StatelessWidget {
                               duration: const Duration(seconds: 2),
                             ));
                         },
-                        onRemove: () => context
-                            .read<PlayerController>()
-                            .removeFromQueue(i),
+                        onRemove: () =>
+                            context.read<PlayerController>().removeFromQueue(i),
                       ),
                     );
                   },
@@ -160,10 +171,10 @@ Future<void> _clearWithUndo(BuildContext context) async {
 }
 
 class _QueueAction extends StatelessWidget {
-  const _QueueAction({required this.label, required this.onPressed});
+  const _QueueAction({super.key, required this.label, required this.onPressed});
 
   final String label;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -223,13 +234,14 @@ class QueueRow extends StatelessWidget {
               fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500)),
       subtitle: Text(
         isCurrent
-            ? (playing ? '正在播放 · ${song.artistText}' : '已暂停 · ${song.artistText}')
+            ? (playing
+                ? '正在播放 · ${song.artistText}'
+                : '已暂停 · ${song.artistText}')
             : song.artistText,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: isCurrent
-            ? TextStyle(fontSize: 12, color: scheme.primary)
-            : null,
+        style:
+            isCurrent ? TextStyle(fontSize: 12, color: scheme.primary) : null,
       ),
       // 只有一个 trailing 控件（Row 也算一个），里面全是文字——
       // 图标在这类位置丢过一次，不再赌。
