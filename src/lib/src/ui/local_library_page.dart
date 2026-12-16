@@ -9,6 +9,7 @@ import '../library/library_service.dart';
 import '../library/listen_review.dart';
 import '../library/local_playlist.dart';
 import '../library/local_playlist_service.dart';
+import '../library/local_search.dart';
 import '../library/local_track.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
@@ -27,6 +28,7 @@ import 'playlist_actions.dart';
 import 'playlist_cover_sheet.dart';
 import 'playlist_tile.dart';
 import 'playlist_undo_snackbar.dart';
+import 'search_syntax_sheet.dart';
 import 'tick.dart';
 
 /// 本地曲库（播放器主体）。
@@ -335,12 +337,12 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
             if (_lib.scanning && _lib.scanTotal > 0) _scanBar(scheme),
             if (_lib.error != null) _errorBar(scheme, _lib.error!),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
               child: TextField(
                 controller: _search,
                 decoration: InputDecoration(
                   isDense: true,
-                  hintText: '搜索本地歌曲 / 专辑 / 艺术家',
+                  hintText: '搜索本地歌曲；支持 歌手: / 专辑: / 格式:',
                   prefixIcon: const Icon(Icons.search_rounded, size: 20),
                   suffixIcon: _query.isEmpty
                       ? null
@@ -362,6 +364,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                 onChanged: (v) => setState(() => _query = v),
               ),
             ),
+            _searchHintRow(scheme),
             ListenableBuilder(
               listenable: ResumeService.instance,
               builder: (context, _) =>
@@ -381,6 +384,52 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   }
 
   // ------------------------------------------------------------ 头部
+
+  /// 搜索框下的提示行：空输入时给可抄的示例；有字段条件时显示当前筛选摘要。
+  Widget _searchHintRow(ColorScheme scheme) {
+    final parsed = parseLocalSearchQuery(_query);
+    final summary = localSearchFilterSummary(parsed);
+    final hint = summary.isNotEmpty
+        ? '当前筛选：$summary'
+        : _query.trim().isNotEmpty
+            ? '空格并列，- 排除；支持 歌手: / 专辑: / 格式:'
+            : '示例：歌手:林火 专辑:"夜航 精选" -格式:mp3';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 0, 12, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+            ),
+          ),
+          TextButton(
+            onPressed: _openSearchSyntax,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 30),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: const Text('搜索语法', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openSearchSyntax() async {
+    final picked = await showSearchSyntaxSheet(context);
+    if (!mounted || picked == null || picked.isEmpty) return;
+    _search.value = TextEditingValue(
+      text: picked,
+      selection: TextSelection.collapsed(offset: picked.length),
+    );
+    setState(() => _query = picked);
+  }
 
   Widget _header(BuildContext context, ColorScheme scheme) {
     final drilled = _folder != null;

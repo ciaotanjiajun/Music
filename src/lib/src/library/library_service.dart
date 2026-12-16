@@ -17,6 +17,7 @@ import 'package:flutter/foundation.dart';
 import '../framework/platform/platform_facts.dart';
 import '../services/profile_store.dart';
 import 'library_index.dart';
+import 'local_search.dart';
 import 'local_track.dart';
 import 'play_stats_service.dart';
 import 'resume_service.dart';
@@ -378,31 +379,18 @@ class LibraryService extends ChangeNotifier {
   int _tracksRev = -1;
   List<LocalTrack>? _tracksCache;
 
-  /// 按标题/歌手/专辑/文件名搜索，空关键词返回全部。
+  /// 搜索本地曲库；空关键词返回全部。
+  ///
+  /// 普通关键词口径不变（标题 / 歌手 / 专辑 / 艺术家 / 文件名）；续84 起另支持
+  /// `歌手:`、`专辑:`、`格式:` 等字段筛选与 `-` 排除，语法见 [local_search.dart]。
   List<LocalTrack> search(String keyword) {
-    final q = keyword.trim().toLowerCase();
+    final query = parseLocalSearchQuery(keyword);
     final all = tracks;
-    if (q.isEmpty) return all;
-    final tokens = q.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (query.isEmpty) return all;
     return [
       for (final t in all)
-        if (_matches(t, tokens)) t,
+        if (matchesLocalSearchQuery(t, query)) t,
     ];
-  }
-
-  bool _matches(LocalTrack t, List<String> tokens) {
-    if (tokens.isEmpty) return true;
-    final hay = <String>[
-      t.title.toLowerCase(),
-      t.album.toLowerCase(),
-      t.albumArtist.toLowerCase(),
-      t.fileName.toLowerCase(),
-      for (final a in t.artists) a.toLowerCase(),
-    ].join('\u0000');
-    for (final token in tokens) {
-      if (!hay.contains(token)) return false;
-    }
-    return true;
   }
 
   List<AlbumBucket> get albums {
