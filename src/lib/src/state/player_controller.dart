@@ -27,6 +27,7 @@ import '../library/playback_volume.dart';
 import '../library/next_preview.dart';
 import '../library/completed_gate.dart';
 import '../library/equalizer.dart';
+import '../library/fade_envelope.dart';
 import '../library/first_sound.dart';
 import '../library/resume_service.dart';
 import '../ui/net_image.dart';
@@ -543,7 +544,8 @@ class PlayerController extends ChangeNotifier {
     // 上报进度给媒体会话（约 1 秒一次）。
     if ((pos.inMilliseconds - _lastSmtcPosMs).abs() >= 1000) {
       _lastSmtcPosMs = pos.inMilliseconds;
-      PlatformShell.instance.mediaPosition(pos.inMilliseconds, total.inMilliseconds);
+      PlatformShell.instance
+          .mediaPosition(pos.inMilliseconds, total.inMilliseconds);
     }
     // 断点续播（S1.10）：本地曲目记住听到哪儿。服务内部节流，
     // 这里每秒调一次是安全的；在线曲目 filePath 为空，不记。
@@ -596,7 +598,10 @@ class PlayerController extends ChangeNotifier {
       final remainMs = total.inMilliseconds - pos.inMilliseconds;
       if (remainMs > 0 && remainMs <= 7500) _ensurePreloaded();
       // 智能过渡：末段开启交叠淡入淡出（旧曲渐弱 + 新曲渐入）。
-      if (AppSettings.instance.smartFade && !_crossfading && remainMs > 0 && remainMs <= 5500) {
+      if (AppSettings.instance.smartFade &&
+          !_crossfading &&
+          remainMs > 0 &&
+          remainMs <= 5500) {
         _beginCrossfade(remainMs);
       }
     }
@@ -627,26 +632,32 @@ class PlayerController extends ChangeNotifier {
     _crossfading = true;
     // 交叠覆盖整段尾部（越长越接近 DJ 无缝接歌），上限 8s。
     final fadeMs = remainMs.clamp(800, 8000);
-    const steps = 64;
-    var i = 0;
+    final sw = Stopwatch()..start();
     // 新曲从 0 音量起播，与旧曲交叠。
     _preloadLevel = 0.0;
     next.setVolume(0.0);
     next.play();
+    // 续90：按真实经过时间驱动（16ms 心跳 + Stopwatch），不再按固定 64 步
+    // 累加——定时器抖动或卡顿后会直接追到正确进度，交叠不会拖长/跑偏。
     _crossfadeTimer = Timer.periodic(
-      Duration(milliseconds: (fadeMs / steps).round()),
+      const Duration(milliseconds: 16),
       (t) {
-        i++;
-        final p = (i / steps).clamp(0.0, 1.0);
+        if (!_crossfading || !identical(t, _crossfadeTimer)) {
+          t.cancel();
+          return;
+        }
+        final elapsed = sw.elapsedMilliseconds;
+        final p = fadeProgress(elapsed, fadeMs);
         // 等功率交叉：旧 cos、新 sin，瞬时功率之和恒为 1。
-        final oldVol = cos(p * pi / 2);
-        final newVol = sin(p * pi / 2);
-        _activeLevel = oldVol.clamp(0.0, 1.0);
-        _preloadLevel = newVol.clamp(0.0, 1.0);
+        final gains = crossfadeGains(p);
+        _activeLevel = gains.outgoing;
+        _preloadLevel = gains.incoming;
         _pushActiveLevel();
         _pushPreloadLevel(next);
-        if (i >= steps) {
+        if (elapsed >= fadeMs) {
           t.cancel();
+          _crossfadeTimer = null;
+          sw.stop();
           _activeLevel = 0.0;
           _pushActiveLevel();
           _preloadLevel = 1.0;
@@ -668,17 +679,42 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
+  /// 单轨淡入淡出（如新歌 0→1 淡入）：同样按真实经过时间驱动，
+  /// 走等功率曲线；再次调用会立刻从当前实际电平续接新目标（可打断不跳变）。
   void _ramp(double from, double to, int ms) {
     _fadeTimer?.cancel();
-    const steps = 25;
-    var i = 0;
+    _fadeTimer = null;
+    final f = from.clamp(0.0, 1.0).toDouble();
+    final target = to.clamp(0.0, 1.0).toDouble();
+    if (ms <= 0) {
+      _activeLevel = target;
+      _pushActiveLevel();
+      return;
+    }
+    final sw = Stopwatch()..start();
     _fadeTimer = Timer.periodic(
-      Duration(milliseconds: (ms / steps).round()),
+      const Duration(milliseconds: 16),
       (t) {
-        i++;
-        _activeLevel = (from + (to - from) * (i / steps)).clamp(0.0, 1.0);
+        if (!identical(t, _fadeTimer)) {
+          t.cancel();
+          return;
+        }
+        final elapsed = sw.elapsedMilliseconds;
+        final p = fadeProgress(elapsed, ms);
+        _activeLevel = fadeGain(
+          from: f,
+          to: target,
+          progress: p,
+          curve: FadeCurve.equalPower,
+        );
         _pushActiveLevel();
-        if (i >= steps) t.cancel();
+        if (elapsed >= ms) {
+          t.cancel();
+          _fadeTimer = null;
+          sw.stop();
+          _activeLevel = target;
+          _pushActiveLevel();
+        }
       },
     );
   }
@@ -706,7 +742,8 @@ class PlayerController extends ChangeNotifier {
     final sw = Stopwatch()..start();
     final future = _player.play();
     future.then((_) {
-      _log('play: play() future resolved in ${sw.elapsedMilliseconds}ms id=${song.id}');
+      _log(
+          'play: play() future resolved in ${sw.elapsedMilliseconds}ms id=${song.id}');
     });
     unawaited(future.catchError((Object e) {
       _log('play: play() failed $e id=${song.id}');
@@ -735,8 +772,9 @@ class PlayerController extends ChangeNotifier {
   String? error;
 
   AudioPlayer get player => _player;
-  Song? get current =>
-      (queue.isEmpty || index < 0 || index >= queue.length) ? null : queue[index];
+  Song? get current => (queue.isEmpty || index < 0 || index >= queue.length)
+      ? null
+      : queue[index];
   bool get playing => _player.playing;
 
   /// 曲目自然播完时拦截（供“播完当前歌曲后停止”使用）。
@@ -979,8 +1017,7 @@ class PlayerController extends ChangeNotifier {
     index = view.index;
     _history.reset(index);
     final nextIdx = index + 1;
-    _forcedNextKey =
-        nextIdx < queue.length ? _songKey(queue[nextIdx]) : null;
+    _forcedNextKey = nextIdx < queue.length ? _songKey(queue[nextIdx]) : null;
     // 「下一首」换了：预载必须作废，否则接棒还会接旧目标。
     await _killOrphanPreload();
     notifyListeners();
@@ -1016,7 +1053,8 @@ class PlayerController extends ChangeNotifier {
     _crossfading = false;
     await _killOrphanPreload();
     if (epoch != _playEpoch) return;
-    _log('play: start id=${song.id} name=${song.name} quality=${AppSettings.instance.qualityBr}');
+    _log(
+        'play: start id=${song.id} name=${song.name} quality=${AppSettings.instance.qualityBr}');
     try {
       // 本地文件：直接播，不走取地址/探测流程。
       if (song.filePath != null) {
@@ -1046,7 +1084,8 @@ class PlayerController extends ChangeNotifier {
       String? url = _urlCache.remove(song.id);
       if (url != null && !await api.probeStream(url)) url = null;
       for (var attempt = 0; attempt < 8 && url == null; attempt++) {
-        final urls = await api.songUrls([song.id], br: AppSettings.instance.qualityBr);
+        final urls =
+            await api.songUrls([song.id], br: AppSettings.instance.qualityBr);
         if (epoch != _playEpoch) return;
         final u = urls[song.id];
         if (u == null) break; // 无版权/需要会员：重取也没用
@@ -1085,7 +1124,8 @@ class PlayerController extends ChangeNotifier {
       }
       _skipCount = 0;
       _retriedOnce = false;
-      _log('play: setUrl(net) url=${url.substring(0, url.length.clamp(0, 60))}');
+      _log(
+          'play: setUrl(net) url=${url.substring(0, url.length.clamp(0, 60))}');
       await _player.setUrl(url, headers: {
         'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -1129,7 +1169,8 @@ class PlayerController extends ChangeNotifier {
     if (queue.length < 2) return;
     final nextId = queue[(index + 1) % queue.length].id;
     if (_urlCache.containsKey(nextId)) return;
-    api.songUrls([nextId], br: AppSettings.instance.qualityBr).then((urls) async {
+    api.songUrls([nextId], br: AppSettings.instance.qualityBr).then(
+        (urls) async {
       final u = urls[nextId];
       if (u != null && await api.probeStream(u)) {
         _urlCache[nextId] = u;
@@ -1421,7 +1462,8 @@ class PlayerController extends ChangeNotifier {
         if (url == null || !await api.probeStream(url)) {
           url = null;
           for (var attempt = 0; attempt < 3 && url == null; attempt++) {
-            final urls = await api.songUrls([song.id], br: AppSettings.instance.qualityBr);
+            final urls = await api
+                .songUrls([song.id], br: AppSettings.instance.qualityBr);
             final u = urls[song.id];
             if (u == null) break;
             if (await api.probeStream(u)) url = u;

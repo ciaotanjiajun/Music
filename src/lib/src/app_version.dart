@@ -9,15 +9,15 @@
 /// `AppVersion` 与 `VersionInfoVersion`、`_setup\apply_exe_meta.ps1` 的 `$fileVer`、
 /// `_setup\do_aot.bat` 里 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER` 两条 base64。
 class AppVersion {
-  /// 用户可见版本号：`2026.12.16`
-  static const String display = '2026.12.16';
+  /// 用户可见版本号：`2026.12.17`
+  static const String display = '2026.12.17';
 
   /// 构建日期（用于关于页展示）
-  static const String buildDate = '2026-12-16';
+  static const String buildDate = '2026-12-17';
 
   /// 当日构建序号（同日多次发布递增）
-  static const int buildNo = 18;
+  static const int buildNo = 1;
 
-  /// 完整四段版本：`2026.12.16.17`
-  static const String full = '2026.12.16.19';
+  /// 完整四段版本：`2026.12.17.1`
+  static const String full = '2026.12.17.1';
 }
