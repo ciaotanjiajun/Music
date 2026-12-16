@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../library/local_lyrics.dart';
+import '../library/lyric_offset.dart';
 import '../services/app_settings.dart';
 import '../services/float_lyric_service.dart';
+import '../services/profile_store.dart';
 import '../utils/lrc_parser.dart';
 import 'player_controller.dart';
 
@@ -37,8 +40,60 @@ class LyricController extends ChangeNotifier {
   static final _metaLine = RegExp(r'^\[[a-zA-Z]+:.*\]$');
 
   StreamSubscription<Duration>? _posSub;
+  Duration _lastPos = Duration.zero;
+
+  // ------------------------------------------------------------ 歌词偏移
+  static const String _kOffsetsKey = 'ncm_lyric_offsets';
+  final Map<String, int> _offsetBySong = <String, int>{};
+
+  /// 当前歌曲的歌词偏移（毫秒）：正值 = 歌词延后出现，负值 = 提前。
+  int offsetMs = 0;
+
+  String _keyFor(Song song) {
+    final path = song.filePath;
+    if (path != null && path.isNotEmpty) return 'file:$path';
+    return 'id:${song.id}';
+  }
+
+  void _loadOffsets() {
+    try {
+      final raw = ProfileStore.instance.getString(_kOffsetsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      decoded.forEach((k, v) {
+        if (k is String && v is num) {
+          _offsetBySong[k] = normalizeLyricOffsetMs(v.round());
+        }
+      });
+    } catch (_) {}
+  }
+
+  /// 调整当前歌曲的歌词偏移：立即重算当前行、刷新悬浮歌词并持久化。
+  Future<void> setLyricOffsetMs(int ms) async {
+    final next = normalizeLyricOffsetMs(ms);
+    if (next == offsetMs) return;
+    offsetMs = next;
+    final song = current;
+    if (song != null) {
+      final key = _keyFor(song);
+      if (next == 0) {
+        _offsetBySong.remove(key);
+      } else {
+        _offsetBySong[key] = next;
+      }
+      try {
+        await ProfileStore.instance
+            .setString(_kOffsetsKey, jsonEncode(_offsetBySong));
+      } catch (_) {}
+    }
+    index = LrcParser.indexAt(lines, shiftedLyricPosition(_lastPos, offsetMs));
+    notifyListeners();
+    _pushFloat(_lastPos);
+  }
 
   LyricController(this.api, this.player) {
+    _loadOffsets();
     player.addListener(_onPlayerChanged);
     _posSub = player.positionStream.listen(_onPosition);
     if (AppSettings.instance.floatLyric) {
@@ -52,9 +107,9 @@ class LyricController extends ChangeNotifier {
 
   Song? get current => player.current;
 
-  /// 当前行的演唱进度 0~1（逐行进度填充用）。
-  double lineProgress(Duration pos) =>
-      LrcParser.lineProgress(lines, index, pos);
+  /// 当前行的演唱进度 0~1（逐行进度填充用，已叠加当前歌曲的歌词偏移）。
+  double lineProgress(Duration pos) => LrcParser.lineProgress(
+      lines, index, shiftedLyricPosition(pos, offsetMs));
 
   void _onPlayerChanged() {
     final song = player.current;
@@ -64,6 +119,7 @@ class LyricController extends ChangeNotifier {
         lines = [];
         plain = '';
         index = -1;
+        offsetMs = 0;
         notifyListeners();
         _pushFloat();
       }
@@ -83,6 +139,8 @@ class LyricController extends ChangeNotifier {
     lines = [];
     plain = '';
     index = -1;
+    _lastPos = Duration.zero;
+    offsetMs = normalizeLyricOffsetMs(_offsetBySong[_keyFor(song)]);
     notifyListeners();
 
     String lrc = '';
@@ -112,7 +170,9 @@ class LyricController extends ChangeNotifier {
   DateTime _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
 
   void _onPosition(Duration pos) {
-    final idx = LrcParser.indexAt(lines, pos);
+    _lastPos = pos;
+    final idx =
+        LrcParser.indexAt(lines, shiftedLyricPosition(pos, offsetMs));
     if (idx != index) {
       index = idx;
       notifyListeners();
@@ -143,7 +203,10 @@ class LyricController extends ChangeNotifier {
       sub = lines[index].translation.isNotEmpty
           ? lines[index].translation
           : song.artistText;
-      if (pos != null) progress = LrcParser.lineProgress(lines, index, pos);
+      if (pos != null) {
+        progress = LrcParser.lineProgress(
+            lines, index, shiftedLyricPosition(pos, offsetMs));
+      }
     } else {
       main = song.name;
       sub = song.artistText;

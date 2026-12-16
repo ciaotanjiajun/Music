@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
 import '../library/playback_speed.dart';
+import '../library/lyric_offset.dart';
 import '../library/next_preview.dart';
 import '../models/models.dart';
 import '../services/app_settings.dart';
@@ -20,6 +21,7 @@ import '../utils/lrc_parser.dart';
 import 'comments_sheet.dart';
 import 'lyric_text.dart';
 import 'like_button.dart';
+import 'lyric_offset_sheet.dart';
 import 'playback_speed_sheet.dart';
 import 'queue_sheet.dart';
 import 'song_sheets.dart';
@@ -479,9 +481,11 @@ class _PlayerPageState extends State<PlayerPage> {
                                 stream: player.positionStream,
                                 builder: (context, snap) {
                                   final pos = snap.data ?? Duration.zero;
-                                  final i = LrcParser.indexAt(lines, pos);
+                                  final eff = shiftedLyricPosition(
+                                      pos, lyric.offsetMs);
+                                  final i = LrcParser.indexAt(lines, eff);
                                   final progress =
-                                      LrcParser.lineProgress(lines, i, pos);
+                                      LrcParser.lineProgress(lines, i, eff);
                                   WidgetsBinding.instance
                                       .addPostFrameCallback(
                                           (_) => _autoScroll(i));
@@ -1053,8 +1057,9 @@ class _PlayerPageState extends State<PlayerPage> {
       stream: player.positionStream,
       builder: (context, snap) {
         final pos = snap.data ?? Duration.zero;
-        final i = LrcParser.indexAt(lines, pos);
-        final progress = LrcParser.lineProgress(lines, i, pos);
+        final eff = shiftedLyricPosition(pos, lyric.offsetMs);
+        final i = LrcParser.indexAt(lines, eff);
+        final progress = LrcParser.lineProgress(lines, i, eff);
         final song = player.current;
         String main;
         var sub = '';
@@ -1249,6 +1254,15 @@ class _LyricsPageState extends State<_LyricsPage> {
                   ),
                   title: Text(song?.name ?? '歌词',
                       maxLines: 1, overflow: TextOverflow.ellipsis),
+                  actions: [
+                    ListenableBuilder(
+                      listenable: lyric,
+                      builder: (context, _) => TextButton(
+                        onPressed: () => showLyricOffsetSheet(context, lyric),
+                        child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
+                      ),
+                    ),
+                  ],
                 ),
                 Expanded(
                   child: ListenableBuilder(
@@ -1267,8 +1281,9 @@ class _LyricsPageState extends State<_LyricsPage> {
             stream: player.positionStream,
             builder: (context, snap) {
               final pos = snap.data ?? Duration.zero;
-              final i = LrcParser.indexAt(lines, pos);
-              final progress = LrcParser.lineProgress(lines, i, pos);
+              final eff = shiftedLyricPosition(pos, lyric.offsetMs);
+              final i = LrcParser.indexAt(lines, eff);
+              final progress = LrcParser.lineProgress(lines, i, eff);
               WidgetsBinding.instance
                   .addPostFrameCallback((_) => _autoScroll(i));
               return ListView.builder(

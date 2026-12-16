@@ -3,11 +3,14 @@ import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
+import '../library/lyric_offset.dart';
 import '../services/download_manager.dart';
 import '../state/auth_controller.dart';
+import '../state/lyric_controller.dart';
 import 'net_image.dart';
 import 'artist_page.dart';
 import 'album_page.dart';
+import 'lyric_offset_sheet.dart';
 
 /// 「我喜欢的音乐」特殊歌单判定（与歌单页同口径）。
 /// 官方口径：这是系统自建的特殊歌单，走红心按钮，不进「添加到歌单」列表。
@@ -18,6 +21,11 @@ bool _isLikedPlaylist(String name) =>
 void showSongActions(BuildContext context, Song song,
     {int? playlistId, bool ownPlaylist = false}) {
   final scheme = Theme.of(context).colorScheme;
+  final lyric = context.read<LyricController>();
+  final cur = lyric.current;
+  final isCurrentSong = cur != null &&
+      cur.id == song.id &&
+      cur.filePath == song.filePath;
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -68,6 +76,18 @@ void showSongActions(BuildContext context, Song song,
                 DownloadManager.instance.enqueue(song, api);
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text('已加入下载队列：${song.name}')));
+              },
+            ),
+          if (isCurrentSong)
+            ListTile(
+              leading: const Icon(Icons.lyrics_outlined),
+              title: const Text('歌词偏移'),
+              subtitle: Text(lyricOffsetDescription(lyric.offsetMs),
+                  style: TextStyle(
+                      fontSize: 11, color: scheme.onSurfaceVariant)),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                showLyricOffsetSheet(context, lyric);
               },
             ),
           ListTile(
