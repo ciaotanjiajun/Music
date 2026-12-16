@@ -16,7 +16,7 @@ late final NcmClient _ncm;
 
 const _pluginId = 'netease';
 const _pluginName = '网易云音乐';
-const _pluginVersion = '0.1.3';
+const _pluginVersion = '2026.12.16';
 const _protocol = 1;
 
 /// 未知方法：映射成 JSON-RPC -32601。

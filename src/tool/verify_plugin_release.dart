@@ -33,6 +33,8 @@ Future<void> main() async {
   check('tag.build', pluginReleaseTag('netease', '0.1.2') == 'netease-v0.1.2',
       pluginReleaseTag('netease', '0.1.2'));
   check('tag.parse', pluginVersionFromTag('netease', 'netease-v0.1.2') == '0.1.2');
+  check('tag.build.date', pluginReleaseTag('netease', '2026.12.16') == 'netease-v2026.12.16');
+  check('tag.parse.date', pluginVersionFromTag('netease', 'netease-v2026.12.16') == '2026.12.16');
   check('tag.parse.fourSegments',
       pluginVersionFromTag('netease', 'netease-v0.1.2.3') == '0.1.2.3');
   check('tag.reject.appRelease',
@@ -52,6 +54,8 @@ Future<void> main() async {
   check('cmp.numericNotLexical', comparePluginVersions('0.1.10', '0.1.9') > 0);
   check('cmp.fourthSegment', comparePluginVersions('0.1.2.1', '0.1.2') > 0);
   check('cmp.lower', comparePluginVersions('0.1.0', '0.1.1') < 0);
+  check('cmp.dateBeatsLegacy', comparePluginVersions('2026.12.16', '0.1.3') > 0);
+  check('cmp.dateLaterDay', comparePluginVersions('2026.12.17', '2026.12.16') > 0);
 
   // ---------- 候选筛选 ----------
   final goodDigest = 'sha256:${_hex(64)}';
