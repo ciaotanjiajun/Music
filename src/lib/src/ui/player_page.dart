@@ -5,6 +5,7 @@ import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../library/ab_repeat.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
 import '../library/playback_speed.dart';
@@ -19,6 +20,7 @@ import '../state/player_controller.dart';
 import '../state/sleep_timer_controller.dart';
 import '../utils/lrc_parser.dart';
 import 'comments_sheet.dart';
+import 'ab_repeat_sheet.dart';
 import 'lyric_text.dart';
 import 'like_button.dart';
 import 'lyric_offset_sheet.dart';
@@ -627,6 +629,35 @@ class _PlayerPageState extends State<PlayerPage> {
                               ],
                             ),
                             const SizedBox(height: 2),
+                            if (player.abRepeatArmed)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () =>
+                                      showAbRepeatSheet(context, player),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: player.abRepeatActive
+                                          ? scheme.primaryContainer
+                                          : scheme.secondaryContainer,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      'A-B · ${abSummary(player.abStartMs, player.abEndMs)}',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: player.abRepeatActive
+                                            ? scheme.onPrimaryContainer
+                                            : scheme.onSecondaryContainer,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             // 控制区：圆形小按钮 + 大号播放键（最外侧对齐到同一左右留白线）
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,

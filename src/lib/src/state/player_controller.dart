@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../services/app_settings.dart';
 import '../netease/ncm_exception.dart';
+import '../library/ab_repeat.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
 import '../library/queue_order.dart';
@@ -123,6 +124,93 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
+  // ------------------------------------------------------------ A-B 循环
+  Duration _lastPosition = Duration.zero;
+  int? _abA;
+  int? _abB;
+  int _lastAbLoopTick = -1000000;
+  final Stopwatch _abClock = Stopwatch()..start();
+
+  /// 最近一次播放位置（约 16ms 更新一次，供 A/B 设点使用）。
+  Duration get position => _lastPosition;
+
+  /// A 点毫秒（未设置返回 null）。
+  int? get abStartMs => _abA;
+
+  /// B 点毫秒（未设置返回 null）。
+  int? get abEndMs => _abB;
+
+  /// 只设了 A 点、还没成环。
+  bool get abRepeatArmed => _abA != null;
+
+  /// A、B 都设好，正在循环。
+  bool get abRepeatActive => _abA != null && _abB != null;
+
+  int _trackDurationMs() {
+    final d = _player.duration ?? current?.duration ?? Duration.zero;
+    return d.inMilliseconds;
+  }
+
+  void _resetAbRepeat() {
+    _abA = null;
+    _abB = null;
+    _lastAbLoopTick = -1000000;
+    _lastPosition = Duration.zero;
+  }
+
+  /// 在当前播放位置设 A 点（会清掉旧 B 点并取消进行中的交叠过渡）。
+  bool setAbStart([Duration? at]) {
+    final durMs = _trackDurationMs();
+    final a = abStartAt((at ?? _lastPosition).inMilliseconds, durMs);
+    if (a == null) return false;
+    // 进入片段循环前取消交叠淡入淡出，避免曲末换到下一首打乱循环。
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _crossfading = false;
+    _fadeTimer?.cancel();
+    if (_player.volume != 1.0) _player.setVolume(1.0);
+    unawaited(_killOrphanPreload());
+    _abA = a;
+    _abB = null;
+    _lastAbLoopTick = -1000000;
+    _log('ab: set A ${a}ms dur=${durMs}ms');
+    notifyListeners();
+    return true;
+  }
+
+  /// 在当前播放位置设 B 点；与 A 点至少间隔 1 秒。
+  bool setAbEnd([Duration? at]) {
+    final a = _abA;
+    if (a == null) return false;
+    final b =
+        abEndAt(a, (at ?? _lastPosition).inMilliseconds, _trackDurationMs());
+    if (b == null) return false;
+    _abB = b;
+    _lastAbLoopTick = -1000000;
+    _log('ab: set B ${b}ms a=${a}ms');
+    notifyListeners();
+    return true;
+  }
+
+  /// 清除 A/B 点并解除循环。
+  void clearAbRepeat() {
+    if (_abA == null && _abB == null) return;
+    _abA = null;
+    _abB = null;
+    _lastAbLoopTick = -1000000;
+    _log('ab: cleared');
+    notifyListeners();
+  }
+
+  void _seekAbLoopStart() {
+    final a = _abA;
+    if (a == null) return;
+    _log('ab: loop back to ${a}ms');
+    unawaited(_player.seek(Duration(milliseconds: a)).catchError((Object e) {
+      _log('ab: seek failed $e');
+    }));
+  }
+
   /// 启动时恢复上次的播放顺序（顺序/单曲循环/随机），免得每次打开都重调。
   Future<void> _restorePlayMode() async {
     try {
@@ -226,6 +314,18 @@ class PlayerController extends ChangeNotifier {
   void _handleFade(Duration pos) {
     final song = current;
     if (song == null) return;
+    _lastPosition = pos;
+    // A-B 循环：播到 B 点回跳 A 点（带防抖，避免 seek 生效前重复触发）。
+    if (abLoopDue(
+      aMs: _abA,
+      bMs: _abB,
+      posMs: pos.inMilliseconds,
+      nowMs: _abClock.elapsedMilliseconds,
+      lastLoopMs: _lastAbLoopTick,
+    )) {
+      _lastAbLoopTick = _abClock.elapsedMilliseconds;
+      _seekAbLoopStart();
+    }
     final total = _player.duration ?? song.duration;
     // 上报进度给媒体会话（约 1 秒一次）。
     if ((pos.inMilliseconds - _lastSmtcPosMs).abs() >= 1000) {
@@ -278,7 +378,8 @@ class PlayerController extends ChangeNotifier {
       _listenAnchorMs = pos.inMilliseconds;
     }
     // 临近结尾预载下一首，供无缝接续（与是否开启智能过渡无关）。
-    if (total > Duration.zero) {
+    // A-B 会话期间（已设 A，哪怕 B 还没设）不预载也不交叠，避免提前换歌。
+    if (total > Duration.zero && _abA == null) {
       final remainMs = total.inMilliseconds - pos.inMilliseconds;
       if (remainMs > 0 && remainMs <= 7500) _ensurePreloaded();
       // 智能过渡：末段开启交叠淡入淡出（旧曲渐弱 + 新曲渐入）。
@@ -474,6 +575,7 @@ class PlayerController extends ChangeNotifier {
     if (queue.isEmpty) {
       index = -1;
       _history.clear();
+      _resetAbRepeat();
       _crossfadeTimer?.cancel();
       _crossfading = false;
       await _killOrphanPreload();
@@ -516,6 +618,7 @@ class PlayerController extends ChangeNotifier {
     _history.clear();
     _forcedNextKey = null;
     _firstSound.reset();
+    _resetAbRepeat();
     _crossfadeTimer?.cancel();
     _crossfading = false;
     await _killOrphanPreload();
@@ -610,6 +713,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> _playCurrentInner(Song song, int epoch) async {
+    _resetAbRepeat(); // 切歌即解除 A-B 循环
     // 手动切歌：取消可能残留的交叠淡入淡出状态，并停掉「正在出声」的预载播放器
     // （交叠被打断时它会变成孤儿音频 → 两首歌同时播放）。详见 _killOrphanPreload。
     _crossfadeTimer?.cancel();
@@ -813,7 +917,17 @@ class PlayerController extends ChangeNotifier {
     await playAt(i);
   }
 
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) {
+    // 手动拖出 [A, B) 片段范围：自动解除 A-B 循环，避免拖完又被弹回去。
+    if (abShouldClearOnSeek(_abA, _abB, position.inMilliseconds)) {
+      _abA = null;
+      _abB = null;
+      _lastAbLoopTick = -1000000;
+      _log('ab: cleared by seek');
+      notifyListeners();
+    }
+    return _player.seek(position);
+  }
 
   /// 算「下一首」的下标。
   ///
@@ -905,6 +1019,15 @@ class PlayerController extends ChangeNotifier {
     _log('completed: mode=${playMode.name} index=$index '
         'queue=${queue.length} intercept=${interceptTrackEnd?.call()}');
     if (interceptTrackEnd?.call() == true) return;
+    if (abRepeatActive) {
+      // B 点正好在曲尾时 completed 可能先到：同样从 A 点重新开始。
+      _lastAbLoopTick = _abClock.elapsedMilliseconds;
+      _playStartedAt = DateTime.now();
+      _firstSound.markIssued(_playStartedAt!);
+      _player.seek(Duration(milliseconds: _abA!));
+      _player.play();
+      return;
+    }
     if (playMode == PlayMode.loopOne) {
       _playStartedAt = DateTime.now();
       _firstSound.markIssued(_playStartedAt!);
@@ -1055,6 +1178,7 @@ class PlayerController extends ChangeNotifier {
       _preloadForId = -2;
       _preloadBusy = false;
       index = i;
+      _resetAbRepeat(); // 无缝换到下一首：上一首的 A-B 片段作废
       error = null;
       _forcedNextKey = null; // 钉子已经兑现（这一首就是它），别留给下一轮
       _history.record(i); // 无缝接续也是「真的换了一首」，历史要记

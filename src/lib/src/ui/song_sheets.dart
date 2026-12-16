@@ -3,10 +3,13 @@ import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
+import '../library/ab_repeat.dart';
 import '../library/lyric_offset.dart';
 import '../services/download_manager.dart';
 import '../state/auth_controller.dart';
 import '../state/lyric_controller.dart';
+import '../state/player_controller.dart';
+import 'ab_repeat_sheet.dart';
 import 'net_image.dart';
 import 'artist_page.dart';
 import 'album_page.dart';
@@ -22,6 +25,7 @@ void showSongActions(BuildContext context, Song song,
     {int? playlistId, bool ownPlaylist = false}) {
   final scheme = Theme.of(context).colorScheme;
   final lyric = context.read<LyricController>();
+  final player = context.read<PlayerController>();
   final cur = lyric.current;
   final isCurrentSong = cur != null &&
       cur.id == song.id &&
@@ -76,6 +80,18 @@ void showSongActions(BuildContext context, Song song,
                 DownloadManager.instance.enqueue(song, api);
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text('已加入下载队列：${song.name}')));
+              },
+            ),
+          if (isCurrentSong)
+            ListTile(
+              leading: const Icon(Icons.repeat_one_rounded),
+              title: const Text('A-B 循环'),
+              subtitle: Text(abSummary(player.abStartMs, player.abEndMs),
+                  style: TextStyle(
+                      fontSize: 11, color: scheme.onSurfaceVariant)),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                showAbRepeatSheet(context, player);
               },
             ),
           if (isCurrentSong)
