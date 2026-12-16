@@ -79,6 +79,7 @@ if ($listResp.StatusCode -eq 200) { $existing = @($listResp.Content | ConvertFro
 foreach ($a in $Assets) {
   $f = Get-Item -LiteralPath (Join-Path $root $a)
   $name = $f.Name
+  if ($name -match '[^\x00-\x7F]') { throw "资产文件名必须为 ASCII（GitHub 上传接口会把非 ASCII 名截成 '-.zip'）：$name" }
   foreach ($o in @($existing | Where-Object { $_.name -eq $name })) {
     $d = Invoke-WebRequest -Uri "https://api.github.com/repos/$repo/releases/assets/$($o.id)" -Method Delete -Headers $h -SkipHttpErrorCheck -TimeoutSec 30
     Write-Host "DELETED old asset $name id=$($o.id) HTTP $($d.StatusCode)"
