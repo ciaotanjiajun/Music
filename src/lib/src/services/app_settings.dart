@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../library/local_search_history.dart' as search_history;
 import '../library/lyric_font_size.dart';
 import 'profile_store.dart';
 
@@ -31,6 +32,7 @@ class AppSettings extends ChangeNotifier {
   static const _kCoverStyle = 'ncm_cover_style';
   static const _kCoverSpin = 'ncm_cover_spin';
   static const _kCloseToTray = 'ncm_close_to_tray';
+  static const _kLocalSearchHistory = 'ncm_local_search_history';
 
   int _qualityBr = 320000;
   bool _smartFade = true;
@@ -49,6 +51,7 @@ class AppSettings extends ChangeNotifier {
   String _coverStyle = 'square';
   bool _coverSpin = true;
   bool _closeToTray = true;
+  List<String> _localSearchHistory = const <String>[];
 
   /// 播放音质（码率上限，无损 = 999000）。
   int get qualityBr => _qualityBr;
@@ -99,6 +102,10 @@ class AppSettings extends ChangeNotifier {
   /// 关闭窗口时最小化到托盘（音乐继续播放）。
   bool get closeToTray => _closeToTray;
 
+  /// 本地曲库最近搜索（最新在前，最多 `search_history.kLocalSearchHistoryMax` 条）。
+  List<String> get localSearchHistory =>
+      List<String>.unmodifiable(_localSearchHistory);
+
   Future<void> load() async {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
@@ -118,6 +125,8 @@ class AppSettings extends ChangeNotifier {
     _coverStyle = p.getString(_kCoverStyle) ?? 'square';
     _coverSpin = p.getBool(_kCoverSpin) ?? true;
     _closeToTray = p.getBool(_kCloseToTray) ?? true;
+    _localSearchHistory = search_history.decodeLocalSearchHistory(
+        p.getString(_kLocalSearchHistory));
   }
 
   Future<void> setQualityBr(int v) async {
@@ -215,6 +224,37 @@ class AppSettings extends ChangeNotifier {
   Future<void> setCloseToTray(bool v) async {
     _closeToTray = v;
     await ProfileStore.instance.setBool(_kCloseToTray, v);
+    notifyListeners();
+  }
+
+  /// 记录一次本地搜索（空查询忽略；已存在则置前；不改变列表时不落盘不通知）。
+  Future<void> addLocalSearchHistory(String query) async {
+    final next =
+        search_history.addLocalSearchHistory(_localSearchHistory, query);
+    if (listEquals(next, _localSearchHistory)) return;
+    _localSearchHistory = next;
+    await ProfileStore.instance.setString(_kLocalSearchHistory,
+        search_history.encodeLocalSearchHistory(next));
+    notifyListeners();
+  }
+
+  /// 删除一条本地搜索历史（找不到时不落盘不通知）。
+  Future<void> removeLocalSearchHistory(String query) async {
+    final next =
+        search_history.removeLocalSearchHistory(_localSearchHistory, query);
+    if (listEquals(next, _localSearchHistory)) return;
+    _localSearchHistory = next;
+    await ProfileStore.instance.setString(_kLocalSearchHistory,
+        search_history.encodeLocalSearchHistory(next));
+    notifyListeners();
+  }
+
+  /// 清空本地搜索历史。
+  Future<void> clearLocalSearchHistory() async {
+    if (_localSearchHistory.isEmpty) return;
+    _localSearchHistory = const <String>[];
+    await ProfileStore.instance.setString(_kLocalSearchHistory,
+        search_history.encodeLocalSearchHistory(const []));
     notifyListeners();
   }
 }

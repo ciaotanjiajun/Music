@@ -17,10 +17,12 @@ import '../library/resume_point.dart';
 import '../library/resume_service.dart';
 import '../library/relink_flow.dart';
 import '../models/models.dart';
+import '../services/app_settings.dart';
 import '../state/player_controller.dart';
 import 'local_album_page.dart';
 import 'local_artist_page.dart';
 import 'local_playlist_page.dart';
+import 'local_search_history_bar.dart';
 import 'local_track_menu.dart';
 import 'local_widgets.dart';
 import 'path_prompt.dart';
@@ -325,7 +327,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     return AnimatedBuilder(
       // ResumeService 也要听：点「忽略」/续播完一条之后，卡片必须当场消失或换人，
       // 不能等下一次曲库变化才刷新（否则用户会以为按钮没生效）。
-      animation: Listenable.merge([_lib, _lists, ResumeService.instance]),
+      // 续85：历史条也听 AppSettings，清空 / 新增历史后要当场刷新。
+      animation: Listenable.merge(
+          [_lib, _lists, ResumeService.instance, AppSettings.instance]),
       builder: (context, _) {
         final scheme = Theme.of(context).colorScheme;
         final currentPath = context.select<PlayerController, String?>(
@@ -361,10 +365,13 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                     borderSide: BorderSide.none,
                   ),
                 ),
+                textInputAction: TextInputAction.search,
+                onSubmitted: _rememberSearch,
                 onChanged: (v) => setState(() => _query = v),
               ),
             ),
             _searchHintRow(scheme),
+            _searchHistoryBar(),
             ListenableBuilder(
               listenable: ResumeService.instance,
               builder: (context, _) =>
@@ -421,14 +428,45 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     );
   }
 
+  /// 把搜索词写回搜索框与查询状态（选历史 / 选语法示例共用）。
+  void _applySearchText(String text) {
+    _search.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    setState(() => _query = text);
+  }
+
+  /// 记录一次本地搜索（回车 / 选语法示例 / 点历史词条时调用；空串会被纯规则忽略）。
+  void _rememberSearch(String raw) {
+    AppSettings.instance.addLocalSearchHistory(raw);
+  }
+
+  /// 搜索框为空且有历史时显示「最近搜索」条；有输入时收起，把空间让给结果。
+  Widget _searchHistoryBar() {
+    if (_query.trim().isNotEmpty) return const SizedBox.shrink();
+    final history = AppSettings.instance.localSearchHistory;
+    if (history.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: LocalSearchHistoryBar(
+        items: history,
+        onPick: (query) {
+          _applySearchText(query);
+          _rememberSearch(query);
+        },
+        onClear: () {
+          AppSettings.instance.clearLocalSearchHistory();
+        },
+      ),
+    );
+  }
+
   Future<void> _openSearchSyntax() async {
     final picked = await showSearchSyntaxSheet(context);
     if (!mounted || picked == null || picked.isEmpty) return;
-    _search.value = TextEditingValue(
-      text: picked,
-      selection: TextSelection.collapsed(offset: picked.length),
-    );
-    setState(() => _query = picked);
+    _applySearchText(picked);
+    _rememberSearch(picked);
   }
 
   Widget _header(BuildContext context, ColorScheme scheme) {
