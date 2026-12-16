@@ -60,6 +60,13 @@ class LocalPlaylistService extends ChangeNotifier {
     _items
       ..clear()
       ..addAll(data);
+    // 续81：启动时清掉不再被任何歌单引用的封面文件（删除歌单后留下的孤儿）。
+    try {
+      await model.pruneOrphanPlaylistCovers(
+        dataDir: LibraryService.instance.dir,
+        referencedPaths: [for (final p in _items) p.coverPath],
+      );
+    } catch (_) {}
     notifyListeners();
     // 续51：先试一次补记。曲库常常还没加载完（歌单页可以单独打开），
     // 这时 trackOf 全是 null，函数会原样返回 0；曲库页 boot 完会再调一次。
@@ -221,6 +228,52 @@ class LocalPlaylistService extends ChangeNotifier {
     final ok = model.restorePlaylistName(p, rename,
         nowMs: DateTime.now().millisecondsSinceEpoch);
     if (!ok) return false;
+    await _persist();
+    return true;
+  }
+
+  /// 给歌单设置自定义封面（续81）：校验图片 → 复制进数据目录 → 落盘。
+  ///
+  /// 成功后替换旧封面（若旧封面也在封面目录内则删掉旧文件），原图不会被改动；
+  /// 失败时歌单与旧封面保持原样。调用方用 `result.issue` 映射提示文案
+  /// （[model.playlistCoverIssueMessage]）。
+  Future<model.PlaylistCoverInstallResult> setCoverFromFile(
+      String id, String sourcePath) async {
+    final p = byId(id);
+    if (p == null) {
+      return const model.PlaylistCoverInstallResult(
+          issue: model.PlaylistCoverIssue.playlistMissing, path: '');
+    }
+    final old = p.coverPath.trim();
+    final dataDir = LibraryService.instance.dir;
+    final r = await model.installPlaylistCover(
+      playlistId: id,
+      sourcePath: sourcePath,
+      dataDir: dataDir,
+    );
+    if (!r.ok) return r;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    model.setPlaylistCover(p, r.path, nowMs: now);
+    // 同一路径重复设置（理论上不会，目标名带时间戳）也要刷新排序时间。
+    p.updatedAtMs = now;
+    await _persist();
+    if (old.isNotEmpty && old != r.path) {
+      await model.removePlaylistCoverFile(old, dataDir: dataDir);
+    }
+    return r;
+  }
+
+  /// 清除自定义封面（续81）：回退到首曲封面，并删除数据目录里的旧封面文件。
+  ///
+  /// 歌单不在 / 本来就没有自定义封面 → false，不落盘不通知。
+  Future<bool> clearCover(String id) async {
+    final p = byId(id);
+    if (p == null) return false;
+    final old = p.coverPath.trim();
+    if (old.isEmpty) return false;
+    model.setPlaylistCover(p, '', nowMs: DateTime.now().millisecondsSinceEpoch);
+    await model.removePlaylistCoverFile(old,
+        dataDir: LibraryService.instance.dir);
     await _persist();
     return true;
   }

@@ -19,7 +19,10 @@ import 'dart:io';
 /// - **2**（续50）：多一份 `snapshots`（路径 → 加入时的文件大小/时长/标题）。
 ///   只为「重新定位」提供**内容参照**，**不作为界面元数据来源**——标签改了不会回写，
 ///   展示永远走 index.json / 磁盘标签。读取时 1 和 2 都认，写入统一写 2。
-const kPlaylistSchema = 2;
+/// - **3**（续81）：多一份可选的 `cover`（自定义封面路径；空 / 缺省 = 沿用
+///   首曲封面）。图片由服务复制到 `<数据根>\library\playlist_covers\`，
+///   原图之后移动或删除也不影响显示。读取 1 / 2 / 3，写入统一写 3。
+const kPlaylistSchema = 3;
 
 /// 加入歌单那一刻的文件快照（只用于核对「换位置后还是不是这首」）。
 ///
@@ -68,12 +71,17 @@ class LocalPlaylist {
     Map<String, TrackSnapshot>? snapshots,
     required this.createdAtMs,
     required this.updatedAtMs,
+    String coverPath = '',
   })  : tracks = tracks ?? <String>[],
-        snapshots = snapshots ?? <String, TrackSnapshot>{};
+        snapshots = snapshots ?? <String, TrackSnapshot>{},
+        coverPath = coverPath.trim();
 
   final String id;
   String name;
   final List<String> tracks;
+
+  /// 自定义封面路径（续81）。空串 = 没有自定义封面，界面回退到首曲封面。
+  String coverPath;
 
   /// 路径（小写）→ 加入时的快照。只在重新定位时当参照，不供界面展示。
   final Map<String, TrackSnapshot> snapshots;
@@ -97,6 +105,7 @@ class LocalPlaylist {
         'name': name,
         'createdAtMs': createdAtMs,
         'updatedAtMs': updatedAtMs,
+        if (coverPath.isNotEmpty) 'cover': coverPath,
         'tracks': tracks,
         if (snapshots.isNotEmpty)
           'snapshots': {
@@ -133,6 +142,7 @@ class LocalPlaylist {
           : raw['name'].toString(),
       tracks: list,
       snapshots: snaps,
+      coverPath: raw['cover']?.toString().trim() ?? '',
       createdAtMs: intOf(raw['createdAtMs']),
       updatedAtMs: intOf(raw['updatedAtMs']),
     );
@@ -152,9 +162,9 @@ class LocalPlaylistFile {
       if (!await file.exists()) return <LocalPlaylist>[];
       final raw = jsonDecode(await file.readAsString());
       if (raw is! Map) return <LocalPlaylist>[];
-      // schema 1（只有 tracks）继续可读：升级不能把用户已有歌单读没。
+      // schema 1（只有 tracks）/ 2（快照）继续可读：升级不能把用户已有歌单读没。
       final schema = (raw['schema'] as num?)?.toInt() ?? 0;
-      if (schema != 1 && schema != kPlaylistSchema) {
+      if (schema != 1 && schema != 2 && schema != kPlaylistSchema) {
         return <LocalPlaylist>[];
       }
       final out = <LocalPlaylist>[];
@@ -852,6 +862,239 @@ int backfillSnapshots(
 /// 且不依赖随机数（便于自检复现）。
 String newPlaylistId(int nowMs, int seq) =>
     'p${nowMs.toRadixString(36)}${seq.toRadixString(36)}';
+
+// ---------------------------------------------------------------- 歌单封面（续81）
+
+/// 歌单自定义封面所在子目录（相对 `library/`）。
+const kPlaylistCoverDirName = 'playlist_covers';
+
+/// 单张封面上限：20 MB（超过就拒绝，避免把数据目录吃满 / 解码卡顿）。
+const kPlaylistCoverMaxBytes = 20 * 1024 * 1024;
+
+/// 允许的封面扩展名（小写，无点）。Flutter 的 `Image.file` 对这三种最稳。
+const kPlaylistCoverExtensions = <String>{'png', 'jpg', 'jpeg', 'webp'};
+
+/// 设置 / 清除自定义封面的结果分类（纯数据层，不依赖 Flutter）。
+enum PlaylistCoverIssue {
+  none,
+  emptyPath,
+  unsupportedFormat,
+  missingSource,
+  emptyFile,
+  tooLarge,
+  copyFailed,
+  playlistMissing,
+}
+
+/// 给界面看的一句话结果文案（testable，两个入口共用，避免文案跑偏）。
+String playlistCoverIssueMessage(PlaylistCoverIssue issue) {
+  switch (issue) {
+    case PlaylistCoverIssue.none:
+      return '已设置歌单封面';
+    case PlaylistCoverIssue.emptyPath:
+      return '没有选择图片';
+    case PlaylistCoverIssue.unsupportedFormat:
+      return '封面仅支持 PNG、JPG、WebP 图片';
+    case PlaylistCoverIssue.missingSource:
+      return '找不到这张图片';
+    case PlaylistCoverIssue.emptyFile:
+      return '这张图片是空文件，换一张试试';
+    case PlaylistCoverIssue.tooLarge:
+      return '图片超过 20 MB，换一张小一点的吧';
+    case PlaylistCoverIssue.copyFailed:
+      return '封面保存失败，请检查磁盘空间后重试';
+    case PlaylistCoverIssue.playlistMissing:
+      return '歌单已经不在了';
+  }
+}
+
+/// 解析歌单实际展示的封面：有自定义封面用自定义，否则回退到首曲封面。
+String resolvePlaylistCover(String customCover, String firstTrackCover) {
+  final c = customCover.trim();
+  if (c.isNotEmpty) return c;
+  return firstTrackCover.trim();
+}
+
+/// 设置 / 清除自定义封面的纯规则。
+///
+/// 返回 true 表示真的改了（路径不同）；返回 false 表示无变化（不推
+/// `updatedAtMs`、服务不落盘不通知）。空串即清除，回退到首曲封面。
+bool setPlaylistCover(LocalPlaylist p, String path, {int nowMs = 0}) {
+  final next = path.trim();
+  if (p.coverPath == next) return false;
+  p.coverPath = next;
+  if (nowMs > 0) p.updatedAtMs = nowMs;
+  return true;
+}
+
+/// 封面校验纯函数：扩展名 → 存在 → 空文件 → 体积上限。
+PlaylistCoverIssue validatePlaylistCoverSource(
+  String sourcePath, {
+  required bool exists,
+  required int sizeBytes,
+}) {
+  final path = sourcePath.trim();
+  if (path.isEmpty) return PlaylistCoverIssue.emptyPath;
+  final lower = path.toLowerCase();
+  final dot = lower.lastIndexOf('.');
+  final ext = dot < 0 ? '' : lower.substring(dot + 1);
+  if (!kPlaylistCoverExtensions.contains(ext)) {
+    return PlaylistCoverIssue.unsupportedFormat;
+  }
+  if (!exists) return PlaylistCoverIssue.missingSource;
+  if (sizeBytes <= 0) return PlaylistCoverIssue.emptyFile;
+  if (sizeBytes > kPlaylistCoverMaxBytes) return PlaylistCoverIssue.tooLarge;
+  return PlaylistCoverIssue.none;
+}
+
+/// 由歌单 id 生成安全的封面文件名前缀（只保留 `[A-Za-z0-9_-]`）。
+///
+/// id 来自本地生成（`p<36进制>`），但 JSON 可能被手改 / 迁移；把斜杠与点
+/// 一律换成下划线并加固定前缀，避免 `../x` 这类 id 把文件写到封面目录外。
+String playlistCoverFileBase(String playlistId) {
+  final raw = playlistId.trim();
+  if (raw.isEmpty) return 'pl_empty';
+  final b = StringBuffer('pl_');
+  for (final c in raw.codeUnits) {
+    final safe = (c >= 48 && c <= 57) ||
+        (c >= 65 && c <= 90) ||
+        (c >= 97 && c <= 122) ||
+        c == 45 ||
+        c == 95;
+    b.writeCharCode(safe ? c : 95);
+  }
+  return b.toString();
+}
+
+/// 封面目录路径：`<library 数据目录>/playlist_covers`。
+String playlistCoverDirPath(String dataDir) => _join(dataDir, kPlaylistCoverDirName);
+
+/// 生成一个带时间戳的封面目标路径（每次更换都是新文件名）。
+///
+/// 不用固定 `<id>.img`：`Image.file` 的缓存键只看路径，同名覆盖可能继续显示
+/// 旧图；新文件名 + 删除旧文件更稳，也方便清理孤儿文件。
+String playlistCoverTargetPath({
+  required String dataDir,
+  required String playlistId,
+  required int stampMicros,
+}) =>
+    _join(playlistCoverDirPath(dataDir), '${playlistCoverFileBase(playlistId)}_$stampMicros.img');
+
+/// 安装封面：校验 → 原子写入 `library/playlist_covers/`，返回新路径或失败原因。
+///
+/// 只复制一份到数据目录，原图之后移动 / 删除不影响歌单封面；失败时清理临时
+/// 文件，不留下半截文件。
+Future<PlaylistCoverInstallResult> installPlaylistCover({
+  required String playlistId,
+  required String sourcePath,
+  required String dataDir,
+  int? stampMicros,
+}) async {
+  final src = sourcePath.trim();
+  var exists = false;
+  var size = 0;
+  if (src.isNotEmpty) {
+    try {
+      final f = File(src);
+      exists = await f.exists();
+      if (exists) size = await f.length();
+    } catch (_) {}
+  }
+  final issue = validatePlaylistCoverSource(src, exists: exists, sizeBytes: size);
+  if (issue != PlaylistCoverIssue.none) {
+    return PlaylistCoverInstallResult(issue: issue, path: '');
+  }
+  final stamp = stampMicros ?? DateTime.now().microsecondsSinceEpoch;
+  final dir = Directory(playlistCoverDirPath(dataDir));
+  final targetPath = playlistCoverTargetPath(
+    dataDir: dataDir,
+    playlistId: playlistId,
+    stampMicros: stamp,
+  );
+  final tmp = File('$targetPath.tmp');
+  final target = File(targetPath);
+  try {
+    if (!await dir.exists()) await dir.create(recursive: true);
+    final bytes = await File(src).readAsBytes();
+    await tmp.writeAsBytes(bytes, flush: true);
+    if (await target.exists()) await target.delete();
+    await tmp.rename(target.path);
+    return PlaylistCoverInstallResult(issue: PlaylistCoverIssue.none, path: target.path);
+  } catch (_) {
+    try {
+      if (await tmp.exists()) await tmp.delete();
+    } catch (_) {}
+    return PlaylistCoverInstallResult(issue: PlaylistCoverIssue.copyFailed, path: '');
+  }
+}
+
+/// 删除一张位于封面目录内的封面文件；目录外路径一律拒绝（不碰用户原图）。
+Future<bool> removePlaylistCoverFile(String path, {required String dataDir}) async {
+  final p = path.trim();
+  if (p.isEmpty) return false;
+  final dir = playlistCoverDirPath(dataDir);
+  final parent = File(p).parent.path;
+  if (parent.toLowerCase() != dir.toLowerCase()) return false;
+  try {
+    final f = File(p);
+    if (!await f.exists()) return false;
+    await f.delete();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// 清理封面目录里不再被任何歌单引用的 `.img` 与遗留 `.tmp`（启动时调用）。
+///
+/// 只动 `playlist_covers` 目录里的文件；返回删掉的文件名（排序，便于测试）。
+Future<List<String>> pruneOrphanPlaylistCovers({
+  required String dataDir,
+  required Iterable<String> referencedPaths,
+}) async {
+  final dir = Directory(playlistCoverDirPath(dataDir));
+  if (!await dir.exists()) return const <String>[];
+  final keep = <String>{};
+  for (final raw in referencedPaths) {
+    final p = raw.trim();
+    if (p.isEmpty) continue;
+    if (File(p).parent.path.toLowerCase() == dir.path.toLowerCase()) {
+      keep.add(_baseName(p).toLowerCase());
+    }
+  }
+  final deleted = <String>[];
+  try {
+    await for (final e in dir.list()) {
+      if (e is! File) continue;
+      final name = _baseName(e.path);
+      final lower = name.toLowerCase();
+      final isTmp = lower.endsWith('.tmp');
+      final isImg = lower.endsWith('.img');
+      if (!isTmp && !(isImg && !keep.contains(lower))) continue;
+      try {
+        await e.delete();
+        deleted.add(name);
+      } catch (_) {}
+    }
+  } catch (_) {}
+  deleted.sort();
+  return deleted;
+}
+
+String _baseName(String path) {
+  final i = path.lastIndexOf(RegExp(r'[\\/]'));
+  return i < 0 ? path : path.substring(i + 1);
+}
+
+/// 封面安装结果：`none` + 非空 `path` 才算成功。
+class PlaylistCoverInstallResult {
+  const PlaylistCoverInstallResult({required this.issue, required this.path});
+
+  final PlaylistCoverIssue issue;
+  final String path;
+
+  bool get ok => issue == PlaylistCoverIssue.none && path.isNotEmpty;
+}
 
 String _join(String a, String b) {
   final sep = Platform.pathSeparator;

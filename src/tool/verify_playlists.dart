@@ -788,8 +788,8 @@ Future<void> main() async {
   check('往返保留快照', back[0].snapshots.length == 1 &&
       snapshotOf(back[0], 'c:\\music\\1.flac')?.sizeBytes == 12345 &&
       snapshotOf(back[0], 'c:\\music\\1.flac')?.durationMs == 61000);
-  check('落盘写的是 schema 2',
-      jsonDecode(await f.file.readAsString())['schema'] == 2);
+  check('落盘写的是 schema 3',
+      jsonDecode(await f.file.readAsString())['schema'] == 3);
 
   // schema 1（老版本只有 tracks）必须能读，升级不能把歌单读没。
   await f.file.writeAsString(jsonEncode({

@@ -32,6 +32,7 @@ import 'missing_tracks_sheet.dart';
 import 'playlist_undo_snackbar.dart';
 import 'relink_preview_sheet.dart';
 import 'playlist_actions.dart';
+import 'playlist_cover_sheet.dart';
 
 class LocalPlaylistPage extends StatefulWidget {
   const LocalPlaylistPage({super.key, required this.playlistId});
@@ -127,7 +128,9 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                     PopupMenuButton<String>(
                       tooltip: '歌单操作',
                       onSelected: (v) async {
-                        if (v == 'rename') {
+                        if (v == 'cover') {
+                          await editPlaylistCover(context, p, onToast: _toast);
+                        } else if (v == 'rename') {
                           final name = await askPlaylistName(context, p.name);
                           if (name == null || !mounted) return;
                           // 续63：改名也能撤销——存根（原名 → 新名）交给提示条，
@@ -159,6 +162,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                         }
                       },
                       itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'cover', child: Text('歌单封面…')),
                         PopupMenuItem(value: 'rename', child: Text('重命名')),
                         PopupMenuItem(value: 'export', child: Text('导出为 M3U…')),
                         PopupMenuItem(value: 'delete', child: Text('删除歌单')),
@@ -215,7 +219,10 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           LocalCover(
-                            path: tracks.isEmpty ? '' : tracks.first.coverPath,
+                            path: resolvePlaylistCover(
+                              p.coverPath,
+                              tracks.isEmpty ? '' : tracks.first.coverPath,
+                            ),
                             size: 150,
                             radius: 20,
                           ),

@@ -24,6 +24,7 @@ import 'local_track_menu.dart';
 import 'local_widgets.dart';
 import 'path_prompt.dart';
 import 'playlist_actions.dart';
+import 'playlist_cover_sheet.dart';
 import 'playlist_tile.dart';
 import 'playlist_undo_snackbar.dart';
 import 'tick.dart';
@@ -1005,8 +1006,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                     final p = lists[i];
                     final resolved = _lists.tracksOf(p);
                     final missing = _lists.missingOf(p);
-                    final cover =
+                    final firstCover =
                         resolved.isEmpty ? '' : resolved.first.coverPath;
+                    final cover = resolvePlaylistCover(p.coverPath, firstCover);
                     return PlaylistTile(
                       name: p.name,
                       count: p.count,
@@ -1058,6 +1060,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               ),
             ),
             ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('歌单封面…'),
+              onTap: () => Navigator.of(sheetCtx).pop('cover'),
+            ),
+            ListTile(
               leading: const Icon(Icons.drive_file_rename_outline_rounded),
               title: const Text('重命名歌单'),
               onTap: () => Navigator.of(sheetCtx).pop('rename'),
@@ -1073,6 +1080,12 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       ),
     );
     if (action == null || !context.mounted) return;
+
+    if (action == 'cover') {
+      await editPlaylistCover(context, p,
+          onToast: (msg) => _toastNotice(context, RelinkNotice(msg)));
+      return;
+    }
 
     if (action == 'rename') {
       final name = await askPlaylistName(context, p.name);
