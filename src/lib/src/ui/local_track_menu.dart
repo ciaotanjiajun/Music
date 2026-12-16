@@ -116,37 +116,113 @@ Future<void> showLocalTrackMenu(
     return;
   }
 
+  if (action != 'add' && action != 'new') return;
   final svc = LocalPlaylistService.instance;
   await svc.ensureLoaded();
   if (!context.mounted) return;
-
-  final paths = [for (final t in tracks) t.path];
-
   if (action == 'new') {
-    final name = await _askName(context);
-    if (name == null || !context.mounted) return;
-    // 续65：新建歌单并添加也能撤销——拿回新建存根，点「撤销」把整张歌单删掉
-    // （前提是建完没再动过；动过由数据层拒绝并明说没撤成）。
-    final created = await svc.createDetailed(name, tracks: paths);
-    if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(playlistUndoSnackBar(
-        createPlaylistNoticeFor(created.name, created.count),
-        onUndo: () => _undoCreate(messenger, created),
-      ));
-    return;
+    await _createPlaylistAndAdd(context, svc, tracks);
+  } else {
+    await _addToExistingPlaylist(context, svc, tracks);
   }
+}
 
+/// 多选等入口直接打开「加入歌单」选择：添加到已有歌单 / 新建歌单并添加。
+/// 返回值表示是否真的执行了一个动作（用于曲库页退出多选）；取消返回 false。
+Future<bool> showLocalTracksToPlaylistSheet(
+  BuildContext context,
+  List<LocalTrack> tracks,
+) async {
+  if (tracks.isEmpty) return false;
+  final scheme = Theme.of(context).colorScheme;
+  final action = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetCtx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tracks.length == 1 ? '加入歌单' : '将 ${tracks.length} 首加入歌单',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text('${tracks.length} 首',
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              ],
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.playlist_add_rounded),
+            title: const Text('添加到已有歌单…'),
+            subtitle: const Text('已存在会自动跳过'),
+            onTap: () => Navigator.of(sheetCtx).pop('add'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.playlist_add_circle_outlined),
+            title: const Text('新建歌单并添加'),
+            onTap: () => Navigator.of(sheetCtx).pop('new'),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
+  if (action == null || !context.mounted) return false;
+  final svc = LocalPlaylistService.instance;
+  await svc.ensureLoaded();
+  if (!context.mounted) return false;
+  if (action == 'new') {
+    return _createPlaylistAndAdd(context, svc, tracks);
+  }
+  if (action == 'add') {
+    return _addToExistingPlaylist(context, svc, tracks);
+  }
+  return false;
+}
+
+Future<bool> _createPlaylistAndAdd(
+  BuildContext context,
+  LocalPlaylistService svc,
+  List<LocalTrack> tracks,
+) async {
+  final name = await _askName(context);
+  if (name == null || !context.mounted) return false;
+  final paths = [for (final t in tracks) t.path];
+  // 续65：新建歌单并添加也能撤销——拿回新建存根，点「撤销」把整张歌单删掉
+  // （前提是建完没再动过；动过由数据层拒绝并明说没撤成）。
+  final created = await svc.createDetailed(name, tracks: paths);
+  if (!context.mounted) return true;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return true;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(playlistUndoSnackBar(
+      createPlaylistNoticeFor(created.name, created.count),
+      onUndo: () => _undoCreate(messenger, created),
+    ));
+  return true;
+}
+
+Future<bool> _addToExistingPlaylist(
+  BuildContext context,
+  LocalPlaylistService svc,
+  List<LocalTrack> tracks,
+) async {
+  final paths = [for (final t in tracks) t.path];
   final target = await _pickPlaylist(context, svc.playlists, paths);
-  if (target == null || !context.mounted) return;
+  if (target == null || !context.mounted) return false;
   // 续64：加进已有歌单也能撤销——拿回真的加进去的那几条，点「撤销」按路径移出。
   final added = await svc.addTracksDetailed(target.id, paths);
-  if (!context.mounted) return;
+  if (!context.mounted) return true;
   final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
+  if (messenger == null) return true;
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(playlistUndoSnackBar(
@@ -154,6 +230,7 @@ Future<void> showLocalTrackMenu(
           skipped: paths.length - added.length),
       onUndo: added.isEmpty ? null : () => _undoAdd(messenger, target.id, added),
     ));
+  return true;
 }
 
 /// 撤销「添加到歌单」（续64）：把当时真加进去的那几条按路径移出目标歌单。

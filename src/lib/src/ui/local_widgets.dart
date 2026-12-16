@@ -77,6 +77,7 @@ class LocalTrackTile extends StatelessWidget {
     this.showCover = false,
     this.dense = true,
     this.onMenu,
+    this.onLongPress,
     this.checked,
     this.playCount = 0,
     this.note,
@@ -97,6 +98,9 @@ class LocalTrackTile extends StatelessWidget {
   /// 行尾「⋯」：打开曲目菜单（添加到歌单等）。为空则不画按钮，
   /// 歌单页这类「行尾已经有操作」的场景就不重复放。
   final VoidCallback? onMenu;
+
+  /// 长按整行（续86：曲库多选入口；歌单页不传则保持原行为）。
+  final VoidCallback? onLongPress;
 
   /// 播放次数（S1.7）：>0 时在副标题末尾加「听过 N 次」，0 不占地方。
   /// 放在**文字**里而不是行尾控件：尾部放 Row 会丢图（红线 27/32）。
@@ -187,6 +191,7 @@ class LocalTrackTile extends StatelessWidget {
               ),
             ),
       onTap: onTap,
+      onLongPress: onLongPress,
     );
   }
 }

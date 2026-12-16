@@ -10,6 +10,7 @@ import '../library/listen_review.dart';
 import '../library/local_playlist.dart';
 import '../library/local_playlist_service.dart';
 import '../library/local_search.dart';
+import '../library/local_selection.dart';
 import '../library/local_track.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
@@ -23,6 +24,7 @@ import 'local_album_page.dart';
 import 'local_artist_page.dart';
 import 'local_playlist_page.dart';
 import 'local_search_history_bar.dart';
+import 'local_selection_bar.dart';
 import 'local_track_menu.dart';
 import 'local_widgets.dart';
 import 'path_prompt.dart';
@@ -68,6 +70,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   /// 是「页内返回箭头」、一页是「新页面带 AppBar」。
   FolderBucket? _folder;
 
+  /// 续86：本地曲库批量多选状态（只在歌曲页签 / 搜索结果 / 文件夹视图生效，
+  /// 切换页签、搜索词或进/出文件夹时退出并清空，避免隐藏路径串到别的视图）。
+  LocalSelection _selection = LocalSelection.idle;
+
   bool _booted = false;
 
   @override
@@ -108,7 +114,87 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     _play(copy, 0);
   }
 
-  void _closeDrill() => setState(() => _folder = null);
+  void _closeDrill() => setState(() {
+        _folder = null;
+        _selection = LocalSelection.idle;
+      });
+
+  // ------------------------------------------------------------ 批量多选（续86）
+
+  /// 当前多选作用域：文件夹视图 → 搜索命中 → 歌曲页签（都按屏幕显示顺序排）。
+  List<LocalTrack> _selectionPool() {
+    if (_folder != null) return _sorted(_folder!.tracks);
+    if (_query.trim().isNotEmpty) return _sorted(_lib.search(_query));
+    if (_tab == 0) return _sorted(_lib.tracks);
+    return const <LocalTrack>[];
+  }
+
+  bool get _canSelect =>
+      _folder != null || _query.trim().isNotEmpty || _tab == 0;
+
+  void _enterSelection() {
+    if (!_canSelect) return;
+    setState(() {
+      if (_selection.active) return;
+      _selection = _selection.enter();
+    });
+  }
+
+  void _exitSelection() {
+    if (!_selection.active) return;
+    setState(() => _selection = LocalSelection.idle);
+  }
+
+  void _toggleSelected(LocalTrack t) {
+    setState(() => _selection = _selection.toggle(t));
+  }
+
+  void _toggleSelectAll() {
+    final pool = _selectionPool();
+    setState(() => _selection = _selection.toggleAll(pool));
+  }
+
+  Future<void> _selectionPlayNext() async {
+    final tracks = _selection.resolve(_selectionPool());
+    if (tracks.isEmpty) return;
+    final player = context.read<PlayerController>();
+    final ok = await player.playNext([for (final t in tracks) t.toSong()]);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(ok
+              ? (tracks.length == 1
+                  ? '已设为下一首'
+                  : '已按顺序设为下一首（${tracks.length} 首）')
+              : '所选歌曲只有当前正在播放的这一首'),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ));
+    }
+    if (ok) setState(() => _selection = LocalSelection.idle);
+  }
+
+  Future<void> _selectionAddToPlaylist() async {
+    final tracks = _selection.resolve(_selectionPool());
+    if (tracks.isEmpty) return;
+    final done = await showLocalTracksToPlaylistSheet(context, tracks);
+    if (done && mounted) setState(() => _selection = LocalSelection.idle);
+  }
+
+  Widget _selectionBar() {
+    final pool = _selectionPool();
+    return LocalSelectionBar(
+      selectedCount: _selection.countIn(pool),
+      allSelected: _selection.allSelected(pool),
+      onToggleAll: _toggleSelectAll,
+      onPlayNext: _selectionPlayNext,
+      onAddToPlaylist: _selectionAddToPlaylist,
+      onExit: _exitSelection,
+    );
+  }
 
   /// 断点续播卡片（S1.10 / S1.14 多条候选）。
   ///
@@ -355,7 +441,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                           icon: const Icon(Icons.close_rounded, size: 18),
                           onPressed: () {
                             _search.clear();
-                            setState(() => _query = '');
+                            setState(() {
+                              _query = '';
+                              _selection = LocalSelection.idle;
+                            });
                           },
                         ),
                   filled: true,
@@ -367,7 +456,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                 ),
                 textInputAction: TextInputAction.search,
                 onSubmitted: _rememberSearch,
-                onChanged: (v) => setState(() => _query = v),
+                onChanged: (v) => setState(() {
+                  _query = v;
+                  if (_selection.active) _selection = LocalSelection.idle;
+                }),
               ),
             ),
             _searchHintRow(scheme),
@@ -384,6 +476,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               Expanded(child: _empty(context, scheme))
             else
               Expanded(child: _content(context, scheme, currentPath)),
+            if (_selection.active && _canSelect) _selectionBar(),
           ],
         );
       },
@@ -413,16 +506,29 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
             ),
           ),
-          TextButton(
-            onPressed: _openSearchSyntax,
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(0, 30),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.compact,
+          if (!_selection.active && _canSelect && _selectionPool().isNotEmpty)
+            TextButton(
+              key: const ValueKey('local-selection-enter'),
+              onPressed: _enterSelection,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('多选', style: TextStyle(fontSize: 12)),
             ),
-            child: const Text('搜索语法', style: TextStyle(fontSize: 12)),
-          ),
+          if (!_selection.active)
+            TextButton(
+              onPressed: _openSearchSyntax,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('搜索语法', style: TextStyle(fontSize: 12)),
+            ),
         ],
       ),
     );
@@ -434,7 +540,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
-    setState(() => _query = text);
+    setState(() {
+      _query = text;
+      _selection = LocalSelection.idle;
+    });
   }
 
   /// 记录一次本地搜索（回车 / 选语法示例 / 点历史词条时调用；空串会被纯规则忽略）。
@@ -631,7 +740,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                   ButtonSegment(value: 5, label: Text('最近')),
                 ],
                 selected: {_tab},
-                onSelectionChanged: (s) => setState(() => _tab = s.first),
+                onSelectionChanged: (s) => setState(() {
+                  _tab = s.first;
+                  _selection = LocalSelection.idle;
+                }),
               ),
               const Spacer(),
               // 排序只对「歌曲」页签有意义。放在这一行尾部而不是上方按钮排里：
@@ -757,13 +869,25 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         final t = tracks[i];
         final playing = currentPath != null &&
             currentPath.toLowerCase() == t.path.toLowerCase();
+        final selecting = _selection.active;
+        final selected = selecting && _selection.isSelected(t);
         return LocalTrackTile(
           track: t,
           playing: playing,
           showCover: true,
           playCount: PlayStatsService.instance.countOf(t.path),
-          onTap: () => _play(tracks, i),
-          onMenu: () => showLocalTrackMenu(context, [t]),
+          checked: selecting ? selected : null,
+          onTap: selecting ? () => _toggleSelected(t) : () => _play(tracks, i),
+          onLongPress: _canSelect
+              ? () {
+                  if (_selection.active) {
+                    _toggleSelected(t);
+                  } else {
+                    setState(() => _selection = _selection.enter().toggle(t));
+                  }
+                }
+              : null,
+          onMenu: selecting ? null : () => showLocalTrackMenu(context, [t]),
         );
       },
     );
@@ -1337,7 +1461,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               style: const TextStyle(fontSize: 11)),
           trailing: Text('${f.tracks.length} 首',
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-          onTap: () => setState(() => _folder = f),
+          onTap: () => setState(() {
+                        _folder = f;
+                        _selection = LocalSelection.idle;
+                      }),
         );
       },
     );
