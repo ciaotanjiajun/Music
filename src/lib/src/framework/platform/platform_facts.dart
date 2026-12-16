@@ -137,7 +137,11 @@ class PlatformFacts {
   /// - Windows：主目录的 `Music` / `音乐`，再试 C..H 各盘的 `Music` / `音乐` / `歌曲`
   /// - macOS：`~/Music` / `~/音乐`
   /// - Linux：`$XDG_MUSIC_DIR`（若有）、`~/Music` / `~/音乐`
-  /// - 移动端：空（要接 SAF / path_provider，属 S1.5）
+  /// - Android：`$EXTERNAL_STORAGE/Music`（若有）、`/storage/emulated/0/Music`（及 `音乐`），
+  ///   再补 `$HOME/Music`；没有 SAF / path_provider 依赖时也能找到用户放进
+  ///   「音乐」文件夹的本地曲目。**不扫 Download**（保持「只收音乐语义目录」口径）。
+  /// - iOS：沙箱 `$HOME/Documents/Music`（及 `音乐`）与 iCloud Drive 的 `Music`。
+  ///   沙箱外目录系统不允许直接读，用户可通过「指定文件夹」补充。
   List<String> defaultMusicRoots() {
     final home = homeDir;
     final out = <String>[];
@@ -152,7 +156,34 @@ class PlatformFacts {
       out.add(p);
     }
 
-    if (isMobile) return const [];
+    // S1.5 移动端：平台没有 path_provider 时按系统公开约定找「音乐」目录。
+    // 不访问 Download / DCIM / 根目录——保持与桌面一致的「只扫音乐语义目录」。
+    if (isAndroid) {
+      final external = envValue('EXTERNAL_STORAGE');
+      if (external != null) {
+        add(_join(external, 'Music'));
+        add(_join(external, '音乐'));
+      }
+      add('/storage/emulated/0/Music');
+      add('/storage/emulated/0/音乐');
+      if (home.isNotEmpty) {
+        add(_join(home, 'Music'));
+        add(_join(home, '音乐'));
+      }
+      return out;
+    }
+    if (isIOS) {
+      if (home.isNotEmpty) {
+        add(_join(_join(home, 'Documents'), 'Music'));
+        add(_join(_join(home, 'Documents'), '音乐'));
+        add(_join(
+            _join(
+                _join(_join(home, 'Library'), 'Mobile Documents'),
+                'com~apple~CloudDocs'),
+            'Music'));
+      }
+      return out;
+    }
 
     // Linux 的 XDG 用户目录是「用户自己声明的音乐目录」，优先于约定路径。
     if (isLinux) {

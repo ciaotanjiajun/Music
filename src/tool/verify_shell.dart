@@ -166,8 +166,41 @@ Future<void> main() async {
   check('facts.android.libName', and.nativeLibFileName == 'libmusic_core.so',
       and.nativeLibFileName);
   check('facts.android.dataRoot.empty', and.dataRoot('音乐').isEmpty);
-  check('facts.android.roots.empty', and.defaultMusicRoots().isEmpty);
+  check('facts.android.roots.standard',
+      and.defaultMusicRoots().join('|') ==
+          '/storage/emulated/0/Music|/storage/emulated/0/音乐',
+      and.defaultMusicRoots().join('|'));
+  final andExt = mk('android', {
+    'EXTERNAL_STORAGE': '/storage/1A2B',
+    'HOME': '/data/user/0/app',
+  }, exists: (p) =>
+      p == '/storage/1A2B/Music' || p == '/data/user/0/app/音乐');
+  check('facts.android.roots.externalAndHomeFiltered',
+      andExt.defaultMusicRoots().join('|') ==
+          '/storage/1A2B/Music|/data/user/0/app/音乐',
+      andExt.defaultMusicRoots().join('|'));
+  check('facts.android.roots.noDownload',
+      andExt.defaultMusicRoots().every((p) => !p.contains('Download')));
+  final andEmu = mk('android', {}, exists: (p) => p == '/storage/emulated/0/Music');
+  check('facts.android.roots.existsFiltered',
+      andEmu.defaultMusicRoots().join('|') == '/storage/emulated/0/Music',
+      andEmu.defaultMusicRoots().join('|'));
   check('facts.android.isMobile', and.isMobile && !and.isDesktop);
+  final ios = mk('ios', {
+    'HOME': '/var/mobile/Containers/Data/Application/X',
+  });
+  check('facts.ios.libName', ios.nativeLibFileName == 'libmusic_core.dylib');
+  check('facts.ios.isMobile', ios.isMobile);
+  check('facts.ios.roots', ios.defaultMusicRoots().join('|') ==
+      '/var/mobile/Containers/Data/Application/X/Documents/Music|'
+          '/var/mobile/Containers/Data/Application/X/Documents/音乐|'
+          '/var/mobile/Containers/Data/Application/X/Library/Mobile Documents/com~apple~CloudDocs/Music',
+      ios.defaultMusicRoots().join('|'));
+  final iosFiltered = mk('ios', {'HOME': '/h'},
+      exists: (p) => p == '/h/Documents/Music');
+  check('facts.ios.roots.existsFiltered',
+      iosFiltered.defaultMusicRoots().join('|') == '/h/Documents/Music',
+      iosFiltered.defaultMusicRoots().join('|'));
 
   // 打开目录的命令：三个平台三种写法，别再写死 explorer.exe。
   check('facts.win.openDir', win.openDirCommand(r'C:\x').join('|') == r'explorer.exe|C:\x',

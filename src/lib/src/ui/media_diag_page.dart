@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../app_version.dart';
+import '../framework/platform/file_picker.dart';
 import '../framework/platform/platform_shell.dart';
+import '../library/media_diag_report.dart';
 import '../services/rust_core.dart';
 import '../state/player_controller.dart';
+import 'path_prompt.dart';
 
 /// 媒体会话诊断页。
 ///
@@ -69,6 +73,71 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
 
   String _hr(int v) =>
       '0x${(v & 0xFFFFFFFF).toRadixString(16).toUpperCase().padLeft(8, '0')}';
+
+  String _buildReport(PlayerController player, DateTime now) {
+    final shell = PlatformShell.instance;
+    final song = player.current;
+    return buildMediaDiagReport(
+      now: now,
+      appVersion: AppVersion.full,
+      shellId: shell.id,
+      hasNativeCore: shell.hasNativeCore,
+      hasMediaSession: shell.hasMediaSession,
+      hasTray: shell.hasTray,
+      hasFloatLyric: shell.hasFloatLyric,
+      hasSystemIdle: shell.hasSystemIdle,
+      diag: _diag,
+      hwnd: _hwnd,
+      trayAlive: _tray,
+      mainVisible: _mainVisible,
+      songName: song?.name,
+      songArtist: song?.artists.join(' / '),
+      songAlbum: song?.album,
+      coverUrl: song?.coverUrl,
+      durationMs: song?.durationMs,
+      logLines: _log,
+    );
+  }
+
+  Future<void> _exportReport(PlayerController player) async {
+    final now = DateTime.now();
+    final report = _buildReport(player, now);
+    final name = diagReportFileName(now);
+    String? path;
+    try {
+      if (PlatformShell.instance.hasNativeFileDialog) {
+        path = await pickSaveFile(
+          title: '导出媒体会话诊断报告',
+          filter: '文本文件 (*.txt)',
+          pattern: '*.txt',
+          defaultName: name,
+          defExt: 'txt',
+        );
+      } else {
+        if (!mounted) return;
+        path = await promptPath(
+          context,
+          title: '导出媒体会话诊断报告',
+          hint: '输入要保存的完整路径，例如 /home/me/$name',
+          initial: name,
+          mustExist: false,
+        );
+      }
+      if (path == null || path.trim().isEmpty) return;
+      var out = path.trim();
+      if (!out.toLowerCase().endsWith('.txt')) out = '$out.txt';
+      await File(out).writeAsString(report, flush: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('诊断报告已导出：$out')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导出失败：$e')),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -170,21 +239,19 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
                   ),
                   OutlinedButton.icon(
                     onPressed: () {
-                      final buf = StringBuffer()
-                        ..writeln('会话就绪=${ready ? 1 : 0}')
-                        ..writeln('主窗句柄=${_hwnd.toRadixString(16)}')
-                        ..writeln('最近 HRESULT=${_hr(lastHr)}')
-                        ..writeln('成功/失败=$ok/$fail')
-                        ..writeln('媒体键事件=$buttons')
-                        ..writeln('托盘=${_tray ? 1 : 0}')
-                        ..writeln('曲目=${song?.name ?? "-"} / ${song?.artists.join("/") ?? "-"}');
-                      Clipboard.setData(ClipboardData(text: buf.toString()));
+                      final buf = _buildReport(player, DateTime.now());
+                      Clipboard.setData(ClipboardData(text: buf));
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('诊断信息已复制')),
                       );
                     },
                     icon: const Icon(Icons.copy_all_rounded),
-                    label: const Text('复制摘要'),
+                    label: const Text('复制报告'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _exportReport(player),
+                    icon: const Icon(Icons.save_alt_rounded),
+                    label: const Text('导出报告…'),
                   ),
                 ],
               ),
