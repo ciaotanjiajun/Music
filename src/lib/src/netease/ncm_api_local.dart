@@ -690,15 +690,38 @@ class NcmApiLocal {
     await _weapi('playlist/$id/subscribe', {'t': t});
   }
 
-  /// 歌单改名（也可带描述）。对齐官方 playlist/name/update / playlist/desc/update。
+  /// 歌单改名（也可带描述）。
+  ///
+  /// 续70 真机实测（`sources\netease\tool\probe_rename_live.dart`）：
+  /// `playlist/name/update` 返回 `code=404 接口未找到！`；
+  /// `playlist/update/name` 返回 `code=200` 且详情名字已变。与插件 `ncm.dart` 同步。
   Future<void> playlistUpdate(int id,
       {String? name, String? description}) async {
     if (name != null) {
-      await _weapi('playlist/name/update', {'id': '$id', 'name': name});
+      await _weapiFirstOk(
+        const ['playlist/update/name', 'playlist/name/update'],
+        {'id': '$id', 'name': name},
+      );
     }
     if (description != null) {
       await _weapi('playlist/desc/update', {'id': '$id', 'desc': description});
     }
+  }
+
+  /// 依次尝试多个端点路径：只有 404/400（端点或参数不认）才换下一条，
+  /// 其它错误（未登录、风控、无权限等）原样抛出。
+  Future<Map<String, dynamic>> _weapiFirstOk(
+      List<String> paths, Map<String, dynamic> payload) async {
+    NcmException? last;
+    for (final path in paths) {
+      try {
+        return await _weapi(path, payload);
+      } on NcmException catch (e) {
+        last = e;
+        if (e.code != 404 && e.code != 400) rethrow;
+      }
+    }
+    throw last!;
   }
 
   /// 删除自己的歌单。对齐官方 playlist_delete.js 真实请求形态：
