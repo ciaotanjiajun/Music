@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../app_version.dart';
+import '../library/app_release.dart' as app_release;
 import 'profile_store.dart';
 
 /// 检查更新过程中的可预期错误（网络、限流、缺少资产等）。
@@ -116,15 +117,9 @@ class UpdateService {
 
       final rawList = jsonDecode(utf8.decode(resp.bodyBytes));
       final list = rawList is List ? rawList : const <dynamic>[];
-      Map<String, dynamic>? map;
-      for (final e in list) {
-        if (e is! Map) continue;
-        if (e['draft'] == true || e['prerelease'] == true) continue;
-        final name = (e['tag_name'] as String?) ?? '';
-        if (!isAppReleaseTag(name)) continue;
-        map = Map<String, dynamic>.from(e);
-        break;
-      }
+      // **续81**：不取第一条，扫描全部并按版本号取最大——GitHub 列表在两位数
+      // 构建号（.10 vs .9）下不按版本排序，取第一条会漏掉真正最新版。
+      final map = app_release.pickLatestAppRelease(list);
       if (map == null) throw UpdateException('仓库还没有发布版本');
 
       final rawTag = (map['tag_name'] as String?) ?? '';
@@ -162,43 +157,22 @@ class UpdateService {
     }
   }
 
-  /// `v2026.12.13.3` → `2026.12.13.3`
-  static String normalize(String raw) =>
-      raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+  /// `v2026.12.13.3` → `2026.12.13.3`（实现见纯 Dart 的 [app_release]）。
+  static String normalize(String raw) => app_release.normalizeAppTag(raw);
 
   /// 主程序发布的 tag 形状：`v` + 四位年份开头的 CalVer（`v2026.12.14.32`）。
   ///
   /// 与 `framework\plugin\plugin_release.dart` 的 `isAppReleaseTag` 同一条正则；
   /// 这里留一份是因为 `update_service.dart` 不依赖插件层。
   static bool isAppReleaseTag(String tag) =>
-      RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}(\.\d+)?$').hasMatch(tag.trim());
+      app_release.isAppReleaseTag(tag);
 
-  /// 四段 CalVer 逐段比较：>0 表示 [remote] 更新。
-  static int compare(String remote, String local) {
-    final a = _segments(remote);
-    final b = _segments(local);
-    for (var i = 0; i < 4; i++) {
-      if (a[i] != b[i]) return a[i] - b[i];
-    }
-    return 0;
-  }
+  /// 四段 CalVer 逐段数字比较：>0 表示 [remote] 更新。
+  static int compare(String remote, String local) =>
+      app_release.compareAppVersions(remote, local);
 
-  static bool isNewer(String remote, String local) => compare(remote, local) > 0;
-
-  static List<int> _segments(String v) {
-    final parts = normalize(v).split(RegExp(r'[.\-+_ ]'));
-    final out = <int>[];
-    for (final p in parts) {
-      final m = RegExp(r'^\d+').firstMatch(p);
-      if (m == null) break;
-      out.add(int.parse(m.group(0)!));
-      if (out.length == 4) break;
-    }
-    while (out.length < 4) {
-      out.add(0);
-    }
-    return out;
-  }
+  static bool isNewer(String remote, String local) =>
+      app_release.isNewerAppVersion(remote, local);
 
   /// 下载到 `<数据根>\update\`，边下边算 SHA-256。
   Future<File> download(
