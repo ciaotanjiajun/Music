@@ -14,6 +14,7 @@ import '../library/local_track.dart';
 import '../library/relink_flow.dart';
 import '../state/player_controller.dart';
 import 'playlist_undo_snackbar.dart';
+import 'track_info_sheet.dart';
 
 /// 打开曲目「更多」菜单。[tracks] 是要操作的目标（一首或多首）。
 Future<void> showLocalTrackMenu(
@@ -69,12 +70,26 @@ Future<void> showLocalTrackMenu(
             title: const Text('新建歌单并添加'),
             onTap: () => Navigator.of(sheetCtx).pop('new'),
           ),
+          if (tracks.length == 1)
+            ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: const Text('歌曲信息'),
+              subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
+              onTap: () => Navigator.of(sheetCtx).pop('info'),
+            ),
           const SizedBox(height: 8),
         ],
       ),
     ),
   );
   if (action == null || !context.mounted) return;
+
+  if (action == 'info') {
+    if (tracks.length == 1) {
+      await showLocalTrackInfoSheet(context, tracks.first);
+    }
+    return;
+  }
 
   if (action == 'next') {
     final player = context.read<PlayerController>();

@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../library/ab_repeat.dart';
+import '../library/library_service.dart';
+import '../library/local_track.dart';
 import '../library/lyric_offset.dart';
 import '../services/download_manager.dart';
 import '../state/auth_controller.dart';
@@ -13,7 +15,10 @@ import 'ab_repeat_sheet.dart';
 import 'net_image.dart';
 import 'artist_page.dart';
 import 'album_page.dart';
+import 'local_album_page.dart';
+import 'local_artist_page.dart';
 import 'lyric_offset_sheet.dart';
+import 'track_info_sheet.dart';
 
 /// 「我喜欢的音乐」特殊歌单判定（与歌单页同口径）。
 /// 官方口径：这是系统自建的特殊歌单，走红心按钮，不进「添加到歌单」列表。
@@ -143,10 +148,12 @@ void showSongActions(BuildContext context, Song song,
   );
 }
 
-/// 歌曲信息面板：基本信息 + 直接跳转歌手 / 专辑。
+/// 歌曲信息面板：在线曲目看基本信息 + 跳歌手 / 专辑；
+/// 本地曲目（能按 `filePath` 在本地曲库查到）直接展示本地详情面板（续82）。
 void showSongInfo(BuildContext context, Song song) {
   showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => _SongInfoSheet(song: song),
   );
@@ -164,6 +171,49 @@ class _SongInfoSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 续82：本地曲目展示完整本地详情（标签 / 音频参数 / 路径 / 复制与定位），
+    // 并修掉原先「本地歌曲不支持跳转」的误导文案——本地也有专辑 / 歌手页。
+    final filePath = song.filePath;
+    final local = (filePath != null && filePath.isNotEmpty)
+        ? LibraryService.instance.trackOf(filePath)
+        : null;
+    if (local != null) {
+      final lib = LibraryService.instance;
+      AlbumBucket? album;
+      for (final a in lib.albums) {
+        if (a.tracks.any((t) => t.key == local.key)) {
+          album = a;
+          break;
+        }
+      }
+      ArtistBucket? artist;
+      for (final a in lib.artists) {
+        if (a.tracks.any((t) => t.key == local.key)) {
+          artist = a;
+          break;
+        }
+      }
+      void goLocalAlbum() {
+        final nav = Navigator.of(context, rootNavigator: true);
+        nav.pop();
+        nav.push(MaterialPageRoute(
+            builder: (_) => LocalAlbumPage(album: album!)));
+      }
+
+      void goLocalArtist() {
+        final nav = Navigator.of(context, rootNavigator: true);
+        nav.pop();
+        nav.push(MaterialPageRoute(
+            builder: (_) => LocalArtistPage(artist: artist!)));
+      }
+
+      return TrackInfoPanel(
+        track: local,
+        onViewAlbum: album == null ? null : goLocalAlbum,
+        onViewArtist: artist == null ? null : goLocalArtist,
+      );
+    }
+
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final artistId = song.artistIds.isNotEmpty ? song.artistIds.first : 0;
