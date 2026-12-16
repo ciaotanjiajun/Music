@@ -1,4 +1,5 @@
-/// 本地曲目的「更多」菜单：目前只有一件事——**添加到歌单**。
+/// 本地曲目的「更多」菜单：下一首播放 / 添加到播放队列 / 添加到歌单 /
+/// 新建歌单并添加 / 歌词文件 / 歌曲信息。
 ///
 /// 为什么不直接做右键 ContextMenu：Flutter 桌面右键要自己拦 secondary tap，
 /// 而曲目行本身是可点播放的；用行尾「⋯」按钮 + 底部弹层更稳、也更好让用户发现。
@@ -11,6 +12,7 @@ import 'package:provider/provider.dart';
 import '../library/local_playlist.dart';
 import '../library/local_playlist_service.dart';
 import '../library/local_track.dart';
+import '../library/queue_append.dart';
 import '../library/relink_flow.dart';
 import '../state/player_controller.dart';
 import 'lyric_file_sheet.dart';
@@ -60,6 +62,17 @@ Future<void> showLocalTrackMenu(
                   : '${tracks.length} 首按顺序排到当前曲之后',
             ),
             onTap: () => Navigator.of(sheetCtx).pop('next'),
+          ),
+          ListTile(
+            key: const ValueKey('local-menu-add-queue'),
+            leading: const Icon(Icons.queue_music_rounded),
+            title: const Text('添加到播放队列'),
+            subtitle: Text(
+              tracks.length == 1
+                  ? '加到队列末尾，不打断正在播的'
+                  : '${tracks.length} 首按顺序加到队列末尾',
+            ),
+            onTap: () => Navigator.of(sheetCtx).pop('queue'),
           ),
           ListTile(
             leading: const Icon(Icons.playlist_add_rounded),
@@ -113,6 +126,23 @@ Future<void> showLocalTrackMenu(
     final ok = await player.playNext([for (final t in tracks) t.toSong()]);
     if (!context.mounted) return;
     _toast(context, ok ? '已设为下一首' : '这首正在播放');
+    return;
+  }
+
+  if (action == 'queue') {
+    final player = context.read<PlayerController>();
+    final wasEmpty = player.queue.isEmpty;
+    final songs = [for (final t in tracks) t.toSong()];
+    final added = await player.addToQueue(songs);
+    if (!context.mounted) return;
+    _toast(
+      context,
+      queueAppendNotice(
+        added: added,
+        skipped: songs.length - added,
+        started: wasEmpty && added > 0,
+      ),
+    );
     return;
   }
 

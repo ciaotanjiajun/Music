@@ -1,7 +1,7 @@
 name: music
 description: 音乐 - Flutter 网易云音乐第三方播放器（登录 / 歌单 / 每日推荐 / 定时关闭 / 睡眠自动暂停）
 publish_to: 'none'
-version: 2026.12.16+2026121616
+version: 2026.12.16+2026121617
 environment:
   sdk: '>=3.0.0 <4.0.0'
 

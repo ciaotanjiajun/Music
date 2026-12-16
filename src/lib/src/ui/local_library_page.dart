@@ -14,6 +14,7 @@ import '../library/local_selection.dart';
 import '../library/local_track.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
+import '../library/queue_append.dart';
 import '../library/resume_point.dart';
 import '../library/resume_service.dart';
 import '../library/relink_flow.dart';
@@ -177,6 +178,31 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (ok) setState(() => _selection = LocalSelection.idle);
   }
 
+  Future<void> _selectionAddToQueue() async {
+    final tracks = _selection.resolve(_selectionPool());
+    if (tracks.isEmpty) return;
+    final player = context.read<PlayerController>();
+    final wasEmpty = player.queue.isEmpty;
+    final songs = [for (final t in tracks) t.toSong()];
+    final added = await player.addToQueue(songs);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(queueAppendNotice(
+            added: added,
+            skipped: songs.length - added,
+            started: wasEmpty && added > 0,
+          )),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ));
+    }
+    if (added > 0) setState(() => _selection = LocalSelection.idle);
+  }
+
   Future<void> _selectionAddToPlaylist() async {
     final tracks = _selection.resolve(_selectionPool());
     if (tracks.isEmpty) return;
@@ -191,6 +217,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       allSelected: _selection.allSelected(pool),
       onToggleAll: _toggleSelectAll,
       onPlayNext: _selectionPlayNext,
+      onAddToQueue: _selectionAddToQueue,
       onAddToPlaylist: _selectionAddToPlaylist,
       onExit: _exitSelection,
     );

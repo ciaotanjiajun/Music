@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// 本地曲库多选底部操作条（续86）。
+/// 本地曲库多选底部操作条（续86；续87 顶部加「加入队列」）。
 ///
 /// Material 3 纯色（surfaceContainerLow + 顶部 outlineVariant 分隔线），无渐变、
 /// 不依赖 Provider / 服务，便于 widget 测试与 golden。按钮全为文字 + 已有图标，
@@ -12,6 +12,7 @@ class LocalSelectionBar extends StatelessWidget {
     required this.allSelected,
     required this.onToggleAll,
     required this.onPlayNext,
+    required this.onAddToQueue,
     required this.onAddToPlaylist,
     required this.onExit,
   });
@@ -24,6 +25,7 @@ class LocalSelectionBar extends StatelessWidget {
 
   final VoidCallback onToggleAll;
   final VoidCallback onPlayNext;
+  final VoidCallback onAddToQueue;
   final VoidCallback onAddToPlaylist;
   final VoidCallback onExit;
 
@@ -48,12 +50,26 @@ class LocalSelectionBar extends StatelessWidget {
               Icon(Icons.check_circle_rounded,
                   size: 18, color: scheme.primary),
               const SizedBox(width: 6),
-              Text(
-                '已选 $selectedCount 首',
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w700),
+              Expanded(
+                child: Text(
+                  '已选 $selectedCount 首',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w700),
+                ),
               ),
-              const Spacer(),
+              TextButton(
+                key: const ValueKey('local-selection-add-queue'),
+                onPressed: hasSelection ? onAddToQueue : null,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('加入队列', style: TextStyle(fontSize: 12)),
+              ),
               TextButton(
                 key: const ValueKey('local-selection-toggle-all'),
                 onPressed: onToggleAll,

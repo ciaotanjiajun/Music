@@ -1,4 +1,4 @@
-// 本地曲库多选底部条测试（续86）：渲染 / 回调 / 全选态 / 0 选禁用 / 320 宽不溢出 / 曲目行长按与勾选 / golden。
+// 本地曲库多选底部条测试（续86；续87 加「加入队列」）：渲染 / 回调 / 全选态 / 0 选禁用 / 320 宽不溢出 / 曲目行长按与勾选 / golden。
 
 import 'dart:io';
 
@@ -36,6 +36,7 @@ Widget _bar({
   bool allSelected = false,
   VoidCallback? onToggleAll,
   VoidCallback? onPlayNext,
+  VoidCallback? onAddToQueue,
   VoidCallback? onAddToPlaylist,
   VoidCallback? onExit,
 }) =>
@@ -44,6 +45,7 @@ Widget _bar({
       allSelected: allSelected,
       onToggleAll: onToggleAll ?? () {},
       onPlayNext: onPlayNext ?? () {},
+      onAddToQueue: onAddToQueue ?? () {},
       onAddToPlaylist: onAddToPlaylist ?? () {},
       onExit: onExit ?? () {},
     );
@@ -57,9 +59,10 @@ void main() {
     );
   });
 
-  testWidgets('渲染已选数量与文案，并响应四个回调', (tester) async {
+  testWidgets('渲染已选数量与文案，并响应五个回调', (tester) async {
     var toggleAll = 0;
     var playNext = 0;
+    var addQueue = 0;
     var add = 0;
     var exit = 0;
     await tester.pumpWidget(_host(SizedBox(
@@ -69,16 +72,19 @@ void main() {
         allSelected: false,
         onToggleAll: () => toggleAll++,
         onPlayNext: () => playNext++,
+        onAddToQueue: () => addQueue++,
         onAddToPlaylist: () => add++,
         onExit: () => exit++,
       ),
     )));
     await tester.pumpAndSettle();
     expect(find.text('已选 3 首'), findsOneWidget);
+    expect(find.text('加入队列'), findsOneWidget);
     expect(find.text('全选'), findsOneWidget);
     expect(find.text('退出多选'), findsOneWidget);
     expect(find.text('下一首播放'), findsOneWidget);
     expect(find.text('加入歌单…'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('local-selection-add-queue')));
     await tester.tap(find.byKey(const ValueKey('local-selection-toggle-all')));
     await tester.tap(find.byKey(const ValueKey('local-selection-play-next')));
     await tester.tap(find.byKey(const ValueKey('local-selection-add')));
@@ -86,6 +92,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(toggleAll, 1);
     expect(playNext, 1);
+    expect(addQueue, 1);
     expect(add, 1);
     expect(exit, 1);
     expect(tester.takeException(), isNull);
@@ -111,10 +118,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('0 首选中时禁用下一首播放与加入歌单，但全选与退出仍可用', (tester) async {
+  testWidgets('0 首选中时禁用下一首播放、加入队列与加入歌单，但全选与退出仍可用', (tester) async {
     var toggleAll = 0;
     var exit = 0;
     var playNext = 0;
+    var addQueue = 0;
     var add = 0;
     await tester.pumpWidget(_host(SizedBox(
       width: 640,
@@ -123,6 +131,7 @@ void main() {
         onToggleAll: () => toggleAll++,
         onExit: () => exit++,
         onPlayNext: () => playNext++,
+        onAddToQueue: () => addQueue++,
         onAddToPlaylist: () => add++,
       ),
     )));
@@ -130,16 +139,21 @@ void main() {
     expect(find.text('已选 0 首'), findsOneWidget);
     final play = tester
         .widget<OutlinedButton>(find.byKey(const ValueKey('local-selection-play-next')));
+    final queueBtn = tester
+        .widget<TextButton>(find.byKey(const ValueKey('local-selection-add-queue')));
     final addBtn =
         tester.widget<FilledButton>(find.byKey(const ValueKey('local-selection-add')));
     expect(play.onPressed, isNull);
+    expect(queueBtn.onPressed, isNull);
     expect(addBtn.onPressed, isNull);
     await tester.tap(find.byKey(const ValueKey('local-selection-play-next')));
+    await tester.tap(find.byKey(const ValueKey('local-selection-add-queue')));
     await tester.tap(find.byKey(const ValueKey('local-selection-add')));
     await tester.tap(find.byKey(const ValueKey('local-selection-toggle-all')));
     await tester.tap(find.byKey(const ValueKey('local-selection-exit')));
     await tester.pumpAndSettle();
     expect(playNext, 0);
+    expect(addQueue, 0);
     expect(add, 0);
     expect(toggleAll, 1);
     expect(exit, 1);
@@ -158,6 +172,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已选 12 首'), findsOneWidget);
     expect(find.text('取消全选'), findsNothing);
+    expect(find.text('加入队列'), findsOneWidget);
     expect(find.text('全选'), findsOneWidget);
     expect(find.text('退出多选'), findsOneWidget);
     expect(find.text('下一首播放'), findsOneWidget);

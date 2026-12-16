@@ -16,6 +16,7 @@ import '../netease/ncm_exception.dart';
 import '../library/ab_repeat.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
+import '../library/queue_append.dart';
 import '../library/queue_order.dart';
 import '../library/shuffle_history.dart';
 import '../library/play_mode.dart';
@@ -859,6 +860,37 @@ class PlayerController extends ChangeNotifier {
     final j = queue.indexWhere((s) => _songKey(s) == key);
     if (j < 0 || j == index) return null;
     return j;
+  }
+
+  /// 把 [songs] 追加到播放队列末尾，不打断正在播的（续87）。
+  ///
+  /// - 已在队列里的曲目跳过，队列里不会出现两份；顺序按 [songs] 给定顺序；
+  /// - 队列为空时，追加后从第一首开始播放（与「下一首播放」空队列口径一致）；
+  /// - 返回实际新增的曲目数；0 表示全都在队列里（或输入为空）。
+  Future<int> addToQueue(List<Song> songs) async {
+    if (songs.isEmpty) return 0;
+    bool same(Song a, Song b) => _songKey(a) == _songKey(b);
+    final wasEmpty = queue.isEmpty;
+    final view = appendQueueView<Song>(queue, index, songs, same);
+    if (!view.changed) return 0;
+    queue
+      ..clear()
+      ..addAll(view.items);
+    if (wasEmpty) {
+      index = 0;
+      error = null;
+      _forcedNextKey = null;
+      _history.reset(0);
+      await _killOrphanPreload();
+      notifyListeners();
+      await _playCurrent();
+      return view.added;
+    }
+    index = view.index;
+    notifyListeners();
+    // 队列原来只有 1 首时，新加的这首刚好成了新的「下一首」，顺手预载。
+    unawaited(_ensurePreloaded());
+    return view.added;
   }
 
   /// 把 [songs] 设成「下一首播放」。

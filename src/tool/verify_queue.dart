@@ -7,6 +7,7 @@ library;
 
 import 'dart:io';
 
+import 'package:music/src/library/queue_append.dart';
 import 'package:music/src/library/queue_order.dart';
 
 int _pass = 0;
@@ -93,6 +94,113 @@ void main() {
   view = removeQueueView<String>(view.items, view.index, 2); // 删 C 后面的 A
   check('chain.afterRemove',
       view.items.join() == 'CDB' && view.index == 0, '${view.items.join()}/${view.index}');
+
+  // ------------------------------------------------ 追加到队列末尾（续87）
+  bool sameStr(String a, String b) => a == b;
+  final qa = <String>['A', 'B'];
+  final tail = appendQueueView<String>(qa, 1, ['C', 'D'], sameStr);
+  check('append.tail.order', tail.items.join() == 'ABCD', tail.items.join());
+  check('append.tail.indexKept', tail.index == 1, '${tail.index}');
+  check('append.tail.counts', tail.added == 2 && tail.skipped == 0,
+      'added=${tail.added} skipped=${tail.skipped}');
+  check('append.tail.changed', tail.changed);
+  check('append.tail.originalUntouched', qa.join() == 'AB', qa.join());
+
+  final skipExisting = appendQueueView<String>(qa, 1, ['B', 'C'], sameStr);
+  check(
+      'append.skipExisting',
+      skipExisting.items.join() == 'ABC' &&
+          skipExisting.added == 1 &&
+          skipExisting.skipped == 1,
+      '${skipExisting.items.join()}/${skipExisting.added}/${skipExisting.skipped}');
+
+  final skipInner = appendQueueView<String>(['A'], 0, ['B', 'B', 'C'], sameStr);
+  check(
+      'append.skipInnerDup',
+      skipInner.items.join() == 'ABC' &&
+          skipInner.added == 2 &&
+          skipInner.skipped == 1,
+      '${skipInner.items.join()}/${skipInner.added}/${skipInner.skipped}');
+
+  final allThere = appendQueueView<String>(qa, 1, ['A', 'B'], sameStr);
+  check('append.allThere.sameRef', identical(allThere.items, qa));
+  check(
+      'append.allThere.counts',
+      !allThere.changed &&
+          allThere.added == 0 &&
+          allThere.skipped == 2 &&
+          allThere.index == 1,
+      '${allThere.added}/${allThere.skipped}/${allThere.index}');
+
+  final fromEmpty = appendQueueView<String>(const [], -1, ['B', 'A', 'B'], sameStr);
+  check('append.emptyQueue.order', fromEmpty.items.join() == 'BA',
+      fromEmpty.items.join());
+  check(
+      'append.emptyQueue.indexZero',
+      fromEmpty.index == 0 && fromEmpty.added == 2 && fromEmpty.skipped == 1,
+      '${fromEmpty.index}/${fromEmpty.added}/${fromEmpty.skipped}');
+
+  final emptyPicks = appendQueueView<String>(const [], -1, const [], sameStr);
+  check(
+      'append.emptyPicks.emptyQueue',
+      emptyPicks.items.isEmpty &&
+          emptyPicks.index == -1 &&
+          !emptyPicks.changed &&
+          emptyPicks.skipped == 0);
+
+  final noPicks = appendQueueView<String>(qa, 0, const [], sameStr);
+  check(
+      'append.emptyPicks.sameRef',
+      identical(noPicks.items, qa) &&
+          noPicks.index == 0 &&
+          noPicks.skipped == 0);
+
+  final folded = appendQueueView<String>(
+      ['a'], 0, ['A', 'b'], (a, b) => a.toLowerCase() == b.toLowerCase());
+  check(
+      'append.usesSame',
+      folded.items.join() == 'ab' && folded.added == 1 && folded.skipped == 1,
+      '${folded.items.join()}/${folded.added}/${folded.skipped}');
+
+  final firstChain = appendQueueView<String>(['A', 'B'], 1, ['Z', 'A', 'C'], sameStr);
+  final secondChain = appendQueueView<String>(
+      firstChain.items, firstChain.index, ['D', 'B'], sameStr);
+  check('append.chain.order', secondChain.items.join() == 'ABZCD',
+      secondChain.items.join());
+  check('append.chain.indexKept', secondChain.index == 1, '${secondChain.index}');
+  check(
+      'append.picksOrderKept',
+      appendQueueView<String>(const [], -1, ['Z', 'A', 'M'], sameStr)
+              .items
+              .join() ==
+          'ZAM');
+  final sameOnlyEmpty =
+      appendQueueView<String>(const [], -1, ['X', 'X', 'X'], sameStr);
+  check(
+      'append.emptyQueue.allDupPicks',
+      sameOnlyEmpty.items.join() == 'X' &&
+          sameOnlyEmpty.added == 1 &&
+          sameOnlyEmpty.skipped == 2,
+      '${sameOnlyEmpty.added}/${sameOnlyEmpty.skipped}');
+
+  // 提示文案（两个入口共用，不各自拼一套）
+  check('notice.none', queueAppendNotice(added: 0, skipped: 2) == '已在播放队列中');
+  check('notice.one', queueAppendNotice(added: 1) == '已添加到播放队列');
+  check('notice.many', queueAppendNotice(added: 2) == '已添加到播放队列（2 首）');
+  check(
+      'notice.manySkipped',
+      queueAppendNotice(added: 2, skipped: 1) ==
+          '已添加到播放队列（2 首），1 首已在队列中');
+  check(
+      'notice.oneSkipped',
+      queueAppendNotice(added: 1, skipped: 2) == '已添加到播放队列，2 首已在队列中');
+  check(
+      'notice.startedOne',
+      queueAppendNotice(added: 1, started: true) == '已加入播放队列并开始播放');
+  check(
+      'notice.startedManySkipped',
+      queueAppendNotice(added: 3, skipped: 1, started: true) ==
+          '已加入播放队列并开始播放（3 首），1 首已在队列中');
 
   stdout.writeln(_fail == 0 ? '\nALL DONE  PASS=$_pass' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
