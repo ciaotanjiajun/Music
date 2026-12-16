@@ -19,6 +19,7 @@ import '../library/queue_order.dart';
 import '../library/shuffle_history.dart';
 import '../library/play_mode.dart';
 import '../library/playback_speed.dart';
+import '../library/playback_volume.dart';
 import '../library/next_preview.dart';
 import '../library/completed_gate.dart';
 import '../library/first_sound.dart';
@@ -77,6 +78,114 @@ class PlayerController extends ChangeNotifier {
     _wireActive();
     _restorePlayMode();
     _restorePlaybackSpeed();
+    _restoreVolume();
+  }
+
+  // ------------------------------------------------------------ 音量与静音
+  static const String _kVolume = 'ncm_volume';
+  static const String _kMuted = 'ncm_muted';
+  double _volume = kVolumeDefault;
+  bool _muted = false;
+  // 逻辑淡入淡出电平（0..1）：真正写给播放器的音量 = 逻辑电平 × 用户主音量。
+  // 预载器平时恒为 0，只有交叠期渐入时才非 0。
+  double _activeLevel = 1.0;
+  double _preloadLevel = 0.0;
+
+  /// 用户主音量（0.0–1.0，按 5% 步进；不含静音态）。
+  double get volume => _volume;
+
+  /// 是否静音。
+  bool get muted => _muted;
+
+  /// 实际写给播放器的输出比例（静音时为 0）。
+  double get effectiveVolume => _muted ? 0.0 : _volume;
+
+  double _scaled(double level) =>
+      (level.clamp(0.0, 1.0) * effectiveVolume).clamp(0.0, 1.0);
+
+  void _restoreVolume() {
+    try {
+      _volume = normalizeVolume(ProfileStore.instance.getDouble(_kVolume));
+    } catch (_) {
+      _volume = kVolumeDefault;
+    }
+    try {
+      _muted = ProfileStore.instance.getBool(_kMuted) ?? false;
+    } catch (_) {
+      _muted = false;
+    }
+    unawaited(_applyVolumeLevels());
+  }
+
+  /// 修改主音量：按 5% 归一化，并自动取消静音；立即作用于活动/预载播放器并持久化。
+  Future<void> setVolume(double v) async {
+    final next = normalizeVolume(v);
+    if (next == _volume && !_muted) return;
+    _volume = next;
+    _muted = false;
+    notifyListeners();
+    await _applyVolumeLevels();
+    await _persistVolume();
+  }
+
+  /// 设置/取消静音；不改主音量数值。
+  Future<void> setMuted(bool muted) async {
+    if (_muted == muted) return;
+    _muted = muted;
+    notifyListeners();
+    await _applyVolumeLevels();
+    await _persistVolume();
+  }
+
+  /// 切换静音。
+  Future<void> toggleMuted() => setMuted(!_muted);
+
+  Future<void> _persistVolume() async {
+    try {
+      final prefs = ProfileStore.instance;
+      await prefs.setDouble(_kVolume, _volume);
+      await prefs.setBool(_kMuted, _muted);
+    } catch (_) {}
+  }
+
+  /// 把当前逻辑电平 × 主音量同步到活动与预载播放器（调音量/静音时调用）。
+  Future<void> _applyVolumeLevels() async {
+    try {
+      await _player.setVolume(_scaled(_activeLevel));
+    } catch (e) {
+      _log('volume: apply active failed $e');
+    }
+    try {
+      await _preload.setVolume(_scaled(_preloadLevel));
+    } catch (e) {
+      _log('volume: apply preload failed $e');
+    }
+  }
+
+  /// 写入活动播放器的逻辑电平（记录电平并按主音量缩放）。
+  Future<void> _writeActiveLevel(double level) async {
+    _activeLevel = level.clamp(0.0, 1.0);
+    try {
+      await _player.setVolume(_scaled(_activeLevel));
+    } catch (e) {
+      _log('volume: active failed $e');
+    }
+  }
+
+  /// 淡入淡出定时器里的轻量写入（不 await）。
+  void _pushActiveLevel() {
+    final vol = _scaled(_activeLevel);
+    unawaited(_player.setVolume(vol).catchError((Object e) {
+      _log('volume: ramp failed $e');
+    }));
+  }
+
+  /// 写入预载播放器的逻辑电平（预载静音 0.0 / 交叠渐入 newVol）。
+  void _pushPreloadLevel([AudioPlayer? target]) {
+    final vol = _scaled(_preloadLevel);
+    unawaited((target ?? _preload).setVolume(vol).catchError((Object e) {
+      _log('volume: preload failed $e');
+    }));
   }
 
   // ------------------------------------------------------------ 播放倍速
@@ -168,7 +277,9 @@ class PlayerController extends ChangeNotifier {
     _crossfadeTimer = null;
     _crossfading = false;
     _fadeTimer?.cancel();
-    if (_player.volume != 1.0) _player.setVolume(1.0);
+    _activeLevel = 1.0;
+    _pushActiveLevel();
+    _preloadLevel = 0.0;
     unawaited(_killOrphanPreload());
     _abA = a;
     _abB = null;
@@ -388,13 +499,13 @@ class PlayerController extends ChangeNotifier {
       }
     }
     if (!AppSettings.instance.smartFade) {
-      if (_player.volume != 1.0) _player.setVolume(1.0);
+      if (_activeLevel != 1.0) _writeActiveLevel(1.0);
       return;
     }
     // 新歌淡入：非交叠期才做，交叠期由 _beginCrossfade 同步渐入新曲。
     if (!_crossfading && _fadeInSongId != song.id) {
       _fadeInSongId = song.id;
-      _ramp(_player.volume, 1.0, 1500);
+      _ramp(_activeLevel, 1.0, 1500);
     }
   }
 
@@ -410,7 +521,6 @@ class PlayerController extends ChangeNotifier {
     final target = _preloadForIndex;
     if (target < 0 || target == index || target >= queue.length) return;
     if (_preloadForId != queue[target].id) return; // 队列已变：作废本次交叠
-    final old = _player; // 当前曲（渐弱）
     final next = _preload; // 已预载的下一首（渐入）
     _crossfading = true;
     // 交叠覆盖整段尾部（越长越接近 DJ 无缝接歌），上限 8s。
@@ -418,6 +528,7 @@ class PlayerController extends ChangeNotifier {
     const steps = 64;
     var i = 0;
     // 新曲从 0 音量起播，与旧曲交叠。
+    _preloadLevel = 0.0;
     next.setVolume(0.0);
     next.play();
     _crossfadeTimer = Timer.periodic(
@@ -428,12 +539,16 @@ class PlayerController extends ChangeNotifier {
         // 等功率交叉：旧 cos、新 sin，瞬时功率之和恒为 1。
         final oldVol = cos(p * pi / 2);
         final newVol = sin(p * pi / 2);
-        old.setVolume(oldVol.clamp(0.0, 1.0));
-        next.setVolume(newVol.clamp(0.0, 1.0));
+        _activeLevel = oldVol.clamp(0.0, 1.0);
+        _preloadLevel = newVol.clamp(0.0, 1.0);
+        _pushActiveLevel();
+        _pushPreloadLevel(next);
         if (i >= steps) {
           t.cancel();
-          old.setVolume(0.0);
-          next.setVolume(1.0);
+          _activeLevel = 0.0;
+          _pushActiveLevel();
+          _preloadLevel = 1.0;
+          _pushPreloadLevel(next);
           // 交叠一结束立即接棒（不等旧曲自然播完）：旧曲此刻已静音，
           // 立即换手保证「正在放的歌」与界面/歌词/媒体卡永远一致——
           // 否则拖动进度、网络卡顿、播完暂停等都会造成「界面是 A、出声是 B」。
@@ -442,7 +557,8 @@ class PlayerController extends ChangeNotifier {
           } else {
             // 目标已失效：恢复旧曲音量、停掉渐入的新曲，绝不停在半哑状态。
             _crossfading = false;
-            old.setVolume(1.0);
+            _activeLevel = 1.0;
+            _pushActiveLevel();
             _killOrphanPreload();
           }
         }
@@ -458,7 +574,8 @@ class PlayerController extends ChangeNotifier {
       Duration(milliseconds: (ms / steps).round()),
       (t) {
         i++;
-        _player.setVolume((from + (to - from) * (i / steps)).clamp(0.0, 1.0));
+        _activeLevel = (from + (to - from) * (i / steps)).clamp(0.0, 1.0);
+        _pushActiveLevel();
         if (i >= steps) t.cancel();
       },
     );
@@ -504,9 +621,9 @@ class PlayerController extends ChangeNotifier {
     if (song == null) return;
     _fadeInSongId = song.id;
     if (AppSettings.instance.smartFade) {
-      _ramp(_player.volume, 1.0, 1500);
-    } else if (_player.volume != 1.0) {
-      _player.setVolume(1.0);
+      _ramp(_activeLevel, 1.0, 1500);
+    } else if (_activeLevel != 1.0) {
+      _writeActiveLevel(1.0);
     }
   }
 
@@ -847,7 +964,7 @@ class PlayerController extends ChangeNotifier {
       _crossfadeTimer?.cancel();
       _crossfading = false;
       await _killOrphanPreload();
-      if (_player.volume != 1.0) await _player.setVolume(1.0);
+      if (_activeLevel != 1.0) await _writeActiveLevel(1.0);
       await _player.pause();
     } else {
       // 刚暂停后恢复；从未加载过则重新取播放地址。
@@ -1071,6 +1188,7 @@ class PlayerController extends ChangeNotifier {
   /// 无论如何都作废预载标记，让下一次 _ensurePreloaded 重新装入。
   Future<void> _killOrphanPreload() async {
     _loadGen++; // 作废在途预载装载
+    _preloadLevel = 0.0;
     if (_preload.playing) {
       try {
         await _preload.stop();
@@ -1111,6 +1229,7 @@ class PlayerController extends ChangeNotifier {
       // 只有接棒那一刻才由 _seamlessHandoff 拉满音量播放。
       await target.stop();
       await target.setVolume(0.0);
+      _preloadLevel = 0.0;
       if (gen != _loadGen) return;
       if (song.filePath != null) {
         await target.setUrl(Uri.file(song.filePath!).toString(), headers: {});
@@ -1173,6 +1292,10 @@ class PlayerController extends ChangeNotifier {
       final old = _player;
       _player = _preload;
       _preload = old;
+      // 换手时逻辑电平跟着播放器走：新活动 = 原预载电平（交叠结束为 1.0），
+      // 旧活动转为预载后归零。
+      _activeLevel = _preloadLevel;
+      _preloadLevel = 0.0;
       _preloadReady = false;
       _preloadForIndex = -2;
       _preloadForId = -2;
@@ -1199,7 +1322,8 @@ class PlayerController extends ChangeNotifier {
         await old.setVolume(0.0);
       } catch (_) {}
       // 交叠淡入淡出结束时新曲已在满音量；硬接（未交叠）则直接拉满接棒。
-      await _player.setVolume(1.0);
+      _activeLevel = 1.0;
+      await _player.setVolume(_scaled(1.0));
       await _player.setSpeed(_playbackSpeed); // 接棒后保持当前倍速
       // 接棒是「新的一首」的开始：无论后端此刻自报 playing 与否都要重新打点。
       // 曾经只在 `!_player.playing` 时才打点 —— media_kit 后端在 pause() 后仍可能
@@ -1246,7 +1370,7 @@ class PlayerController extends ChangeNotifier {
     _crossfading = false;
     _fadeTimer?.cancel();
     await _killOrphanPreload();
-    if (_player.volume != 1.0) await _player.setVolume(1.0);
+    if (_activeLevel != 1.0) await _writeActiveLevel(1.0);
     await _player.pause();
     notifyListeners();
   }

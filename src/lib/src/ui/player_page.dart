@@ -26,6 +26,7 @@ import 'lyric_text.dart';
 import 'like_button.dart';
 import 'lyric_offset_sheet.dart';
 import 'playback_speed_sheet.dart';
+import 'volume_sheet.dart';
 import 'queue_sheet.dart';
 import 'song_sheets.dart';
 import 'home_page.dart' show formatDuration;
@@ -241,6 +242,12 @@ class _PlayerPageState extends State<PlayerPage> {
                       onPressed: () => showAddToPlaylist(context, song),
                     ),
                   ],
+                  IconButton(
+                    tooltip: '音量',
+                    icon: Icon(
+                        volumeIconFor(player.volume, muted: player.muted)),
+                    onPressed: () => showVolumeSheet(context, player),
+                  ),
                   IconButton(
                     tooltip: '评论',
                     icon: const Icon(Icons.chat_bubble_outline_rounded),

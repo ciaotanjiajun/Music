@@ -7,6 +7,7 @@ import '../app_version.dart';
 import '../framework/source/music_source.dart';
 import '../library/lyric_font_size.dart';
 import '../library/playback_speed.dart';
+import '../library/playback_volume.dart';
 import '../services/app_settings.dart';
 import '../services/download_manager.dart';
 import '../services/float_lyric_service.dart';
@@ -18,6 +19,7 @@ import 'brand_mark.dart';
 import 'lyric_font_size_sheet.dart';
 import 'media_diag_page.dart';
 import 'playback_speed_sheet.dart';
+import 'volume_sheet.dart';
 import 'plugins_page.dart';
 import '../framework/platform/platform_shell.dart';
 
@@ -192,6 +194,31 @@ class _SettingsPageState extends State<SettingsPage> {
                   },
                 ),
             ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        _sectionCard(
+          context,
+          title: '音量',
+          subtitle: '只控制本机播放输出，音量与静音状态重启后保持',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+                volumeIconFor(player.volume, muted: player.muted),
+                color: player.muted ? scheme.onSurfaceVariant : scheme.primary),
+            title: Text(
+                '当前音量  ${volumeLabel(player.volume, muted: player.muted)}'),
+            subtitle: Text(
+                player.muted
+                    ? '静音中 · 点「调整」可恢复'
+                    : (isDefaultVolume(player.volume)
+                        ? '满音量（默认 100%）'
+                        : '按 5% 步进调节，拖动滑块自动取消静音'),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            trailing: TextButton(
+              onPressed: () => showVolumeSheet(context, player),
+              child: const Text('调整'),
+            ),
           ),
         ),
         const SizedBox(height: 16),
