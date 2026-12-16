@@ -1,7 +1,7 @@
 name: music
 description: 音乐 - Flutter 网易云音乐第三方播放器（登录 / 歌单 / 每日推荐 / 定时关闭 / 睡眠自动暂停）
 publish_to: 'none'
-version: 2026.12.16+2026121607
+version: 2026.12.16+2026121608
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
@@ -28,3 +28,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+# 本地补丁包：给 just_audio_media_kit 暴露 mpv 属性写入/回读（均衡器 af 滤镜用）。
+dependency_overrides:
+  just_audio_media_kit:
+    path: third_party/just_audio_media_kit

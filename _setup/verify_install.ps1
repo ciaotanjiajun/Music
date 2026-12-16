@@ -66,6 +66,32 @@ foreach ($rel in ($dst.Keys | Sort-Object)) {
   if (-not $src.ContainsKey($rel)) { Write-Host "EXTRA $rel"; $bad++ }
 }
 
+# 历史 ProgId 兼容校验：旧版 UserChoice 指向 CloudPlayer.audio，缺它时系统会回退 WMP。
+$exe = Join-Path $Target 'music.exe'
+foreach ($prog in @('Music.audio', 'CloudPlayer.audio')) {
+  $cmd = ''
+  try { $cmd = [string]((Get-ItemProperty -LiteralPath "HKCU:\Software\Classes\$prog\shell\open\command" -ErrorAction Stop).'(default)') } catch { $cmd = '' }
+  if ($cmd -and $cmd.ToLowerInvariant().Contains($exe.ToLowerInvariant())) {
+    Write-Host ("PASS  ProgId {0} -> {1}" -f $prog, $exe)
+  } else {
+    Write-Host ("FAIL  ProgId {0} 未指向 {1}（当前：{2}）" -f $prog, $exe, $cmd)
+    $bad++
+  }
+}
+
+# OpenWithProgids 校验：安装包必须把两个 ProgId 真正写进每个扩展名（string 空值，不能是 none）。
+foreach ($ext in @('.mp3','.flac','.wav','.m4a','.aac','.ogg','.opus','.wma')) {
+  $k = "HKCU:\Software\Classes\$ext\OpenWithProgids"
+  $props = @()
+  if (Test-Path -LiteralPath $k) { $props = @((Get-Item -LiteralPath $k).Property) }
+  foreach ($prog in @('Music.audio', 'CloudPlayer.audio')) {
+    if ($props -notcontains $prog) {
+      Write-Host ("FAIL  {0}\OpenWithProgids 缺少 {1}" -f $ext, $prog)
+      $bad++
+    }
+  }
+}
+
 if ($bad -eq 0) {
   Write-Host ("PASS  装机目录与 程序\ 完全一致（{0} 个文件）" -f $checked)
   Write-Host ("      {0}" -f $Target)

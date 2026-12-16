@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
+import '../services/audio_effects.dart';
 import '../services/profile_store.dart';
 
 import '../models/models.dart';
@@ -22,6 +23,7 @@ import '../library/playback_speed.dart';
 import '../library/playback_volume.dart';
 import '../library/next_preview.dart';
 import '../library/completed_gate.dart';
+import '../library/equalizer.dart';
 import '../library/first_sound.dart';
 import '../library/resume_service.dart';
 import '../ui/net_image.dart';
@@ -79,6 +81,103 @@ class PlayerController extends ChangeNotifier {
     _restorePlayMode();
     _restorePlaybackSpeed();
     _restoreVolume();
+    _restoreEqualizer();
+  }
+
+  // ------------------------------------------------------------ 均衡器
+  static const String _kEqualizer = 'ncm_equalizer';
+  bool _eqEnabled = false;
+  List<int> _eqGains = List<int>.filled(kEqBandCount, 0);
+
+  /// 均衡器开关。
+  bool get eqEnabled => _eqEnabled;
+
+  /// 10 段增益（-12…+12 dB，只读副本）。
+  List<int> get eqGains => List<int>.unmodifiable(_eqGains);
+
+  /// 当前命中的预设 id（未命中为 `custom`）。
+  String get eqPresetId => matchEqPresetId(_eqGains);
+
+  /// 设置卡片 / 面板用摘要文案。
+  String get eqSummaryText => eqSummary(_eqEnabled, _eqGains);
+
+  void _restoreEqualizer() {
+    try {
+      final st = decodeEqState(ProfileStore.instance.getString(_kEqualizer));
+      _eqEnabled = st.enabled;
+      _eqGains = normalizeEqGains(st.gains);
+    } catch (_) {
+      _eqEnabled = false;
+      _eqGains = List<int>.filled(kEqBandCount, 0);
+    }
+    unawaited(_applyEqualizer());
+  }
+
+  Future<void> setEqEnabled(bool enabled) async {
+    if (_eqEnabled == enabled) return;
+    _eqEnabled = enabled;
+    notifyListeners();
+    await _applyEqualizer();
+    await _persistEqualizer();
+  }
+
+  /// 修改单段增益（0–9 下标，越界忽略）。
+  Future<void> setEqGain(int index, int gain) async {
+    if (index < 0 || index >= kEqBandCount) return;
+    final next = clampEqGain(gain);
+    if (_eqGains[index] == next) return;
+    final updated = List<int>.from(_eqGains);
+    updated[index] = next;
+    _eqGains = updated;
+    notifyListeners();
+    await _applyEqualizer();
+    await _persistEqualizer();
+  }
+
+  /// 套用预设（未知 id 回落「默认」）。
+  Future<void> setEqPreset(String id) async {
+    final p = eqPresetById(id);
+    final next = normalizeEqGains(p.gains);
+    var changed = false;
+    for (var i = 0; i < kEqBandCount; i++) {
+      if (_eqGains[i] != next[i]) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    _eqGains = next;
+    notifyListeners();
+    await _applyEqualizer();
+    await _persistEqualizer();
+  }
+
+  /// 恢复默认：关闭均衡器并把 10 段清零。
+  Future<void> resetEqualizer() async {
+    final wasDefault = !_eqEnabled && isFlatEq(_eqGains);
+    if (wasDefault) return;
+    _eqEnabled = false;
+    _eqGains = List<int>.filled(kEqBandCount, 0);
+    notifyListeners();
+    await _applyEqualizer();
+    await _persistEqualizer();
+  }
+
+  Future<void> _persistEqualizer() async {
+    try {
+      await ProfileStore.instance
+          .setString(_kEqualizer, encodeEqState(_eqEnabled, _eqGains));
+    } catch (_) {}
+  }
+
+  /// 把当前均衡器换算成 mpv `af` 滤镜串并写到所有存活播放器；回读确认。
+  Future<void> _applyEqualizer() async {
+    final filter = mpvEqualizerFilter(_eqEnabled, _eqGains);
+    final back = await AudioEffects.applyEqFilter(filter);
+    _log(
+      'eq: enabled=$_eqEnabled preset=$eqPresetId filter='
+      '${filter.isEmpty ? '(empty)' : filter} back=${back ?? '(null)'}',
+    );
   }
 
   // ------------------------------------------------------------ 音量与静音
@@ -846,6 +945,9 @@ class PlayerController extends ChangeNotifier {
         await _player.setUrl(Uri.file(song.filePath!).toString(), headers: {});
         if (epoch != _playEpoch) return;
         await _player.setSpeed(_playbackSpeed); // 新装载媒体后重申倍速
+        // 媒体已装好，再把均衡器滤镜重申一遍：启动时恢复的滤镜发生在播放器创建前，
+        // 这里保证新播放器确实挂上 `af`，并把 mpv 回读值写进日志供验收。
+        if (_eqEnabled && !isFlatEq(_eqGains)) await _applyEqualizer();
         // 媒体已装好，位置判据从这一刻起可信（`play()` 的 Future 要等播完才
         // 返回，不能拿它当「开始播」的信号）。
         _loadingMedia = false;
@@ -912,6 +1014,7 @@ class PlayerController extends ChangeNotifier {
       });
       if (epoch != _playEpoch) return;
       await _player.setSpeed(_playbackSpeed); // 新装载媒体后重申倍速
+      if (_eqEnabled && !isFlatEq(_eqGains)) await _applyEqualizer();
       _loadingMedia = false; // 同上：装载完成即解除「事件不可信」窗口
       _log('play: setUrl(net) done');
       _beginPlayback(song: song, epoch: epoch);

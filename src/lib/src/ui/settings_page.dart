@@ -16,6 +16,7 @@ import '../state/lyric_controller.dart';
 import '../state/monet_controller.dart';
 import '../state/player_controller.dart';
 import 'brand_mark.dart';
+import 'equalizer_sheet.dart';
 import 'lyric_font_size_sheet.dart';
 import 'media_diag_page.dart';
 import 'playback_speed_sheet.dart';
@@ -217,6 +218,27 @@ class _SettingsPageState extends State<SettingsPage> {
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
             trailing: TextButton(
               onPressed: () => showVolumeSheet(context, player),
+              child: const Text('调整'),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        _sectionCard(
+          context,
+          title: '均衡器',
+          subtitle: '10 段音效，仅影响本机播放输出，重启后保持',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              Icons.graphic_eq_rounded,
+              color: player.eqEnabled ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            title: Text('均衡器  ${player.eqSummaryText}'),
+            subtitle: Text(
+                player.eqEnabled ? '已开启 · 点「调整」切换预设或微调频段' : '已关闭',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            trailing: TextButton(
+              onPressed: () => showEqualizerSheet(context, player),
               child: const Text('调整'),
             ),
           ),

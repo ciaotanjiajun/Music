@@ -2,7 +2,7 @@
 ; 版本号口径：CalVer 日期版，与 exe 资源 FileVersion、pubspec、app_version.dart 对齐
 ; 规则：YYYY.MM.DD + 当日构建序号；发布日变更即改 AppVersion / AppFull 两个值。
 #define AppVersion "2026.12.16"
-#define AppFull "2026.12.16.7"
+#define AppFull "2026.12.16.8"
 #define AppExeName "music.exe"
 #define SrcDir "C:\Users\Admin\Downloads\music\程序"
 
@@ -67,15 +67,29 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes";
 Root: HKA; Subkey: "Software\Classes\Music.audio"; ValueType: string; ValueData: "{#AppName} 音频文件"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Music.audio\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExeName},0"
 Root: HKA; Subkey: "Software\Classes\Music.audio\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""
+; 2b) 历史 ProgId 兼容：旧版曾注册 CloudPlayer.audio，用户早先点「始终使用」留下的
+;     UserChoice 仍指向它；补齐该 ProgId 后这些受系统保护的 UserChoice 立即重新生效
+;    （不改写 UserChoice 与它的 Hash，只补齐 ProgId 本体与 OpenWithProgids）。
+Root: HKA; Subkey: "Software\Classes\CloudPlayer.audio"; ValueType: string; ValueData: "{#AppName} 音频文件"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\CloudPlayer.audio\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExeName},0"
+Root: HKA; Subkey: "Software\Classes\CloudPlayer.audio\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "CloudPlayer.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "CloudPlayer.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "CloudPlayer.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "CloudPlayer.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: string; ValueName: "CloudPlayer.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "CloudPlayer.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; ValueName: "CloudPlayer.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: string; ValueName: "CloudPlayer.audio"; ValueData: ""; Flags: uninsdeletevalue
 ; 3) 各扩展名挂 OpenWithProgids → 保证出现在「选择应用」并可设为默认
-Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: none; ValueName: "Music.audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "Music.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "Music.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "Music.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "Music.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: string; ValueName: "Music.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "Music.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; ValueName: "Music.audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: string; ValueName: "Music.audio"; ValueData: ""; Flags: uninsdeletevalue
 ; 4) RegisteredApplications + Capabilities → 「设置 → 默认应用」里可搜到「音乐」
 Root: HKA; Subkey: "Software\Music\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
 Root: HKA; Subkey: "Software\Music\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{#AppName}——本地与网易云音乐播放器"

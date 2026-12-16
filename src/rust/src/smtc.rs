@@ -462,11 +462,16 @@ pub extern "C" fn smtc_set_thumb(data: *const u8, len: usize) -> i32 {
     let slice = unsafe { std::slice::from_raw_parts(data, len) };
     match build_thumb(slice) {
         Ok((stream, thumb)) => {
-            let _ = updater.SetThumbnail(&thumb);
+            let set_ok = updater.SetThumbnail(&thumb).is_ok();
             let up = updater.Update();
+            // 回读 DisplayUpdater.Thumbnail：确认系统媒体会话里真的挂上了缩略图
+            // （仅日志能证明调用成功，不代表外壳一定展示；供验收覆盖封面链路）。
+            let has_thumb = updater.Thumbnail().is_ok();
             dump_log(&format!(
-                "smtc_set_thumb: bytes={} update_ok={}",
+                "smtc_set_thumb: bytes={} set_ok={} has_thumb={} update_ok={}",
                 len,
+                set_ok,
+                has_thumb,
                 up.is_ok()
             ));
             drop(stream); // 保持流活到 SetThumbnail 之后

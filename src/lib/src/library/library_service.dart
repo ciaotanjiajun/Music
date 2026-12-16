@@ -59,6 +59,13 @@ class LibraryService extends ChangeNotifier {
 
   String get coverDir => '$dir${Platform.pathSeparator}covers';
 
+  /// 双击 / 文件关联 / 拖放等「曲库外单文件」的封面目录。
+  ///
+  /// 曲库扫描结束会清理 `covers\` 里未被曲库引用的封面；外部单文件不在扫描
+  /// 根目录里，若共用 `covers\` 会被下次扫描误删（封面/SMTC 缩略图随之失效），
+  /// 所以单独落一个目录，扫描清理不碰它。
+  String get openCoverDir => '$dir${Platform.pathSeparator}covers_open';
+
   // ------------------------------------------------------------ 加载
 
   /// 首次进页面调用：读索引 → 剪掉不再合法的条目 → 扫一遍。
@@ -494,10 +501,10 @@ class LibraryService extends ChangeNotifier {
         }
       } catch (_) {}
     }
-    Directory(coverDir).createSync(recursive: true);
+    Directory(openCoverDir).createSync(recursive: true);
     final st = f.statSync();
     final json = await _buildTrack(path, st.size,
-        st.modified.millisecondsSinceEpoch, coverDir, <String>{});
+        st.modified.millisecondsSinceEpoch, openCoverDir, <String>{});
     return LocalTrack.fromJson(json);
   }
 
