@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../library/queue_clear.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'net_image.dart';
@@ -53,9 +54,8 @@ class _PlayQueueSheet extends StatelessWidget {
                       text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
               const Spacer(),
               TextButton(
-                onPressed: queue.isEmpty
-                    ? null
-                    : () => context.read<PlayerController>().clearQueue(),
+                key: const ValueKey('queue-clear'),
+                onPressed: queue.isEmpty ? null : () => _clearWithUndo(context),
                 child: const Text('清空队列'),
               ),
             ],
@@ -121,6 +121,42 @@ class _PlayQueueSheet extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 清空队列并收起面板，再在 App 级 ScaffoldMessenger 弹 8 秒可撤销提示（续88）。
+///
+/// 必须先 pop 再弹 SnackBar：底部面板占 72% 高度，留在面板里弹会被面板盖住。
+/// 撤销只通过 [PlayerController.undoClearQueue] 走纯规则——队列仍为空才恢复，
+/// 清空后用户已加新歌时不覆盖，只提示「队列已有内容，未撤销清空」。
+Future<void> _clearWithUndo(BuildContext context) async {
+  final player = context.read<PlayerController>();
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final navigator = Navigator.of(context);
+  final snapshot = await player.clearQueue();
+  if (snapshot == null || !context.mounted) return;
+  navigator.pop();
+  if (messenger == null || !messenger.mounted) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 8),
+      content: Text(queueClearedNotice(snapshot.items.length)),
+      action: SnackBarAction(
+        label: '撤销',
+        onPressed: () async {
+          final view = await player.undoClearQueue(snapshot);
+          if (!messenger.mounted) return;
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 2),
+              content: Text(view.message),
+            ));
+        },
+      ),
+    ));
 }
 
 class _QueueAction extends StatelessWidget {

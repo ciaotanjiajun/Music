@@ -8,6 +8,7 @@ library;
 import 'dart:io';
 
 import 'package:music/src/library/queue_append.dart';
+import 'package:music/src/library/queue_clear.dart';
 import 'package:music/src/library/queue_order.dart';
 
 int _pass = 0;
@@ -201,6 +202,113 @@ void main() {
       'notice.startedManySkipped',
       queueAppendNotice(added: 3, skipped: 1, started: true) ==
           '已加入播放队列并开始播放（3 首），1 首已在队列中');
+
+  // ------------------------------------------------ 清空队列撤销（续88）
+  final noneSnap = captureQueueClear<String>(const [], -1);
+  check('clear.capture.emptyNull', noneSnap == null);
+
+  final qc = <String>['A', 'B', 'C', 'D'];
+  final snap = captureQueueClear<String>(qc, 2)!;
+  check('clear.capture.itemsCopy', snap.items.join() == 'ABCD', snap.items.join());
+  check('clear.capture.notSameList', !identical(snap.items, qc));
+  check('clear.capture.indexKept', snap.index == 2, '${snap.index}');
+  var snapIsUnmodifiable = false;
+  try {
+    snap.items.add('X');
+  } on UnsupportedError {
+    snapIsUnmodifiable = true;
+  }
+  check('clear.capture.unmodifiable', snapIsUnmodifiable);
+  qc.add('E');
+  check('clear.capture.immuneToOriginalMutation', snap.items.join() == 'ABCD',
+      snap.items.join());
+  check('clear.capture.indexZero', captureQueueClear<String>(qc, 0)!.index == 0);
+  check('clear.capture.indexLast',
+      captureQueueClear<String>(qc, qc.length - 1)!.index == qc.length - 1);
+  check('clear.capture.negIndexClamps',
+      captureQueueClear<String>(qc, -5)!.index == 0);
+  check('clear.capture.largeIndexClamps',
+      captureQueueClear<String>(qc, 99)!.index == qc.length - 1);
+
+  final currentEmpty = <String>[];
+  final nullRestore = restoreClearedQueueView<String>(null, currentEmpty, -1);
+  check(
+      'clear.restore.nullSnapshotBlocked',
+      !nullRestore.restored &&
+          identical(nullRestore.items, currentEmpty) &&
+          nullRestore.index == -1 &&
+          nullRestore.message == '没有可恢复的播放队列',
+      nullRestore.message);
+
+  const emptySnap = QueueClearSnapshot<String>(items: [], index: 0);
+  final emptyRestore =
+      restoreClearedQueueView<String>(emptySnap, currentEmpty, -1);
+  check(
+      'clear.restore.emptySnapshotBlocked',
+      !emptyRestore.restored &&
+          identical(emptyRestore.items, currentEmpty) &&
+          emptyRestore.message == '没有可恢复的播放队列');
+
+  final addedAfterClear = <String>['X', 'Y'];
+  final blocked =
+      restoreClearedQueueView<String>(snap, addedAfterClear, 1);
+  check(
+      'clear.restore.blockedWhenQueueNotEmpty',
+      !blocked.restored &&
+          identical(blocked.items, addedAfterClear) &&
+          blocked.index == 1 &&
+          addedAfterClear.join() == 'XY',
+      '${blocked.items.join()}/${blocked.index}');
+  check('clear.restore.blockedMessage', blocked.message == '队列已有内容，未撤销清空',
+      blocked.message);
+
+  final restored = restoreClearedQueueView<String>(snap, const [], -1);
+  check('clear.restore.successFlag', restored.restored);
+  check('clear.restore.orderKept', restored.items.join() == 'ABCD',
+      restored.items.join());
+  check('clear.restore.indexKept', restored.index == 2, '${restored.index}');
+  check('clear.restore.message', restored.message == '已恢复播放队列（4 首）',
+      restored.message);
+  restored.items.add('Z');
+  check('clear.restore.newListNotSnapshot', snap.items.join() == 'ABCD',
+      snap.items.join());
+
+  const negSnap = QueueClearSnapshot<String>(items: ['A', 'B'], index: -3);
+  final negRestore =
+      restoreClearedQueueView<String>(negSnap, const [], -1);
+  check('clear.restore.negIndexClamps', negRestore.restored && negRestore.index == 0,
+      '${negRestore.index}');
+  const bigSnap = QueueClearSnapshot<String>(items: ['A', 'B'], index: 9);
+  final bigRestore =
+      restoreClearedQueueView<String>(bigSnap, const [], -1);
+  check('clear.restore.bigIndexClamps',
+      bigRestore.restored && bigRestore.index == 1, '${bigRestore.index}');
+
+  // 真实流程：快照 → 清空 → 恢复 → 再改原队列不污染快照。
+  final live = <String>['第一首', '第二首', '第三首'];
+  final liveSnap = captureQueueClear<String>(live, 1)!;
+  live.clear();
+  final liveRestore = restoreClearedQueueView<String>(liveSnap, live, -1);
+  check('clear.flow.emptyThenRestore',
+      live.isEmpty && liveRestore.restored && liveRestore.items.join() == '第一首第二首第三首',
+      liveRestore.items.join());
+  live.addAll(liveRestore.items);
+  live.add('新歌');
+  final againBlocked = restoreClearedQueueView<String>(liveSnap, live, 0);
+  check('clear.flow.newQueueProtected',
+      !againBlocked.restored && identical(againBlocked.items, live) && live.length == 4);
+  final secondRestore = restoreClearedQueueView<String>(liveSnap, const [], -1);
+  check('clear.flow.snapshotReusable',
+      secondRestore.restored && secondRestore.items.join() == '第一首第二首第三首');
+
+  // 提示文案。
+  check('clear.notice.zero', queueClearedNotice(0) == '已清空播放队列（0 首）');
+  check('clear.notice.one', queueClearedNotice(1) == '已清空播放队列（1 首）');
+  check('clear.notice.many', queueClearedNotice(8) == '已清空播放队列（8 首）');
+  check('clear.notice.neg', queueClearedNotice(-2) == '已清空播放队列（0 首）');
+  check('restore.notice.zero', queueRestoredNotice(0) == '已恢复播放队列（0 首）');
+  check('restore.notice.three', queueRestoredNotice(3) == '已恢复播放队列（3 首）');
+  check('restore.notice.neg', queueRestoredNotice(-1) == '已恢复播放队列（0 首）');
 
   stdout.writeln(_fail == 0 ? '\nALL DONE  PASS=$_pass' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;

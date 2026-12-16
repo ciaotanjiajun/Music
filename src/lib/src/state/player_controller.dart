@@ -17,6 +17,7 @@ import '../library/ab_repeat.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
 import '../library/queue_append.dart';
+import '../library/queue_clear.dart';
 import '../library/queue_order.dart';
 import '../library/shuffle_history.dart';
 import '../library/play_mode.dart';
@@ -827,8 +828,12 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 清空播放队列并停止播放。
-  Future<void> clearQueue() async {
+  /// 清空播放队列并停止播放；返回清空前的快照供「撤销」使用（续88）。
+  ///
+  /// 队列为空时不拍快照返回 null。调用方拿到快照后弹可撤销提示，
+  /// 用户点「撤销」时交给 [undoClearQueue]。
+  Future<QueueClearSnapshot<Song>?> clearQueue() async {
+    final snapshot = captureQueueClear<Song>(queue, index);
     _playEpoch++; // 作废在飞的 _playCurrent，别让它在清空后又把歌放出来
     queue.clear();
     index = -1;
@@ -841,6 +846,30 @@ class PlayerController extends ChangeNotifier {
     await _killOrphanPreload();
     await _player.stop();
     notifyListeners();
+    return snapshot;
+  }
+
+  /// 撤销清空（续88）：只认「当前队列仍为空」——若清空后用户已经加了新歌，
+  /// 绝不拿旧快照覆盖新队列，直接返回未恢复结果供界面提示。
+  ///
+  /// 恢复成功时按快照原顺序与下标还原队列，并从当时正在播的那首重新起播；
+  /// 不恢复播放进度（快照只存队列顺序与当前下标）。
+  Future<QueueRestoreView<Song>> undoClearQueue(
+      QueueClearSnapshot<Song>? snapshot) async {
+    final view = restoreClearedQueueView<Song>(snapshot, queue, index);
+    if (!view.restored) return view;
+    queue
+      ..clear()
+      ..addAll(view.items);
+    index = view.index;
+    error = null;
+    _forcedNextKey = null;
+    _history.reset(index);
+    _firstSound.reset();
+    await _killOrphanPreload();
+    notifyListeners();
+    await _playCurrent();
+    return view;
   }
 
   // ---------------------------------------------------------------- 下一首播放
