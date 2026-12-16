@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../library/lyric_font_size.dart';
 import 'theme.dart';
 
 /// 单行歌词：未唱暗、已唱亮，当前行用 `ShaderMask` 做逐句进度填充。
@@ -13,12 +14,16 @@ class LyricText extends StatelessWidget {
     required this.active,
     required this.progress,
     this.activeSize,
+    this.baseSize = kLyricFontSizeDefault,
   });
 
   final String text;
   final bool active;
   final double progress;
   final double? activeSize;
+
+  /// 未唱行字号（基准），默认 17 与历史观感一致；设置页可调 14–30。
+  final double baseSize;
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +32,9 @@ class LyricText extends StatelessWidget {
       // AnimatedDefaultTextStyle 会把外层 family 整个替换掉，歌词会掉回
       // 引擎默认字体——中文在测试环境直接变方块，真机上则与全应用字体不一致。
       fontFamily: DefaultTextStyle.of(context).style.fontFamily,
-      fontSize: active ? (activeSize ?? 25) : 17,
+      fontSize: active
+          ? (activeSize ?? activeLyricFontSize(baseSize))
+          : baseSize,
       height: 1.2,
       fontWeight: active ? FontWeight.w800 : FontWeight.w500,
     );

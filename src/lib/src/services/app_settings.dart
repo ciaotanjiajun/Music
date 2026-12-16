@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../library/lyric_font_size.dart';
 import 'profile_store.dart';
 
 /// 应用偏好设置（唯一持久化入口）。
@@ -16,6 +17,7 @@ class AppSettings extends ChangeNotifier {
   static const _kQuality = 'ncm_quality_br';
   static const _kSmartFade = 'ncm_smart_fade';
   static const _kShowTranslation = 'ncm_show_translation';
+  static const _kLyricFontSize = 'ncm_lyric_font_size';
   static const _kFloatLyric = 'ncm_float_lyric';
   static const _kFloatStyle = 'ncm_float_style';
   static const _kFloatFontSize = 'ncm_float_font_size';
@@ -33,6 +35,7 @@ class AppSettings extends ChangeNotifier {
   int _qualityBr = 320000;
   bool _smartFade = true;
   bool _showTranslation = true;
+  double _lyricFontSize = kLyricFontSizeDefault;
   bool _floatLyric = false;
   int _floatStyle = 1;
   double _floatFontSize = 22;
@@ -55,6 +58,9 @@ class AppSettings extends ChangeNotifier {
 
   /// 歌词译文显示。
   bool get showTranslation => _showTranslation;
+
+  /// 歌词基准字号（14–30 px，默认 17；播放页/竖屏歌词条/完整歌词页共用）。
+  double get lyricFontSize => _lyricFontSize;
 
   /// 桌面悬浮歌词窗。
   bool get floatLyric => _floatLyric;
@@ -98,6 +104,7 @@ class AppSettings extends ChangeNotifier {
     _qualityBr = p.getInt(_kQuality) ?? 320000;
     _smartFade = p.getBool(_kSmartFade) ?? true;
     _showTranslation = p.getBool(_kShowTranslation) ?? true;
+    _lyricFontSize = normalizeLyricFontSize(p.getDouble(_kLyricFontSize));
     _floatLyric = p.getBool(_kFloatLyric) ?? false;
     _floatStyle = p.getInt(_kFloatStyle) ?? 1;
     _floatFontSize = p.getDouble(_kFloatFontSize) ?? 22;
@@ -128,6 +135,12 @@ class AppSettings extends ChangeNotifier {
   Future<void> setShowTranslation(bool v) async {
     _showTranslation = v;
     await ProfileStore.instance.setBool(_kShowTranslation, v);
+    notifyListeners();
+  }
+
+  Future<void> setLyricFontSize(double v) async {
+    _lyricFontSize = normalizeLyricFontSize(v);
+    await ProfileStore.instance.setDouble(_kLyricFontSize, _lyricFontSize);
     notifyListeners();
   }
 

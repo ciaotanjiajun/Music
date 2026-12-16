@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../app_version.dart';
 import '../framework/source/music_source.dart';
+import '../library/lyric_font_size.dart';
 import '../library/playback_speed.dart';
 import '../services/app_settings.dart';
 import '../services/download_manager.dart';
@@ -14,6 +15,7 @@ import '../state/lyric_controller.dart';
 import '../state/monet_controller.dart';
 import '../state/player_controller.dart';
 import 'brand_mark.dart';
+import 'lyric_font_size_sheet.dart';
 import 'media_diag_page.dart';
 import 'playback_speed_sheet.dart';
 import 'plugins_page.dart';
@@ -208,6 +210,26 @@ class _SettingsPageState extends State<SettingsPage> {
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
             trailing: TextButton(
               onPressed: () => showPlaybackSpeedSheet(context, player),
+              child: const Text('调整'),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        _sectionCard(
+          context,
+          title: '歌词字号',
+          subtitle: '影响播放页宽屏歌词、竖屏歌词条与完整歌词页，重启后保持',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.lyrics_outlined, color: scheme.primary),
+            title: Text('当前字号  ${lyricFontSizeLabel(api.lyricFontSize)}'),
+            subtitle: Text(
+                isDefaultLyricFontSize(api.lyricFontSize)
+                    ? '标准字号（默认 17 px）'
+                    : '当前行约 ${activeLyricFontSize(api.lyricFontSize).toStringAsFixed(1)} px',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            trailing: TextButton(
+              onPressed: () => showLyricFontSizeSheet(context, api),
               child: const Text('调整'),
             ),
           ),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../library/ab_repeat.dart';
+import '../library/lyric_font_size.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
 import '../library/playback_speed.dart';
@@ -52,7 +53,7 @@ class PlayerPage extends StatefulWidget {
 }
 
 class _PlayerPageState extends State<PlayerPage> {
-  static const double _lineHeight = 76;
+  double _lyricExtent = lyricLineExtent(kLyricFontSizeDefault);
 
   int _lastLyricIdx = -1;
   final _lyricScroll = ScrollController();
@@ -85,7 +86,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _lastLyricIdx = idx;
     final viewport = _lyricScroll.position.viewportDimension;
     final target =
-        (idx * _lineHeight - viewport / 2 + _lineHeight / 2)
+        (idx * _lyricExtent - viewport / 2 + _lyricExtent / 2)
             .clamp(0.0, _lyricScroll.position.maxScrollExtent);
     _lyricScroll.animateTo(
       target,
@@ -103,6 +104,12 @@ class _PlayerPageState extends State<PlayerPage> {
     final settings = context.watch<AppSettings>();
     final coverRound = settings.coverStyle == 'round';
     final coverSpin = settings.coverSpin;
+    final lyricSize = settings.lyricFontSize;
+    final newExtent = lyricLineExtent(lyricSize);
+    if (newExtent != _lyricExtent) {
+      _lyricExtent = newExtent;
+      _lastLyricIdx = -1; // 字号变→行高变：下一次位置回调重新居中
+    }
     final song = player.current;
     // 本地曲目的播放统计（S1.8）：在线曲目没有这项，读到 0 就不显示。
     final localPath = song?.filePath;
@@ -465,7 +472,9 @@ class _PlayerPageState extends State<PlayerPage> {
                                   ),
                                 )
                               : _UnsyncedLyrics(
-                                  lines: lyric.plainLines, scheme: scheme))
+                                  lines: lyric.plainLines,
+                                  scheme: scheme,
+                                  fontSize: lyricSize))
                           : ShaderMask(
                               shaderCallback: (rect) => const LinearGradient(
                                 begin: Alignment.topCenter,
@@ -498,7 +507,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                     padding: const EdgeInsets.symmetric(
                                         vertical: 120),
                                     itemCount: lines.length,
-                                    itemExtent: _lineHeight,
+                                    itemExtent: _lyricExtent,
                                     itemBuilder: (context, li) {
                                       final active = li == i;
                                       final line = lines[li];
@@ -524,6 +533,10 @@ class _PlayerPageState extends State<PlayerPage> {
                                                 active: active,
                                                 progress:
                                                     active ? progress : 0,
+                                                baseSize: lyricSize,
+                                                activeSize:
+                                                    activeLyricFontSize(
+                                                        lyricSize),
                                               ),
                                               if (hasTrans)
                                                 AnimatedSize(
@@ -549,9 +562,9 @@ class _PlayerPageState extends State<PlayerPage> {
                                                             TextOverflow
                                                                 .ellipsis,
                                                         style: TextStyle(
-                                                          fontSize: active
-                                                              ? 14
-                                                              : 12.5,
+                                                          fontSize: lyricTranslationFontSize(
+                                                              lyricSize,
+                                                              active: active),
                                                           height: 1.2,
                                                           // 与歌词同色系：
                                                           // 当前行用 onSurface、其余用
@@ -581,7 +594,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 );
                     }
                     // 窄屏：手机竖版（多平台互通，PC 缩窄窗口即可预览）。
-                    return _mobileBody(player, lyric, scheme, lines, coverRound, coverSpin);
+                    return _mobileBody(player, lyric, scheme, lines, coverRound, coverSpin,
+                        lyricSize);
                   },
                 ),
               ),
@@ -947,7 +961,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 手机竖版播放页主体（参考陈奕迅那张）：大封面 + 歌名/红心 + 歌手/专辑。
   /// 窗口够窄时自动切换到此布局（多平台互通：PC 窗口缩窄即可预览手机界面）。
   Widget _mobileBody(PlayerController player, LyricController lyric,
-      ColorScheme scheme, List<LyricLine> lines, bool coverRound, bool coverSpin) {
+      ColorScheme scheme, List<LyricLine> lines, bool coverRound, bool coverSpin,
+      double lyricSize) {
     final song = player.current;
     if (song == null) return const SizedBox.shrink();
     final coverUrl = _coverOf(song);
@@ -1044,7 +1059,7 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
               const SizedBox(height: 10),
               // 一行当前歌词（纯展示）：稳定单行 + 译文 + 卡拉OK逐句填充。
-              _mobileLyricStrip(player, lyric, lines, scheme),
+              _mobileLyricStrip(player, lyric, lines, scheme, lyricSize),
               const SizedBox(height: 10),
               // 完整歌词入口 + 收藏：并排居中、同尺寸（入口独立成按钮）。
               Row(
@@ -1083,7 +1098,7 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 手机竖版：一行当前歌词（纯展示）。稳定单行 + 译文小字 + 卡拉OK逐句填充；
   /// 完整歌词的入口是歌名行的独立按钮（与收藏并排），不整行可点。
   Widget _mobileLyricStrip(PlayerController player, LyricController lyric,
-      List<LyricLine> lines, ColorScheme scheme) {
+      List<LyricLine> lines, ColorScheme scheme, double lyricSize) {
     return StreamBuilder<Duration>(
       stream: player.positionStream,
       builder: (context, snap) {
@@ -1114,14 +1129,19 @@ class _PlayerPageState extends State<PlayerPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             LyricText(
-                text: main, active: karaoke, progress: p, activeSize: 19),
+                text: main,
+                active: karaoke,
+                progress: p,
+                baseSize: lyricSize,
+                activeSize: mobileActiveLyricFontSize(lyricSize)),
             if (sub.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text(sub,
                   textAlign: TextAlign.center,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: scheme.outline)),
+                  style: TextStyle(
+                      fontSize: lyricSize * 11.5 / 17, color: scheme.outline)),
             ],
           ],
         );
@@ -1194,7 +1214,7 @@ class _LyricsPage extends StatefulWidget {
 }
 
 class _LyricsPageState extends State<_LyricsPage> {
-  static const double _lineHeight = 76;
+  double _lyricExtent = lyricLineExtent(kLyricFontSizeDefault);
   final _scroll = ScrollController();
   int _lastIdx = -1;
   bool _coverBound = false;
@@ -1223,7 +1243,7 @@ class _LyricsPageState extends State<_LyricsPage> {
     if (!_scroll.hasClients || idx < 0 || idx == _lastIdx) return;
     _lastIdx = idx;
     final viewport = _scroll.position.viewportDimension;
-    final target = (idx * _lineHeight - viewport / 2 + _lineHeight / 2)
+    final target = (idx * _lyricExtent - viewport / 2 + _lyricExtent / 2)
         .clamp(0.0, _scroll.position.maxScrollExtent);
     _scroll.animateTo(target,
         duration: const Duration(milliseconds: 320),
@@ -1235,6 +1255,13 @@ class _LyricsPageState extends State<_LyricsPage> {
     final player = widget.player;
     final lyric = widget.lyric;
     final scheme = Theme.of(context).colorScheme;
+    final settings = context.watch<AppSettings>();
+    final lyricSize = settings.lyricFontSize;
+    final newExtent = lyricLineExtent(lyricSize);
+    if (newExtent != _lyricExtent) {
+      _lyricExtent = newExtent;
+      _lastIdx = -1;
+    }
     final song = player.current;
     final coverUrl =
         song == null ? '' : _coverOf(song);
@@ -1323,7 +1350,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                 padding:
                     const EdgeInsets.symmetric(vertical: 44, horizontal: 24),
                 itemCount: lines.length,
-                itemExtent: _lineHeight,
+                itemExtent: _lyricExtent,
                 itemBuilder: (context, li) {
                   final active = li == i;
                   final line = lines[li];
@@ -1339,7 +1366,9 @@ class _LyricsPageState extends State<_LyricsPage> {
                           LyricText(
                               text: line.text,
                               active: active,
-                              progress: active ? progress : 0),
+                              progress: active ? progress : 0,
+                              baseSize: lyricSize,
+                              activeSize: activeLyricFontSize(lyricSize)),
                           if (hasTrans)
                             Padding(
                               padding: const EdgeInsets.only(top: 3),
@@ -1348,7 +1377,9 @@ class _LyricsPageState extends State<_LyricsPage> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                      fontSize: active ? 13 : 12,
+                                      fontSize: lyricTranslationFontSize(
+                                          lyricSize,
+                                          active: active),
                                       height: 1.2,
                                       color: active
                                           ? scheme.onSurface
@@ -1380,10 +1411,12 @@ class _LyricsPageState extends State<_LyricsPage> {
 /// 为什么不做「按总时长均摊时间戳」：均摊出来的时间轴与演唱完全对不上，逐句
 /// 填充会一直跑偏，比老老实实静态展示更像坏了。
 class _UnsyncedLyrics extends StatelessWidget {
-  const _UnsyncedLyrics({required this.lines, required this.scheme});
+  const _UnsyncedLyrics(
+      {required this.lines, required this.scheme, this.fontSize = 17});
 
   final List<String> lines;
   final ColorScheme scheme;
+  final double fontSize;
 
   @override
   Widget build(BuildContext context) {
@@ -1421,7 +1454,7 @@ class _UnsyncedLyrics extends StatelessWidget {
                   lines[i],
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 17,
+                    fontSize: fontSize,
                     height: 1.5,
                     color: scheme.onSurfaceVariant,
                   ),
