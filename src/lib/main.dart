@@ -9,7 +9,9 @@ import 'package:provider/provider.dart';
 
 import 'src/framework/plugin/plugin_host.dart';
 import 'src/framework/source/music_source.dart';
+import 'src/library/keyboard_shortcuts.dart';
 import 'src/library/open_paths.dart';
+import 'src/library/play_mode.dart';
 import 'src/netease/ncm_api.dart';
 import 'src/netease/netease_source.dart';
 import 'src/services/app_settings.dart';
@@ -25,6 +27,7 @@ import 'src/state/lyric_controller.dart';
 import 'src/state/monet_controller.dart';
 import 'src/state/player_controller.dart';
 import 'src/state/sleep_timer_controller.dart';
+import 'src/ui/app_shortcuts.dart';
 import 'src/ui/home_page.dart';
 import 'src/ui/theme.dart';
 import 'src/framework/platform/platform_shell.dart';
@@ -256,6 +259,93 @@ void _openLog(String m) {
   } catch (_) {}
 }
 
+/// 应用级 SnackBar 入口：快捷键瞬时反馈在 MaterialApp 之外触发，靠这个 key 找 Messenger。
+final GlobalKey<ScaffoldMessengerState> _appMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
+String _playModeLabel(PlayMode mode) {
+  switch (mode) {
+    case PlayMode.sequence:
+      return '顺序播放';
+    case PlayMode.loopOne:
+      return '单曲循环';
+    case PlayMode.shuffle:
+      return '随机播放';
+  }
+}
+
+void _showShortcutToast(String text) {
+  if (text.isEmpty) return;
+  final m = _appMessengerKey.currentState;
+  if (m == null) return;
+  m.hideCurrentSnackBar();
+  m.showSnackBar(SnackBar(
+    content: Text(text, textAlign: TextAlign.center),
+    behavior: SnackBarBehavior.floating,
+    duration: const Duration(milliseconds: 1100),
+  ));
+}
+
+/// 键盘快捷键 → PlayerController（续80）。反馈只针对没有页面自身 UI 回显的动作：
+/// 进度跳转、音量、静音、播放模式；上一首 / 下一首由播放页与迷你条回显。
+void _handleShortcutAction(PlayerController player, ShortcutAction action) {
+  _openLog('shortcut: ${action.name}');
+  final posMs = player.position.inMilliseconds;
+  final durMs = player.current?.durationMs ?? 0;
+  switch (action) {
+    case ShortcutAction.playPause:
+      unawaited(player.toggle());
+      return;
+    case ShortcutAction.nextTrack:
+      if (player.queue.isNotEmpty) unawaited(player.next());
+      return;
+    case ShortcutAction.previousTrack:
+      if (player.queue.isNotEmpty) unawaited(player.previous());
+      return;
+    case ShortcutAction.seekBackward:
+    case ShortcutAction.seekForward:
+    case ShortcutAction.seekBackwardLong:
+    case ShortcutAction.seekForwardLong:
+      if (player.current == null) return;
+      final target = seekTargetMs(posMs, durMs, seekDeltaMsFor(action));
+      unawaited(player.seek(Duration(milliseconds: target)));
+      _showShortcutToast(shortcutFeedbackText(action,
+          volume: player.volume,
+          mutedAfter: player.muted,
+          positionMs: posMs,
+          durationMs: durMs));
+      return;
+    case ShortcutAction.volumeDown:
+    case ShortcutAction.volumeUp:
+      final target = volumeTargetFor(action, player.volume);
+      unawaited(player.setVolume(target));
+      _showShortcutToast(shortcutFeedbackText(action,
+          volume: target,
+          mutedAfter: false,
+          positionMs: posMs,
+          durationMs: durMs));
+      return;
+    case ShortcutAction.toggleMute:
+      final mutedAfter = !player.muted;
+      unawaited(player.toggleMuted());
+      _showShortcutToast(shortcutFeedbackText(action,
+          volume: player.volume,
+          mutedAfter: mutedAfter,
+          positionMs: posMs,
+          durationMs: durMs));
+      return;
+    case ShortcutAction.cyclePlayMode:
+      player.cyclePlayMode();
+      _showShortcutToast(shortcutFeedbackText(action,
+          volume: player.volume,
+          mutedAfter: player.muted,
+          positionMs: posMs,
+          durationMs: durMs,
+          playModeLabel: _playModeLabel(player.playMode)));
+      return;
+  }
+}
+
 class MusicApp extends StatelessWidget {
   const MusicApp({super.key});
 
@@ -264,21 +354,26 @@ class MusicApp extends StatelessWidget {
     // 动态取色：主题强调色随当前歌曲封面动态变化（封面取色 → fromSeed 生成完整调色板）。
     // 不支持动态取色时降级为默认种子色，Light / Dark 均完整支持。
     final accent = context.watch<MonetController>().accent;
+    final player = context.read<PlayerController>();
     return Listener(
       onPointerDown: (_) => IdleDetector.noteAppActivity(),
       onPointerMove: (_) => IdleDetector.noteAppActivity(),
-      child: MaterialApp(
-        title: '音乐',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(accent: accent),
-        darkTheme: AppTheme.dark(accent: accent),
-        themeMode: ThemeMode.system,
-        builder: (context, child) {
-          // 把当前主题歌词配色同步给悬浮歌词，保证两边颜色一致。
-          _syncFloatLyricColors(Theme.of(context).colorScheme);
-          return child ?? const SizedBox.shrink();
-        },
-        home: const RootGate(),
+      child: AppShortcuts(
+        onAction: (action) => _handleShortcutAction(player, action),
+        child: MaterialApp(
+          title: '音乐',
+          debugShowCheckedModeBanner: false,
+          scaffoldMessengerKey: _appMessengerKey,
+          theme: AppTheme.light(accent: accent),
+          darkTheme: AppTheme.dark(accent: accent),
+          themeMode: ThemeMode.system,
+          builder: (context, child) {
+            // 把当前主题歌词配色同步给悬浮歌词，保证两边颜色一致。
+            _syncFloatLyricColors(Theme.of(context).colorScheme);
+            return child ?? const SizedBox.shrink();
+          },
+          home: const RootGate(),
+        ),
       ),
     );
   }

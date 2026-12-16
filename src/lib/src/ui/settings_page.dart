@@ -17,6 +17,7 @@ import '../state/monet_controller.dart';
 import '../state/player_controller.dart';
 import 'brand_mark.dart';
 import 'equalizer_sheet.dart';
+import 'keyboard_shortcuts_sheet.dart';
 import 'lyric_font_size_sheet.dart';
 import 'media_diag_page.dart';
 import 'playback_speed_sheet.dart';
@@ -296,6 +297,21 @@ class _SettingsPageState extends State<SettingsPage> {
               api.setSmartFade(v);
               setState(() {});
             },
+          ),
+        ),
+        const SizedBox(height: 16),
+        _sectionCard(
+          context,
+          title: '键盘快捷键',
+          subtitle: '应用内全局生效，输入文字时自动停用',
+          child: ListTile(
+            title: const Text('桌面键盘操作'),
+            subtitle: Text('空格播放 / 暂停，Ctrl + 方向键切歌，方向键快进快退与音量',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            trailing: TextButton(
+              onPressed: () => showKeyboardShortcutsSheet(context),
+              child: const Text('查看'),
+            ),
           ),
         ),
         const SizedBox(height: 16),
