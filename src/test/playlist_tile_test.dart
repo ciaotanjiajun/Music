@@ -58,7 +58,7 @@ void main() {
     await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
     await _loadFont(
       'MaterialIcons',
-      r'C:\Users\Admin\Downloads\music\程序\data\flutter_assets\fonts\MaterialIcons-Regular.otf',
+      r'D:\music\程序\data\flutter_assets\fonts\MaterialIcons-Regular.otf',
     );
   });
 

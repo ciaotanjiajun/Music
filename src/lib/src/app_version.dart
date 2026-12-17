@@ -16,8 +16,8 @@ class AppVersion {
   static const String buildDate = '2026-12-17';
 
   /// 当日构建序号（同日多次发布递增）
-  static const int buildNo = 1;
+  static const int buildNo = 2;
 
-  /// 完整四段版本：`2026.12.17.1`
-  static const String full = '2026.12.17.1';
+  /// 完整四段版本：`2026.12.17.2`
+  static const String full = '2026.12.17.2';
 }

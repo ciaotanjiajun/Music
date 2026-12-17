@@ -2,9 +2,9 @@
 ; 版本号口径：CalVer 日期版，与 exe 资源 FileVersion、pubspec、app_version.dart 对齐
 ; 规则：YYYY.MM.DD + 当日构建序号；发布日变更即改 AppVersion / AppFull 两个值。
 #define AppVersion "2026.12.17"
-#define AppFull "2026.12.17.1"
+#define AppFull "2026.12.17.2"
 #define AppExeName "music.exe"
-#define SrcDir "C:\Users\Admin\Downloads\music\程序"
+#define SrcDir "D:\music\程序"
 
 [Setup]
 AppId={{8B5CF6C1-2026-1206-PLAYER-A1B2C3D4E5F6}
@@ -16,7 +16,7 @@ DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ; 直接产出更新通道约定的资产名（ASCII、带版本），不再手工改名
-OutputDir=C:\Users\Admin\Downloads\music\发布\release
+OutputDir=D:\music\发布\release
 OutputBaseFilename=music-setup-{#AppFull}
 Compression=lzma2
 SolidCompression=yes

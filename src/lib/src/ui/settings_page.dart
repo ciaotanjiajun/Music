@@ -174,7 +174,8 @@ class _SettingsPageState extends State<SettingsPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
       children: [
-        Text('设置', style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
+        Text('设置',
+            style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
         const SizedBox(height: 20),
         _sectionCard(
           context,
@@ -205,8 +206,7 @@ class _SettingsPageState extends State<SettingsPage> {
           subtitle: '只控制本机播放输出，音量与静音状态重启后保持',
           child: ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Icon(
-                volumeIconFor(player.volume, muted: player.muted),
+            leading: Icon(volumeIconFor(player.volume, muted: player.muted),
                 color: player.muted ? scheme.onSurfaceVariant : scheme.primary),
             title: Text(
                 '当前音量  ${volumeLabel(player.volume, muted: player.muted)}'),
@@ -232,11 +232,11 @@ class _SettingsPageState extends State<SettingsPage> {
             contentPadding: EdgeInsets.zero,
             leading: Icon(
               Icons.graphic_eq_rounded,
-              color: player.eqEnabled ? scheme.primary : scheme.onSurfaceVariant,
+              color:
+                  player.eqEnabled ? scheme.primary : scheme.onSurfaceVariant,
             ),
             title: Text('均衡器  ${player.eqSummaryText}'),
-            subtitle: Text(
-                player.eqEnabled ? '已开启 · 点「调整」切换预设或微调频段' : '已关闭',
+            subtitle: Text(player.eqEnabled ? '已开启 · 点「调整」切换预设或微调频段' : '已关闭',
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
             trailing: TextButton(
               onPressed: () => showEqualizerSheet(context, player),
@@ -323,8 +323,7 @@ class _SettingsPageState extends State<SettingsPage> {
             listenable: DownloadManager.instance,
             builder: (context, _) {
               final dm = DownloadManager.instance;
-              final active =
-                  dm.tasks.where((t) => t.status != DownloadStatus.done).length;
+              final active = dm.activeCount;
               return Column(
                 children: [
                   ListTile(
@@ -375,8 +374,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         style: TextStyle(
                             fontSize: 12, color: scheme.onSurfaceVariant)),
                     trailing: TextButton(
-                      onPressed:
-                          dm.tasks.isEmpty ? null : () => _showDownloads(context),
+                      onPressed: dm.tasks.isEmpty
+                          ? null
+                          : () => _showDownloads(context),
                       child: const Text('查看'),
                     ),
                   ),
@@ -395,7 +395,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: api.monet,
                 title: const Text('莫奈取色'),
                 subtitle: Text('主题色随当前歌曲封面动态变化（全局默认开启）',
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant)),
                 onChanged: (v) async {
                   await api.setMonet(v);
                   if (mounted) context.read<MonetController>().reevaluate();
@@ -429,8 +430,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: api.coverSpin,
                 title: const Text('圆形唱片旋转'),
                 subtitle: Text('圆形封面播放时是否持续旋转（仅圆形封面生效）',
-                    style:
-                        TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant)),
                 onChanged: (v) {
                   api.setCoverSpin(v);
                   setState(() {});
@@ -449,8 +450,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: api.showTranslation,
                 title: const Text('显示歌词翻译'),
                 subtitle: Text('有译文时在原文下方显示',
-                    style:
-                        TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant)),
                 onChanged: (v) {
                   api.setShowTranslation(v);
                   setState(() {});
@@ -474,8 +475,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               .setFloating(v);
                           if (!ok && mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text('悬浮歌词创建失败，请重试')),
+                              const SnackBar(content: Text('悬浮歌词创建失败，请重试')),
                             );
                           }
                           setState(() {});
@@ -503,7 +503,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     'Windows 不允许程序静默抢占默认打开方式。这里直接打开系统「默认应用」页，'
                     '为 mp3 / flac / wav 等选择「音乐」即可双击播放。',
                     style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant, height: 1.6)),
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                        height: 1.6)),
                 trailing: const Icon(Icons.open_in_new_rounded, size: 18),
                 onTap: _openDefaultApps,
               ),
@@ -522,8 +524,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 secondary: Icon(Icons.minimize_rounded, color: scheme.primary),
                 value: api.closeToTray,
                 title: const Text('关闭窗口时最小化到托盘'),
-                subtitle: Text(
-                    '关闭窗口后音乐继续播放，双击托盘图标恢复；关闭此项则关窗即退出',
+                subtitle: Text('关闭窗口后音乐继续播放，双击托盘图标恢复；关闭此项则关窗即退出',
                     style: TextStyle(
                         fontSize: 12, color: scheme.onSurfaceVariant)),
                 onChanged: (v) {
@@ -534,7 +535,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               const Divider(height: 1),
               ListTile(
-                leading: Icon(Icons.monitor_heart_outlined, color: scheme.primary),
+                leading:
+                    Icon(Icons.monitor_heart_outlined, color: scheme.primary),
                 title: const Text('媒体会话诊断'),
                 subtitle: Text('查看系统媒体卡（SMTC）绑定状态、各字段与最近上报结果',
                     style: TextStyle(
@@ -556,8 +558,8 @@ class _SettingsPageState extends State<SettingsPage> {
             subtitle: Text('在线能力由插件提供；安装插件后侧边栏才出现在线分组',
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
             trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => const PluginsPage())),
+            onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const PluginsPage())),
           ),
         ),
         const SizedBox(height: 16),
@@ -574,7 +576,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     '本地优先的音乐管理器 · 可自扩展流媒体源\n'
                     'Flutter 界面 + Rust 核心',
                     style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant, height: 1.6)),
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                        height: 1.6)),
               ),
               const Divider(height: 1),
               ListTile(
@@ -593,7 +597,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         height: 20,
                         child: CircularProgressIndicator(
                             strokeWidth: 2.4,
-                            value: _downloading && _progress > 0 ? _progress : null,
+                            value: _downloading && _progress > 0
+                                ? _progress
+                                : null,
                             color: scheme.primary))
                     : Icon(Icons.chevron_right_rounded, size: 20),
                 onTap: _checking || _downloading || _verifying
@@ -604,7 +610,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ListTile(
                 leading: Icon(Icons.code_rounded, color: scheme.primary),
                 title: const Text('GitHub 仓库', style: TextStyle(fontSize: 14)),
-                subtitle: Text('${UpdateService.owner}/${UpdateService.repo} · 源码与发布记录',
+                subtitle: Text(
+                    '${UpdateService.owner}/${UpdateService.repo} · 源码与发布记录',
                     style: TextStyle(
                         fontSize: 12, color: scheme.onSurfaceVariant)),
                 trailing: const Icon(Icons.open_in_new_rounded, size: 18),
@@ -692,6 +699,10 @@ class _SettingsPageState extends State<SettingsPage> {
                                   Icons.error_outline_rounded,
                                   t.error ?? '失败'
                                 ),
+                              DownloadStatus.canceled => (
+                                  Icons.cancel_outlined,
+                                  '已取消'
+                                ),
                             };
                             return ListTile(
                               dense: true,
@@ -719,12 +730,20 @@ class _SettingsPageState extends State<SettingsPage> {
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (t.status == DownloadStatus.error)
+                                  if (t.canRetry)
                                     IconButton(
                                       tooltip: '重试',
                                       icon: const Icon(Icons.refresh_rounded,
                                           size: 20),
                                       onPressed: () => dm.retry(t, api),
+                                    ),
+                                  if (t.isActive)
+                                    IconButton(
+                                      tooltip: '取消下载',
+                                      icon: const Icon(
+                                          Icons.stop_circle_outlined,
+                                          size: 20),
+                                      onPressed: () => dm.cancel(t),
                                     ),
                                   IconButton(
                                     tooltip: '移除记录',
@@ -789,7 +808,8 @@ class _SettingsPageState extends State<SettingsPage> {
           Row(
             children: [
               Text('字号',
-                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatFontSize,
@@ -811,7 +831,8 @@ class _SettingsPageState extends State<SettingsPage> {
           Row(
             children: [
               Text('粗细',
-                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatWeight.toDouble(),
@@ -834,7 +855,8 @@ class _SettingsPageState extends State<SettingsPage> {
           Row(
             children: [
               Text('透明度',
-                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatOpacity,
@@ -852,8 +874,7 @@ class _SettingsPageState extends State<SettingsPage> {
             dense: true,
             contentPadding: EdgeInsets.zero,
             value: api.floatShowSub,
-            title: const Text('显示副行（译文 / 歌手）',
-                style: TextStyle(fontSize: 13)),
+            title: const Text('显示副行（译文 / 歌手）', style: TextStyle(fontSize: 13)),
             onChanged: (v) async {
               await api.setFloatShowSub(v);
               refresh();
@@ -900,8 +921,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 if (subtitle != null) ...[
                   const SizedBox(width: 10),
                   Text(subtitle,
-                      style: TextStyle(
-                          fontSize: 11, color: scheme.primary)),
+                      style: TextStyle(fontSize: 11, color: scheme.primary)),
                 ],
               ],
             ),

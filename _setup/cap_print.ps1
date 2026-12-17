@@ -63,7 +63,7 @@ $hdc = $g.GetHdc()
 $ok = [CP]::PrintWindow($hwnd, $hdc, 2)   # PW_RENDERFULLCONTENT
 $g.ReleaseHdc($hdc)
 $g.Dispose()
-$path = Join-Path 'C:\Users\Admin\Downloads\music\_shots' $Name
+$path = Join-Path 'D:\music\_shots' $Name
 $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
 Write-Output "printwindow=$ok saved $path"
