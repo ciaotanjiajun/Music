@@ -19,5 +19,5 @@ class AppVersion {
   static const int buildNo = 1;
 
   /// 完整四段版本：`2026.12.18.2`
-  static const String full = '2026.12.18.2';
+  static const String full = '2026.12.18.3';
 }
