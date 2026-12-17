@@ -18,6 +18,7 @@ class AppSettings extends ChangeNotifier {
   static const _kQuality = 'app_quality_br';
   static const _kSmartFade = 'app_smart_fade';
   static const _kFadeInOut = 'app_fade_in_out';
+  static const _kFadeDuration = 'app_fade_duration';
   static const _kShowTranslation = 'app_show_translation';
   static const _kLyricFontSize = 'app_lyric_font_size';
   static const _kFloatLyric = 'app_float_lyric';
@@ -37,7 +38,8 @@ class AppSettings extends ChangeNotifier {
 
   int _qualityBr = 320000;
   bool _smartFade = true;
-  bool _fadeInOut = true;
+  bool _fadeInOut = false;
+  int _fadeDurationSeconds = 6;
   bool _showTranslation = true;
   double _lyricFontSize = kLyricFontSizeDefault;
   bool _floatLyric = false;
@@ -61,9 +63,11 @@ class AppSettings extends ChangeNotifier {
   /// 智能过渡：曲末自动预载并交叠衔接下一首，让歌曲丝滑过渡。
   bool get smartFade => _smartFade;
 
-  /// 淡入淡出：新歌淡入、曲末渐弱（未开智能过渡时顺序淡出淡入；
-  /// 开智能过渡时由交叠衔接统一处理）。
+  /// 淡入淡出：曲末渐弱、新歌渐强；与智能过渡互斥。
   bool get fadeInOut => _fadeInOut;
+
+  /// 淡入淡出时长（1–12 秒，默认 6 秒），对应网易云「播放与下载」滑块。
+  int get fadeDurationSeconds => _fadeDurationSeconds;
 
   /// 歌词译文显示。
   bool get showTranslation => _showTranslation;
@@ -116,7 +120,10 @@ class AppSettings extends ChangeNotifier {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
     _smartFade = p.getBool(_kSmartFade) ?? true;
-    _fadeInOut = p.getBool(_kFadeInOut) ?? true;
+    _fadeInOut = p.getBool(_kFadeInOut) ?? false;
+    // 旧版本允许两者同时打开；升级后统一按互斥处理，保留更完整的智能过渡。
+    if (_smartFade && _fadeInOut) _fadeInOut = false;
+    _fadeDurationSeconds = (p.getInt(_kFadeDuration) ?? 6).clamp(1, 12).toInt();
     _showTranslation = p.getBool(_kShowTranslation) ?? true;
     _lyricFontSize = normalizeLyricFontSize(p.getDouble(_kLyricFontSize));
     _floatLyric = p.getBool(_kFloatLyric) ?? false;
@@ -144,13 +151,23 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> setSmartFade(bool v) async {
     _smartFade = v;
-    await ProfileStore.instance.setBool(_kSmartFade, v);
+    if (v) _fadeInOut = false;
+    await ProfileStore.instance.setBool(_kSmartFade, _smartFade);
+    await ProfileStore.instance.setBool(_kFadeInOut, _fadeInOut);
     notifyListeners();
   }
 
   Future<void> setFadeInOut(bool v) async {
     _fadeInOut = v;
-    await ProfileStore.instance.setBool(_kFadeInOut, v);
+    if (v) _smartFade = false;
+    await ProfileStore.instance.setBool(_kFadeInOut, _fadeInOut);
+    await ProfileStore.instance.setBool(_kSmartFade, _smartFade);
+    notifyListeners();
+  }
+
+  Future<void> setFadeDurationSeconds(int v) async {
+    _fadeDurationSeconds = v.clamp(1, 12).toInt();
+    await ProfileStore.instance.setInt(_kFadeDuration, _fadeDurationSeconds);
     notifyListeners();
   }
 

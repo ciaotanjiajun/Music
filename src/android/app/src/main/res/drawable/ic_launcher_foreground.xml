@@ -1,17 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Adaptive icon foreground: 108x108dp canvas, artwork kept inside the 66x66dp safe zone. -->
+<!-- Adaptive icon foreground: white vinyl record with golden label, inside 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:translateX="21"
-        android:translateY="19"
-        android:scaleX="2.75"
-        android:scaleY="2.75">
-        <path
-            android:fillColor="#4F378B"
-            android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
-    </group>
+    <!-- Soft halo behind the record -->
+    <path
+        android:fillColor="#22FFFFFF"
+        android:pathData="M54,22 C71.673,22 86,36.327 86,54 C86,71.673 71.673,86 54,86 C36.327,86 22,71.673 22,54 C22,36.327 36.327,22 54,22 Z" />
+    <!-- Drop shadow -->
+    <path
+        android:fillColor="#2A0B0620"
+        android:pathData="M54,27 C70.016,27 83,39.984 83,56 C83,72.016 70.016,85 54,85 C37.984,85 25,72.016 25,56 C25,39.984 37.984,27 54,27 Z" />
+    <!-- Vinyl body -->
+    <path
+        android:fillColor="#FFFAF7FF"
+        android:pathData="M54,25 C70.016,25 83,37.984 83,54 C83,70.016 70.016,83 54,83 C37.984,83 25,70.016 25,54 C25,37.984 37.984,25 54,25 Z" />
+    <!-- Grooves -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#244B2AA8"
+        android:strokeWidth="1.3"
+        android:pathData="M54,30 C67.255,30 78,40.745 78,54 C78,67.255 67.255,78 54,78 C40.745,78 30,67.255 30,54 C30,40.745 40.745,30 54,30 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1F4B2AA8"
+        android:strokeWidth="1.2"
+        android:pathData="M54,34 C65.046,34 74,42.954 74,54 C74,65.046 65.046,74 54,74 C42.954,74 34,65.046 34,54 C34,42.954 42.954,34 54,34 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1A4B2AA8"
+        android:strokeWidth="1.1"
+        android:pathData="M54,38 C62.837,38 70,45.163 70,54 C70,62.837 62.837,70 54,70 C45.163,70 38,62.837 38,54 C38,45.163 45.163,38 54,38 Z" />
+    <!-- Golden center label -->
+    <path
+        android:fillColor="#FFFFC857"
+        android:pathData="M54,44.5 C59.247,44.5 63.5,48.753 63.5,54 C63.5,59.247 59.247,63.5 54,63.5 C48.753,63.5 44.5,59.247 44.5,54 C44.5,48.753 48.753,44.5 54,44.5 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#66FFFFFF"
+        android:strokeWidth="1.1"
+        android:pathData="M54,47.7 C57.479,47.7 60.3,50.521 60.3,54 C60.3,57.479 57.479,60.3 54,60.3 C50.521,60.3 47.7,57.479 47.7,54 C47.7,50.521 50.521,47.7 54,47.7 Z" />
+    <!-- Spindle hole -->
+    <path
+        android:fillColor="#FF3A1A86"
+        android:pathData="M54,51.3 C55.491,51.3 56.7,52.509 56.7,54 C56.7,55.491 55.491,56.7 54,56.7 C52.509,56.7 51.3,55.491 51.3,54 C51.3,52.509 52.509,51.3 54,51.3 Z" />
 </vector>
