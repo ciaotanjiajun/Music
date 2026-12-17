@@ -57,6 +57,15 @@ class UpdateInfo {
   /// 便携包，安装包缺失时的退路。
   UpdateAsset? get portable => _pick('music-win64');
 
+  /// Android 安装包（arm64 APK）。
+  UpdateAsset? get androidApk {
+    for (final a in assets) {
+      final n = a.name.toLowerCase();
+      if (n.startsWith('music-android') && n.endsWith('.apk')) return a;
+    }
+    return null;
+  }
+
   /// 校验用的 SHA256SUMS.txt。
   UpdateAsset? get sums => _pick('sha256sums');
 
@@ -117,10 +126,30 @@ class UpdateService {
 
       final rawList = jsonDecode(utf8.decode(resp.bodyBytes));
       final list = rawList is List ? rawList : const <dynamic>[];
+      // 按当前平台筛选出带对应安装包的发布：同一仓库可能先发 Android-only 版本，
+      // Windows 客户端不应被提示去下载一个没有桌面安装包的版本，反之亦然。
+      final compatible = list.where((e) {
+        if (e is! Map) return false;
+        final assets = e['assets'];
+        if (assets is! List) return false;
+        bool has(String prefix, String suffix) => assets.any((a) {
+              if (a is! Map) return false;
+              final name = ((a['name'] ?? '') as String).toLowerCase();
+              return name.startsWith(prefix) && name.endsWith(suffix);
+            });
+        if (Platform.isAndroid) return has('music-android', '.apk');
+        if (Platform.isWindows) {
+          return has('music-setup', '.exe') || has('music-win64', '.zip');
+        }
+        return true;
+      }).toList();
       // **续81**：不取第一条，扫描全部并按版本号取最大——GitHub 列表在两位数
       // 构建号（.10 vs .9）下不按版本排序，取第一条会漏掉真正最新版。
-      final map = app_release.pickLatestAppRelease(list);
-      if (map == null) throw UpdateException('仓库还没有发布版本');
+      final map = app_release.pickLatestAppRelease(compatible);
+      if (map == null) {
+        // 仓库里有正式版，但还没有当前平台的安装包：不向用户虚报新版本。
+        return null;
+      }
 
       final rawTag = (map['tag_name'] as String?) ?? '';
       final assets = <UpdateAsset>[];

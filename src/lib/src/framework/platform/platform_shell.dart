@@ -65,6 +65,12 @@ abstract class PlatformShell {
   /// 打开系统目录选择器，返回可扫描的本地路径；取消或失败返回 null。
   Future<String?> pickDirectory({String? initial}) async => null;
 
+  /// 用系统默认浏览器打开外部链接（Android 走 ACTION_VIEW）。
+  Future<bool> openExternalUrl(String url) async => false;
+
+  /// 调起系统 APK 安装器。返回 `started` / `permission` / `missing` / `failed`。
+  Future<String?> installApk(String path) async => 'failed';
+
   /// 有没有**系统级空闲时长**查询（睡眠自动暂停用）。
   ///
   /// Windows 由 `user32!GetLastInputInfo` 提供；Linux 要 XScreenSaver 扩展、

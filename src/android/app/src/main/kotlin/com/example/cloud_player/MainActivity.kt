@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -24,6 +26,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingOverlayResult: MethodChannel.Result? = null
     private var pendingDirectoryResult: MethodChannel.Result? = null
+    private var pendingInstallPath: String? = null
     private var channel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -53,6 +56,7 @@ class MainActivity : FlutterActivity() {
         pendingPermissionResult = null
         pendingDirectoryResult?.success(null)
         pendingDirectoryResult = null
+        pendingInstallPath = null
         super.onDestroy()
     }
 
@@ -61,6 +65,8 @@ class MainActivity : FlutterActivity() {
             "requestAudioPermission" -> requestAudioPermission(result)
             "ensureOverlayPermission" -> ensureOverlayPermission(result)
             "pickDirectory" -> pickDirectory(result)
+            "openUrl" -> openUrl(call.argument<String>("url") ?: "", result)
+            "installApk" -> installApk(call.argument<String>("path") ?: "", result)
 
             // ---- 媒体会话 ----
             "mediaInit" -> {
@@ -235,6 +241,71 @@ class MainActivity : FlutterActivity() {
         return if (rel.isEmpty()) base else "$base/$rel"
     }
 
+    // 用系统浏览器打开 GitHub 仓库 / Release 页面。
+    private fun openUrl(url: String, result: MethodChannel.Result) {
+        if (url.isBlank()) {
+            result.success(false)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            result.success(true)
+        } catch (_: Throwable) {
+            result.success(false)
+        }
+    }
+
+    // 调起系统 APK 安装器；Android 8+ 未授权「安装未知应用」时先跳授权页，
+    // 用户允许返回后由 onResume/onActivityResult 自动继续安装。
+    private fun installApk(path: String, result: MethodChannel.Result) {
+        val file = File(path)
+        if (!file.exists()) {
+            result.success("missing")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            pendingInstallPath = path
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQUEST_INSTALL_PERMISSION)
+                result.success("permission")
+            } catch (_: Throwable) {
+                pendingInstallPath = null
+                result.success("failed")
+            }
+            return
+        }
+        result.success(launchApkInstaller(path))
+    }
+
+    private fun launchApkInstaller(path: String): String {
+        val file = File(path)
+        if (!file.exists()) return "missing"
+        return try {
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            "started"
+        } catch (_: Throwable) {
+            "failed"
+        }
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -279,6 +350,14 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
             }
+        } else if (requestCode == REQUEST_INSTALL_PERMISSION) {
+            val path = pendingInstallPath
+            pendingInstallPath = null
+            if (path != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                packageManager.canRequestPackageInstalls()
+            ) {
+                launchApkInstaller(path)
+            }
         }
     }
 
@@ -289,6 +368,13 @@ class MainActivity : FlutterActivity() {
             pendingOverlayResult = null
             result.success(Settings.canDrawOverlays(this))
         }
+        val apk = pendingInstallPath
+        if (apk != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.canRequestPackageInstalls()
+        ) {
+            pendingInstallPath = null
+            launchApkInstaller(apk)
+        }
     }
 
     companion object {
@@ -296,5 +382,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_NOTIFICATION_PERMISSION = 9002
         private const val REQUEST_OVERLAY_PERMISSION = 9003
         private const val REQUEST_DIRECTORY = 9004
+        private const val REQUEST_INSTALL_PERMISSION = 9005
     }
 }

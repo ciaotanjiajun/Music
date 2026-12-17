@@ -66,10 +66,14 @@ class _SettingsPageState extends State<SettingsPage> {
   String get _updateSubtitle {
     if (_updateError != null) return _updateError!;
     if (_latest != null) {
-      final asset = _latest!.setup ?? _latest!.portable;
+      final info = _latest!;
+      final asset = Platform.isAndroid
+          ? info.androidApk
+          : (info.setup ?? info.portable);
       final size = asset?.sizeText ?? '';
-      return '当前 ${AppVersion.full} → 最新 ${_latest!.version}'
-          '${size.isEmpty ? '' : ' · $size'} · 点击下载并安装';
+      final action = asset != null ? '点击下载并安装' : '点击打开 Release 页面';
+      return '当前 ${AppVersion.full} → 最新 ${info.version}'
+          '${size.isEmpty ? '' : ' · $size'} · $action';
     }
     final t = _lastCheckAt;
     final tail = t == null
@@ -93,7 +97,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 UpdateService.isNewer(info.version, AppVersion.full))
             ? info
             : null;
-        if (info != null && _latest == null) {
+        if (info == null) {
+          _updateError = '已是最新版本（${AppVersion.full}）';
+        } else if (_latest == null) {
           _updateError = '已是最新版本（${AppVersion.full}）';
         }
       });
@@ -112,9 +118,19 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _startUpdate() async {
     final info = _latest;
     if (info == null || _downloading || _verifying) return;
-    final asset = info.setup ?? info.portable;
+    final isAndroid = Platform.isAndroid;
+    final asset = isAndroid ? info.androidApk : (info.setup ?? info.portable);
     if (asset == null) {
-      await _launchSettings(info.pageUrl);
+      if (isAndroid) {
+        final ok =
+            await PlatformShell.instance.openExternalUrl(info.pageUrl);
+        if (!ok && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text('无法打开浏览器，请手动访问 ${info.pageUrl}')));
+        }
+      } else {
+        await _launchSettings(info.pageUrl);
+      }
       return;
     }
     setState(() {
@@ -141,6 +157,24 @@ class _SettingsPageState extends State<SettingsPage> {
           _downloading = false;
           _updateError = '安装包校验失败，已中止（请到 Release 页手动下载）';
         });
+        return;
+      }
+      if (isAndroid) {
+        if (!mounted) return;
+        setState(() {
+          _verifying = false;
+          _downloading = false;
+        });
+        final result = await PlatformShell.instance.installApk(file.path);
+        if (!mounted) return;
+        final msg = switch (result) {
+          'started' => '已打开系统安装器，请确认安装',
+          'permission' => '请在「安装未知应用」中允许本应用，返回后自动继续安装',
+          'missing' => '安装包文件不存在，请重新下载',
+          _ => '无法打开系统安装器，请到 GitHub Releases 手动下载',
+        };
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
         return;
       }
       if (info.setup == null) {
@@ -708,6 +742,15 @@ class _SettingsPageState extends State<SettingsPage> {
       _launchSettings('ms-settings:defaultapps?registeredAppUser=音乐');
 
   Future<void> _launchSettings(String uri) async {
+    if (Platform.isAndroid) {
+      final ok = await PlatformShell.instance.openExternalUrl(uri);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('无法打开链接：$uri')),
+        );
+      }
+      return;
+    }
     // 用 explorer.exe 转发协议，避免依赖 ShellExecute 绑定。
     try {
       await Process.start('explorer.exe', [uri]);

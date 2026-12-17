@@ -89,6 +89,14 @@ class AndroidShell extends PlatformShell {
       _invoke<String>('pickDirectory', {'initial': initial ?? ''});
 
   @override
+  Future<bool> openExternalUrl(String url) async =>
+      await _invoke<bool>('openUrl', {'url': url}) ?? false;
+
+  @override
+  Future<String?> installApk(String path) =>
+      _invoke<String>('installApk', {'path': path});
+
+  @override
   bool get hasSystemIdle => false;
 
   // ---------------------------------------------------------------- 进程与窗口
