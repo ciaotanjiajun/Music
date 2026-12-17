@@ -13,7 +13,7 @@ Flutter 做界面，Rust 做音频与系统集成，两者用 FFI 直连。目�
 | Windows 10/11 x64 | ✅ 已发布 | 单实例、托盘、SMTC 媒体卡与硬件媒体键、悬浮歌词、音频文件关联 |
 | Linux x64 | 🚧 代码骨架就绪，未出包 | 计划：MPRIS + StatusNotifier |
 | macOS | 🚧 代码骨架就绪，未出包 | 计划：MPNowPlayingInfoCenter + NSStatusItem |
-| Android / iOS | 🚧 规划中 | 计划：audio_service |
+| Android arm64 | ✅ 已发布 | 媒体会话 / 通知 / 前台服务、SAF 目录授权、悬浮歌词
 
 Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体键、悬浮歌词这类能力必须逐平台实现，因此上表按"系统集成是否可用"而非"能不能编译"标注。
 
@@ -24,8 +24,9 @@ Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体�
 - 播放列表、队列、随机/单曲循环/列表循环、倍速、音量记忆
 - 单曲下载落盘、下载管理
 
-**流媒体（内置网易云音乐插件）**
-- 扫码登录 / Cookie 会话持久化、歌单、每日推荐、私人 FM、排行榜、搜索、播客与听书
+**流媒体（可安装 JavaScript 插件，内置 QuickJS 跨平台运行时）**
+- 插件页「+」从 `.js` 文件或网址安装，可禁用、卸载、热更新；Windows 与 Android 共用同一份脚本
+- 官方网易云插件 `netease.js`：扫码登录 / Cookie 会话持久化、歌单、每日推荐、私人 FM、排行榜、搜索、播客与听书
 - 逐字歌词、翻译、罗马音
 - 无损/320K/192K/128K 音质切换
 
@@ -40,8 +41,10 @@ Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体�
 
 到 [Releases](https://github.com/ciaotanjiajun/music/releases) 取：
 
-- `music-setup-<version>.exe` — 安装版（推荐），自动创建快捷方式与文件关联
-- `music-win64-<version>.zip` — 便携版，解压即用
+- `music-setup-<version>.exe` — Windows 安装版（推荐），自动创建快捷方式与文件关联
+- `music-win64-<version>.zip` — Windows 便携版，解压即用
+- `music-android-<version>-arm64.apk` — Android arm64 安装包
+- `netease.js` — 网易云音乐 JS 插件（跨平台，可在应用内插件页导入）
 - `SHA256SUMS.txt` — 校验和，应用内自动更新用它验证完整性
 
 ### 关于"未知发布者"
@@ -77,16 +80,17 @@ flutter build windows   # 或 linux / macos / apk
 ## 目录结构
 
 ```
-src/lib/            Dart 层：UI、状态、网易云接口、Rust FFI 绑定
+src/lib/            Dart 层：UI、状态、插件宿主 / QuickJS 运行时、Rust FFI 绑定
+plugins/            独立分发的 JavaScript 插件（netease.js）
 src/rust/           Rust 核心：音频解码、悬浮歌词、托盘、SMTC、全局快捷键
 src/windows/        Flutter Windows runner（C++）
 src/linux|macos|ios|android/   平台骨架
 _setup/             构建、图标、签名、打包脚本
 ```
 
-## 扩展流媒体源（路线图）
+## 扩展流媒体源
 
-当前网易云音乐是**内置插件**：`lib/src/netease/` 实现统一的 `MusicSource` 能力集，界面只依赖接口。下一步是在此基础上支持外部插件——独立可执行文件 + JSON-RPC over stdio，`manifest.json` 声明能力与权限，放进数据目录的 `plugins/` 即可被发现。这样新增一个源不需要重新编译主程序。
+插件是单文件 JavaScript 脚本：头部 JSDoc 声明 `@id` / `@name` / `@version` / `@capabilities`，导出 `module.exports = { dispatch(method, params) }`，通过宿主提供的 `musicHost.request` 联网。宿主用 QuickJS 在 Windows / Android 上运行同一份脚本，不依赖 exe 子进程或 zip 包装。协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)，官方实现见 [`plugins/netease.js`](plugins/netease.js)。
 
 ## 数据目录
 
