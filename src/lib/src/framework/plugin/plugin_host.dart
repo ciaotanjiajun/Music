@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../../app_version.dart';
+import '../../plugins/builtin_plugins.dart';
 import '../../services/profile_store.dart';
 import '../ipc/json_rpc.dart';
 import '../platform/platform_facts.dart';
@@ -16,10 +17,12 @@ import 'plugin_release.dart';
 
 /// 一个已发现插件的宿主条目。
 class PluginEntry {
-  PluginEntry(this.manifest);
+  PluginEntry(this.manifest, {this.builtin = false});
 
   final PluginManifest manifest;
-  PluginProcess? process;
+  /// 是否为主程序内置的跨平台插件（不走外部 exe 进程）。
+  final bool builtin;
+  PluginProcessHandle? process;
   PluginMusicSource? source;
   PluginState state = PluginState.discovered;
   String? error;
@@ -98,28 +101,41 @@ class PluginHost {
     final dir = Directory(pluginsDir);
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
-      _emit();
-      return;
+    } else {
+      for (final sub in dir.listSync(followLinks: false)) {
+        if (sub is! Directory) continue;
+        final manifestFile = File('${sub.path}${Platform.pathSeparator}manifest.json');
+        if (!manifestFile.existsSync()) continue;
+        final manifest = PluginManifest.parse(manifestFile.readAsStringSync());
+        if (manifest == null) {
+          _log('清单不合法：${manifestFile.path}');
+          continue;
+        }
+        // 同 id 的内置插件优先；旧的平台专属 exe 包不再覆盖跨平台内置模块。
+        if (isBuiltinPluginId(manifest.id)) continue;
+        final old = previous[manifest.id];
+        final PluginEntry entry;
+        if (old != null && old.process != null && old.state == PluginState.ready) {
+          entry = old;
+        } else {
+          entry = PluginEntry(manifest.copyWith(dir: sub));
+        }
+        _entries[manifest.id] = entry;
+        _order.add(entry);
+      }
     }
 
-    for (final sub in dir.listSync(followLinks: false)) {
-      if (sub is! Directory) continue;
-      final manifestFile = File('${sub.path}${Platform.pathSeparator}manifest.json');
-      if (!manifestFile.existsSync()) continue;
-      final manifest = PluginManifest.parse(manifestFile.readAsStringSync());
-      if (manifest == null) {
-        _log('清单不合法：${manifestFile.path}');
-        continue;
-      }
-      final old = previous[manifest.id];
+    // 跨平台内置插件在所有平台统一登记，不依赖下载 exe / zip。
+    for (final builtin in builtinPlugins) {
+      final id = builtin.manifest.id;
+      final old = previous[id];
       final PluginEntry entry;
       if (old != null && old.process != null && old.state == PluginState.ready) {
-        // 进程还活着：沿用旧条目（句柄、source、状态一起保留），只更新目录指向。
         entry = old;
       } else {
-        entry = PluginEntry(manifest.copyWith(dir: sub));
+        entry = PluginEntry(builtin.manifest, builtin: true);
       }
-      _entries[manifest.id] = entry;
+      _entries[id] = entry;
       _order.add(entry);
     }
 
@@ -151,11 +167,20 @@ class PluginHost {
       throw StateError(
           '协议版本不兼容：插件 ${entry.manifest.protocol}，宿主 $kPluginProtocolVersion');
     }
-    final p = PluginProcess(
-      entry.manifest,
-      onLog: _log,
-      onEvent: (method, params) => _log('event ${entry.id} $method'),
-    );
+    final PluginProcessHandle p;
+    if (entry.builtin) {
+      final builtin = builtinPluginById(entry.id);
+      if (builtin == null) {
+        throw StateError('内置插件注册缺失：${entry.id}');
+      }
+      p = builtin.createProcess();
+    } else {
+      p = PluginProcess(
+        entry.manifest,
+        onLog: _log,
+        onEvent: (method, params) => _log('event ${entry.id} $method'),
+      );
+    }
     entry.process = p;
     entry.state = PluginState.starting;
     _emit();
@@ -208,6 +233,9 @@ class PluginHost {
   /// 卸载当前承载在线源的插件后，[changes] 会通知订阅方；
   /// 没有其它就绪插件时在线能力随之消失（主程序不内置任何在线实现）。
   Future<void> uninstall(PluginEntry entry, {bool purgeData = false}) async {
+    if (entry.builtin) {
+      throw StateError('内置插件随主程序提供，不能卸载；可在插件页关闭开关');
+    }
     final id = entry.id;
     await stop(entry);
     // 兜底：句柄可能因历史 scan 丢失，磁盘上仍可能残留同名进程占用文件。
@@ -285,6 +313,9 @@ class PluginHost {
       }
       final manifest = PluginManifest.parse(manifestFile.readAsStringSync());
       if (manifest == null) throw StateError('manifest.json 不合法');
+      if (isBuiltinPluginId(manifest.id)) {
+        throw StateError('${manifest.name} 已内置并支持当前平台，无需安装插件包');
+      }
       if (expectVersion != null && manifest.version != expectVersion) {
         throw StateError(
             '插件包版本不符：发布写 $expectVersion，清单写 ${manifest.version}');
