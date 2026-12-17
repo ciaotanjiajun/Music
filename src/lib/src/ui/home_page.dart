@@ -50,7 +50,12 @@ class _HomePageState extends State<HomePage> {
 
   // 底部栏（Compact）短标签，避免窄屏溢出。
   static const _shortLabels = [
-    '本地', '发现', '歌单', '播客', '搜索', '设置',
+    '本地',
+    '发现',
+    '歌单',
+    '播客',
+    '搜索',
+    '设置',
   ];
 
   void _select(int i) => setState(() {
@@ -73,7 +78,6 @@ class _HomePageState extends State<HomePage> {
       _ => const SettingsPage(),
     };
   }
-
 
   Timer? _updateTimer;
 
@@ -104,7 +108,11 @@ class _HomePageState extends State<HomePage> {
   /// 当前可见页签：在线源不存在时，1–4（发现/歌单/播客/搜索）整体不出现。
   List<int> get _visibleTabs {
     final online = SourceHub.instance.hasOnlineSource;
-    return <int>[0, if (online) ...[1, 2, 3, 4], 5];
+    return <int>[
+      0,
+      if (online) ...[1, 2, 3, 4],
+      5
+    ];
   }
 
   Future<void> _silentUpdateCheck() async {
@@ -140,16 +148,25 @@ class _HomePageState extends State<HomePage> {
 
     if (compact) {
       return Scaffold(
-        body: _content(),
+        // Android 15+ 强制 edge-to-edge：系统栏透明、内容画到屏幕边缘。
+        // 顶部安全区交给 SafeArea，状态栏区域由 Scaffold 的 surface 底色充当
+        // scrim，页面标题与操作按钮一律落在状态栏下方；底部用悬浮胶囊
+        // NavigationBar（对齐简音 / Apple Music / YouTube Music 的移动端布局）。
+        body: SafeArea(
+          bottom: false,
+          child: _content(),
+        ),
         bottomNavigationBar: _bottomNav(context),
       );
     }
     return Scaffold(
-      body: Row(
-        children: [
-          if (medium) _rail(context) else _sidebar(context),
-          Expanded(child: _content()),
-        ],
+      body: SafeArea(
+        child: Row(
+          children: [
+            if (medium) _rail(context) else _sidebar(context),
+            Expanded(child: _content()),
+          ],
+        ),
       ),
     );
   }
@@ -158,8 +175,10 @@ class _HomePageState extends State<HomePage> {
   Widget _content() {
     return Column(
       children: [
+        // MD3 large top app bar 的 action 行：位于状态栏下方 48dp 热区，
+        // 右侧对齐；不再和状态栏的电池 / 信号图标抢同一块位置。
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 12, 0),
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
           child: Row(
             children: [
               const Spacer(),
@@ -191,20 +210,35 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // —— Compact：底部 NavigationBar（仅渲染可见页签）——
+  // —— Compact：悬浮胶囊底部导航（仅渲染可见页签）——
   Widget _bottomNav(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final tabs = _visibleTabs;
-    return NavigationBar(
-      selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
-      onDestinationSelected: (i) => _select(tabs[i]),
-      destinations: [
-        for (final i in tabs)
-          NavigationDestination(
-            icon: Icon(_items[i].$1),
-            selectedIcon: Icon(_items[i].$2),
-            label: _shortLabels[i],
-          ),
-      ],
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        elevation: 0,
+        borderRadius: BorderRadius.circular(28),
+        clipBehavior: Clip.antiAlias,
+        child: NavigationBar(
+          height: 68,
+          elevation: 0,
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
+          onDestinationSelected: (i) => _select(tabs[i]),
+          destinations: [
+            for (final i in tabs)
+              NavigationDestination(
+                icon: Icon(_items[i].$1),
+                selectedIcon: Icon(_items[i].$2),
+                label: _shortLabels[i],
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -371,8 +405,9 @@ class _SideUser extends StatelessWidget {
                 CircleAvatar(
                   radius: 16,
                   backgroundColor: scheme.surfaceContainerHighest,
-                  backgroundImage:
-                      hasAvatar ? sourceImageProvider(profile!.avatarUrl) : null,
+                  backgroundImage: hasAvatar
+                      ? sourceImageProvider(profile!.avatarUrl)
+                      : null,
                   child: hasAvatar ? null : _avatarIcon(phase, scheme),
                 ),
                 const SizedBox(width: 10),
@@ -528,10 +563,27 @@ class SleepTimerButton extends StatelessWidget {
     return Consumer<SleepTimerController>(
       builder: (context, timer, _) {
         final active = timer.mode == SleepMode.countdown;
+        final label = active ? formatDuration(timer.remaining) : '定时';
+        final scheme = Theme.of(context).colorScheme;
+        final compact = MediaQuery.sizeOf(context).width < 600;
         return TextButton.icon(
           onPressed: () => SleepTimerSheet.show(context),
-          icon: const Icon(Icons.timer_outlined),
-          label: Text(active ? formatDuration(timer.remaining) : '定时'),
+          icon: Icon(Icons.timer_outlined, size: compact ? 20 : 24),
+          label: Text(label),
+          style: compact
+              ? TextButton.styleFrom(
+                  backgroundColor:
+                      active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+                  foregroundColor:
+                      active ? scheme.onPrimaryContainer : scheme.onSurface,
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: const StadiumBorder(),
+                  textStyle: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600),
+                )
+              : null,
         );
       },
     );
@@ -598,7 +650,8 @@ class UserMenu extends StatelessWidget {
                   : null,
               child: profile?.avatarUrl.isNotEmpty ?? false
                   ? null
-                  : Icon(Icons.person, size: 18, color: scheme.onSurfaceVariant),
+                  : Icon(Icons.person,
+                      size: 18, color: scheme.onSurfaceVariant),
             ),
           ),
         );
@@ -612,4 +665,3 @@ String formatDuration(Duration d) {
   final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
   return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
 }
-

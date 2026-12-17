@@ -17,6 +17,7 @@ class AppSettings extends ChangeNotifier {
 
   static const _kQuality = 'app_quality_br';
   static const _kSmartFade = 'app_smart_fade';
+  static const _kFadeInOut = 'app_fade_in_out';
   static const _kShowTranslation = 'app_show_translation';
   static const _kLyricFontSize = 'app_lyric_font_size';
   static const _kFloatLyric = 'app_float_lyric';
@@ -36,6 +37,7 @@ class AppSettings extends ChangeNotifier {
 
   int _qualityBr = 320000;
   bool _smartFade = true;
+  bool _fadeInOut = true;
   bool _showTranslation = true;
   double _lyricFontSize = kLyricFontSizeDefault;
   bool _floatLyric = false;
@@ -56,8 +58,12 @@ class AppSettings extends ChangeNotifier {
   /// 播放音质（码率上限，无损 = 999000）。
   int get qualityBr => _qualityBr;
 
-  /// 智能过渡：切歌时自动淡入淡出。
+  /// 智能过渡：曲末自动预载并交叠衔接下一首，让歌曲丝滑过渡。
   bool get smartFade => _smartFade;
+
+  /// 淡入淡出：新歌淡入、曲末渐弱（未开智能过渡时顺序淡出淡入；
+  /// 开智能过渡时由交叠衔接统一处理）。
+  bool get fadeInOut => _fadeInOut;
 
   /// 歌词译文显示。
   bool get showTranslation => _showTranslation;
@@ -110,6 +116,7 @@ class AppSettings extends ChangeNotifier {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
     _smartFade = p.getBool(_kSmartFade) ?? true;
+    _fadeInOut = p.getBool(_kFadeInOut) ?? true;
     _showTranslation = p.getBool(_kShowTranslation) ?? true;
     _lyricFontSize = normalizeLyricFontSize(p.getDouble(_kLyricFontSize));
     _floatLyric = p.getBool(_kFloatLyric) ?? false;
@@ -125,8 +132,8 @@ class AppSettings extends ChangeNotifier {
     _coverStyle = p.getString(_kCoverStyle) ?? 'square';
     _coverSpin = p.getBool(_kCoverSpin) ?? true;
     _closeToTray = p.getBool(_kCloseToTray) ?? true;
-    _localSearchHistory = search_history.decodeLocalSearchHistory(
-        p.getString(_kLocalSearchHistory));
+    _localSearchHistory = search_history
+        .decodeLocalSearchHistory(p.getString(_kLocalSearchHistory));
   }
 
   Future<void> setQualityBr(int v) async {
@@ -138,6 +145,12 @@ class AppSettings extends ChangeNotifier {
   Future<void> setSmartFade(bool v) async {
     _smartFade = v;
     await ProfileStore.instance.setBool(_kSmartFade, v);
+    notifyListeners();
+  }
+
+  Future<void> setFadeInOut(bool v) async {
+    _fadeInOut = v;
+    await ProfileStore.instance.setBool(_kFadeInOut, v);
     notifyListeners();
   }
 
@@ -233,8 +246,8 @@ class AppSettings extends ChangeNotifier {
         search_history.addLocalSearchHistory(_localSearchHistory, query);
     if (listEquals(next, _localSearchHistory)) return;
     _localSearchHistory = next;
-    await ProfileStore.instance.setString(_kLocalSearchHistory,
-        search_history.encodeLocalSearchHistory(next));
+    await ProfileStore.instance.setString(
+        _kLocalSearchHistory, search_history.encodeLocalSearchHistory(next));
     notifyListeners();
   }
 
@@ -244,8 +257,8 @@ class AppSettings extends ChangeNotifier {
         search_history.removeLocalSearchHistory(_localSearchHistory, query);
     if (listEquals(next, _localSearchHistory)) return;
     _localSearchHistory = next;
-    await ProfileStore.instance.setString(_kLocalSearchHistory,
-        search_history.encodeLocalSearchHistory(next));
+    await ProfileStore.instance.setString(
+        _kLocalSearchHistory, search_history.encodeLocalSearchHistory(next));
     notifyListeners();
   }
 

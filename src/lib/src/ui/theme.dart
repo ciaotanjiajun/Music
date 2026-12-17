@@ -134,9 +134,7 @@ class AppTheme {
         selectedIconTheme: IconThemeData(color: s.onSecondaryContainer),
         unselectedIconTheme: IconThemeData(color: s.onSurfaceVariant),
         selectedLabelTextStyle: TextStyle(
-            color: s.onSurface,
-            fontWeight: FontWeight.w600,
-            fontSize: 13),
+            color: s.onSurface, fontWeight: FontWeight.w600, fontSize: 13),
         unselectedLabelTextStyle:
             TextStyle(color: s.onSurfaceVariant, fontSize: 13),
         labelType: NavigationRailLabelType.all,
@@ -150,8 +148,7 @@ class AppTheme {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: s.primaryContainer,
         foregroundColor: s.onPrimaryContainer,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
 
       // —— 按钮：统一胶囊造型 + ≥48dp 热区 ——
@@ -159,8 +156,7 @@ class AppTheme {
         style: FilledButton.styleFrom(
           minimumSize: const Size(64, 52),
           shape: const StadiumBorder(),
-          textStyle:
-              const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -191,8 +187,7 @@ class AppTheme {
         color: surfaceLow,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         margin: EdgeInsets.zero,
       ),
 
@@ -224,6 +219,8 @@ class AppTheme {
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: surfaceHigh,
         surfaceTintColor: Colors.transparent,
+        // M3：模态遮罩使用 scrim 色值 32% 不透明度；默认 black54 不是 M3 token。
+        modalBarrierColor: s.scrim.withValues(alpha: 0.32),
         showDragHandle: true,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -233,15 +230,14 @@ class AppTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: surfaceHigh,
         surfaceTintColor: Colors.transparent,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        barrierColor: s.scrim.withValues(alpha: 0.32),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       ),
 
       popupMenuTheme: PopupMenuThemeData(
         color: surfaceHigh,
         surfaceTintColor: Colors.transparent,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
 
       snackBarTheme: SnackBarThemeData(
@@ -253,9 +249,8 @@ class AppTheme {
       progressIndicatorTheme: ProgressIndicatorThemeData(color: s.primary),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? s.onPrimary
-              : s.outline,
+          (states) =>
+              states.contains(WidgetState.selected) ? s.onPrimary : s.outline,
         ),
         trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)

@@ -11,6 +11,7 @@ import '../library/playback_volume.dart';
 import '../services/app_settings.dart';
 import '../services/download_manager.dart';
 import '../services/float_lyric_service.dart';
+import '../services/source_hub.dart';
 import '../services/update_service.dart';
 import '../state/lyric_controller.dart';
 import '../state/monet_controller.dart';
@@ -171,35 +172,46 @@ class _SettingsPageState extends State<SettingsPage> {
     final player = context.watch<PlayerController>();
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    final android = PlatformShell.instance.id == 'android';
+    final online = SourceHub.instance.hasOnlineSource;
+    final compact = MediaQuery.sizeOf(context).width < 520;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+      padding: EdgeInsets.fromLTRB(
+          compact ? 16 : 24, compact ? 8 : 16, compact ? 16 : 24, 32),
       children: [
         Text('设置',
-            style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
-        const SizedBox(height: 20),
-        _sectionCard(
-          context,
-          title: '播放音质',
-          subtitle: '切换后对之后播放的歌曲生效',
-          child: Column(
-            children: [
-              for (final (br, label, desc) in _qualities)
-                RadioListTile<int>(
-                  value: br,
-                  groupValue: api.qualityBr,
-                  title: Text(label),
-                  subtitle: Text(desc,
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
-                  onChanged: (v) {
-                    if (v != null) api.setQualityBr(v);
-                    setState(() {});
-                  },
-                ),
-            ],
+            style: (compact ? text.headlineSmall : text.headlineMedium)
+                ?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: compact ? -0.6 : null)),
+        SizedBox(height: compact ? 12 : 20),
+        // 音质切换是流媒体插件能力：本地播放器始终按音频文件本身的音质播放，
+        // 没有在线源时整个音质区块不出现，避免误导。
+        if (online) ...[
+          _sectionCard(
+            context,
+            title: '流媒体播放音质',
+            subtitle: '仅作用于在线流媒体插件；本地播放按歌曲文件本身的音质',
+            child: Column(
+              children: [
+                for (final (br, label, desc) in _qualities)
+                  RadioListTile<int>(
+                    value: br,
+                    groupValue: api.qualityBr,
+                    title: Text(label),
+                    subtitle: Text(desc,
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant)),
+                    onChanged: (v) {
+                      if (v != null) api.setQualityBr(v);
+                      setState(() {});
+                    },
+                  ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 16),
+          const SizedBox(height: 16),
+        ],
         _sectionCard(
           context,
           title: '音量',
@@ -287,104 +299,127 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 16),
         _sectionCard(
           context,
-          title: '播放过渡',
-          child: SwitchListTile(
-            value: api.smartFade,
-            title: const Text('智能过渡'),
-            subtitle: Text('切歌时自动淡入淡出，衔接更顺耳',
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-            onChanged: (v) {
-              api.setSmartFade(v);
-              setState(() {});
-            },
+          title: '播放效果',
+          child: Column(
+            children: [
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                value: api.smartFade,
+                title: const Text('智能过渡'),
+                subtitle: Text('智能分析音乐，让歌曲丝滑衔接，让听感更流畅',
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant)),
+                onChanged: (v) {
+                  api.setSmartFade(v);
+                  setState(() {});
+                },
+              ),
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                value: api.fadeInOut,
+                title: const Text('淡入淡出'),
+                subtitle: Text('上一首声音渐弱，下一首声音渐强，交叉过渡',
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant)),
+                onChanged: (v) {
+                  api.setFadeInOut(v);
+                  setState(() {});
+                },
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 16),
-        _sectionCard(
-          context,
-          title: '键盘快捷键',
-          subtitle: '应用内全局生效，输入文字时自动停用',
-          child: ListTile(
-            title: const Text('桌面键盘操作'),
-            subtitle: Text('空格播放 / 暂停，Ctrl + 方向键切歌，方向键快进快退与音量',
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-            trailing: TextButton(
-              onPressed: () => showKeyboardShortcutsSheet(context),
-              child: const Text('查看'),
+        if (!android) ...[
+          const SizedBox(height: 16),
+          _sectionCard(
+            context,
+            title: '键盘快捷键',
+            subtitle: '应用内全局生效，输入文字时自动停用',
+            child: ListTile(
+              title: const Text('桌面键盘操作'),
+              subtitle: Text('空格播放 / 暂停，Ctrl + 方向键切歌，方向键快进快退与音量',
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              trailing: TextButton(
+                onPressed: () => showKeyboardShortcutsSheet(context),
+                child: const Text('查看'),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 16),
-        _sectionCard(
-          context,
-          title: '下载',
-          subtitle: '歌曲保存到本地，本地曲库自动收录',
-          child: ListenableBuilder(
-            listenable: DownloadManager.instance,
-            builder: (context, _) {
-              final dm = DownloadManager.instance;
-              final active = dm.activeCount;
-              return Column(
-                children: [
-                  ListTile(
-                    title: const Text('下载目录'),
-                    subtitle: Text(dm.dir,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant)),
-                    trailing: TextButton(
-                      onPressed: () async {
-                        final ctrl = TextEditingController(text: dm.dir);
-                        final path = await showDialog<String>(
-                          context: context,
-                          builder: (d) => AlertDialog(
-                            title: const Text('下载目录'),
-                            content: TextField(
-                              controller: ctrl,
-                              decoration: const InputDecoration(
-                                  border: OutlineInputBorder(),
-                                  hintText: '如 D:\\Music\\下载'),
+        ],
+        if (online) ...[
+          const SizedBox(height: 16),
+          _sectionCard(
+            context,
+            title: '下载',
+            subtitle: '歌曲保存到本地，本地曲库自动收录',
+            child: ListenableBuilder(
+              listenable: DownloadManager.instance,
+              builder: (context, _) {
+                final dm = DownloadManager.instance;
+                final active = dm.activeCount;
+                return Column(
+                  children: [
+                    ListTile(
+                      title: const Text('下载目录'),
+                      subtitle: Text(dm.dir,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
+                      trailing: TextButton(
+                        onPressed: () async {
+                          final ctrl = TextEditingController(text: dm.dir);
+                          final path = await showDialog<String>(
+                            context: context,
+                            builder: (d) => AlertDialog(
+                              title: const Text('下载目录'),
+                              content: TextField(
+                                controller: ctrl,
+                                decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    hintText: '如 D:\\Music\\下载'),
+                              ),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.of(d).pop(),
+                                    child: const Text('取消')),
+                                FilledButton(
+                                    onPressed: () =>
+                                        Navigator.of(d).pop(ctrl.text.trim()),
+                                    child: const Text('保存')),
+                              ],
                             ),
-                            actions: [
-                              TextButton(
-                                  onPressed: () => Navigator.of(d).pop(),
-                                  child: const Text('取消')),
-                              FilledButton(
-                                  onPressed: () =>
-                                      Navigator.of(d).pop(ctrl.text.trim()),
-                                  child: const Text('保存')),
-                            ],
-                          ),
-                        );
-                        if (path != null && path.isNotEmpty) {
-                          await dm.setDir(path);
-                          if (mounted) setState(() {});
-                        }
-                      },
-                      child: const Text('修改'),
+                          );
+                          if (path != null && path.isNotEmpty) {
+                            await dm.setDir(path);
+                            if (mounted) setState(() {});
+                          }
+                        },
+                        child: const Text('修改'),
+                      ),
                     ),
-                  ),
-                  ListTile(
-                    title: const Text('下载任务'),
-                    subtitle: Text(
-                        dm.tasks.isEmpty
-                            ? '暂无下载任务'
-                            : '共 ${dm.tasks.length} 条 · 进行中 $active 条',
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant)),
-                    trailing: TextButton(
-                      onPressed: dm.tasks.isEmpty
-                          ? null
-                          : () => _showDownloads(context),
-                      child: const Text('查看'),
+                    ListTile(
+                      title: const Text('下载任务'),
+                      subtitle: Text(
+                          dm.tasks.isEmpty
+                              ? '暂无下载任务'
+                              : '共 ${dm.tasks.length} 条 · 进行中 $active 条',
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
+                      trailing: TextButton(
+                        onPressed: dm.tasks.isEmpty
+                            ? null
+                            : () => _showDownloads(context),
+                        child: const Text('查看'),
+                      ),
                     ),
-                  ),
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
-        ),
+        ],
         const SizedBox(height: 16),
         _sectionCard(
           context,
@@ -465,8 +500,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     children: [
                       SwitchListTile(
                         value: floating,
-                        title: const Text('桌面悬浮歌词'),
-                        subtitle: Text('原生独立窗渲染，与音频彻底隔离，稳定不闪退；可拖动位置',
+                        title: const Text('悬浮歌词'),
+                        subtitle: Text(
+                            android
+                                ? '系统悬浮窗逐行显示并卡拉 OK 高亮，可拖动位置；需授予「显示在其他应用上层」权限'
+                                : '原生独立窗渲染，与音频彻底隔离，稳定不闪退；可拖动位置',
                             style: TextStyle(
                                 fontSize: 12, color: scheme.onSurfaceVariant)),
                         onChanged: (v) async {
@@ -475,7 +513,10 @@ class _SettingsPageState extends State<SettingsPage> {
                               .setFloating(v);
                           if (!ok && mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('悬浮歌词创建失败，请重试')),
+                              SnackBar(
+                                  content: Text(
+                                      FloatLyricService.instance.lastError ??
+                                          '悬浮歌词创建失败，请重试')),
                             );
                           }
                           setState(() {});
@@ -491,63 +532,98 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         const SizedBox(height: 16),
-        _sectionCard(
-          context,
-          title: '系统集成',
-          child: Column(
-            children: [
-              ListTile(
-                leading: Icon(Icons.audio_file_rounded, color: scheme.primary),
-                title: const Text('设为默认音频播放器'),
-                subtitle: Text(
-                    'Windows 不允许程序静默抢占默认打开方式。这里直接打开系统「默认应用」页，'
-                    '为 mp3 / flac / wav 等选择「音乐」即可双击播放。',
-                    style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
-                        height: 1.6)),
-                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-                onTap: _openDefaultApps,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: Icon(Icons.rule_rounded, color: scheme.primary),
-                title: const Text('按文件类型指定默认应用'),
-                subtitle: Text('精确到 .mp3 / .flac / .wav 等单个扩展名',
-                    style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant)),
-                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-                onTap: _openDefaultAppsByType,
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: Icon(Icons.minimize_rounded, color: scheme.primary),
-                value: api.closeToTray,
-                title: const Text('关闭窗口时最小化到托盘'),
-                subtitle: Text('关闭窗口后音乐继续播放，双击托盘图标恢复；关闭此项则关窗即退出',
-                    style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant)),
-                onChanged: (v) {
-                  api.setCloseToTray(v);
-                  PlatformShell.instance.setCloseToTray(v);
-                  setState(() {});
-                },
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading:
-                    Icon(Icons.monitor_heart_outlined, color: scheme.primary),
-                title: const Text('媒体会话诊断'),
-                subtitle: Text('查看系统媒体卡（SMTC）绑定状态、各字段与最近上报结果',
-                    style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant)),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => const MediaSessionDiagPage())),
-              ),
-            ],
+        if (android)
+          _sectionCard(
+            context,
+            title: '系统集成',
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(Icons.notifications_active_rounded,
+                      color: scheme.primary),
+                  title: const Text('系统媒体控件'),
+                  subtitle: Text(
+                      '播放时注册 Android MediaSession：通知栏、锁屏、耳机线控与蓝牙按键都能控制播放，音频焦点由系统统一调度',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                          height: 1.5)),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(Icons.picture_in_picture_alt_rounded,
+                      color: scheme.primary),
+                  title: const Text('悬浮歌词权限'),
+                  subtitle: Text('在「歌词 → 悬浮歌词」开启时自动跳转系统授权页，授予「显示在其他应用上层」后即可显示',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                          height: 1.5)),
+                ),
+              ],
+            ),
+          )
+        else
+          _sectionCard(
+            context,
+            title: '系统集成',
+            child: Column(
+              children: [
+                ListTile(
+                  leading:
+                      Icon(Icons.audio_file_rounded, color: scheme.primary),
+                  title: const Text('设为默认音频播放器'),
+                  subtitle: Text(
+                      'Windows 不允许程序静默抢占默认打开方式。这里直接打开系统「默认应用」页，'
+                      '为 mp3 / flac / wav 等选择「音乐」即可双击播放。',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                          height: 1.6)),
+                  trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                  onTap: _openDefaultApps,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(Icons.rule_rounded, color: scheme.primary),
+                  title: const Text('按文件类型指定默认应用'),
+                  subtitle: Text('精确到 .mp3 / .flac / .wav 等单个扩展名',
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant)),
+                  trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                  onTap: _openDefaultAppsByType,
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary:
+                      Icon(Icons.minimize_rounded, color: scheme.primary),
+                  value: api.closeToTray,
+                  title: const Text('关闭窗口时最小化到托盘'),
+                  subtitle: Text('关闭窗口后音乐继续播放，双击托盘图标恢复；关闭此项则关窗即退出',
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant)),
+                  onChanged: (v) {
+                    api.setCloseToTray(v);
+                    PlatformShell.instance.setCloseToTray(v);
+                    setState(() {});
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading:
+                      Icon(Icons.monitor_heart_outlined, color: scheme.primary),
+                  title: const Text('媒体会话诊断'),
+                  subtitle: Text('查看系统媒体卡（SMTC）绑定状态、各字段与最近上报结果',
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant)),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                          builder: (_) => const MediaSessionDiagPage())),
+                ),
+              ],
+            ),
           ),
-        ),
         const SizedBox(height: 16),
         _sectionCard(
           context,
@@ -574,7 +650,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 subtitle: Text(
                     '版本 ${AppVersion.display}（build ${AppVersion.buildDate}.${AppVersion.buildNo}）\n'
                     '本地优先的音乐管理器 · 可自扩展流媒体源\n'
-                    'Flutter 界面 + Rust 核心',
+                    'Flutter 界面 · Material 3 莫奈取色',
                     style: TextStyle(
                         fontSize: 12,
                         color: scheme.onSurfaceVariant,
@@ -767,6 +843,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _floatStylePanel(BuildContext context, AppSettings api) {
     final scheme = Theme.of(context).colorScheme;
+    final android = PlatformShell.instance.id == 'android';
     const styles = ['简约单行', '双行歌词', '大字醒目'];
     Future<void> refresh() async {
       FloatLyricService.instance.refreshConfig();
@@ -880,16 +957,17 @@ class _SettingsPageState extends State<SettingsPage> {
               refresh();
             },
           ),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            value: api.floatOnTop,
-            title: const Text('窗口置顶', style: TextStyle(fontSize: 13)),
-            onChanged: (v) async {
-              await api.setFloatOnTop(v);
-              refresh();
-            },
-          ),
+          if (!android)
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              value: api.floatOnTop,
+              title: const Text('窗口置顶', style: TextStyle(fontSize: 13)),
+              onChanged: (v) async {
+                await api.setFloatOnTop(v);
+                refresh();
+              },
+            ),
         ],
       ),
     );

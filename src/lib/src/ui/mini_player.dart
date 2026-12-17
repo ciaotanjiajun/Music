@@ -17,10 +17,11 @@ class MiniPlayer extends StatelessWidget {
         final song = player.current;
         if (song == null) return const SizedBox.shrink();
         return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: Material(
             color: scheme.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(26),
+            elevation: 0,
+            borderRadius: BorderRadius.circular(28),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: () => Navigator.push(
@@ -67,11 +68,11 @@ class MiniPlayer extends StatelessWidget {
                         GestureDetector(
                           onTap: player.toggle,
                           child: Container(
-                            width: 42,
-                            height: 42,
+                            width: 44,
+                            height: 44,
                             decoration: BoxDecoration(
                               color: scheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(15),
+                              shape: BoxShape.circle,
                             ),
                             child: Icon(
                               player.playing

@@ -23,10 +23,14 @@ class FloatLyricService extends ChangeNotifier {
   static final FloatLyricService instance = FloatLyricService._();
 
   bool _open = false;
+  String? _lastError;
   Timer? _persistTimer;
 
-  /// 原生悬浮歌词窗是否可用（Windows + 新版核心库）。
+  /// 原生悬浮歌词窗是否可用（Windows 新版核心库 / Android 系统悬浮窗）。
   bool get isApiAvailable => PlatformShell.instance.hasFloatLyric;
+
+  /// 最近一次打开失败的原因（给 UI 提示；成功打开后清空）。
+  String? get lastError => _lastError;
 
   /// 当前是否已打开（且进程内窗口存活）。
   bool get isOpen => _open && PlatformShell.instance.floatAlive();
@@ -83,12 +87,25 @@ class FloatLyricService extends ChangeNotifier {
   /// 打开悬浮歌词窗（幂等）。返回是否成功。
   /// 位置优先恢复上次保存的坐标（null = 没保存过，居中开）。
   Future<bool> open() async {
-    if (!isApiAvailable) return false;
+    if (!isApiAvailable) {
+      _lastError = '当前平台不支持悬浮歌词';
+      return false;
+    }
+    // Android 需要用户在系统设置里授予「显示在其他应用上层」；桌面端默认 true。
+    if (!await PlatformShell.instance.floatEnsurePermission()) {
+      _lastError = '需要开启「显示在其他应用上层」权限';
+      return false;
+    }
+    _lastError = null;
     if (!PlatformShell.instance.floatAlive()) {
       final px = AppSettings.instance.floatPosX ?? -1;
       final py = AppSettings.instance.floatPosY ?? -1;
-      final ok = PlatformShell.instance.floatStart(x: px, y: py, w: 880, h: 116);
-      if (!ok) return false;
+      final ok =
+          PlatformShell.instance.floatStart(x: px, y: py, w: 880, h: 116);
+      if (!ok) {
+        _lastError = '悬浮歌词创建失败';
+        return false;
+      }
     }
     _open = true;
     refreshConfig();

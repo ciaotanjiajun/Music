@@ -88,7 +88,32 @@ if (Test-Path -LiteralPath (Split-Path -Parent $srcIco)) {
   Write-Host "已同步：$srcIco"
 }
 
-# Android 各密度 mipmap 图标（与桌面同一套满幅品牌块）。
+# 旧系统（API 24–25）圆形兼容图标：满幅圆底 + 同一音符，与桌面/自适应图标同色。
+function New-BrandRoundImage([int]$px) {
+  $bmp = New-Object System.Drawing.Bitmap($px, $px,
+            [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $g   = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+  $g.Clear([System.Drawing.Color]::Transparent)
+  $g.FillEllipse((New-Object System.Drawing.SolidBrush($BG)), 0, 0, $px - 1, $px - 1)
+  $k = $px / 896.0
+  $font = New-Object System.Drawing.Font('Segoe UI Symbol', [float](640 * $k),
+            [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+  $fmt = New-Object System.Drawing.StringFormat
+  $fmt.Alignment     = [System.Drawing.StringAlignment]::Center
+  $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
+  $rect = New-Object System.Drawing.RectangleF(0, [float](-40 * $k), $px, $px)
+  $g.DrawString('♪', $font, (New-Object System.Drawing.SolidBrush($FG)), $rect, $fmt)
+  $g.Dispose()
+  return $bmp
+}
+
+# Android 图标：
+# - API 26+ 使用自适应图标（108dp 画布，系统按厂商形状遮罩裁切，前景只画音符）。
+#   规范：https://developer.android.com/develop/ui/compose/system/icon_design_adaptive
+#   四边各 18dp 留给遮罩/视差，图形控制在中央 66dp 安全区内；另附 Android 13 单色层。
+# - API 24–25 回退到 legacy PNG（圆角方块 + 圆形两份）。
 $resRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\android\app\src\main\res'
 if (Test-Path -LiteralPath $resRoot) {
   $mipmaps = @{
@@ -108,8 +133,66 @@ if (Test-Path -LiteralPath $resRoot) {
     $dest = Join-Path $dir 'ic_launcher.png'
     $small.Save($dest, [System.Drawing.Imaging.ImageFormat]::Png)
     $small.Dispose()
-    Write-Host "已生成：$dest（$($entry.Value) px）"
+    $round = New-BrandRoundImage ([int]$entry.Value)
+    $roundDest = Join-Path $dir 'ic_launcher_round.png'
+    $round.Save($roundDest, [System.Drawing.Imaging.ImageFormat]::Png)
+    $round.Dispose()
+    Write-Host "已生成：$dest / $roundDest（$($entry.Value) px）"
   }
   $master.Dispose()
+
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $writeText = {
+    param([string]$path, [string]$text)
+    $parent = Split-Path -Parent $path
+    if (-not (Test-Path -LiteralPath $parent)) {
+      New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllText($path, $text, $utf8NoBom)
+  }
+
+  $valuesDir = Join-Path $resRoot 'values'
+  & $writeText (Join-Path $valuesDir 'colors.xml') @'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adaptive icon background: MD3 primaryContainer brand block (#ECDCFF). -->
+    <color name="ic_launcher_background">#ECDCFF</color>
+</resources>
+'@
+
+  $foregroundXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon foreground: 108x108dp canvas, artwork kept inside the 66x66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="21"
+        android:translateY="19"
+        android:scaleX="2.75"
+        android:scaleY="2.75">
+        <path
+            android:fillColor="#4F378B"
+            android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
+    </group>
+</vector>
+'@
+  & $writeText (Join-Path (Join-Path $resRoot 'drawable') 'ic_launcher_foreground.xml') $foregroundXml
+  & $writeText (Join-Path (Join-Path $resRoot 'drawable') 'ic_launcher_monochrome.xml') ($foregroundXml.Replace('#4F378B', '#000000').Replace('Adaptive icon foreground: 108x108dp canvas, artwork kept inside the 66x66dp safe zone.', 'Android 13+ themed icon layer; system tints this monochrome silhouette.'))
+
+  $adaptiveXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>
+'@
+  $anydpiDir = Join-Path $resRoot 'mipmap-anydpi-v26'
+  & $writeText (Join-Path $anydpiDir 'ic_launcher.xml') $adaptiveXml
+  & $writeText (Join-Path $anydpiDir 'ic_launcher_round.xml') $adaptiveXml
+  Write-Host "已生成：Android 自适应图标（108dp 前景/背景/单色层，mipmap-anydpi-v26）"
 }
 Write-Host "下一步：pwsh -File _setup\apply_exe_meta.ps1   # 写入 exe 资源"

@@ -35,6 +35,17 @@ import 'src/framework/platform/platform_shell.dart';
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Android 15（targetSdk 36）默认强制 edge-to-edge；显式开启让旧系统同样
+  // 画到系统栏下方，由 SafeArea + 页面 surface 色承担系统栏 scrim。
+  if (io.Platform.isAndroid || io.Platform.isIOS) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+    ));
+  }
+
   // Android 13+ 读公共音乐目录需要 READ_MEDIA_AUDIO（旧系统为
   // READ_EXTERNAL_STORAGE）。放在曲库扫描之前等用户选择；拒绝也不阻塞启动。
   await requestAndroidAudioPermission();
@@ -80,7 +91,8 @@ Future<void> main(List<String> args) async {
   SourceHub.instance.install(source);
   SourceHub.instance.setOnline(host.active != null);
   CoverResolver.instance.attach(source);
-  _openLog('plugins: active=${host.active?.id ?? '-'} online=${host.active != null}');
+  _openLog(
+      'plugins: active=${host.active?.id ?? '-'} online=${host.active != null}');
 
   host.changes.listen((_) {
     final online = host.active != null;
@@ -175,6 +187,10 @@ Future<void> main(List<String> args) async {
       case 6:
         player.hardPause();
         break;
+      case 9:
+        final ms = PlatformShell.instance.takeMediaSeekMs();
+        if (ms > 0) player.seek(Duration(milliseconds: ms));
+        break;
     }
   });
 
@@ -202,21 +218,24 @@ Future<void> main(List<String> args) async {
   // 托盘悬浮提示跟随当前歌曲。
   player.addListener(() {
     final s = player.current;
-    PlatformShell.instance.setTip(
-        s == null ? '音乐' : '${s.name} - ${s.artists.join('/')}');
+    PlatformShell.instance
+        .setTip(s == null ? '音乐' : '${s.name} - ${s.artists.join('/')}');
   });
 
   // 命令行传入的音频文件（文件关联「打开方式 / 双击」带 %1 进来）→ 首帧后入队直接播放。
-  _openLog('parsed songs=${startupSongs.length}: ${startupSongs.map((s) => s.filePath).join(' | ')}');
+  _openLog(
+      'parsed songs=${startupSongs.length}: ${startupSongs.map((s) => s.filePath).join(' | ')}');
   if (startupSongs.isNotEmpty) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 500), () async {
         _openLog('playQueue begin');
         try {
           await player.playQueue(startupSongs, 0);
-          _openLog('playQueue done queue=${player.queue.length} idx=${player.index}');
+          _openLog(
+              'playQueue done queue=${player.queue.length} idx=${player.index}');
           await Future<void>.delayed(const Duration(seconds: 4));
-          _openLog('state check playing=${player.playing} song=${player.current?.name} err=${player.error}');
+          _openLog(
+              'state check playing=${player.playing} song=${player.current?.name} err=${player.error}');
         } catch (e) {
           _openLog('playQueue ERROR $e');
         }
@@ -246,9 +265,9 @@ Future<PluginHost> _bootPlugins() async {
 /// 文件关联诊断日志（%TEMP%\音乐_open.log）：排查「选择应用打开没反应」。
 void _openLog(String m) {
   try {
-    final f = io.File('${io.Directory.systemTemp.path}${io.Platform.pathSeparator}音乐_open.log');
-    f.writeAsStringSync('${DateTime.now()}\t$m\n',
-        mode: io.FileMode.append);
+    final f = io.File(
+        '${io.Directory.systemTemp.path}${io.Platform.pathSeparator}音乐_open.log');
+    f.writeAsStringSync('${DateTime.now()}\t$m\n', mode: io.FileMode.append);
   } catch (_) {}
 }
 
@@ -363,7 +382,25 @@ class MusicApp extends StatelessWidget {
           builder: (context, child) {
             // 把当前主题歌词配色同步给悬浮歌词，保证两边颜色一致。
             _syncFloatLyricColors(Theme.of(context).colorScheme);
-            return child ?? const SizedBox.shrink();
+            // Edge-to-edge：状态栏 / 导航栏保持透明，底色由页面 surface 承担；
+            // 图标明暗随主题亮度切换（Android + iOS 同一套 token 语义）。
+            final isDark = Theme.of(context).brightness == Brightness.dark;
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness:
+                    isDark ? Brightness.light : Brightness.dark,
+                statusBarBrightness:
+                    isDark ? Brightness.dark : Brightness.light,
+                systemNavigationBarColor: Colors.transparent,
+                systemNavigationBarIconBrightness:
+                    isDark ? Brightness.light : Brightness.dark,
+                systemNavigationBarDividerColor: Colors.transparent,
+                systemStatusBarContrastEnforced: false,
+                systemNavigationBarContrastEnforced: false,
+              ),
+              child: child ?? const SizedBox.shrink(),
+            );
           },
           home: const RootGate(),
         ),
