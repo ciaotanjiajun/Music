@@ -206,11 +206,16 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _openDir() async {
+    final facts = PlatformFacts.current();
+    if (!facts.isDesktop) {
+      setState(() => _notice = '内置插件已打包在应用内，无需打开插件目录');
+      return;
+    }
     final dir = Directory(PluginHost.instance.pluginsDir);
     try {
       if (!dir.existsSync()) dir.createSync(recursive: true);
       // 命令按平台给（explorer / open / xdg-open），别在这里写死 explorer.exe。
-      final cmd = PlatformFacts.current().openDirCommand(dir.path);
+      final cmd = facts.openDirCommand(dir.path);
       await Process.start(cmd.first, cmd.sublist(1));
     } catch (e) {
       if (!mounted) return;
@@ -332,63 +337,67 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final facts = PlatformFacts.current();
+    final isDesktop = facts.isDesktop;
     return Scaffold(
       appBar: AppBar(
         title: const Text('插件'),
         actions: [
-          PopupMenuButton<String>(
-            enabled: !_busy,
-            icon: const Icon(Icons.add_rounded),
-            tooltip: '添加插件',
-            onSelected: (v) {
-              if (v == 'file') {
-                _importLocal();
-              } else if (v == 'url') {
-                _importUrl();
-              }
-            },
-            itemBuilder: (ctx) => const [
-              PopupMenuItem(
-                value: 'file',
-                child: Row(
-                  children: [
-                    Icon(Icons.upload_file_rounded, size: 20),
-                    SizedBox(width: 12),
-                    Text('从文件导入'),
-                  ],
+          if (isDesktop)
+            PopupMenuButton<String>(
+              enabled: !_busy,
+              icon: const Icon(Icons.add_rounded),
+              tooltip: '添加插件',
+              onSelected: (v) {
+                if (v == 'file') {
+                  _importLocal();
+                } else if (v == 'url') {
+                  _importUrl();
+                }
+              },
+              itemBuilder: (ctx) => const [
+                PopupMenuItem(
+                  value: 'file',
+                  child: Row(
+                    children: [
+                      Icon(Icons.upload_file_rounded, size: 20),
+                      SizedBox(width: 12),
+                      Text('从文件导入'),
+                    ],
+                  ),
                 ),
-              ),
-              PopupMenuItem(
-                value: 'url',
-                child: Row(
-                  children: [
-                    Icon(Icons.link_rounded, size: 20),
-                    SizedBox(width: 12),
-                    Text('从地址导入'),
-                  ],
+                PopupMenuItem(
+                  value: 'url',
+                  child: Row(
+                    children: [
+                      Icon(Icons.link_rounded, size: 20),
+                      SizedBox(width: 12),
+                      Text('从地址导入'),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
           IconButton(
             onPressed: _busy ? null : () => _reload(),
             icon: const Icon(Icons.refresh_rounded),
             tooltip: '重新扫描',
           ),
-          IconButton(
-            onPressed: _openDir,
-            icon: const Icon(Icons.folder_open_rounded),
-            tooltip: '打开插件目录',
-          ),
+          if (isDesktop)
+            IconButton(
+              onPressed: _openDir,
+              icon: const Icon(Icons.folder_open_rounded),
+              tooltip: '打开插件目录',
+            ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: [
           Text(
-            '插件以独立进程运行，可单独升级，不影响主程序。'
-            '点右上角「＋」从文件或地址导入；在线能力只由插件提供，'
-            '不装插件就没有在线分组。',
+            '内置在线源随主程序在所有平台统一提供，无需下载 exe 或 zip，'
+            '可在下方开启或关闭。桌面端仍支持从右上角「＋」导入第三方插件包。'
+            '在线能力只由插件提供，关闭全部插件后不显示在线分组。',
             style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.6),
           ),
           if (_busy) ...[
@@ -524,7 +533,7 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            'v${m.version} · 协议 ${m.protocol} · ${m.id}',
+            'v${m.version} · ${e.builtin ? '跨平台内置' : '协议 ${m.protocol}'} · ${m.id}',
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
           if (m.capabilities.isNotEmpty) ...[
@@ -572,26 +581,28 @@ class _PluginsPageState extends State<PluginsPage> {
                         style: const TextStyle(fontSize: 12)),
                   ),
                 ),
-              const Spacer(),
-              if (e.state == PluginState.failed)
+              if (!e.builtin) ...[
+                const Spacer(),
+                if (e.state == PluginState.failed)
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            try {
+                              await PluginHost.instance.start(e);
+                            } catch (err) {
+                              setState(() => _notice = '启动失败：$err');
+                            }
+                            await _reload();
+                          },
+                    child: const Text('重启', style: TextStyle(fontSize: 12)),
+                  ),
                 TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () async {
-                          try {
-                            await PluginHost.instance.start(e);
-                          } catch (err) {
-                            setState(() => _notice = '启动失败：$err');
-                          }
-                          await _reload();
-                        },
-                  child: const Text('重启', style: TextStyle(fontSize: 12)),
+                  onPressed: _busy ? null : () => _confirmUninstall(e),
+                  child: Text('卸载',
+                      style: TextStyle(fontSize: 12, color: scheme.error)),
                 ),
-              TextButton(
-                onPressed: _busy ? null : () => _confirmUninstall(e),
-                child: Text('卸载',
-                    style: TextStyle(fontSize: 12, color: scheme.error)),
-              ),
+              ],
             ],
           ),
         ],

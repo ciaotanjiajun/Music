@@ -5,12 +5,32 @@ import 'dart:io';
 import '../ipc/json_rpc.dart';
 import 'plugin_manifest.dart';
 
+/// 插件运行句柄：外部可执行进程（桌面端）或进程内跨平台插件模块都用这一接口。
+abstract interface class PluginProcessHandle {
+  PluginState get state;
+  String? get lastError;
+  bool get isRunning;
+  int? get pid;
+
+  Future<Map<String, Object?>> start({
+    Duration timeout,
+    String? dataDir,
+  });
+
+  Future<Object?> call(
+    String method, [
+    Map<String, Object?>? params,
+    Duration timeout,
+  ]);
+
+  Future<void> stop({bool graceful});
+}
+
 /// 一个插件进程 + 一条 stdio JSON-RPC 通道。
 ///
-/// 为什么必须是独立进程：Dart 的 AOT 产物（app.so）无法在运行时加载新代码，
-/// 想让"插件不更新主程序也能更新"，插件只能以可执行文件形式分发，由宿主拉起并走
-/// stdio 通信。这样插件用什么语言写都行，只要遵守 PLUGIN_PROTOCOL。
-class PluginProcess {
+/// 桌面端外部插件以可执行文件形式分发，由宿主拉起并走 stdio 通信；
+/// Android 无法运行外部 exe，内置在线源改用进程内适配器（见 BuiltinPlugin）。
+class PluginProcess implements PluginProcessHandle {
   PluginProcess(this.manifest, {this.onLog, this.onEvent});
 
   final PluginManifest manifest;

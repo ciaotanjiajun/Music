@@ -47,10 +47,10 @@ class PluginMusicSource implements MusicSource {
     required this.displayName,
     required this.version,
     required this.capabilities,
-    required PluginProcess process,
+    required PluginProcessHandle process,
   }) : _process = process;
 
-  final PluginProcess _process;
+  final PluginProcessHandle _process;
   final String manifestId;
   @override
   final String displayName;
