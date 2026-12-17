@@ -6,7 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../framework/source/music_source.dart';
-import '../netease/ncm_exception.dart';
+import '../framework/source/source_exception.dart';
 import '../state/auth_controller.dart';
 import 'brand_mark.dart';
 
@@ -54,7 +54,7 @@ class _LoginPageState extends State<LoginPage> {
                               style: text.headlineMedium
                                   ?.copyWith(fontWeight: FontWeight.w800)),
                           const SizedBox(height: 6),
-                          Text('登录网易云音乐账号，同步你的歌单与每日推荐',
+                          Text('登录账号，同步你的歌单与每日推荐',
                               style: text.bodyMedium
                                   ?.copyWith(color: scheme.onSurfaceVariant)),
                           const SizedBox(height: 24),
@@ -154,7 +154,12 @@ class AppCurve {
 
 Future<void> _openExternal(String url) async {
   try {
-    await Process.start('cmd', ['/c', 'start', '', url],
+    final cmd = Platform.isWindows
+        ? ['cmd', ['/c', 'start', '', url]]
+        : Platform.isMacOS
+            ? ['open', [url]]
+            : ['xdg-open', [url]];
+    await Process.start(cmd[0] as String, cmd[1] as List<String>,
         mode: ProcessStartMode.detached);
   } catch (_) {}
 }
@@ -170,6 +175,7 @@ class QrLoginTab extends StatefulWidget {
 
 class _QrLoginTabState extends State<QrLoginTab> {
   String? _key;
+  String? _qrData;
   String _status = '正在获取二维码…';
   String? _error;
   String? _captchaUrl;
@@ -195,6 +201,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
     _poll?.cancel();
     setState(() {
       _key = null;
+      _qrData = null;
       _error = null;
       _captchaUrl = null;
       _refreshing = true;
@@ -202,13 +209,14 @@ class _QrLoginTabState extends State<QrLoginTab> {
     });
     try {
       final auth = context.read<AuthController>();
-      final key = await auth.api.qrKey();
+      final session = await auth.api.createQr();
       if (!mounted) return;
       setState(() {
-        _key = key;
+        _key = session.key;
+        _qrData = session.url;
         _refreshing = false;
         _failCount = 0;
-        _status = '请使用网易云音乐 App 扫码登录';
+        _status = '请使用${auth.api.displayName} App 扫码登录';
       });
       _poll =
           Timer.periodic(const Duration(milliseconds: 3000), (_) => _check());
@@ -267,13 +275,12 @@ class _QrLoginTabState extends State<QrLoginTab> {
         case QrStatus.failed:
           break;
       }
-    } on NcmException catch (e) {
+    } on SourceException catch (e) {
       _failCount++;
-      if (mounted && (e.code == 8821 || e.code == 8822)) {
-        // 网易云风控：触发人机验证，打开验证页面完成后继续轮询即可。
-        final url = e.payload?['redirectUrl'];
+      if (mounted && e.verificationUrl != null) {
+        // 源侧风控：触发人机验证，打开验证页面完成后继续轮询即可。
         setState(() {
-          if (url is String && url.isNotEmpty) _captchaUrl = url;
+          _captchaUrl = e.verificationUrl;
           _error = '触发人机验证，请在浏览器完成验证后回来（或改用“验证码”登录）';
           _status = e.message;
         });
@@ -324,9 +331,9 @@ class _QrLoginTabState extends State<QrLoginTab> {
               color: Colors.white,
               borderRadius: BorderRadius.circular(28),
             ),
-            child: key != null
+            child: key != null && (_qrData ?? '').isNotEmpty
                 ? QrImageView(
-                    data: context.read<AuthController>().api.qrUrl(key),
+                    data: _qrData!,
                     size: 216,
                     backgroundColor: Colors.white,
                   )
@@ -524,7 +531,7 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
     final raw = _cookie.text.trim();
     if (raw.isEmpty) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('请粘贴 MUSIC_U 或完整 Cookie')));
+          .showSnackBar(const SnackBar(content: Text('请粘贴 Cookie 或凭据串')));
       return;
     }
     final auth = context.read<AuthController>();
@@ -546,8 +553,8 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '获取方法：浏览器登录 music.163.com → F12 → Application → Cookies\n'
-            '→ 复制 MUSIC_U 的值（或整串 Cookie）粘贴到下方',
+            '获取方法：登录对应音乐网站后，从浏览器开发者工具 Application → Cookies\n'
+            '→ 复制凭据串（或整串 Cookie）粘贴到下方',
             style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontSize: 13),
@@ -557,7 +564,7 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
             controller: _cookie,
             maxLines: 4,
             decoration: const InputDecoration(
-              labelText: 'MUSIC_U / Cookie',
+              labelText: 'Cookie / 凭据',
               alignLabelWithHint: true,
               border: OutlineInputBorder(),
             ),

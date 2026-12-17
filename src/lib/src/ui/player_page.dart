@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -157,7 +157,7 @@ class _PlayerPageState extends State<PlayerPage> {
               imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46),
               child: Transform.scale(
                 scale: 1.15,
-                child: ncmImage(coverUrl,
+                child: sourceImage(coverUrl,
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) =>
                         Container(color: scheme.surfaceContainerLow)),
@@ -318,7 +318,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                       child: ClipRRect(
                                         borderRadius:
                                             BorderRadius.circular(28),
-                                        child: ncmImage(coverUrl,
+                                        child: sourceImage(coverUrl,
                                             width: 300,
                                             height: 300,
                                             fit: BoxFit.cover,
@@ -347,7 +347,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                     .titleLarge
                                     ?.copyWith(fontWeight: FontWeight.w800)),
                             const SizedBox(height: 12),
-                            // 来源 / 音质 标签（参考图 NETEASE·Lossless·QRC 一排小胶囊）。
+                            // 来源 / 音质 标签（本地文件 / 在线流）。
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
@@ -355,7 +355,7 @@ class _PlayerPageState extends State<PlayerPage> {
                               children: [
                                 _infoTag(
                                     scheme,
-                                    song.filePath != null ? '本地' : '网易云'),
+                                    song.filePath != null ? '本地' : '在线'),
                                 GestureDetector(
                                   onTap: song.filePath == null
                                       ? () => _showQualitySheet(settings)
@@ -951,7 +951,7 @@ class _PlayerPageState extends State<PlayerPage> {
         shape: BoxShape.circle,
       ),
       child: ClipOval(
-        child: ncmImage(coverUrl,
+        child: sourceImage(coverUrl,
             width: inner,
             height: inner,
             fit: BoxFit.cover,
@@ -987,7 +987,7 @@ class _PlayerPageState extends State<PlayerPage> {
         // 方/圆跟随 coverRound：圆形唱片（播放时旋转）或方形圆角；FittedBox 防变形。
         Widget coverImg = ClipRRect(
           borderRadius: BorderRadius.circular(coverRound ? cover / 2 : 20),
-          child: ncmImage(coverUrl,
+          child: sourceImage(coverUrl,
               width: cover,
               height: cover,
               fit: BoxFit.cover,
@@ -1283,7 +1283,7 @@ class _LyricsPageState extends State<_LyricsPage> {
               imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46),
               child: Transform.scale(
                 scale: 1.15,
-                child: ncmImage(coverUrl,
+                child: sourceImage(coverUrl,
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) =>
                         Container(color: scheme.surfaceContainerLow)),

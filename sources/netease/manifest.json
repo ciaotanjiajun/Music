@@ -1,21 +1,26 @@
 {
   "id": "netease",
   "name": "网易云音乐",
-  "version": "2026.12.16",
+  "version": "2026.12.18",
   "protocol": 1,
   "entry": "netease_source.exe",
   "args": [],
   "capabilities": [
-    "api",
     "search",
     "track",
     "stream",
     "lyric",
     "playlist",
     "recommend",
-    "auth"
+    "podcast",
+    "auth",
+    "comment",
+    "artist",
+    "album",
+    "chart",
+    "user"
   ],
-  "description": "网易云在线源：搜索 / 歌单 / 每日推荐 / 播放地址 / 歌词 / 扫码登录",
+  "description": "网易云在线源：搜索 / 歌单 / 推荐 / 播放流 / 歌词 / 播客 / 账号",
   "homepage": "https://github.com/ciaotanjiajun/music",
   "update": {
     "kind": "github-release",

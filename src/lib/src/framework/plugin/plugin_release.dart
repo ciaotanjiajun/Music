@@ -1,9 +1,9 @@
 /// 插件发布（GitHub Release）的纯规则：tag 约定、候选筛选、版本比较、摘要校验。
 ///
 /// 为什么不能直接读 `/releases/latest`：仓库里同时存在主程序发布
-/// （tag 形如 `v2026.12.14.32`，CalVer）与插件发布（tag 形如 `netease-v0.1.2`）。
+/// （tag 形如 `v2026.12.14.32`，CalVer）与插件发布（如 `demo-v2026.01.01`）。
 /// `latest` 只按创建时间给最近一条：插件检查更新拿到主程序的 CalVer 去和
-/// 自己的 0.1.1 比，永远「有新版」，再去找 `netease-plugin-2026.12.14.32.zip`
+/// 自己的版本比，永远「有新版」，再去找对应的插件资产
 /// 必然缺失。所以插件只看带自己 tag 前缀 `<id>-v` 的 release，主程序的
 /// `update_service.dart` 也只认 `v<CalVer>` 形状的 tag（`isAppReleaseTag`）。
 ///
@@ -12,7 +12,7 @@ library;
 
 import 'package:crypto/crypto.dart';
 
-/// 插件发布的 tag 约定：`<id>-v<version>`，如 `netease-v0.1.2`。
+/// 插件发布的 tag 约定：`<id>-v<version>`，如 `demo-v2026.01.01`。
 String pluginReleaseTag(String id, String version) => '$id-v$version';
 
 /// 从 tag 取版本号：必须以 `<id>-v` 开头、后面是 2–4 段数字版本。
@@ -29,7 +29,7 @@ String? pluginVersionFromTag(String id, String tag) {
 
 /// 主程序发布的 tag 形状：`v` + 四位年份开头的 CalVer（`v2026.12.14.32`）。
 ///
-/// 插件 tag（`netease-v0.1.2`）不以年份开头，不匹配。
+/// 插件 tag（如 `demo-v2026.01.01`）不以年份开头，不匹配。
 bool isAppReleaseTag(String tag) =>
     RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}(\.\d+)?$').hasMatch(tag.trim());
 

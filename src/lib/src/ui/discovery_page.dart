@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -306,7 +306,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(12),
-                        child: ncmImage(song.coverUrl,
+                        child: sourceImage(song.coverUrl,
                             width: 48, height: 48, fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => const Icon(
                                 Icons.music_note_rounded,
@@ -382,7 +382,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(18),
-                            child: ncmImage(p.coverUrl,
+                            child: sourceImage(p.coverUrl,
                                 width: 156,
                                 height: 156,
                                 fit: BoxFit.cover,

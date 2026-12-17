@@ -1,7 +1,7 @@
 // 诊断脚本5：验证匿名会话（register/anonimous）能否解锁歌曲播放地址（调试用）
 import 'dart:convert';
 
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 
 const host = 'https://music.163.com';

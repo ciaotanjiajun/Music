@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../state/sleep_timer_controller.dart';
 
-/// “定时关闭”面板（参考网易云定时播放）：
+/// 定时关闭面板（到点自动暂停）：
 /// 倒计时 / 播完当前歌曲 / 睡眠自动暂停。
 class SleepTimerSheet extends StatefulWidget {
   const SleepTimerSheet({super.key});

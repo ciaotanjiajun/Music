@@ -2,7 +2,7 @@
 // 按 App 启动→登录页的真实调用顺序跑，尝试复现“网络异常：请切换其他登录方式”（调试用）
 import 'dart:convert';
 
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 
 const host = 'https://music.163.com';

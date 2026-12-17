@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 Future<void> main() async {
   final prefsFile = File(r'C:\Users\Admin\AppData\Roaming\com.example\cloud_player\shared_preferences.json');
@@ -15,28 +15,13 @@ Future<void> main() async {
     return raw.isEmpty ? <String, dynamic>{} : jsonDecode(raw) as Map<String, dynamic>;
   }
   final s1 = await w('cloudsearch/pc/search', {'s': '石头歌', 'type': '1', 'limit': '2', 'offset': '0', 'total': 'true'});
-  print('[search type1] code=${s1['code']} resultKeys=${s1['result'] is Map ? (s1['result'] as Map).keys.join(',') : 'null'}');
-  final dj = await w('personalized/djprogram', {'limit': '5'});
-  final res = dj['result'] as List;
-  final prog = (res.first as Map)['program'] as Map;
-  final radio = prog['radio'] as Map?;
-  print('radio keys: ${radio?.keys.join(',')}');
-  print('radio id=${radio?['id']} name=${radio?['name']}');
-  final rid = radio?['id'];
-  if (rid != null) {
-    for (final payload in [
-      {'limit': '5', 'offset': '0', 'asc': 'false'},
-      {'limit': '5', 'offset': '0', 'asc': 'true'},
-    ]) {
-      final p = await w('dj/program/$rid', payload);
-      print('[dj/program/$rid] payload=$payload code=${p['code']} keys=${p.keys.join(',')}');
-      final keys = p.keys.where((k) => p[k] is List).join(',');
-      print('  list keys: $keys');
-      for (final k in p.keys) {
-        if (p[k] is List && (p[k] as List).isNotEmpty) {
-          print('  $k[0]: ${jsonEncode((p[k] as List).first).substring(0, 160)}');
-        }
-      }
+  print('[search type1 retry] code=${s1['code']} songs=${s1['result'] is Map && (s1['result'] as Map)['songs'] is List ? ((s1['result'] as Map)['songs'] as List).length : 'null'}');
+  for (final cat in ['有声书', '听书']) {
+    final pl = await w('playlist/list', {'cat': cat, 'order': 'hot', 'limit': '5', 'offset': '0', 'total': 'true'});
+    final list = pl['playlists'];
+    print('[playlist/list cat=$cat] code=${pl['code']} n=${list is List ? list.length : 'null'}');
+    if (list is List && list.isNotEmpty) {
+      print('  ${jsonEncode(list.first).substring(0, 160)}');
     }
   }
 }

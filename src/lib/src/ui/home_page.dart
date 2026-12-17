@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -38,7 +38,7 @@ class _HomePageState extends State<HomePage> {
   int _tab = 0;
 
   // 导航项顺序须与下方 IndexedStack 页面顺序一致。
-  // 布局理念：本地曲库 + 流媒体；流媒体当前接入网易云音乐（未来可扩展更多在线源）。
+  // 布局理念：主体是本地曲库；在线分组由插件提供（当前装了哪个源就显示哪个源）。
   static const _items = <(IconData, IconData, String)>[
     (Icons.folder_copy_outlined, Icons.folder_copy_rounded, '本地曲库'),
     (Icons.explore_outlined, Icons.explore_rounded, '发现'),
@@ -113,9 +113,9 @@ class _HomePageState extends State<HomePage> {
       if (!mounted || info == null) return;
       if (!UpdateService.isNewer(info.version, AppVersion.full)) return;
       // 同一版本只提示一次，避免每次启动都弹。
-      final seen = ProfileStore.instance.getString('ncm_update_seen') ?? '';
+      final seen = ProfileStore.instance.getString('app_update_seen') ?? '';
       if (seen == info.version) return;
-      ProfileStore.instance.setString('ncm_update_seen', info.version);
+      ProfileStore.instance.setString('app_update_seen', info.version);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
         content: Text('发现新版本 ${info.version}（当前 ${AppVersion.full}）'),
         duration: const Duration(seconds: 8),
@@ -164,7 +164,9 @@ class _HomePageState extends State<HomePage> {
             children: [
               const Spacer(),
               // 移动/无侧栏（<840）时顶部补账号入口；宽屏侧边栏已有用户卡片。
-              if (MediaQuery.sizeOf(context).width < 840) ...[
+              // 账号属于在线插件能力：没有在线源插件时不渲染。
+              if (SourceHub.instance.hasOnlineSource &&
+                  MediaQuery.sizeOf(context).width < 840) ...[
                 const _TopAccount(),
                 const SizedBox(width: 2),
               ],
@@ -267,10 +269,11 @@ class _HomePageState extends State<HomePage> {
           // —— 设置：常驻，不随在线源消失 ——
           _navItem(5, _items[5].$1, _items[5].$2, _items[5].$3),
           const SizedBox(height: 6),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: _SideUser(),
-          ),
+          if (SourceHub.instance.hasOnlineSource)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: _SideUser(),
+            ),
         ],
       ),
     );
@@ -318,7 +321,7 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// 侧边栏分组标题（如「流媒体 · 网易云音乐」）。
+/// 侧边栏分组标题（如「流媒体」）。
 class _SectionLabel extends StatelessWidget {
   const _SectionLabel(this.label);
   final String label;
@@ -369,7 +372,7 @@ class _SideUser extends StatelessWidget {
                   radius: 16,
                   backgroundColor: scheme.surfaceContainerHighest,
                   backgroundImage:
-                      hasAvatar ? ncmImageProvider(profile!.avatarUrl) : null,
+                      hasAvatar ? sourceImageProvider(profile!.avatarUrl) : null,
                   child: hasAvatar ? null : _avatarIcon(phase, scheme),
                 ),
                 const SizedBox(width: 10),
@@ -463,10 +466,12 @@ class _TopAccount extends StatelessWidget {
         final profile = auth.profile;
         final phase = auth.phase;
         final hasAvatar = profile?.avatarUrl.isNotEmpty ?? false;
+        final onlineName = auth.api.displayName;
+        final signInLabel = onlineName.isEmpty ? '登录账号' : '登录$onlineName账号';
         return Tooltip(
           message: phase == AuthPhase.offline
               ? '离线（账号未确认）'
-              : (profile?.nickname ?? '登录网易云账号'),
+              : (profile?.nickname ?? signInLabel),
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: () {
@@ -496,7 +501,7 @@ class _TopAccount extends StatelessWidget {
               radius: 15,
               backgroundColor: scheme.surfaceContainerHighest,
               backgroundImage:
-                  hasAvatar ? ncmImageProvider(profile!.avatarUrl) : null,
+                  hasAvatar ? sourceImageProvider(profile!.avatarUrl) : null,
               child: hasAvatar
                   ? null
                   : Icon(
@@ -543,6 +548,8 @@ class UserMenu extends StatelessWidget {
       builder: (context, auth, _) {
         final scheme = Theme.of(context).colorScheme;
         final profile = auth.profile;
+        final onlineName = auth.api.displayName;
+        final signInLabel = onlineName.isEmpty ? '登录账号' : '登录$onlineName账号';
         return PopupMenuButton<String>(
           tooltip: profile?.nickname ?? '登录',
           onSelected: (v) {
@@ -575,8 +582,8 @@ class UserMenu extends StatelessWidget {
             }
           },
           itemBuilder: (_) => profile == null
-              ? const [
-                  PopupMenuItem(value: 'login', child: Text('登录网易云账号')),
+              ? [
+                  PopupMenuItem(value: 'login', child: Text(signInLabel)),
                 ]
               : const [
                   PopupMenuItem(value: 'logout', child: Text('退出登录')),
@@ -587,7 +594,7 @@ class UserMenu extends StatelessWidget {
               radius: 16,
               backgroundColor: scheme.surfaceContainerHighest,
               backgroundImage: (profile?.avatarUrl.isNotEmpty ?? false)
-                  ? ncmImageProvider(profile!.avatarUrl)
+                  ? sourceImageProvider(profile!.avatarUrl)
                   : null,
               child: profile?.avatarUrl.isNotEmpty ?? false
                   ? null

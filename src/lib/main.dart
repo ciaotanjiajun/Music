@@ -10,11 +10,10 @@ import 'package:provider/provider.dart';
 import 'src/framework/plugin/plugin_host.dart';
 import 'src/framework/platform/android_permissions.dart';
 import 'src/framework/source/music_source.dart';
+import 'src/framework/source/host_music_source.dart';
 import 'src/library/keyboard_shortcuts.dart';
 import 'src/library/open_paths.dart';
 import 'src/library/play_mode.dart';
-import 'src/netease/ncm_api.dart';
-import 'src/netease/netease_source.dart';
 import 'src/services/app_settings.dart';
 import 'src/services/cover_resolver.dart';
 import 'src/services/download_manager.dart';
@@ -55,8 +54,7 @@ Future<void> main(List<String> args) async {
   _openLog('start argc=${args.length} args=${args.join(' | ')}');
 
   // 在线源插件：扫描 %LOCALAPPDATA%\音乐\plugins 并拉起已启用的插件进程。
-  // 必须在这里等它起完 —— 后面的 NcmApi 要据此决定「走插件」还是「内置直连」，
-  // 半路切换会让 cookie 分裂在两个进程里。
+  // 主程序不内置任何在线实现；没有插件就只有本地播放器。
   final host = await _bootPlugins();
 
   // 尽早吞掉主窗 WM_GETOBJECT，阻止 Flutter 创建 UIA 无障碍提供器——
@@ -75,29 +73,19 @@ Future<void> main(List<String> args) async {
   // 主窗口。
   // 注册 just_audio 的 media_kit 后端（Windows/Linux 播放引擎）。
   JustAudioMediaKit.ensureInitialized();
-  final api = NcmApi();
-  await api.loadSettings(); // 必须等设置加载完，否则悬浮窗等开关读到默认值。
-  // 网易云在线源：**只走插件**。没有插件就没有在线能力（不回退内置直连），
-  // 界面据此隐藏在线分组；这是「插件就是插件」的产品口径，见 SourceHub 注释。
-  api.requireRemote = true;
-  await api.attach(host.processOf('netease'));
-  // 在线源可用性：当前以唯一真实在线源插件（netease）是否就绪为判据。
-  // 将来支持多源时，这里改成「默认源是否就绪」即可，界面无需再改。
-  SourceHub.instance.setOnline(host.processOf('netease') != null);
-  _openLog('plugins: netease remote=${api.remoteMode}');
-
-  // 统一的音乐源：界面只认识 MusicSource，不认识 NcmApi。
-  final source = NeteaseSource(api);
+  await AppSettings.instance.load(); // 必须等设置加载完，否则悬浮窗等开关读到默认值。
+  // 统一在线源门面：始终转发给当前就绪的插件；没有插件时仅隐藏在线入口，
+  // 本地播放器完全不受影响。插件在运行期安装/启用/卸载无需重启主程序。
+  final source = HostMusicSource(() => host.active);
   SourceHub.instance.install(source);
+  SourceHub.instance.setOnline(host.active != null);
   CoverResolver.instance.attach(source);
+  _openLog('plugins: active=${host.active?.id ?? '-'} online=${host.active != null}');
 
-  // 插件在运行期被安装 / 更新 / 启用 / 卸载后即时切换承载方，不需要重启主程序。
-  host.changes.listen((_) async {
-    final want = host.processOf('netease');
-    SourceHub.instance.setOnline(want != null);
-    if ((want != null) == api.remoteMode) return;
-    await api.attach(want);
-    _openLog('plugins: netease switched remote=${api.remoteMode}');
+  host.changes.listen((_) {
+    final online = host.active != null;
+    SourceHub.instance.setOnline(online);
+    _openLog('plugins: active=${host.active?.id ?? '-'} online=$online');
   });
   await DownloadManager.instance.init(); // 下载目录设置。
   // 桌面壳层：托盘图标 + 关闭到托盘（关窗后音乐继续播，媒体会话不消失）。

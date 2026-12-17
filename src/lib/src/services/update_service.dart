@@ -81,7 +81,7 @@ class UpdateService {
   static const String repo = 'music';
 
   /// **续67**：读发布列表而不是 `/releases/latest`——同一仓库里还发插件
-  /// （tag 形如 `netease-v0.1.2`），`latest` 可能给回一条插件发布。
+  /// （tag 形如 `demo-v2026.01.01`），`latest` 可能给回一条插件发布。
   /// 这里只认 `v<CalVer>` 形状的 tag（见 `isAppReleaseTag`）。
   static String get releasesApi =>
       'https://api.github.com/repos/$owner/$repo/releases';

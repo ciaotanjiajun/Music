@@ -1,7 +1,7 @@
 // 诊断脚本6：验证游客 MUSIC_A 静态 token 与 /api/register/anonimous（调试用）
 import 'dart:convert';
 
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 
 const host = 'https://music.163.com';

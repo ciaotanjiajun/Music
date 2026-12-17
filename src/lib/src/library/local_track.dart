@@ -117,7 +117,7 @@ class LocalTrack {
   /// 转成界面通用的 [Song]。
   ///
   /// `coverUrl` 直接放**本地封面文件路径**（内嵌封面已落地到 `library\covers\`）：
-  /// `ncmImage` / 取色器 / 媒体卡缩略图都按「先判断是不是本地文件」处理，
+  /// `sourceImage` / 取色器 / 媒体卡缩略图都按「先判断是不是本地文件」处理，
   /// 因此播放页、迷你条、队列、SMTC 都能显示本地封面，不用各处再判一次平台。
   Song toSong() => Song(
         id: numericId,

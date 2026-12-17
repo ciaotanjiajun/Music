@@ -1,7 +1,7 @@
 // 二维码登录接口探测脚本（调试用，纯 Dart，不依赖 Flutter）
 import 'dart:convert';
 
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 
 const host = 'https://music.163.com';

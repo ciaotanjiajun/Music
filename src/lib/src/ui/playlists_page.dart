@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -147,8 +147,6 @@ class _PlaylistTabState extends State<_PlaylistTab> {
     try {
       final list = await context.read<MusicSource>().userPlaylists(uid);
       _playlists = list
-          .whereType<Map>()
-          .map((e) => Playlist.fromJson(Map<String, dynamic>.from(e)))
           .where((p) => p.subscribed == widget.collected)
           // 「我喜欢的音乐」是系统特殊歌单，只出现在「我喜欢」，不进「创建的歌单」。
           .where((p) => widget.collected || !_isLikedPlaylist(p.name))
@@ -202,7 +200,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   leading: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
-                    child: ncmImage(p.coverUrl,
+                    child: sourceImage(p.coverUrl,
                         width: 56, height: 56, fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) =>
                             const Icon(Icons.queue_music_rounded, size: 36)),
@@ -375,36 +373,25 @@ class _LikedTabState extends State<_LikedTab> {
     try {
       final api = context.read<MusicSource>();
       final playlists = await api.userPlaylists(uid);
-      final maps = playlists
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-      // 找「我喜欢的音乐」特殊歌单：名字多为「xxx喜欢的音乐」，否则取首个歌单兜底。
-      Map<String, dynamic>? liked;
-      for (final m in maps) {
-        final name = (m['name'] ?? '').toString();
-        if (name.contains('喜欢的音乐') || name.endsWith('我喜欢')) {
-          liked = m;
+      // 找「我喜欢的音乐」特殊歌单：名字多为「xxx喜欢的音乐」，否则取首个歌单。
+      Playlist? liked;
+      for (final p in playlists) {
+        if (_isLikedPlaylist(p.name)) {
+          liked = p;
           break;
         }
       }
-      liked ??= maps.isEmpty ? null : maps.first;
+      liked ??= playlists.isEmpty ? null : playlists.first;
       List<Song> songs = [];
       if (liked != null) {
-        final detail =
-            await api.playlistDetail((liked['id'] as num?)?.toInt() ?? 0);
-        // playlistDetail 已归一为模型，直接取 tracks。
+        final detail = await api.playlistDetail(liked.id);
         songs = detail.tracks;
       }
-      // 兜底：歌单没回完整曲目时，用 song/like/get 的 id + 歌曲详情补全。
+      // 歌单没带曲目时，按喜欢的曲目 id + 详情补全。
       if (songs.isEmpty) {
         final ids = await api.likedSongIds(uid);
         if (ids.isNotEmpty) {
-          final raws = await api.songsDetail(ids);
-          songs = raws
-              .whereType<Map>()
-              .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
-              .toList();
+          songs = await api.songsDetail(ids);
         }
       }
       _songs = songs;
@@ -462,7 +449,7 @@ class _LikedTabState extends State<_LikedTab> {
                 dense: true,
                 leading: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: ncmImage(s.coverUrl,
+                  child: sourceImage(s.coverUrl,
                       width: 48, height: 48, fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) =>
                           const Icon(Icons.music_note_rounded, size: 40)),
@@ -493,8 +480,8 @@ class _SubsTab extends StatefulWidget {
 }
 
 class _SubsTabState extends State<_SubsTab> {
-  List<dynamic> _artists = [];
-  List<dynamic> _albums = [];
+  List<SourceArtist> _artists = [];
+  List<SourceAlbum> _albums = [];
   bool _loading = true;
   String? _error;
 
@@ -511,13 +498,13 @@ class _SubsTabState extends State<_SubsTab> {
     });
     try {
       final api = context.read<MusicSource>();
-      final results = await Future.wait([
-        api.raw('artistSublist', {'limit': 50}),
-        api.raw('albumSublist', {'limit': 50}),
+      final results = await Future.wait<Object>([
+        api.subscribedArtists(limit: 50),
+        api.subscribedAlbums(limit: 50),
       ]);
       if (mounted) {
-        _artists = results[0] is List ? results[0] as List : const [];
-        _albums = results[1] is List ? results[1] as List : const [];
+        _artists = results[0] as List<SourceArtist>;
+        _albums = results[1] as List<SourceAlbum>;
       }
     } catch (e) {
       if (mounted) _error = '加载失败：$e';
@@ -550,11 +537,11 @@ class _SubsTabState extends State<_SubsTab> {
                   const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           if (_artists.isEmpty) const Text('暂无收藏的歌手'),
-          for (final raw in _artists)
+          for (final a in _artists)
             _card(
-              (raw['picUrl'] ?? '').toString(),
-              (raw['name'] ?? '').toString(),
-              '专辑 ${(raw['albumSize'] as num?)?.toInt() ?? 0} · MV ${(raw['mvSize'] as num?)?.toInt() ?? 0}',
+              a.avatarUrl,
+              a.name,
+              '专辑 ${a.albumCount} · MV ${a.mvCount}',
               Icons.person_rounded,
             ),
           const SizedBox(height: 16),
@@ -563,18 +550,8 @@ class _SubsTabState extends State<_SubsTab> {
                   const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           if (_albums.isEmpty) const Text('暂无收藏的专辑'),
-          for (final raw in _albums)
-            _card(
-              (raw['picUrl'] ?? '').toString(),
-              (raw['name'] ?? '').toString(),
-              raw['artists'] is List && (raw['artists'] as List).isNotEmpty
-                  ? ((raw['artists'] as List).first is Map
-                      ? ((raw['artists'] as List).first as Map)['name']
-                          .toString()
-                      : '')
-                  : '',
-              Icons.album_rounded,
-            ),
+          for (final a in _albums)
+            _card(a.coverUrl, a.name, a.artistName, Icons.album_rounded),
         ],
       ),
     );
@@ -585,7 +562,7 @@ class _SubsTabState extends State<_SubsTab> {
       child: ListTile(
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: ncmImage(pic,
+          child: sourceImage(pic,
               width: 52, height: 52, fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Icon(icon, size: 30)),
         ),

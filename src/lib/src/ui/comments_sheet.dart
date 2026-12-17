@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -29,8 +29,8 @@ class CommentsSheet extends StatefulWidget {
 
 class _CommentsSheetState extends State<CommentsSheet> {
   final _scroll = ScrollController();
-  final List<Map<String, dynamic>> _comments = [];
-  List<Map<String, dynamic>> _hot = [];
+  final List<SourceComment> _comments = [];
+  List<SourceComment> _hot = [];
   int _total = 0;
   int _offset = 0;
   bool _loading = true;
@@ -63,22 +63,14 @@ class _CommentsSheetState extends State<CommentsSheet> {
   Future<void> _load() async {
     try {
       final api = context.read<MusicSource>();
-      final res = await api.raw('songComments', {'id': widget.songId});
-      final json = res is Map
-          ? Map<String, dynamic>.from(res)
-          : <String, dynamic>{};
+      final page = await api.comments(widget.songId);
       if (!mounted) return;
       setState(() {
-        _hot = ((json['hotComments'] as List?) ?? const [])
-            .whereType<Map>()
-            .map((e) => e.cast<String, dynamic>())
-            .toList();
+        _hot = page.hot;
         _comments
           ..clear()
-          ..addAll(((json['comments'] as List?) ?? const [])
-              .whereType<Map>()
-              .map((e) => e.cast<String, dynamic>()));
-        _total = (json['total'] as int?) ?? 0;
+          ..addAll(page.items);
+        _total = page.total;
         _offset = _comments.length;
         _loading = false;
       });
@@ -92,18 +84,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
     setState(() => _loadingMore = true);
     try {
       final api = context.read<MusicSource>();
-      final res = await api.raw('songComments', {
-        'id': widget.songId,
-        'offset': _offset,
-      });
-      final json = res is Map
-          ? Map<String, dynamic>.from(res)
-          : <String, dynamic>{};
+      final page = await api.comments(widget.songId, offset: _offset);
       if (!mounted) return;
       setState(() {
-        _comments.addAll(((json['comments'] as List?) ?? const [])
-            .whereType<Map>()
-            .map((e) => e.cast<String, dynamic>()));
+        _comments.addAll(page.items);
         _offset = _comments.length;
         _loadingMore = false;
       });
@@ -197,16 +181,15 @@ class _CommentsSheetState extends State<CommentsSheet> {
     );
   }
 
-  Widget _commentTile(Map<String, dynamic> c) {
+  Widget _commentTile(SourceComment c) {
     final scheme = Theme.of(context).colorScheme;
-    final user = (c['user'] as Map?) ?? const {};
-    final nick = (user['nickname'] ?? '匿名用户').toString();
-    final avatar = (user['avatarUrl'] ?? '').toString();
-    final userId = (user['userId'] as num?)?.toInt() ?? 0;
-    final content = (c['content'] ?? '').toString();
-    final liked = (c['likedCount'] as num?)?.toInt() ?? 0;
-    final timeMs = (c['time'] as num?)?.toInt() ?? 0;
-    final ipLoc = (c['ipLocation'] ?? '').toString();
+    final nick = c.nickname;
+    final avatar = c.avatarUrl;
+    final userId = c.userId;
+    final content = c.content;
+    final liked = c.likedCount;
+    final timeMs = c.timeMs;
+    final ipLoc = c.ipLocation;
     final dt = timeMs > 0 ? DateTime.fromMillisecondsSinceEpoch(timeMs) : null;
     final timeText = dt == null
         ? ''
@@ -224,7 +207,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
               radius: 18,
               backgroundColor: scheme.surfaceContainerHighest,
               foregroundImage:
-                  avatar.isNotEmpty ? ncmImageProvider(avatar) : null,
+                  avatar.isNotEmpty ? sourceImageProvider(avatar) : null,
               child: Icon(Icons.person, size: 20, color: scheme.onSurfaceVariant),
             ),
           ),
@@ -298,7 +281,7 @@ class _UserInfoSheet extends StatefulWidget {
 }
 
 class _UserInfoSheetState extends State<_UserInfoSheet> {
-  Map<String, dynamic>? _profile;
+  SourceUserInfo? _profile;
   bool _loading = true;
 
   @override
@@ -314,14 +297,8 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
     }
     try {
       final api = context.read<MusicSource>();
-      final res = await api.raw('userDetail', {'uid': widget.userId});
-      final detail = res is Map
-          ? Map<String, dynamic>.from(res)
-          : <String, dynamic>{};
+      final p = await api.userDetail(widget.userId);
       if (!mounted) return;
-      final p = detail['profile'] is Map
-          ? Map<String, dynamic>.from(detail['profile'] as Map)
-          : <String, dynamic>{};
       setState(() {
         _profile = p;
         _loading = false;
@@ -348,13 +325,13 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final p = _profile ?? const <String, dynamic>{};
-    final nickname = (p['nickname'] ?? widget.nickname).toString();
-    final avatar = (p['avatarUrl'] ?? widget.avatarUrl).toString();
-    final signature = (p['signature'] ?? '').toString();
-    final follows = (p['follows'] as num?)?.toInt() ?? 0;
-    final followeds = (p['followeds'] as num?)?.toInt() ?? 0;
-    final listenSongs = (p['listenSongs'] as num?)?.toInt() ?? 0;
+    final p = _profile;
+    final nickname = p?.nickname.isNotEmpty == true ? p!.nickname : widget.nickname;
+    final avatar = p?.avatarUrl.isNotEmpty == true ? p!.avatarUrl : widget.avatarUrl;
+    final signature = p?.signature ?? '';
+    final follows = p?.follows ?? 0;
+    final followeds = p?.followeds ?? 0;
+    final listenSongs = p?.listenSongs ?? 0;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 24, 24, 28),
       child: Column(
@@ -367,7 +344,7 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
                 radius: 32,
                 backgroundColor: scheme.surfaceContainerHighest,
                 foregroundImage:
-                    avatar.isNotEmpty ? ncmImageProvider(avatar) : null,
+                    avatar.isNotEmpty ? sourceImageProvider(avatar) : null,
                 child: const Icon(Icons.person, size: 32),
               ),
               const SizedBox(width: 16),

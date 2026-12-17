@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../framework/platform/platform_facts.dart';
 
-/// 唯一用户数据仓库（配置 + 登录态）。
+/// 唯一用户数据仓库（配置 + 本地数据）。
 ///
 /// ## 为什么不用 SharedPreferences
 ///
@@ -16,7 +16,7 @@ import '../framework/platform/platform_facts.dart';
 /// 用户看到的就是「登录状态又丢了」。真实案例（2026-12-13）：
 ///
 /// ```text
-/// %APPDATA%\com.example\音乐\shared_preferences.json  1115 B  含 MUSIC_U
+/// %APPDATA%\com.example\音乐\shared_preferences.json  1115 B  完整配置
 /// %APPDATA%\CloudPlayer\音乐\shared_preferences.json    83 B  只有 NMTID
 /// ```
 ///
@@ -32,11 +32,10 @@ import '../framework/platform/platform_facts.dart';
 ///
 /// ## 迁移规则
 ///
-/// 首次初始化时扫描历史 `shared_preferences.json`，逐个归并：
-/// 其它键按文件 mtime 由旧到新覆盖；`ncm_cookies` 特判 —— 已存在且含 `MUSIC_U`
-/// 时不被不含 `MUSIC_U` 的旧值覆盖（否则"匿名 cookie 覆盖登录 cookie"）。
+/// 首次初始化时扫描历史 `shared_preferences.json`，逐项并入：
+/// 按文件 mtime 由旧到新覆盖。
 /// 归并完把旧文件复制进 `_migrated\`，再删除旧文件与空目录，
-/// 保证全机只剩一个数据文件夹。
+/// 保证全机只剩一个数据文件夹。在线源的登录态由各自插件自己保存，不在这里。
 class ProfileStore {
   ProfileStore._();
   static final ProfileStore instance = ProfileStore._();
@@ -49,8 +48,6 @@ class ProfileStore {
 
   static const String schemaKey = '_schema';
   static const int schemaVersion = 1;
-
-  static const String _cookieKey = 'ncm_cookies';
 
   final Map<String, Object?> _data = <String, Object?>{};
 
@@ -122,8 +119,6 @@ class ProfileStore {
 
   Future<void> setString(String key, String value) {
     _data[key] = value;
-    // 登录态不能等节流：立刻落盘，避免"刚登录就退出"丢 cookie。
-    if (key == _cookieKey) return _writeNow();
     _scheduleSave();
     return Future<void>.value();
   }
@@ -148,7 +143,6 @@ class ProfileStore {
 
   Future<void> remove(String key) {
     _data.remove(key);
-    if (key == _cookieKey) return _writeNow();
     _scheduleSave();
     return Future<void>.value();
   }
@@ -265,7 +259,7 @@ class ProfileStore {
       return;
     }
 
-    // 按 mtime 升序：先并入旧的，新的覆盖它。cookie 另有特判。
+    // 按 mtime 升序：先并入旧的，新的覆盖它。
     files.sort((a, b) {
       try {
         return a.lastModifiedSync().compareTo(b.lastModifiedSync());
@@ -293,33 +287,14 @@ class ProfileStore {
       }
 
       var applied = 0;
-      var cookieKept = false;
       legacy.forEach((key, value) {
-        if (key == _cookieKey) {
-          final cur = _data[_cookieKey];
-          if (_cookieHasUser(cur) && !_cookieHasUser(value)) {
-            cookieKept = true;
-            return;
-          }
-        }
         _data[key] = value;
         applied++;
       });
 
       _archive(f);
-      migrationLog.add(
-          '并入 ${f.path} → $applied 项${cookieKept ? '（登录 cookie 保留更优版本）' : ''}');
+      migrationLog.add('并入 ${f.path} → $applied 项');
       _deleteLegacy(f);
-    }
-  }
-
-  bool _cookieHasUser(Object? v) {
-    if (v is! String || v.isEmpty) return false;
-    try {
-      final m = jsonDecode(v);
-      return m is Map && m.containsKey('MUSIC_U');
-    } catch (_) {
-      return v.contains('MUSIC_U');
     }
   }
 

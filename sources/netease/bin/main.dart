@@ -2,24 +2,41 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:netease_source/dto.dart' as dto;
 import 'package:netease_source/errors.dart';
 import 'package:netease_source/ncm.dart';
 
-/// 网易云在线源插件入口。
+/// 网易云音乐在线源插件入口。
 ///
-/// 协议：stdin/stdout 上的 NDJSON JSON-RPC 2.0（见 docs/PLUGIN_PROTOCOL.md）。
-/// stdout 只写协议，日志一律走 stderr —— 宿主会带 `[netease]` 前缀转发。
-///
-/// 主程序通过 `api.call {method, params}` 透传业务调用，
-/// 因此新增/修正接口只需本插件发版，主程序版本号不变。
+/// 只实现 docs/PLUGIN_PROTOCOL.md 定义的**通用协议**（search.tracks /
+/// playlist.get / stream.resolve / auth.qr.* …），所有网易云路由、加密、
+/// 字段映射都在本插件内完成；宿主不认识网易云。
 late final NcmClient _ncm;
 
 const _pluginId = 'netease';
 const _pluginName = '网易云音乐';
-const _pluginVersion = '2026.12.16';
+const _pluginVersion = '2026.12.18';
 const _protocol = 1;
+const _ua =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
-/// 未知方法：映射成 JSON-RPC -32601。
+const _capabilities = [
+  'search',
+  'track',
+  'stream',
+  'lyric',
+  'playlist',
+  'recommend',
+  'podcast',
+  'auth',
+  'comment',
+  'artist',
+  'album',
+  'chart',
+  'user',
+];
+
 class _UnknownMethod implements Exception {
   _UnknownMethod(this.name);
   final String name;
@@ -65,10 +82,19 @@ void _handle(String line) {
     } on _UnknownMethod catch (e) {
       _error(id, -32601, 'method not found: ${e.name}');
     } on NcmException catch (e) {
-      _error(id, 1004, e.message, {
-        'ncmCode': e.code,
-        if (e.payload != null) 'payload': e.payload,
-      });
+      final payload = e.payload;
+      final redirect =
+          (payload?['redirectUrl'] ?? payload?['url'])?.toString();
+      if (redirect != null && redirect.isNotEmpty) {
+        _error(id, 1005, e.message, {
+          'redirectUrl': redirect,
+          'sourceCode': e.code,
+        });
+      } else if (e.code == 301) {
+        _error(id, 1001, '需要登录', {'sourceCode': e.code});
+      } else {
+        _error(id, 1004, e.message, {'sourceCode': e.code});
+      }
     } catch (e) {
       _error(id, -32603, '$e');
     }
@@ -76,6 +102,20 @@ void _handle(String line) {
 }
 
 Future<Object?> _dispatch(String method, Map<String, dynamic> p) async {
+  int i(String k, [int d = 0]) => (p[k] as num?)?.toInt() ?? d;
+  String s(String k, [String d = '']) => p[k]?.toString() ?? d;
+  bool b(String k, [bool d = false]) => p[k] is bool ? p[k] as bool : d;
+  List<int> ints(String k) =>
+      (p[k] as List?)?.map((e) => (e as num).toInt()).toList() ?? const [];
+
+  Map<String, dynamic> page(List<Map<String, dynamic>> items, int total,
+          int offset, int limit) =>
+      {
+        'items': items,
+        'total': total,
+        'hasMore': total > 0 ? offset + items.length < total : items.length >= limit,
+      };
+
   switch (method) {
     case 'handshake':
       final proto = (p['protocol'] as num?)?.toInt() ?? _protocol;
@@ -89,151 +129,296 @@ Future<Object?> _dispatch(String method, Map<String, dynamic> p) async {
           'name': _pluginName,
           'version': _pluginVersion,
         },
-        'capabilities': const ['api', 'auth'],
+        'capabilities': _capabilities,
       };
 
     case 'shutdown':
       Future<void>.delayed(const Duration(milliseconds: 60), () => exit(0));
       return <String, Object?>{'ok': true};
 
+    // ------------------------------------------------------------ 账号
     case 'auth.state':
       return <String, Object?>{
+        'hasSession': _ncm.hasLoginCookie,
         'loggedIn': _ncm.hasLoginCookie,
-        'csrf': _ncm.csrf,
-        'uid': _ncm.cookies['__uid'] ?? '',
       };
+
+    case 'auth.account':
+      final profile = await _ncm.account();
+      return dto.accountDto(profile);
+
+    case 'auth.qr.create':
+      final key = await _ncm.qrKey();
+      return <String, Object?>{'key': key, 'url': _ncm.qrUrl(key)};
+
+    case 'auth.qr.poll':
+      final key = s('key');
+      final res = await _ncm.qrCheck(key);
+      final code = (res['code'] as num?)?.toInt() ?? -1;
+      switch (code) {
+        case 800:
+          return <String, Object?>{'status': 'expired'};
+        case 801:
+          return <String, Object?>{'status': 'waiting'};
+        case 802:
+          return <String, Object?>{
+            'status': 'scanned',
+            'message': (res['message'] ?? res['msg'] ?? '').toString(),
+          };
+        case 803:
+          final profile = await _ncm.account();
+          return <String, Object?>{
+            'status': 'authorized',
+            'account': dto.accountDto(profile),
+          };
+        default:
+          return <String, Object?>{
+            'status': 'failed',
+            'message': (res['message'] ?? res['msg'] ?? '二维码状态异常($code)')
+                .toString(),
+          };
+      }
+
+    case 'auth.login.cookie':
+      _ncm.loginWithCookie(s('raw'));
+      return <String, Object?>{'ok': _ncm.hasLoginCookie};
+
+    case 'auth.login.phone':
+      await _ncm.phoneLogin(s('phone'), s('password'));
+      return <String, Object?>{'ok': _ncm.hasLoginCookie};
+
+    case 'auth.sms.send':
+      await _ncm.smsCaptchaSent(s('phone'));
+      return <String, Object?>{'ok': true};
+
+    case 'auth.login.sms':
+      await _ncm.phoneLoginCaptcha(s('phone'), s('captcha'));
+      return <String, Object?>{'ok': _ncm.hasLoginCookie};
 
     case 'auth.logout':
       await _ncm.logout();
       return <String, Object?>{'ok': true};
 
-    case 'api.call':
-      final inner = p['method']?.toString() ?? '';
-      final args = p['params'] is Map
-          ? Map<String, dynamic>.from(p['params'] as Map)
-          : <String, dynamic>{};
-      return _api(inner, args);
+    // ------------------------------------------------------------ 曲目
+    case 'search.tracks':
+      final raw = await _ncm.search(s('q'),
+          type: 1, limit: i('limit', 30), offset: i('offset'));
+      final r = raw['result'] is Map
+          ? Map<String, dynamic>.from(raw['result'] as Map)
+          : raw;
+      final items = dto.tracks(r['songs']);
+      return page(items, (r['songCount'] as num?)?.toInt() ?? 0, i('offset'),
+          i('limit', 30));
 
-    default:
-      throw _UnknownMethod(method);
-  }
-}
+    case 'track.detail':
+      return dto.tracks(await _ncm.songsDetail(ints('ids')));
 
-/// 业务方法表。返回值一律是可直接 JSON 序列化的原始结构（与线上接口同形）。
-Future<Object?> _api(String m, Map<String, dynamic> p) async {
-  int i(String k, [int d = 0]) => (p[k] as num?)?.toInt() ?? d;
-  String s(String k, [String d = '']) => p[k]?.toString() ?? d;
-  bool b(String k, [bool d = false]) => p[k] is bool ? p[k] as bool : d;
-  List<int> ints(String k) =>
-      (p[k] as List?)?.map((e) => (e as num).toInt()).toList() ?? const [];
+    case 'stream.resolve':
+      final urls =
+          await _ncm.songUrls(ints('ids'), br: i('br', 320000));
+      return {
+        for (final e in urls.entries)
+          '${e.key}': {
+            'url': e.value,
+            'headers': {
+              'User-Agent': _ua,
+              'Referer': 'https://music.163.com/',
+            },
+          },
+      };
 
-  switch (m) {
-    // —— 登录 ——
-    case 'qrKey':
-      return _ncm.qrKey();
-    case 'qrCheck':
-      final res = await _ncm.qrCheck(s('key'));
-      if (res['code'] == 803) await _ncm.account();
-      return res;
-    case 'phoneLogin':
-      return _ncm.phoneLogin(s('phone'), s('password'));
-    case 'smsCaptchaSent':
-      await _ncm.smsCaptchaSent(s('phone'));
+    case 'lyric.get':
+      final r = await _ncm.lyric(i('id'));
+      return <String, Object?>{
+        'lrc': r['lrc'] ?? '',
+        'translated': r['tlyric'] ?? '',
+      };
+
+    case 'fm.trash':
+      await _ncm.fmTrash(i('id'));
       return <String, Object?>{'ok': true};
-    case 'phoneLoginCaptcha':
-      return _ncm.phoneLoginCaptcha(s('phone'), s('captcha'));
-    case 'account':
-      return _ncm.account();
-    case 'logout':
-      await _ncm.logout();
-      return <String, Object?>{'ok': true};
-    case 'loginWithCookie':
-      _ncm.loginWithCookie(s('raw'));
-      return <String, Object?>{'ok': _ncm.hasLoginCookie};
 
-    // —— 内容 ——
-    case 'userPlaylists':
-      return _ncm.userPlaylists(i('uid'), limit: i('limit', 100), offset: i('offset'));
-    case 'playlistDetail':
-      return _ncm.playlistDetail(i('id'));
-    case 'dailySongs':
-      return _ncm.dailySongs();
-    case 'recommendPlaylists':
-      return _ncm.recommendPlaylists();
-    case 'hotPlaylists':
-      return _ncm.hotPlaylists(limit: i('limit', 30), offset: i('offset'));
-    case 'songUrls':
-      final urls = await _ncm.songUrls(ints('ids'), br: i('br', 320000));
-      return urls.map((k, v) => MapEntry('$k', v));
-    case 'songComments':
-      return _ncm.songComments(i('id'), limit: i('limit', 20), offset: i('offset'));
-    case 'lyric':
-      return _ncm.lyric(i('id'));
-    case 'search':
-      return _ncm.search(s('keyword'),
-          type: i('type', 1), limit: i('limit', 30), offset: i('offset'));
+    // ------------------------------------------------------------ 歌单
+    case 'playlist.user':
+      return dto.playlists(await _ncm.userPlaylists(i('uid'),
+          limit: i('limit', 100), offset: i('offset')));
 
-    // —— 账号 / 社交 ——
-    case 'userDetail':
-      return _ncm.userDetail(i('uid'));
-    case 'userLevel':
-      return _ncm.userLevel();
-    case 'userFollows':
-      return _ncm.userFollows(i('uid'), limit: i('limit', 30), offset: i('offset'));
-    case 'artistSublist':
-      return _ncm.artistSublist(limit: i('limit', 30), offset: i('offset'));
-    case 'albumSublist':
-      return _ncm.albumSublist(limit: i('limit', 30), offset: i('offset'));
-    case 'likedSongIds':
+    case 'playlist.get':
+      final raw = await _ncm.playlistDetail(i('id'));
+      final info = dto.playlist(raw);
+      return <String, Object?>{
+        'info': info,
+        'tracks': dto.tracks(raw['tracks'],
+            fallbackCover: info['coverUrl']?.toString() ?? ''),
+      };
+
+    case 'recommend.playlists':
+      return dto.playlists(await _ncm.recommendPlaylists());
+
+    case 'playlist.hot':
+      return dto.playlists(await _ncm.hotPlaylists(
+          limit: i('limit', 30), offset: i('offset')));
+
+    case 'search.playlists':
+      final raw = await _ncm.search(s('q'),
+          type: 1000, limit: i('limit', 30), offset: i('offset'));
+      final r = raw['result'] is Map
+          ? Map<String, dynamic>.from(raw['result'] as Map)
+          : raw;
+      final items = dto.playlists(r['playlists']);
+      return page(items, (r['playlistCount'] as num?)?.toInt() ?? 0,
+          i('offset'), i('limit', 30));
+
+    case 'playlist.likedIds':
       return _ncm.likedSongIds(i('uid'));
-    case 'likeSong':
+
+    case 'like.set':
       await _ncm.likeSong(i('id'), like: b('like', true));
       return <String, Object?>{'ok': true};
-    case 'songsDetail':
-      return _ncm.songsDetail(ints('ids'));
 
-    // —— 歌单管理 ——
-    case 'playlistTracks':
+    case 'playlist.tracks':
       await _ncm.playlistTracks(i('pid'), ints('ids'), add: b('add', true));
       return <String, Object?>{'ok': true};
-    case 'playlistCreate':
+
+    case 'playlist.create':
       return _ncm.playlistCreate(s('name'));
-    case 'playlistSubscribe':
+
+    case 'playlist.subscribe':
       await _ncm.playlistSubscribe(i('id'), t: i('t'));
       return <String, Object?>{'ok': true};
-    case 'playlistUpdate':
+
+    case 'playlist.update':
       await _ncm.playlistUpdate(i('id'),
           name: p['name']?.toString(), description: p['description']?.toString());
       return <String, Object?>{'ok': true};
-    case 'playlistDelete':
+
+    case 'playlist.delete':
       await _ncm.playlistDelete(i('id'));
       return <String, Object?>{'ok': true};
-    case 'playlistReorder':
+
+    case 'playlist.reorder':
       await _ncm.playlistReorder(i('pid'), ints('ids'));
       return <String, Object?>{'ok': true};
 
-    // —— 歌手 / 专辑 / 榜单 / FM / 播客 ——
-    case 'artistDetail':
-      return _ncm.artistDetail(i('id'));
-    case 'artistSongs':
-      return _ncm.artistSongs(i('id'),
-          order: s('order', 'hot'), offset: i('offset'), limit: i('limit', 100));
-    case 'albumDetail':
-      return _ncm.albumDetail(i('id'));
-    case 'toplists':
-      return _ncm.toplists();
-    case 'personalFm':
-      return _ncm.personalFm();
-    case 'fmTrash':
-      await _ncm.fmTrash(i('id'));
-      return <String, Object?>{'ok': true};
-    case 'djProgramRecommend':
-      return _ncm.djProgramRecommend(limit: i('limit', 20));
-    case 'djPrograms':
-      return _ncm.djPrograms(i('radioId'),
-          limit: i('limit', 30), offset: i('offset'), asc: b('asc'));
+    // ------------------------------------------------------------ 内容发现
+    case 'charts.list':
+      final list = await _ncm.toplists();
+      return [
+        for (final e in list)
+          if (e is Map)
+            {
+              'playlist': dto.playlist(e),
+              'updateFrequency': (e['updateFrequency'] ?? '').toString(),
+            },
+      ];
+
+    case 'artist.detail':
+      final raw = await _ncm.artistDetail(i('id'));
+      return <String, Object?>{
+        'artist': dto.artist(raw['artist']),
+        'hotSongs': dto.tracks(raw['hotSongs']),
+      };
+
+    case 'artist.songs':
+      final raw = await _ncm.artistSongs(i('id'),
+          offset: i('offset'), limit: i('limit', 100));
+      final items = dto.tracks(raw['songs']);
+      return page(items, (raw['total'] as num?)?.toInt() ?? items.length,
+          i('offset'), i('limit', 100))
+        ..['hasMore'] = raw['more'] == true;
+
+    case 'album.detail':
+      final raw = await _ncm.albumDetail(i('id'));
+      final info = dto.album(raw['album']);
+      return <String, Object?>{
+        'album': info,
+        'tracks': dto.tracks(raw['songs'],
+            fallbackCover: info['coverUrl']?.toString() ?? ''),
+      };
+
+    case 'comments.get':
+      final raw = await _ncm.songComments(i('id'),
+          limit: i('limit', 20), offset: i('offset'));
+      List<Map<String, dynamic>> comments(Object? list) => [
+            for (final e in (list is List ? list : const []))
+              if (e is Map) dto.comment(e),
+          ];
+      return <String, Object?>{
+        'hot': comments(raw['hotComments']),
+        'items': comments(raw['comments']),
+        'total': (raw['total'] as num?)?.toInt() ?? 0,
+      };
+
+    // ------------------------------------------------------------ 播客
+    case 'podcast.recommend':
+      final list = await _ncm.djProgramRecommend(limit: i('limit', 20));
+      return [
+        for (final e in list)
+          if (e is Map) dto.podcastEpisodeFromRecommend(e),
+      ];
+
+    case 'podcast.episodes':
+      final showId = i('showId');
+      final showName = s('showName');
+      final list = await _ncm.djPrograms(showId,
+          limit: i('limit', 50), offset: i('offset'), asc: b('asc', true));
+      return [
+        for (final e in list)
+          if (e is Map)
+            dto.podcastEpisode(e, showId: showId, showName: showName),
+      ];
+
+    case 'search.podcastShows':
+      final raw = await _ncm.search(s('q'),
+          type: 1009, limit: i('limit', 30), offset: i('offset'));
+      final r = raw['result'] is Map
+          ? Map<String, dynamic>.from(raw['result'] as Map)
+          : raw;
+      final list = (r['djRadios'] ?? r['djprograms'] ?? const []) as List;
+      final items = [
+        for (final e in list)
+          if (e is Map) dto.podcastShow(e),
+      ];
+      return page(
+          items,
+          ((r['djRadiosCount'] ?? r['djProgramCount']) as num?)?.toInt() ??
+              items.length,
+          i('offset'),
+          i('limit', 30));
+
+    // ------------------------------------------------------------ 账号 / 社交
+    case 'user.detail':
+      final raw = await _ncm.userDetail(i('uid'));
+      return dto.userInfo(raw, recentSongs: raw['listenedSongs'] as List?);
+
+    case 'user.level':
+      return dto.userLevel(await _ncm.userLevel());
+
+    case 'user.follows':
+      final list = await _ncm.userFollows(i('uid'),
+          limit: i('limit', 30), offset: i('offset'));
+      return [
+        for (final e in list)
+          if (e is Map) dto.userInfo(e),
+      ];
+
+    case 'user.subscribedArtists':
+      final list = await _ncm.artistSublist(
+          limit: i('limit', 30), offset: i('offset'));
+      return [
+        for (final e in list)
+          if (e is Map) dto.artist(e),
+      ];
+
+    case 'user.subscribedAlbums':
+      final list =
+          await _ncm.albumSublist(limit: i('limit', 30), offset: i('offset'));
+      return [
+        for (final e in list)
+          if (e is Map) dto.album(e),
+      ];
   }
-  throw _UnknownMethod(m);
+  throw _UnknownMethod(method);
 }
 
 void _reply(Object? id, Object? result) {

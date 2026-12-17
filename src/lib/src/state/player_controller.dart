@@ -12,7 +12,7 @@ import '../services/profile_store.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../services/app_settings.dart';
-import '../netease/ncm_exception.dart';
+import '../framework/source/source_exception.dart';
 import '../library/ab_repeat.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
@@ -30,7 +30,7 @@ import '../library/equalizer.dart';
 import '../library/fade_envelope.dart';
 import '../library/first_sound.dart';
 import '../library/resume_service.dart';
-import '../ui/net_image.dart';
+import '../ui/source_image.dart';
 import '../framework/platform/platform_shell.dart';
 
 // 播放模式搬到纯文件里了（S1.13 起自检脚本要 import 它）。这里 re-export，
@@ -89,7 +89,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ 均衡器
-  static const String _kEqualizer = 'ncm_equalizer';
+  static const String _kEqualizer = 'app_equalizer';
   bool _eqEnabled = false;
   List<int> _eqGains = List<int>.filled(kEqBandCount, 0);
 
@@ -185,8 +185,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ 音量与静音
-  static const String _kVolume = 'ncm_volume';
-  static const String _kMuted = 'ncm_muted';
+  static const String _kVolume = 'app_volume';
+  static const String _kMuted = 'app_muted';
   double _volume = kVolumeDefault;
   bool _muted = false;
   // 逻辑淡入淡出电平（0..1）：真正写给播放器的音量 = 逻辑电平 × 用户主音量。
@@ -292,7 +292,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ 播放倍速
-  static const String _kPlaybackSpeed = 'ncm_playback_speed';
+  static const String _kPlaybackSpeed = 'app_playback_speed';
   double _playbackSpeed = kPlaybackSpeedDefault;
 
   /// 当前播放倍速（0.5x～2.0x，默认 1.0x）。
@@ -429,7 +429,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> _restorePlayMode() async {
     try {
       final prefs = ProfileStore.instance;
-      final i = prefs.getInt('ncm_play_mode');
+      final i = prefs.getInt('app_play_mode');
       if (i != null && i >= 0 && i < PlayMode.values.length) {
         playMode = PlayMode.values[i];
         notifyListeners();
@@ -441,7 +441,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> _persistPlayMode() async {
     try {
       final prefs = ProfileStore.instance;
-      await prefs.setInt('ncm_play_mode', playMode.index);
+      await prefs.setInt('app_play_mode', playMode.index);
     } catch (_) {}
   }
 
@@ -497,7 +497,7 @@ class PlayerController extends ChangeNotifier {
 
   /// 取封面字节喂给 SMTC 缩略图。
   ///
-  /// 两条来源：网络封面（网易云 CDN 需 Referer，`CreateFromUri` 直连会被拒）
+  /// 两条来源：网络封面（在线源可能要求自定义请求头，`CreateFromUri` 直连会被拒）
   /// 与**本地文件**（曲库落地在 `library\covers\` 的内嵌封面，直接读盘）。
   Future<void> _pushCoverThumb(String cover) async {
     if (cover.isEmpty) return;
@@ -507,7 +507,7 @@ class PlayerController extends ChangeNotifier {
         bytes = await File(cover).readAsBytes();
       } else {
         final resp = await http
-            .get(Uri.parse(cover), headers: ncmImgHeaders)
+            .get(Uri.parse(cover), headers: sourceImgHeaders)
             .timeout(const Duration(seconds: 8));
         if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return;
         bytes = resp.bodyBytes;
@@ -516,7 +516,7 @@ class PlayerController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// 归一化封面 URL 为绝对 https 地址（网易云常返回 `//p1.music.126.net/...`）。
+  /// 归一化封面 URL 为绝对 https 地址（在线源常返回 `//host/path` 协议相对地址）。
   String _normalizeCover(String url) {
     var u = url.trim();
     if (u.isEmpty) return '';
@@ -1028,8 +1028,8 @@ class PlayerController extends ChangeNotifier {
 
   int _skipCount = 0;
 
-  /// 已预取的播放地址（切歌秒开）。
-  final _urlCache = <int, String>{};
+  /// 已预取的播放流（切歌秒开）。
+  final _urlCache = <int, SourceStream>{};
 
   Future<void> _playCurrent() async {
     final song = current;
@@ -1079,22 +1079,22 @@ class PlayerController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      // 优先用预取地址；再按需取新地址。部分 CDN 节点不可达：
+      // 优先用预取流；再按需取新流。部分 CDN 节点不可达：
       // 取到地址先快速探测，拉不到就换一个地址重试。
-      String? url = _urlCache.remove(song.id);
-      if (url != null && !await api.probeStream(url)) url = null;
-      for (var attempt = 0; attempt < 8 && url == null; attempt++) {
+      SourceStream? stream = _urlCache.remove(song.id);
+      if (stream != null && !await api.probeStream(stream.url)) stream = null;
+      for (var attempt = 0; attempt < 8 && stream == null; attempt++) {
         final urls =
             await api.songUrls([song.id], br: AppSettings.instance.qualityBr);
         if (epoch != _playEpoch) return;
-        final u = urls[song.id];
-        if (u == null) break; // 无版权/需要会员：重取也没用
-        if (await api.probeStream(u)) {
-          url = u;
+        final s = urls[song.id];
+        if (s == null) break; // 无版权/需要会员：重取也没用
+        if (await api.probeStream(s.url)) {
+          stream = s;
         }
       }
       if (epoch != _playEpoch) return;
-      if (url == null) {
+      if (stream == null) {
         _log('play: no playable url, skip/error');
         _skipCount++;
         if (_skipCount < queue.length) {
@@ -1113,7 +1113,7 @@ class PlayerController extends ChangeNotifier {
         } catch (_) {}
         // 在线曲目放不出来时，先分清「没登录」和「离线」：cookie 还在却告诉用户
         // 「未登录」，会把人赶去重扫码（本地播放其实完好无损）。
-        final hasSession = api.hasLoginCookie;
+        final hasSession = api.hasSession;
         error = loggedIn
             ? '《${song.name}》暂时无法播放（无版权或需要会员）'
             : hasSession
@@ -1125,13 +1125,8 @@ class PlayerController extends ChangeNotifier {
       _skipCount = 0;
       _retriedOnce = false;
       _log(
-          'play: setUrl(net) url=${url.substring(0, url.length.clamp(0, 60))}');
-      await _player.setUrl(url, headers: {
-        'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-        'Referer': 'https://music.163.com/',
-      });
+          'play: setUrl(net) url=${stream.url.substring(0, stream.url.length.clamp(0, 60))}');
+      await _player.setUrl(stream.url, headers: stream.headers);
       if (epoch != _playEpoch) return;
       await _player.setSpeed(_playbackSpeed); // 新装载媒体后重申倍速
       if (_eqEnabled && !isFlatEq(_eqGains)) await _applyEqualizer();
@@ -1142,8 +1137,8 @@ class PlayerController extends ChangeNotifier {
       _smtcAnnounce(song);
       _log('play: started (net)');
       _prefetchNext(); // 后台预取下一首，切歌更快
-    } on NcmException catch (e) {
-      _log('play: NcmException $e');
+    } on SourceException catch (e) {
+      _log('play: SourceException $e');
       if (epoch != _playEpoch) return;
       error = e.message;
       notifyListeners();
@@ -1167,13 +1162,15 @@ class PlayerController extends ChangeNotifier {
 
   void _prefetchNext() {
     if (queue.length < 2) return;
-    final nextId = queue[(index + 1) % queue.length].id;
+    final next = queue[(index + 1) % queue.length];
+    if (next.filePath != null) return; // 本地曲目不需要解析在线地址
+    final nextId = next.id;
     if (_urlCache.containsKey(nextId)) return;
     api.songUrls([nextId], br: AppSettings.instance.qualityBr).then(
         (urls) async {
-      final u = urls[nextId];
-      if (u != null && await api.probeStream(u)) {
-        _urlCache[nextId] = u;
+      final s = urls[nextId];
+      if (s != null && await api.probeStream(s.url)) {
+        _urlCache[nextId] = s;
         while (_urlCache.length > 4) {
           _urlCache.remove(_urlCache.keys.first);
         }
@@ -1458,30 +1455,25 @@ class PlayerController extends ChangeNotifier {
       if (song.filePath != null) {
         await target.setUrl(Uri.file(song.filePath!).toString(), headers: {});
       } else {
-        String? url = _urlCache[song.id];
-        if (url == null || !await api.probeStream(url)) {
-          url = null;
-          for (var attempt = 0; attempt < 3 && url == null; attempt++) {
+        SourceStream? stream = _urlCache[song.id];
+        if (stream != null && !await api.probeStream(stream.url)) stream = null;
+        if (stream == null) {
+          for (var attempt = 0; attempt < 3 && stream == null; attempt++) {
             final urls = await api
                 .songUrls([song.id], br: AppSettings.instance.qualityBr);
-            final u = urls[song.id];
-            if (u == null) break;
-            if (await api.probeStream(u)) url = u;
+            final s = urls[song.id];
+            if (s == null) break;
+            if (await api.probeStream(s.url)) stream = s;
           }
         }
-        if (url == null) {
+        if (stream == null) {
           _preloadReady = false;
           _preloadForIndex = -2;
           _preloadForId = -2;
           return; // 无版权/需会员：不预载，交回常规切歌处理
         }
         if (gen != _loadGen) return;
-        await target.setUrl(url, headers: {
-          'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                  '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-          'Referer': 'https://music.163.com/',
-        });
+        await target.setUrl(stream.url, headers: stream.headers);
       }
       if (gen != _loadGen) return;
       await target.setVolume(0.0); // 装入后再静音一次（setUrl 可能重置音量）

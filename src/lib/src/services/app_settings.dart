@@ -6,33 +6,33 @@ import 'profile_store.dart';
 
 /// 应用偏好设置（唯一持久化入口）。
 ///
-/// 从原来的 `NcmApi` 里抽出来的：音质、智能过渡、歌词译文、悬浮歌词、
+/// 从在线源客户端里抽出来的：音质、智能过渡、歌词译文、悬浮歌词、
 /// 莫奈取色、封面样式、关闭到托盘 —— 这些是**界面偏好**，与"从哪个源取歌"
 /// 没有关系，放在网络客户端里会让换源时连带重写一遍设置页。
 ///
-/// 键名保持 `ncm_*` 前缀不变，避免升级后用户设置全部丢失。
+/// 键名保持 `app_*` 前缀不变，避免升级后用户设置全部丢失。
 class AppSettings extends ChangeNotifier {
   AppSettings._();
   static final AppSettings instance = AppSettings._();
 
-  static const _kQuality = 'ncm_quality_br';
-  static const _kSmartFade = 'ncm_smart_fade';
-  static const _kShowTranslation = 'ncm_show_translation';
-  static const _kLyricFontSize = 'ncm_lyric_font_size';
-  static const _kFloatLyric = 'ncm_float_lyric';
-  static const _kFloatStyle = 'ncm_float_style';
-  static const _kFloatFontSize = 'ncm_float_font_size';
-  static const _kFloatShowSub = 'ncm_float_show_sub';
-  static const _kFloatOpacity = 'ncm_float_opacity';
-  static const _kFloatOnTop = 'ncm_float_on_top';
-  static const _kFloatWeight = 'ncm_float_weight';
-  static const _kFloatX = 'ncm_float_x';
-  static const _kFloatY = 'ncm_float_y';
-  static const _kMonet = 'ncm_monet';
-  static const _kCoverStyle = 'ncm_cover_style';
-  static const _kCoverSpin = 'ncm_cover_spin';
-  static const _kCloseToTray = 'ncm_close_to_tray';
-  static const _kLocalSearchHistory = 'ncm_local_search_history';
+  static const _kQuality = 'app_quality_br';
+  static const _kSmartFade = 'app_smart_fade';
+  static const _kShowTranslation = 'app_show_translation';
+  static const _kLyricFontSize = 'app_lyric_font_size';
+  static const _kFloatLyric = 'app_float_lyric';
+  static const _kFloatStyle = 'app_float_style';
+  static const _kFloatFontSize = 'app_float_font_size';
+  static const _kFloatShowSub = 'app_float_show_sub';
+  static const _kFloatOpacity = 'app_float_opacity';
+  static const _kFloatOnTop = 'app_float_on_top';
+  static const _kFloatWeight = 'app_float_weight';
+  static const _kFloatX = 'app_float_x';
+  static const _kFloatY = 'app_float_y';
+  static const _kMonet = 'app_monet';
+  static const _kCoverStyle = 'app_cover_style';
+  static const _kCoverSpin = 'app_cover_spin';
+  static const _kCloseToTray = 'app_close_to_tray';
+  static const _kLocalSearchHistory = 'app_local_search_history';
 
   int _qualityBr = 320000;
   bool _smartFade = true;

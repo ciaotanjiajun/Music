@@ -1,8 +1,9 @@
-import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'source_image.dart';
 import '../framework/source/music_source.dart';
+import '../models/models.dart';
 import '../state/auth_controller.dart';
 import '../utils/region_codes.dart';
 import 'follows_page.dart';
@@ -18,8 +19,8 @@ class AccountPage extends StatefulWidget {
 }
 
 class _AccountPageState extends State<AccountPage> {
-  Map<String, dynamic>? _detail;
-  Map<String, dynamic>? _level;
+  SourceUserInfo? _detail;
+  SourceUserLevel? _level;
   bool _loading = true;
 
   @override
@@ -36,14 +37,14 @@ class _AccountPageState extends State<AccountPage> {
       return;
     }
     final api = context.read<MusicSource>();
-    final results = await Future.wait([
-      api.raw('userDetail', {'uid': uid}).catchError((_) => <String, dynamic>{}),
-      api.raw('userLevel').catchError((_) => <String, dynamic>{}),
+    final results = await Future.wait<Object?>([
+      api.userDetail(uid).catchError((_) => const SourceUserInfo()),
+      api.userLevel().catchError((_) => const SourceUserLevel()),
     ]);
     if (mounted) {
       setState(() {
-        _detail = Map<String, dynamic>.from(results[0] as Map);
-        _level = Map<String, dynamic>.from(results[1] as Map);
+        _detail = results[0] as SourceUserInfo;
+        _level = results[1] as SourceUserLevel;
         _loading = false;
       });
     }
@@ -51,37 +52,22 @@ class _AccountPageState extends State<AccountPage> {
 
   // ------------------------------------------------------------ 小工具
 
-  static String _formatBirthday(dynamic b) {
-    if (b is num && b > 0) {
-      final dt = DateTime.fromMillisecondsSinceEpoch(b.toInt());
-      final m = dt.month.toString().padLeft(2, '0');
-      final d = dt.day.toString().padLeft(2, '0');
-      return '${dt.year}-$m-$d';
-    }
-    return '-';
+  static String _formatBirthday(int ms) {
+    if (ms <= 0) return '-';
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '${dt.year}-$m-$d';
   }
 
-  static String _region(dynamic province, dynamic city) {
-    final p = (province is num ? province.toInt() : 0).toString().padLeft(6, '0');
-    final c = (city is num ? city.toInt() : 0).toString().padLeft(6, '0');
+  static String _region(int province, int city) {
+    final p = province.toString().padLeft(6, '0');
+    final c = city.toString().padLeft(6, '0');
     final pName = kProvinceNames[p.substring(0, 2)] ?? '';
     final cName = kCityNames[c.substring(0, 4)] ?? '';
     if (pName.isEmpty && cName.isEmpty) return '-';
     if (cName.isEmpty || cName == '市辖区') return pName;
     return '$pName · $cName';
-  }
-
-  static String _songName(dynamic s) =>
-      s is Map ? (s['name'] ?? '').toString() : '';
-
-  static String _songArtist(dynamic s) {
-    if (s is! Map) return '';
-    final ar = s['artists'] ?? s['ar'] ?? s['artist'];
-    if (ar is List && ar.isNotEmpty) {
-      final first = ar.first;
-      return first is Map ? (first['name'] ?? '').toString() : first.toString();
-    }
-    return '';
   }
 
   @override
@@ -92,24 +78,13 @@ class _AccountPageState extends State<AccountPage> {
     // 离线时资料拿不到是「暂时确认不了」，不是「你被登出了」——文案必须区分开。
     final nameText =
         profile?.nickname ?? (phase == AuthPhase.offline ? '离线' : '未登录');
-    final detail = _detail;
-    final detailProfile =
-        detail?['profile'] is Map ? Map<String, dynamic>.from(detail!['profile'] as Map) : null;
-    final levelData =
-        _level?['data'] is Map ? Map<String, dynamic>.from(_level!['data'] as Map) : null;
+    final detail = _detail ?? const SourceUserInfo();
+    final level = _level ?? const SourceUserLevel();
 
-    final int level = (levelData?['level'] as num?)?.toInt() ?? 0;
-    final double progress = (levelData?['progress'] as num?)?.toDouble() ?? 0;
-    final int listenSongs = (levelData?['nowPlayCount'] as num?)?.toInt() ?? 0;
-    final int nextPlay = (levelData?['nextPlayCount'] as num?)?.toInt() ?? 0;
-
-    final int follows = (detailProfile?['follows'] as num?)?.toInt() ?? 0;
-    final int followeds = (detailProfile?['followeds'] as num?)?.toInt() ?? 0;
-    final int eventCount = (detailProfile?['eventCount'] as num?)?.toInt() ?? 0;
-
-    final recent = detail?['listenedSongs'] is List
-        ? (detail!['listenedSongs'] as List)
-        : const [];
+    final int follows = detail.follows;
+    final int followeds = detail.followeds;
+    final int eventCount = detail.eventCount;
+    final recent = detail.recentSongs;
 
     return Scaffold(
       appBar: AppBar(title: const Text('账号信息')),
@@ -122,14 +97,13 @@ class _AccountPageState extends State<AccountPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // ── 横向头部：头像 | 昵称/签名/等级（| 关注·粉丝·动态，宽屏才同行）
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         CircleAvatar(
                           radius: 46,
                           backgroundImage: (profile?.avatarUrl.isNotEmpty ?? false)
-                              ? ncmImageProvider(profile!.avatarUrl)
+                              ? sourceImageProvider(profile!.avatarUrl)
                               : null,
                           child: profile?.avatarUrl.isNotEmpty ?? false
                               ? null
@@ -156,13 +130,12 @@ class _AccountPageState extends State<AccountPage> {
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 12, vertical: 5),
                                     decoration: BoxDecoration(
-                                      // MD3：等级徽章用纯色 primary，不用渐变
                                       color: Theme.of(context)
                                           .colorScheme
                                           .primary,
                                       borderRadius: BorderRadius.circular(20),
                                     ),
-                                    child: Text('Lv.$level',
+                                    child: Text('Lv.${level.level}',
                                         style: TextStyle(
                                             fontWeight: FontWeight.w800,
                                             color: Theme.of(context)
@@ -173,9 +146,9 @@ class _AccountPageState extends State<AccountPage> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                ((detailProfile?['signature'] ?? '') as String).isEmpty
+                                detail.signature.isEmpty
                                     ? '这个人很酷，什么都没写'
-                                    : (detailProfile?['signature'] ?? '').toString(),
+                                    : detail.signature,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -190,22 +163,22 @@ class _AccountPageState extends State<AccountPage> {
                                     child: ClipRRect(
                                       borderRadius: BorderRadius.circular(6),
                                       child: LinearProgressIndicator(
-                                        value: progress.clamp(0, 1).toDouble(),
+                                        value: level.progress.clamp(0, 1).toDouble(),
                                         minHeight: 6,
                                       ),
                                     ),
                                   ),
                                   const SizedBox(width: 14),
-                                  Text('听歌量 $listenSongs',
+                                  Text('听歌量 ${level.listenSongs}',
                                       style: const TextStyle(
                                           fontWeight: FontWeight.w700)),
                                 ],
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                nextPlay > listenSongs
-                                    ? '再听 ${nextPlay - listenSongs} 首可升级'
-                                    : '等级数据来自网易云',
+                                level.nextPlayCount > level.listenSongs
+                                    ? '再听 ${level.nextPlayCount - level.listenSongs} 首可升级'
+                                    : '听歌等级',
                                 style: TextStyle(
                                     fontSize: 12,
                                     color: Theme.of(context)
@@ -217,19 +190,19 @@ class _AccountPageState extends State<AccountPage> {
                         ),
                         if (wide) ...[
                           const SizedBox(width: 28),
-                          _statsRow(follows, followeds, eventCount, profile,
+                          _statsRow(follows, followeds, eventCount,
+                              profile?.userId ?? 0,
                               fill: false),
                         ],
                       ],
                     ),
                     if (!wide) ...[
                       const SizedBox(height: 16),
-                      _statsRow(follows, followeds, eventCount, profile,
+                      _statsRow(follows, followeds, eventCount,
+                          profile?.userId ?? 0,
                           fill: true),
                     ],
                     const SizedBox(height: 24),
-
-                    // ── 宽屏：两栏主体（标题行 + 内容行严格对齐）
                     if (wide) ...[
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -257,7 +230,7 @@ class _AccountPageState extends State<AccountPage> {
                           children: [
                             Expanded(
                               flex: 2,
-                              child: _profileCard(detailProfile, profile),
+                              child: _profileCard(detail, profile?.userId ?? 0),
                             ),
                             const SizedBox(width: 20),
                             Expanded(
@@ -287,8 +260,7 @@ class _AccountPageState extends State<AccountPage> {
                                                   Expanded(
                                                     child: (r * 3 + c) <
                                                             recent.length
-                                                        ? _songTile(
-                                                            recent[r * 3 + c])
+                                                        ? _songTile(recent[r * 3 + c])
                                                         : const SizedBox.shrink(),
                                                   ),
                                                 ],
@@ -303,12 +275,11 @@ class _AccountPageState extends State<AccountPage> {
                         ),
                       ),
                     ] else ...[
-                      // ── 窄屏：竖向堆叠，两栏改为上下两段
                       const Text('基本资料',
                           style: TextStyle(
                               fontSize: 16, fontWeight: FontWeight.w800)),
                       const SizedBox(height: 12),
-                      _profileCard(detailProfile, profile),
+                      _profileCard(detail, profile?.userId ?? 0),
                       const SizedBox(height: 20),
                       const Text('最近在听',
                           style: TextStyle(
@@ -343,14 +314,13 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   /// 关注 / 粉丝 / 动态 三个统计块。fill=true 时均分整行宽度（窄屏用）。
-  Widget _statsRow(int follows, int followeds, int eventCount, dynamic profile,
+  Widget _statsRow(int follows, int followeds, int eventCount, int uid,
       {required bool fill}) {
     final blocks = [
       _statBlock('关注', follows, tappable: true, fill: fill, onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(
-              builder: (_) => FollowsPage(uid: profile?.userId ?? 0)),
+          MaterialPageRoute(builder: (_) => FollowsPage(uid: uid)),
         );
       }),
       _statBlock('粉丝', followeds, fill: fill),
@@ -375,24 +345,23 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   /// 「基本资料」卡片（宽/窄屏共用）。
-  Widget _profileCard(Map<String, dynamic>? detailProfile, dynamic profile) {
+  Widget _profileCard(SourceUserInfo detail, int uid) {
     return Card(
       margin: EdgeInsets.zero,
       child: Column(
         children: [
-          _infoTile(Icons.badge_outlined, '网易云 UID',
-              '${profile?.userId ?? '-'}'),
+          _infoTile(Icons.badge_outlined, '账号 UID', '$uid'),
           _infoTile(Icons.cake_outlined, '生日',
-              _formatBirthday(detailProfile?['birthday'])),
+              _formatBirthday(detail.birthdayMs)),
           _infoTile(Icons.place_outlined, '地区',
-              _region(detailProfile?['province'], detailProfile?['city'])),
+              _region(detail.province, detail.city)),
         ],
       ),
     );
   }
 
   /// 「最近在听」网格（窄屏用，columns 列自适应）。
-  Widget _recentGrid(List recent, {required int columns}) {
+  Widget _recentGrid(List<Song> recent, {required int columns}) {
     final rows = (recent.length / columns).ceil();
     return Column(
       children: [
@@ -416,7 +385,7 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
-  Widget _songTile(dynamic s) {
+  Widget _songTile(Song s) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -432,11 +401,11 @@ class _AccountPageState extends State<AccountPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(_songName(s),
+                Text(s.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(_songArtist(s),
+                Text(s.artistText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -512,8 +481,6 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Widget _infoTile(IconData icon, String label, String value) {
-    // 用 Row 代替 ListTile：标签保持固有宽度，值占剩余空间右对齐，
-    // 窄栏下不会再把标签挤成一列竖排文字。
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       child: Row(

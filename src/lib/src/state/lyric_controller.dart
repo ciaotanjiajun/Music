@@ -44,7 +44,7 @@ class LyricController extends ChangeNotifier {
   Duration _lastPos = Duration.zero;
 
   // ------------------------------------------------------------ 歌词偏移
-  static const String _kOffsetsKey = 'ncm_lyric_offsets';
+  static const String _kOffsetsKey = 'app_lyric_offsets';
   final Map<String, int> _offsetBySong = <String, int>{};
 
   /// 当前歌曲的歌词偏移（毫秒）：正值 = 歌词延后出现，负值 = 提前。
@@ -94,7 +94,7 @@ class LyricController extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ 自定义歌词文件
-  static const String _kFilesKey = 'ncm_lyric_files';
+  static const String _kFilesKey = 'app_lyric_files';
   final Map<String, String> _lyricFileByPath = <String, String>{};
 
   String _audioPathOf(Song song) {

@@ -5,7 +5,7 @@
 /// 读取时容错 UTF-8（含 BOM）与 UTF-16（带 BOM），空文件 / 纯空白 / 非文本内容
 /// 都返回明确问题，不把空歌词或乱码当成有效歌词。
 ///
-/// 持久化映射按音频路径存 `ncm_lyric_files`（`ProfileStore` 唯一入口由
+/// 持久化映射按音频路径存 `app_lyric_files`（`ProfileStore` 唯一入口由
 /// `LyricController` 负责）；本文件只提供纯规则与带注入的读盘校验。
 library;
 
@@ -222,7 +222,7 @@ Future<LyricFileReadResult> readLyricFile(String path) async {
 /// 音频路径作为绑定键：只 trim，保持与 `LocalTrack.path` 一致。
 String lyricBindingKey(String audioPath) => audioPath.trim();
 
-/// 解析 `ncm_lyric_files` 的 JSON 映射；坏数据 / 非字符串 / 不支持扩展名一律丢弃。
+/// 解析 `app_lyric_files` 的 JSON 映射；坏数据 / 非字符串 / 不支持扩展名一律丢弃。
 Map<String, String> decodeLyricBindings(String? raw) {
   final out = <String, String>{};
   if (raw == null || raw.trim().isEmpty) return out;

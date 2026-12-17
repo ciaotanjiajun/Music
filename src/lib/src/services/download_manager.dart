@@ -45,7 +45,7 @@ class DownloadManager extends ChangeNotifier {
   DownloadManager._();
   static final DownloadManager instance = DownloadManager._();
 
-  static const _prefsKey = 'ncm_download_dir';
+  static const _prefsKey = 'app_download_dir';
   static const Duration _urlResolveTimeout = Duration(seconds: 20);
 
   final List<DownloadTask> tasks = [];
@@ -183,12 +183,13 @@ class DownloadManager extends ChangeNotifier {
         onTimeout: () => throw const DownloadException('获取下载地址超时（20 秒）'),
       );
       if (token.isCanceled) throw const DownloadCanceled();
-      final url = urls[t.song.id];
-      if (url == null || url.isEmpty) {
+      final stream = urls[t.song.id];
+      if (stream == null || stream.url.isEmpty) {
         throw const DownloadException('无可用音源（无版权或需要会员）');
       }
       final outcome = await const HttpFileDownloader().download(
-        url: url,
+        url: stream.url,
+        headers: stream.headers,
         directory: _dir,
         stem: '${t.song.artistText} - ${t.song.name}',
         cancelToken: token,

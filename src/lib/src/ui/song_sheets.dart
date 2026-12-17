@@ -13,7 +13,7 @@ import '../state/auth_controller.dart';
 import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
 import 'ab_repeat_sheet.dart';
-import 'net_image.dart';
+import 'source_image.dart';
 import 'artist_page.dart';
 import 'album_page.dart';
 import 'local_album_page.dart';
@@ -48,7 +48,7 @@ void showSongActions(BuildContext context, Song song,
           ListTile(
             leading: ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: ncmImage(song.coverUrl,
+              child: sourceImage(song.coverUrl,
                   width: 48,
                   height: 48,
                   fit: BoxFit.cover,
@@ -375,8 +375,6 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     try {
       final raw = await api.userPlaylists(uid);
       _playlists = raw
-          .whereType<Map>()
-          .map((e) => Playlist.fromJson(Map<String, dynamic>.from(e)))
           .where((p) =>
               !p.subscribed && !_isLikedPlaylist(p.name)) // 只能加进自己创建的歌单
           .toList();
@@ -478,7 +476,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                       ListTile(
                         leading: ClipRRect(
                           borderRadius: BorderRadius.circular(8),
-                          child: ncmImage(p.coverUrl,
+                          child: sourceImage(p.coverUrl,
                               width: 44,
                               height: 44,
                               fit: BoxFit.cover,

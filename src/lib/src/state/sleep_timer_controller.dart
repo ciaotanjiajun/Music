@@ -9,7 +9,7 @@ enum SleepMode { off, countdown, afterCurrent }
 
 /// 定时关闭 + 睡眠自动暂停。
 ///
-/// - 倒计时关闭：到点自动暂停（参考网易云“定时关闭”）；
+/// - 倒计时关闭：到点自动暂停（定时关闭）；
 /// - 播完当前歌曲：曲目结束后暂停，不再切歌；
 /// - 睡眠自动暂停：长时间无鼠标/键盘操作（判断已入睡）自动暂停。
 class SleepTimerController extends ChangeNotifier {

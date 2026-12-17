@@ -1,7 +1,7 @@
-import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'source_image.dart';
 import '../framework/source/music_source.dart';
 
 /// “我的关注”页：列出关注的人。
@@ -15,7 +15,7 @@ class FollowsPage extends StatefulWidget {
 }
 
 class _FollowsPageState extends State<FollowsPage> {
-  List<dynamic> _follows = [];
+  List<SourceUserInfo> _follows = [];
   bool _loading = true;
   String? _error;
 
@@ -31,11 +31,8 @@ class _FollowsPageState extends State<FollowsPage> {
       _error = null;
     });
     try {
-      final res = await context.read<MusicSource>().raw('userFollows', {
-        'uid': widget.uid,
-        'limit': 100,
-      });
-      final list = res is List ? res : const [];
+      final list =
+          await context.read<MusicSource>().userFollows(widget.uid, limit: 100);
       if (mounted) _follows = list;
     } catch (e) {
       if (mounted) _error = '加载失败：$e';
@@ -69,15 +66,15 @@ class _FollowsPageState extends State<FollowsPage> {
                         itemCount: _follows.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 4),
                         itemBuilder: (context, i) {
-                          final f =
-                              Map<String, dynamic>.from(_follows[i] as Map);
-                          final name = (f['nickname'] ?? '').toString();
-                          final avatar = (f['avatarUrl'] ?? '').toString();
-                          final sign = (f['signature'] ?? '').toString();
+                          final f = _follows[i];
+                          final name = f.nickname;
+                          final avatar = f.avatarUrl;
+                          final sign = f.signature;
                           return ListTile(
                             leading: CircleAvatar(
-                              backgroundImage:
-                                  avatar.isNotEmpty ? ncmImageProvider(avatar) : null,
+                              backgroundImage: avatar.isNotEmpty
+                                  ? sourceImageProvider(avatar)
+                                  : null,
                               child: avatar.isNotEmpty
                                   ? null
                                   : const Icon(Icons.person),
@@ -97,8 +94,7 @@ class _FollowsPageState extends State<FollowsPage> {
                                   children: [
                                     Text('签名：${sign.isEmpty ? '无' : sign}'),
                                     Text(
-                                        '关注 ${(f['follows'] as num?)?.toInt() ?? 0}'
-                                        ' · 粉丝 ${(f['followeds'] as num?)?.toInt() ?? 0}'),
+                                        '关注 ${f.follows} · 粉丝 ${f.followeds}'),
                                   ],
                                 ),
                                 actions: [
@@ -115,4 +111,3 @@ class _FollowsPageState extends State<FollowsPage> {
     );
   }
 }
-

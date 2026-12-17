@@ -1,7 +1,7 @@
 /// 数据模型：歌曲 / 歌单 / 用户资料。
 library;
 
-/// 取第一个非空字符串（接口里 picUrl 常为 null 或空串，空串不能当有效值）。
+/// 取第一个非空字符串。
 String _firstNonEmpty(List<dynamic> vals) {
   for (final v in vals) {
     final s = (v ?? '').toString().trim();
@@ -44,43 +44,56 @@ class Song {
 
   Duration get duration => Duration(milliseconds: durationMs);
 
-  /// 兼容两种字段风格：
-  /// v6/v3 新接口 `ar` / `al` / `dt`，旧接口 `artists` / `album` / `duration`。
+  /// 在线源协议 v1 的 Track 结构（与具体音乐源无关的规范字段）：
+  /// `{id, name, artists:[{id,name}], albumId, albumName, coverUrl, durationMs}`。
   factory Song.fromJson(Map<String, dynamic> json) {
     final artists = <String>[];
     final artistIds = <int>[];
-    final ar = json['ar'] ?? json['artists'];
-    if (ar is List) {
-      for (final a in ar) {
-        if (a is Map && a['name'] != null) {
-          artists.add(a['name'].toString());
-          artistIds.add((a['id'] as num?)?.toInt() ?? 0);
+    final list = json['artists'];
+    if (list is List) {
+      for (final a in list) {
+        if (a is Map) {
+          final name = (a['name'] ?? '').toString();
+          if (name.isNotEmpty) {
+            artists.add(name);
+            artistIds.add((a['id'] as num?)?.toInt() ?? 0);
+          }
+        } else if (a != null) {
+          final name = a.toString().trim();
+          if (name.isNotEmpty) {
+            artists.add(name);
+            artistIds.add(0);
+          }
         }
       }
     }
-
-    Map<String, dynamic>? albumMap;
-    final al = json['al'] ?? json['album'];
-    if (al is Map<String, dynamic>) albumMap = al;
-
-    final dt = json['dt'] ?? json['duration'] ?? 0;
-
     return Song(
       id: (json['id'] as num?)?.toInt() ?? 0,
       name: (json['name'] ?? '').toString(),
       artists: artists,
       artistIds: artistIds,
-      album: (albumMap?['name'] ?? '').toString(),
-      albumId: (albumMap?['id'] as num?)?.toInt() ?? 0,
-      coverUrl: _firstNonEmpty([
-        albumMap?['picUrl'],
-        json['picUrl'],
-        json['coverImgUrl'],
-        json['blurPicUrl'],
-      ]),
-      durationMs: (dt as num?)?.toInt() ?? 0,
+      album: (json['albumName'] ?? '').toString(),
+      albumId: (json['albumId'] as num?)?.toInt() ?? 0,
+      coverUrl: _firstNonEmpty([json['coverUrl'], json['albumCoverUrl']]),
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
     );
   }
+
+  Map<String, dynamic> toSourceJson() => {
+        'id': id,
+        'name': name,
+        'artists': [
+          for (var i = 0; i < artists.length; i++)
+            {
+              'id': i < artistIds.length ? artistIds[i] : 0,
+              'name': artists[i],
+            },
+        ],
+        'albumId': albumId,
+        'albumName': album,
+        'coverUrl': coverUrl,
+        'durationMs': durationMs,
+      };
 }
 
 class Playlist {
@@ -100,17 +113,25 @@ class Playlist {
     required this.subscribed,
   });
 
-  factory Playlist.fromJson(Map<String, dynamic> json) {
-    final creator = json['creator'];
-    return Playlist(
-      id: (json['id'] as num?)?.toInt() ?? 0,
-      name: (json['name'] ?? '').toString(),
-      coverUrl: (json['coverImgUrl'] ?? json['picUrl'] ?? '').toString(),
-      trackCount: (json['trackCount'] as num?)?.toInt() ?? 0,
-      creatorName: creator is Map ? (creator['nickname'] ?? '').toString() : '',
-      subscribed: json['subscribed'] == true,
-    );
-  }
+  /// 在线源协议 v1 的 Playlist 结构：
+  /// `{id, name, coverUrl, trackCount, creatorName, subscribed}`。
+  factory Playlist.fromJson(Map<String, dynamic> json) => Playlist(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: (json['name'] ?? '').toString(),
+        coverUrl: (json['coverUrl'] ?? '').toString(),
+        trackCount: (json['trackCount'] as num?)?.toInt() ?? 0,
+        creatorName: (json['creatorName'] ?? '').toString(),
+        subscribed: json['subscribed'] == true,
+      );
+
+  Map<String, dynamic> toSourceJson() => {
+        'id': id,
+        'name': name,
+        'coverUrl': coverUrl,
+        'trackCount': trackCount,
+        'creatorName': creatorName,
+        'subscribed': subscribed,
+      };
 }
 
 class UserProfile {

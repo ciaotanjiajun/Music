@@ -8,19 +8,19 @@ import '../ipc/json_rpc.dart';
 /// 字段保持最小集，全部为 ASCII 键，值允许 UTF-8：
 /// ```json
 /// {
-///   "id": "netease",
-///   "name": "网易云音乐",
-///   "version": "1.4.0",
+///   "id": "demo",
+///   "name": "示例源",
+///   "version": "2026.01.01",
 ///   "protocol": 1,
-///   "entry": "netease_plugin.exe",
+///   "entry": "demo_plugin.exe",
 ///   "args": [],
-///   "capabilities": ["search", "playlist", "stream", "lyric", "login.qr"],
-///   "description": "网易云音乐在线源",
-///   "homepage": "https://github.com/ciaotanjiajun/music-plugin-netease",
+///   "capabilities": ["search", "playlist", "stream", "lyric", "auth"],
+///   "description": "示例在线源",
+///   "homepage": "https://github.com/owner/music-plugin-demo",
 ///   "update": {
 ///     "kind": "github-release",
-///     "repo": "ciaotanjiajun/music-plugin-netease",
-///     "asset": "netease-plugin-{version}.zip"
+///     "repo": "owner/music-plugin-demo",
+///     "asset": "demo-plugin-{version}.zip"
 ///   },
 ///   "minAppVersion": "2026.12.13"
 /// }

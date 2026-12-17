@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -88,7 +88,7 @@ class _SearchPageState extends State<SearchPage> {
                   contentPadding: EdgeInsets.zero,
                   leading: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
-                    child: ncmImage(song.coverUrl,
+                    child: sourceImage(song.coverUrl,
                         width: 48, height: 48, fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) =>
                             const Icon(Icons.music_note_rounded, size: 32)),
