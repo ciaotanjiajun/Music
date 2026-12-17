@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
+
 import '../framework/platform/platform_facts.dart';
 
 /// 唯一用户数据仓库（配置 + 登录态）。
@@ -68,7 +70,7 @@ class ProfileStore {
     if (_initialized) return;
     _initialized = true;
 
-    _root = Directory(_resolveRoot());
+    _root = Directory(await _resolveRoot());
     try {
       if (!_root!.existsSync()) _root!.createSync(recursive: true);
     } catch (_) {}
@@ -192,12 +194,19 @@ class ProfileStore {
     } catch (_) {}
   }
 
-  String _resolveRoot() {
+  Future<String> _resolveRoot() async {
     // 规则在 PlatformFacts.dataRoot（S2.3）：Windows 是 %LOCALAPPDATA%\音乐，
     // macOS 是 ~/Library/Application Support/音乐，Linux 是 XDG_DATA_HOME 或
-    // ~/.local/share/音乐。移动端拿不到沙箱目录（要 path_provider），返回空串，
-    // 这里退回「当前工作目录」保证仍能写。
+    // ~/.local/share/音乐。移动端没有可写的固定路径，必须走 path_provider 的
+    // 应用私有目录（Android 为 /data/user/0/<applicationId>/files，iOS 为
+    // Application Support）；应用沙箱不可写时再退回当前工作目录。
     final facts = PlatformFacts.current();
+    if (facts.isMobile) {
+      try {
+        final base = await getApplicationSupportDirectory();
+        if (base.path.isNotEmpty) return _pathJoin(base.path, folderName);
+      } catch (_) {}
+    }
     final root = facts.dataRoot(folderName);
     if (root.isNotEmpty) return root;
     return _pathJoin(Directory.current.path, folderName);

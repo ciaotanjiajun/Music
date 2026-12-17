@@ -87,4 +87,29 @@ if (Test-Path -LiteralPath (Split-Path -Parent $srcIco)) {
   Copy-Item -LiteralPath $out -Destination $srcIco -Force
   Write-Host "已同步：$srcIco"
 }
+
+# Android 各密度 mipmap 图标（与桌面同一套满幅品牌块）。
+$resRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\android\app\src\main\res'
+if (Test-Path -LiteralPath $resRoot) {
+  $mipmaps = @{
+    'mipmap-mdpi'    = 48
+    'mipmap-hdpi'    = 72
+    'mipmap-xhdpi'   = 96
+    'mipmap-xxhdpi'  = 144
+    'mipmap-xxxhdpi' = 192
+  }
+  $master = New-BrandImage 1024
+  foreach ($entry in $mipmaps.GetEnumerator()) {
+    $dir = Join-Path $resRoot $entry.Key
+    if (-not (Test-Path -LiteralPath $dir)) {
+      New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    $small = New-Object System.Drawing.Bitmap($master, [int]$entry.Value, [int]$entry.Value)
+    $dest = Join-Path $dir 'ic_launcher.png'
+    $small.Save($dest, [System.Drawing.Imaging.ImageFormat]::Png)
+    $small.Dispose()
+    Write-Host "已生成：$dest（$($entry.Value) px）"
+  }
+  $master.Dispose()
+}
 Write-Host "下一步：pwsh -File _setup\apply_exe_meta.ps1   # 写入 exe 资源"
