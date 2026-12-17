@@ -2,7 +2,11 @@
 # 视觉口径：MD3 tonal 品牌块 —— 纯色 primaryContainer 底 + onPrimaryContainer 音符，
 #          Shape Token extraLarge 圆角（96dp 基准 28dp），无渐变。
 # 色值取自登录页 BrandMark 的实际渲染（seed #7B5EA7）：底 #ECDCFF，音符 #4F378B。
-# 用法：pwsh -File _setup\make_icon.ps1
+# 画布口径（续92）：品牌块铺满整个画布，不再在 1024 基准里额外留 64px 透明边。
+#          旧版四周各留 64/1024 透明边，可见方块只有画布的 87.5%，在桌面上比
+#          QQ / Edge 等图标小一圈（实测 52px vs 60px）；现在圆角 = 画布边长 × 28/96，
+#          音符字号与上提量沿用旧 896px 主体的占比按 k = px / 896 等比换算。
+# 用法：pwsh -File _setup\make_icon.ps1（同时同步 src\windows\runner\resources\app_icon.ico）
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -17,18 +21,17 @@ function New-BrandImage([int]$px) {
   $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
   $g.Clear([System.Drawing.Color]::Transparent)
 
-  # 1024 基准：留白 64，圆角 = 边长 * 28/96
-  $k      = $px / 1024.0
-  $inset  = [int](64 * $k)
-  $side   = $px - $inset * 2
+  # 品牌块铺满画布（无透明边）；k 沿用旧 896px 主体基准，整块等比放大
+  $k      = $px / 896.0
+  $side   = $px
   $radius = [int]($side * 28 / 96)
   $d      = $radius * 2
 
   $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $path.AddArc($inset, $inset, $d, $d, 180, 90)
-  $path.AddArc($inset + $side - $d, $inset, $d, $d, 270, 90)
-  $path.AddArc($inset + $side - $d, $inset + $side - $d, $d, $d, 0, 90)
-  $path.AddArc($inset, $inset + $side - $d, $d, $d, 90, 90)
+  $path.AddArc(0, 0, $d, $d, 180, 90)
+  $path.AddArc($side - $d, 0, $d, $d, 270, 90)
+  $path.AddArc($side - $d, $side - $d, $d, $d, 0, 90)
+  $path.AddArc(0, $side - $d, $d, $d, 90, 90)
   $path.CloseFigure()
   $g.FillPath((New-Object System.Drawing.SolidBrush($BG)), $path)
 
@@ -37,7 +40,7 @@ function New-BrandImage([int]$px) {
   $fmt = New-Object System.Drawing.StringFormat
   $fmt.Alignment     = [System.Drawing.StringAlignment]::Center
   $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
-  # dy=-40：♪ 字形视觉重心偏低，整体上提
+  # dy=-40（旧 896px 主体口径）：♪ 字形视觉重心偏低，整体上提
   $rect = New-Object System.Drawing.RectangleF(0, [float](-40 * $k), $px, $px)
   $g.DrawString('♪', $font, (New-Object System.Drawing.SolidBrush($FG)), $rect, $fmt)
   $g.Dispose()
@@ -76,4 +79,12 @@ $out = Join-Path $PSScriptRoot 'app_icon.ico'
 [System.IO.File]::WriteAllBytes($out, $msIco.ToArray())
 $bw.Dispose(); $msIco.Dispose()
 Write-Host "已生成：$out（$($sizes -join '/') px）"
+
+# 源工程的 runner 资源同步同一份图标，避免 `src\windows\runner\resources\app_icon.ico`
+# 停留在 Flutter 默认图标，也避免两处口径再次漂移。
+$srcIco = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\windows\runner\resources\app_icon.ico'
+if (Test-Path -LiteralPath (Split-Path -Parent $srcIco)) {
+  Copy-Item -LiteralPath $out -Destination $srcIco -Force
+  Write-Host "已同步：$srcIco"
+}
 Write-Host "下一步：pwsh -File _setup\apply_exe_meta.ps1   # 写入 exe 资源"

@@ -2,7 +2,7 @@
 ; 版本号口径：CalVer 日期版，与 exe 资源 FileVersion、pubspec、app_version.dart 对齐
 ; 规则：YYYY.MM.DD + 当日构建序号；发布日变更即改 AppVersion / AppFull 两个值。
 #define AppVersion "2026.12.17"
-#define AppFull "2026.12.17.2"
+#define AppFull "2026.12.17.3"
 #define AppExeName "music.exe"
 #define SrcDir "D:\music\程序"
 
