@@ -1,26 +1,154 @@
 package com.example.cloud_player
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
+/**
+ * Android 平台桥：把 Dart 的 music/platform 通道接到原生壳上：
+ * - PlaybackMediaService：MediaSession + 通知栏 / 锁屏 / 耳机键 + 音频焦点；
+ * - LyricOverlay：TYPE_APPLICATION_OVERLAY 系统悬浮歌词；
+ * - 权限：读取本地音频、通知（Android 13+）、悬浮窗「显示在其他应用上层」。
+ */
 class MainActivity : FlutterActivity() {
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingOverlayResult: MethodChannel.Result? = null
+    private var pendingDirectoryResult: MethodChannel.Result? = null
+    private var channel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "music/platform")
-            .setMethodCallHandler { call, result ->
-                if (call.method == "requestAudioPermission") {
-                    requestAudioPermission(result)
-                } else {
-                    result.notImplemented()
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "music/platform")
+        channel = ch
+        PlatformBridge.channel = ch
+        ch.setMethodCallHandler { call, result ->
+            try {
+                handleCall(call, result)
+            } catch (e: Throwable) {
+                try {
+                    result.error("platform_error", e.message ?: e.toString(), null)
+                } catch (_: Throwable) {
                 }
             }
+        }
     }
+
+    override fun onDestroy() {
+        if (PlatformBridge.channel === channel) {
+            PlatformBridge.channel = null
+        }
+        pendingOverlayResult?.success(false)
+        pendingOverlayResult = null
+        pendingPermissionResult?.success(false)
+        pendingPermissionResult = null
+        pendingDirectoryResult?.success(null)
+        pendingDirectoryResult = null
+        super.onDestroy()
+    }
+
+    private fun handleCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "requestAudioPermission" -> requestAudioPermission(result)
+            "ensureOverlayPermission" -> ensureOverlayPermission(result)
+            "pickDirectory" -> pickDirectory(result)
+
+            // ---- 媒体会话 ----
+            "mediaInit" -> {
+                PlaybackMediaService.init()
+                result.success(true)
+            }
+            "mediaUpdate" -> {
+                val title = call.argument<String>("title") ?: ""
+                val artist = call.argument<String>("artist") ?: ""
+                val album = call.argument<String>("album") ?: ""
+                val duration = call.argument<Number>("durationMs")?.toLong() ?: 0L
+                PlaybackMediaService.updateMeta(
+                    applicationContext, title, artist, album, duration, ""
+                )
+                result.success(null)
+            }
+            "mediaStatus" -> {
+                val playing = call.argument<Boolean>("playing") ?: false
+                PlaybackMediaService.updateStatus(applicationContext, playing)
+                result.success(null)
+            }
+            "mediaPosition" -> {
+                val pos = call.argument<Number>("posMs")?.toLong() ?: 0L
+                val dur = call.argument<Number>("durationMs")?.toLong() ?: 0L
+                PlaybackMediaService.updatePosition(applicationContext, pos, dur)
+                result.success(null)
+            }
+            "mediaThumb" -> {
+                val bytes = call.arguments as? ByteArray
+                if (bytes != null && bytes.isNotEmpty()) {
+                    PlaybackMediaService.updateThumb(applicationContext, bytes)
+                }
+                result.success(null)
+            }
+            "mediaShutdown" -> {
+                PlaybackMediaService.shutdown(applicationContext)
+                result.success(null)
+            }
+
+            // ---- 系统悬浮歌词 ----
+            "floatStart" -> {
+                val x = call.argument<Number>("x")?.toInt() ?: -1
+                val y = call.argument<Number>("y")?.toInt() ?: -1
+                val w = call.argument<Number>("w")?.toInt() ?: 860
+                val h = call.argument<Number>("h")?.toInt() ?: 120
+                val ok = LyricOverlay.show(applicationContext, x, y, w, h)
+                result.success(ok)
+            }
+            "floatUpdate" -> {
+                val main = call.argument<String>("main") ?: ""
+                val sub = call.argument<String>("sub") ?: ""
+                val progress = call.argument<Number>("progress")?.toFloat() ?: 0f
+                LyricOverlay.update(main, sub, progress)
+                result.success(null)
+            }
+            "floatSetPos" -> {
+                val x = call.argument<Number>("x")?.toInt() ?: -1
+                val y = call.argument<Number>("y")?.toInt() ?: -1
+                LyricOverlay.setPosition(x, y)
+                result.success(null)
+            }
+            "floatStop" -> {
+                LyricOverlay.hide()
+                result.success(null)
+            }
+            "floatConfig" -> {
+                LyricOverlay.setConfig(
+                    call.argument<Number>("fontSize")?.toInt() ?: 22,
+                    call.argument<Number>("opacity")?.toInt() ?: 100,
+                    call.argument<Boolean>("showSub") ?: true,
+                    call.argument<Number>("style")?.toInt() ?: 1,
+                    call.argument<Number>("weight")?.toInt() ?: 2
+                )
+                result.success(null)
+            }
+            "floatColors" -> {
+                LyricOverlay.setColors(
+                    call.argument<Number>("base")?.toInt() ?: 0xFFFFFFFF.toInt(),
+                    call.argument<Number>("hi")?.toInt() ?: 0xFFD0BCFF.toInt(),
+                    call.argument<Number>("sub")?.toInt() ?: 0xFFCAC4D0.toInt()
+                )
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    // ------------------------------------------------------------ 权限
 
     private fun audioPermission(): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -30,14 +158,81 @@ class MainActivity : FlutterActivity() {
         }
 
     private fun requestAudioPermission(result: MethodChannel.Result) {
-        val permission = audioPermission()
-        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+        val audio = audioPermission()
+        val audioGranted = checkSelfPermission(audio) == PackageManager.PERMISSION_GRANTED
+        val notifNeeded = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        if (audioGranted) {
+            if (notifNeeded) {
+                requestPermissions(
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_NOTIFICATION_PERMISSION
+                )
+            }
             result.success(true)
             return
         }
         pendingPermissionResult?.success(false)
         pendingPermissionResult = result
-        requestPermissions(arrayOf(permission), REQUEST_AUDIO_PERMISSION)
+        val perms = ArrayList<String>()
+        perms.add(audio)
+        if (notifNeeded) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        requestPermissions(perms.toTypedArray(), REQUEST_AUDIO_PERMISSION)
+    }
+
+    private fun ensureOverlayPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
+            result.success(true)
+            return
+        }
+        pendingOverlayResult?.success(false)
+        pendingOverlayResult = result
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_OVERLAY_PERMISSION)
+        } catch (_: Throwable) {
+            pendingOverlayResult = null
+            result.success(false)
+        }
+    }
+
+    /// 打开系统文件管理器（SAF）选择音乐目录，并把 tree URI 转回可扫描的本地路径。
+    private fun pickDirectory(result: MethodChannel.Result) {
+        pendingDirectoryResult?.success(null)
+        pendingDirectoryResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_DIRECTORY)
+        } catch (_: Throwable) {
+            pendingDirectoryResult = null
+            result.success(null)
+        }
+    }
+
+    private fun treeUriToPath(uri: Uri): String? {
+        val docId = try {
+            DocumentsContract.getTreeDocumentId(uri)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val parts = docId.split(":", limit = 2)
+        val volume = parts[0]
+        val rel = if (parts.size > 1) parts[1].trim('/') else ""
+        val base = if (volume.equals("primary", ignoreCase = true)) {
+            Environment.getExternalStorageDirectory().absolutePath
+        } else {
+            "/storage/$volume"
+        }
+        return if (rel.isEmpty()) base else "$base/$rel"
     }
 
     override fun onRequestPermissionsResult(
@@ -46,15 +241,60 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQUEST_AUDIO_PERMISSION) return
-        val result = pendingPermissionResult ?: return
-        pendingPermissionResult = null
-        val granted = grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
-        result.success(granted)
+        if (requestCode == REQUEST_AUDIO_PERMISSION) {
+            val result = pendingPermissionResult
+            if (result != null) {
+                pendingPermissionResult = null
+                val idx = permissions.indexOf(audioPermission())
+                val granted = idx >= 0 && grantResults.getOrNull(idx) ==
+                    PackageManager.PERMISSION_GRANTED
+                result.success(granted)
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_OVERLAY_PERMISSION) {
+            val result = pendingOverlayResult
+            if (result != null) {
+                pendingOverlayResult = null
+                result.success(Settings.canDrawOverlays(this))
+            }
+        } else if (requestCode == REQUEST_DIRECTORY) {
+            val result = pendingDirectoryResult
+            if (result != null) {
+                pendingDirectoryResult = null
+                val uri = data?.data
+                if (resultCode == Activity.RESULT_OK && uri != null) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Throwable) {
+                    }
+                    result.success(treeUriToPath(uri))
+                } else {
+                    result.success(null)
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val result = pendingOverlayResult
+        if (result != null) {
+            pendingOverlayResult = null
+            result.success(Settings.canDrawOverlays(this))
+        }
     }
 
     companion object {
         private const val REQUEST_AUDIO_PERMISSION = 9001
+        private const val REQUEST_NOTIFICATION_PERMISSION = 9002
+        private const val REQUEST_OVERLAY_PERMISSION = 9003
+        private const val REQUEST_DIRECTORY = 9004
     }
 }

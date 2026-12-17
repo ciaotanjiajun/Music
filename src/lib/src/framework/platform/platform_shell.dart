@@ -14,20 +14,23 @@
 /// 3. **单一入口**：`PlatformShell.instance` 是全局唯一取法。
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'android_shell.dart';
 import 'noop_shell.dart';
 import 'windows_shell.dart';
 
 abstract class PlatformShell {
-  /// 选一个实现。当前只有 Windows 有原生壳；其它平台走 [NoopShell]，
-  /// 等 Linux（MPRIS）/ macOS（NowPlaying）/ 移动端（audio_service）落地再分派。
+  /// 选一个实现。Windows 走 Rust 原生壳，Android 走 Kotlin MethodChannel 壳；
+  /// 其它平台仍走 [NoopShell]。
   static PlatformShell? _instance;
 
   static PlatformShell get instance => _instance ??= _create();
 
   static PlatformShell _create() {
     if (windowsShellSupported) return WindowsShell();
+    if (androidShellSupported) return AndroidShell();
     return NoopShell();
   }
 
@@ -54,6 +57,13 @@ abstract class PlatformShell {
   /// 没有时界面不能直接调 [pickFile] 然后「什么都不发生」——那些入口要么隐藏，
   /// 要么改用「手动输入路径」对话框（ui/path_prompt.dart）。
   bool get hasNativeFileDialog;
+
+  /// 是否有系统级**目录选择器**（Android 的 SAF 文件管理器选文件夹）。
+  /// 为 true 时「扫描目录」直接打开系统文件管理器；为 false 时保留手动输入路径。
+  bool get hasNativeDirectoryDialog => false;
+
+  /// 打开系统目录选择器，返回可扫描的本地路径；取消或失败返回 null。
+  Future<String?> pickDirectory({String? initial}) async => null;
 
   /// 有没有**系统级空闲时长**查询（睡眠自动暂停用）。
   ///
@@ -102,8 +112,12 @@ abstract class PlatformShell {
   void mediaThumb(Uint8List bytes);
 
   /// 取一个待处理的系统媒体键动作：
-  /// 0 无 / 1 切换 / 2 播放 / 3 暂停 / 4 下一首 / 5 上一首 / 6 停止 / 7 快进 / 8 快退。
+  /// 0 无 / 1 切换 / 2 播放 / 3 暂停 / 4 下一首 / 5 上一首 / 6 停止 / 7 快进 / 8 快退
+  /// / 9 跳转（位置用 [takeMediaSeekMs] 取）。
   int takeMediaAction();
+
+  /// 与 [takeMediaAction] 的 9 号动作配套：取走待跳转到的毫秒位置。
+  int takeMediaSeekMs() => 0;
 
   void mediaShutdown();
 
@@ -133,6 +147,11 @@ abstract class PlatformShell {
   Map<String, int>? floatGetConfig();
 
   bool floatSetColors({required int base, required int hi, required int sub});
+
+  /// 打开浮层前确保系统权限（Android 的「显示在其他应用上层」）。
+  /// 桌面端默认无需额外权限，直接返回 true；缺能力时上层已由
+  /// [hasFloatLyric] 拦截，不会走到这里。
+  Future<bool> floatEnsurePermission() async => true;
 
   // ---------------------------------------------------------------- 平台细节
 

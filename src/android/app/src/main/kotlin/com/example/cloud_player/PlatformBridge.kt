@@ -1,0 +1,27 @@
+package com.example.cloud_player
+
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.MethodChannel
+
+/// MainActivity 与前台媒体服务 / 悬浮歌词之间的回调桥：
+/// 系统媒体控制（通知栏、锁屏、耳机键）产生的动作通过这里回传给 Dart。
+object PlatformBridge {
+    @Volatile
+    var channel: MethodChannel? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun sendMediaAction(action: Int, positionMs: Long = -1L) {
+        val ch = channel ?: return
+        val args = HashMap<String, Any>()
+        args["action"] = action
+        if (positionMs >= 0) args["position"] = positionMs
+        mainHandler.post {
+            try {
+                ch.invokeMethod("mediaAction", args)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+}

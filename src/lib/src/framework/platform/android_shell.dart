@@ -1,0 +1,291 @@
+/// Android 平台壳：通过 `music/platform` MethodChannel 接主程序的 Kotlin 壳，
+/// 提供 Android 媒体会话（MediaSession + MediaStyle 通知栏 / 锁屏控制 / 耳机键 /
+/// 音频焦点）与系统悬浮歌词（`TYPE_APPLICATION_OVERLAY` 原生窗）。
+///
+/// 与 Windows 壳的差异只在实现：业务侧仍然只调 [PlatformShell] 的同一组接口。
+library;
+
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
+
+import 'platform_shell.dart';
+
+bool get androidShellSupported => Platform.isAndroid;
+
+class AndroidShell extends PlatformShell {
+  AndroidShell() {
+    _channel.setMethodCallHandler(_handleNative);
+  }
+
+  static const MethodChannel _channel = MethodChannel('music/platform');
+
+  final Queue<int> _actions = Queue<int>();
+  int _seekMs = 0;
+
+  bool _floatAlive = false;
+  Timer? _floatThrottle;
+  int _lastFloatSendMs = 0;
+  String _pendingMain = '';
+  String _pendingSub = '';
+  double _pendingProgress = 0;
+
+  Future<Object?> _handleNative(MethodCall call) async {
+    if (call.method == 'mediaAction') {
+      final args = call.arguments;
+      if (args is Map) {
+        final a = (args['action'] as num?)?.toInt() ?? 0;
+        if (a != 0) _actions.add(a);
+        final pos = (args['position'] as num?)?.toInt();
+        if (pos != null && pos >= 0) _seekMs = pos;
+      } else if (args is num) {
+        final a = args.toInt();
+        if (a != 0) _actions.add(a);
+      }
+    }
+    return null;
+  }
+
+  Future<T?> _invoke<T>(String method, [Object? args]) async {
+    try {
+      return await _channel.invokeMethod<T>(method, args);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _fire(String method, [Object? args]) {
+    unawaited(_invoke<Object?>(method, args));
+  }
+
+  // ---------------------------------------------------------------- 标识与能力
+
+  @override
+  String get id => 'android';
+
+  @override
+  bool get hasNativeCore => true;
+
+  @override
+  bool get hasMediaSession => true;
+
+  @override
+  bool get hasTray => false;
+
+  @override
+  bool get hasFloatLyric => true;
+
+  @override
+  bool get hasNativeFileDialog => false;
+
+  @override
+  bool get hasNativeDirectoryDialog => true;
+
+  @override
+  Future<String?> pickDirectory({String? initial}) =>
+      _invoke<String>('pickDirectory', {'initial': initial ?? ''});
+
+  @override
+  bool get hasSystemIdle => false;
+
+  // ---------------------------------------------------------------- 进程与窗口
+
+  @override
+  bool singleInstance() => true;
+
+  @override
+  void start({bool closeToTray = true}) {}
+
+  @override
+  void setCloseToTray(bool v) {}
+
+  @override
+  bool trayAlive() => false;
+
+  @override
+  bool mainVisible() => true;
+
+  @override
+  void showMain() {}
+
+  @override
+  void setTip(String text) {}
+
+  @override
+  String? takeOpenPath() => null;
+
+  // ---------------------------------------------------------------- 媒体会话
+
+  @override
+  bool mediaInit() {
+    _fire('mediaInit');
+    return true;
+  }
+
+  @override
+  void mediaUpdate(String title, String artist, String album, int durationMs,
+      [String coverUrl = '']) {
+    _fire('mediaUpdate', {
+      'title': title,
+      'artist': artist,
+      'album': album,
+      'durationMs': durationMs,
+      'coverUrl': coverUrl,
+    });
+  }
+
+  @override
+  void mediaStatus(bool playing) {
+    _fire('mediaStatus', {'playing': playing});
+  }
+
+  @override
+  void mediaPosition(int posMs, int durationMs) {
+    _fire('mediaPosition', {'posMs': posMs, 'durationMs': durationMs});
+  }
+
+  @override
+  void mediaThumb(Uint8List bytes) {
+    _fire('mediaThumb', bytes);
+  }
+
+  @override
+  int takeMediaAction() => _actions.isEmpty ? 0 : _actions.removeFirst();
+
+  @override
+  int takeMediaSeekMs() {
+    final v = _seekMs;
+    _seekMs = 0;
+    return v;
+  }
+
+  @override
+  void mediaShutdown() {
+    _fire('mediaShutdown');
+  }
+
+  // ---------------------------------------------------------------- 悬浮歌词
+
+  @override
+  Future<bool> floatEnsurePermission() async {
+    final ok = await _invoke<bool>('ensureOverlayPermission');
+    return ok ?? false;
+  }
+
+  @override
+  bool floatStart({int x = -1, int y = -1, int w = 860, int h = 120}) {
+    if (_floatAlive) return true;
+    _floatAlive = true;
+    unawaited(_invoke<bool>('floatStart', {
+      'x': x,
+      'y': y,
+      'w': w,
+      'h': h,
+    }).then((ok) {
+      if (ok == false) _floatAlive = false;
+    }));
+    return true;
+  }
+
+  @override
+  void floatUpdate(String main, String sub) => floatUpdateEx(main, sub, 0);
+
+  @override
+  void floatUpdateEx(String main, String sub, double progress) {
+    if (!_floatAlive) return;
+    _pendingMain = main;
+    _pendingSub = sub;
+    _pendingProgress = progress.clamp(0.0, 1.0);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    const minInterval = 50; // 20Hz 足够动画；避免 60fps 跨通道刷爆主线程
+    final wait = minInterval - (now - _lastFloatSendMs);
+    if (wait <= 0) {
+      _flushFloat();
+    } else {
+      _floatThrottle ??= Timer(Duration(milliseconds: wait), () {
+        _floatThrottle = null;
+        _flushFloat();
+      });
+    }
+  }
+
+  void _flushFloat() {
+    if (!_floatAlive) return;
+    _lastFloatSendMs = DateTime.now().millisecondsSinceEpoch;
+    _fire('floatUpdate', {
+      'main': _pendingMain,
+      'sub': _pendingSub,
+      'progress': _pendingProgress,
+    });
+  }
+
+  @override
+  void floatSetPos(int x, int y) {
+    _fire('floatSetPos', {'x': x, 'y': y});
+  }
+
+  @override
+  void floatStop() {
+    _floatAlive = false;
+    _floatThrottle?.cancel();
+    _floatThrottle = null;
+    _fire('floatStop');
+  }
+
+  @override
+  bool floatAlive() => _floatAlive;
+
+  @override
+  void floatSetConfig({
+    int fontSize = 22,
+    int opacity = 100,
+    bool showSub = true,
+    bool onTop = true,
+    int style = 1,
+    int weight = 2,
+  }) {
+    _fire('floatConfig', {
+      'fontSize': fontSize,
+      'opacity': opacity,
+      'showSub': showSub,
+      'onTop': onTop,
+      'style': style,
+      'weight': weight,
+    });
+  }
+
+  @override
+  Map<String, int>? floatGetConfig() => null;
+
+  /// Flutter 侧颜色是 0xBBGGRR（R 在最低字节），Android 侧要 ARGB。
+  int _toArgb(int rgb) {
+    final r = rgb & 0xFF;
+    final g = (rgb >> 8) & 0xFF;
+    final b = (rgb >> 16) & 0xFF;
+    return 0xFF000000 | (r << 16) | (g << 8) | b;
+  }
+
+  @override
+  bool floatSetColors({required int base, required int hi, required int sub}) {
+    _fire('floatColors', {
+      'base': _toArgb(base),
+      'hi': _toArgb(hi),
+      'sub': _toArgb(sub),
+    });
+    return true;
+  }
+
+  // ---------------------------------------------------------------- 平台细节
+
+  @override
+  String? systemFontFace() => null;
+
+  @override
+  String? systemFontFile() => null;
+
+  @override
+  void quietA11y() {}
+}

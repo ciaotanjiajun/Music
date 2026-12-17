@@ -469,9 +469,10 @@ class PlayerController extends ChangeNotifier {
     _fadeSub = _player.positionStream.listen(_handleFade);
   }
 
-  // 智能过渡（淡入淡出）
+  // 智能过渡（曲末交叠）与淡入淡出（新歌淡入 / 曲末渐弱）
   Timer? _fadeTimer;
   int _fadeInSongId = -1;
+  int _fadeOutSongId = -1;
   int _lastSmtcPosMs = -999999;
   // 「听了多久」记账的锚点（S1.7 第三批）：上一次 fade 回调的曲目与位置。
   // 位置自然前进才累加；切歌/拖进度条/暂停恢复都靠「路径变了」或
@@ -604,15 +605,32 @@ class PlayerController extends ChangeNotifier {
           remainMs <= 5500) {
         _beginCrossfade(remainMs);
       }
+      // 淡入淡出（未开智能过渡时）：曲末 2.5s 内顺序渐弱，下一首起播再淡入。
+      if (!AppSettings.instance.smartFade &&
+          AppSettings.instance.fadeInOut &&
+          !_crossfading &&
+          remainMs > 0) {
+        if (remainMs > 2800) {
+          _fadeOutSongId = -1;
+        } else if (_fadeOutSongId != song.id) {
+          _fadeOutSongId = song.id;
+          _ramp(_activeLevel, 0.0, remainMs.clamp(400, 2500));
+        }
+      }
     }
-    if (!AppSettings.instance.smartFade) {
+    final fadeOn = AppSettings.instance.fadeInOut;
+    if (!AppSettings.instance.smartFade && !fadeOn) {
       if (_activeLevel != 1.0) _writeActiveLevel(1.0);
       return;
     }
     // 新歌淡入：非交叠期才做，交叠期由 _beginCrossfade 同步渐入新曲。
     if (!_crossfading && _fadeInSongId != song.id) {
       _fadeInSongId = song.id;
-      _ramp(_activeLevel, 1.0, 1500);
+      if (fadeOn) {
+        _ramp(_activeLevel, 1.0, 1200);
+      } else if (_activeLevel != 1.0) {
+        _writeActiveLevel(1.0);
+      }
     }
   }
 
@@ -759,9 +777,11 @@ class PlayerController extends ChangeNotifier {
     final song = current;
     if (song == null) return;
     _fadeInSongId = song.id;
-    if (AppSettings.instance.smartFade) {
-      _ramp(_activeLevel, 1.0, 1500);
+    _fadeOutSongId = -1;
+    if (AppSettings.instance.fadeInOut) {
+      _ramp(_activeLevel, 1.0, 1200);
     } else if (_activeLevel != 1.0) {
+      // 即便关闭淡入淡出，也绝不能把上一首的残留在 0 电平带进新歌。
       _writeActiveLevel(1.0);
     }
   }
