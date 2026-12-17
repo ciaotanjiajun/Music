@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -266,7 +266,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(20),
-            child: ncmImage(p.coverUrl,
+            child: sourceImage(p.coverUrl,
                 width: 110, height: 110, fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Container(
                       width: 110,

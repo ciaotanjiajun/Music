@@ -235,7 +235,7 @@ class _PluginsPageState extends State<PluginsPage> {
       path = await promptPath(
         context,
         title: '安装插件包',
-        hint: '/home/you/Download/netease-plugin-0.1.1.zip',
+        hint: '/home/you/Download/example-plugin-2026.01.01.zip',
         initial: PluginHost.instance.pluginsDir,
       );
     }
@@ -305,7 +305,7 @@ class _PluginsPageState extends State<PluginsPage> {
               autofocus: true,
               decoration: const InputDecoration(
                 labelText: '下载地址',
-                hintText: 'https://…/netease-plugin-0.1.1.zip',
+                hintText: 'https://…/example-plugin-2026.01.01.zip',
                 border: OutlineInputBorder(),
               ),
               onSubmitted: (v) => Navigator.of(ctx).pop(v),

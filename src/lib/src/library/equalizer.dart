@@ -2,7 +2,7 @@
 /// mpv `af`（lavfi equalizer）滤镜串生成。
 ///
 /// 这里不碰任何播放器对象；真正把滤镜写到 mpv 是 `services\audio_effects.dart`
-/// 的职责，持久化走 `ProfileStore` 的 `ncm_equalizer`。
+/// 的职责，持久化走 `ProfileStore` 的 `app_equalizer`。
 library;
 
 import 'dart:convert';
@@ -134,7 +134,7 @@ class EqState {
   );
 }
 
-/// 解析持久化字符串（`ncm_equalizer`）：`{"enabled":true,"gains":[...]}`。
+/// 解析持久化字符串（`app_equalizer`）：`{"enabled":true,"gains":[...]}`。
 /// 非法 JSON / 非 Map 一律回落到关闭 + 全 0；部分缺段按 0 补齐。
 EqState decodeEqState(Object? raw) {
   Object? data = raw;

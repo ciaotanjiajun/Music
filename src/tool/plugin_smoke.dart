@@ -1,16 +1,19 @@
-// 插件链路冒烟测试（重构后版本）：不依赖 Flutter，验证
-// 扫描 → 启动 → 协议往返 → 归一化方法 → 未知方法错误码。
+// 插件链路冒烟测试（完全分离后版本）：不依赖 Flutter，验证
+// 扫描 → 启动 → 通用协议握手/会话同步 → 归一化方法调用 → 未知方法错误码。
 //
 // 用法（在 src 目录下）：
 //   dart run tool/plugin_smoke.dart            # 默认用 demo 插件
 //   dart run tool/plugin_smoke.dart netease    # 指定插件 id
+//   dart run tool/plugin_smoke.dart netease --online  # 额外跑一次真实联网调用
 import 'dart:io';
 
 import '../lib/src/framework/plugin/plugin_host.dart';
 import '../lib/src/services/profile_store.dart';
 
 Future<void> main(List<String> args) async {
-  final wantId = args.isEmpty ? 'demo' : args.first;
+  final online = args.contains('--online');
+  final positional = args.where((a) => !a.startsWith('--')).toList();
+  final wantId = positional.isEmpty ? 'demo' : positional.first;
   await ProfileStore.instance.init();
   final host = PluginHost.instance;
   print('ROOT ${ProfileStore.instance.rootPath}');
@@ -29,40 +32,41 @@ Future<void> main(List<String> args) async {
 
   final entry = target;
   await host.start(entry);
-  print('START id=${entry.id} state=${entry.state} pid=${entry.process?.pid} '
-      'caps=${entry.manifest.capabilities.toList()}');
-
   final src = entry.source!;
+  print('START id=${entry.id} state=${entry.state} pid=${entry.process?.pid} '
+      'protocol=${entry.manifest.protocol} version=${src.version} '
+      'caps=${src.capabilities.toList()} hasSession=${src.hasSession}');
+
   // 归一化接口：能调即说明宿主与插件的方法名对得上。
   for (final capability in ['search', 'track', 'stream', 'lyric']) {
     print('support($capability)=${src.supports(capability)}');
   }
 
-  // 原始协议往返：不同插件暴露层级不同——netease 走 `api.call` 包装，
-  // demo 直接把业务方法挂在顶层。两种都试一遍，通一种即说明 JSON-RPC 通道正常。
   var reached = false;
-  for (final method in ['search', 'api.call']) {
+  if (online || wantId == 'netease') {
     try {
-      final res = method == 'api.call'
-          ? await src.call('api.call', {
-              'method': 'search',
-              'params': {'keyword': '测试', 'limit': 1},
-            })
-          : await src.call('search', {'keyword': '测试', 'limit': 1});
-      final text = '$res';
-      print('call($method) -> ${text.length > 160 ? '${text.substring(0, 160)}…' : text}');
+      final page = await src.searchTracks('测试', limit: 1);
+      print('searchTracks -> total=${page.total} hasMore=${page.hasMore} '
+          'items=${page.items.map((s) => '${s.id}:${s.name}').join(',')}');
       reached = true;
-      break;
+    } on Exception catch (e) {
+      print('searchTracks 失败：$e');
+    }
+  } else {
+    // demo 插件只实现握手与会话状态，能拿到 hasSession 即通道正常。
+    try {
+      final session = src.hasSession;
+      print('auth.state -> hasSession=$session');
+      reached = true;
     } catch (e) {
-      print('call($method) 失败：$e');
+      print('auth.state 失败：$e');
     }
   }
   print('CHANNEL ${reached ? 'OK' : 'NONE'}');
 
-
-  // 未实现的方法应得到 -32601，而不是把通道打崩。
+  // 未知方法应得到 -32601，而不是把通道打崩。
   try {
-    await src.call('not.implemented');
+    await entry.process!.call('not.implemented');
     print('未知方法 -> 竟然成功了（异常）');
   } catch (e) {
     print('未知方法 -> 正确抛出：$e');
@@ -70,5 +74,6 @@ Future<void> main(List<String> args) async {
 
   await host.stop(entry);
   print('STOPPED state=${entry.state}');
-  print('RESULT OK');
+  print('RESULT ${reached ? 'OK' : 'FAIL'}');
+  if (!reached) exit(1);
 }

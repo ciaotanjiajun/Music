@@ -46,7 +46,7 @@ enum AuthAction {
   none,
 }
 
-/// 由三个事实推出状态。`hasCookie` 指本地会话存在（网易云是 `MUSIC_U`）。
+/// 由三个事实推出状态。`hasCookie` 指源插件本地保存的会话存在。
 AuthPhase resolveAuthPhase({
   required bool initialized,
   required bool hasProfile,

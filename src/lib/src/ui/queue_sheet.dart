@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../library/queue_clear.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
-import 'net_image.dart';
+import 'source_image.dart';
 import 'song_sheets.dart';
 
 /// 播放列表（当前播放队列）面板：查看 / 切歌 / 长按拖动排序 / 移除 / 清空。
@@ -216,7 +216,7 @@ class QueueRow extends StatelessWidget {
       selectedTileColor: scheme.primaryContainer.withValues(alpha: 0.25),
       leading: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: ncmImage(song.coverUrl,
+        child: sourceImage(song.coverUrl,
             width: 44,
             height: 44,
             fit: BoxFit.cover,

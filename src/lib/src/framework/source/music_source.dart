@@ -1,5 +1,4 @@
 import '../../models/models.dart';
-import '../plugin/plugin_process.dart';
 
 /// 歌词（原文 + 译文），与来源无关。
 class SourceLyric {
@@ -11,6 +10,29 @@ class SourceLyric {
   static const SourceLyric empty = SourceLyric();
 }
 
+/// 一条在线播放流：地址 + 拉流所需请求头（由源插件决定，宿主原样使用）。
+class SourceStream {
+  const SourceStream({required this.url, this.headers = const {}});
+  final String url;
+  final Map<String, String> headers;
+
+  factory SourceStream.fromJson(Map<String, dynamic> json) => SourceStream(
+        url: (json['url'] ?? '').toString(),
+        headers: {
+          if (json['headers'] is Map)
+            for (final e in (json['headers'] as Map).entries)
+              if (e.value != null) e.key.toString(): e.value.toString(),
+        },
+      );
+}
+
+/// 二维码登录会话：key 用于轮询，url 生成二维码内容。
+class QrSession {
+  const QrSession({required this.key, required this.url});
+  final String key;
+  final String url;
+}
+
 /// 歌单元数据 + 曲目。
 class SourcePlaylistDetail {
   const SourcePlaylistDetail({required this.info, this.tracks = const []});
@@ -18,18 +40,300 @@ class SourcePlaylistDetail {
   final List<Song> tracks;
 }
 
+/// 用户资料（账号页 / 评论区资料卡 / 关注列表共用）。
+class SourceUserInfo {
+  const SourceUserInfo({
+    this.userId = 0,
+    this.nickname = '',
+    this.avatarUrl = '',
+    this.signature = '',
+    this.follows = 0,
+    this.followeds = 0,
+    this.eventCount = 0,
+    this.listenSongs = 0,
+    this.birthdayMs = 0,
+    this.province = 0,
+    this.city = 0,
+    this.recentSongs = const [],
+  });
+
+  final int userId;
+  final String nickname;
+  final String avatarUrl;
+  final String signature;
+  final int follows;
+  final int followeds;
+  final int eventCount;
+  final int listenSongs;
+  final int birthdayMs;
+  final int province;
+  final int city;
+  final List<Song> recentSongs;
+
+  factory SourceUserInfo.fromJson(Map<String, dynamic> json) {
+    final songs = <Song>[];
+    final raw = json['recentSongs'];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map) {
+          final s = Song.fromJson(Map<String, dynamic>.from(e));
+          if (s.id != 0) songs.add(s);
+        }
+      }
+    }
+    return SourceUserInfo(
+      userId: (json['userId'] as num?)?.toInt() ?? 0,
+      nickname: (json['nickname'] ?? '').toString(),
+      avatarUrl: (json['avatarUrl'] ?? '').toString(),
+      signature: (json['signature'] ?? '').toString(),
+      follows: (json['follows'] as num?)?.toInt() ?? 0,
+      followeds: (json['followeds'] as num?)?.toInt() ?? 0,
+      eventCount: (json['eventCount'] as num?)?.toInt() ?? 0,
+      listenSongs: (json['listenSongs'] as num?)?.toInt() ?? 0,
+      birthdayMs: (json['birthdayMs'] as num?)?.toInt() ?? 0,
+      province: (json['province'] as num?)?.toInt() ?? 0,
+      city: (json['city'] as num?)?.toInt() ?? 0,
+      recentSongs: songs,
+    );
+  }
+}
+
+/// 账号等级与听歌量。
+class SourceUserLevel {
+  const SourceUserLevel({
+    this.level = 0,
+    this.progress = 0,
+    this.listenSongs = 0,
+    this.nextPlayCount = 0,
+  });
+
+  final int level;
+  final double progress;
+  final int listenSongs;
+  final int nextPlayCount;
+
+  factory SourceUserLevel.fromJson(Map<String, dynamic> json) => SourceUserLevel(
+        level: (json['level'] as num?)?.toInt() ?? 0,
+        progress: (json['progress'] as num?)?.toDouble() ?? 0,
+        listenSongs: (json['listenSongs'] as num?)?.toInt() ?? 0,
+        nextPlayCount: (json['nextPlayCount'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class SourceArtist {
+  const SourceArtist({
+    this.id = 0,
+    this.name = '',
+    this.avatarUrl = '',
+    this.briefDesc = '',
+    this.albumCount = 0,
+    this.mvCount = 0,
+  });
+
+  final int id;
+  final String name;
+  final String avatarUrl;
+  final String briefDesc;
+  final int albumCount;
+  final int mvCount;
+
+  factory SourceArtist.fromJson(Map<String, dynamic> json) => SourceArtist(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: (json['name'] ?? '').toString(),
+        avatarUrl: (json['avatarUrl'] ?? '').toString(),
+        briefDesc: (json['briefDesc'] ?? '').toString(),
+        albumCount: (json['albumCount'] as num?)?.toInt() ?? 0,
+        mvCount: (json['mvCount'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class SourceArtistDetail {
+  const SourceArtistDetail({required this.artist, this.hotSongs = const []});
+  final SourceArtist artist;
+  final List<Song> hotSongs;
+
+  factory SourceArtistDetail.fromJson(Map<String, dynamic> json) {
+    final songs = <Song>[];
+    final raw = json['hotSongs'];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map) {
+          final s = Song.fromJson(Map<String, dynamic>.from(e));
+          if (s.id != 0) songs.add(s);
+        }
+      }
+    }
+    return SourceArtistDetail(
+      artist: SourceArtist.fromJson(
+          json['artist'] is Map ? Map<String, dynamic>.from(json['artist'] as Map) : const {}),
+      hotSongs: songs,
+    );
+  }
+}
+
+class SourceAlbum {
+  const SourceAlbum({
+    this.id = 0,
+    this.name = '',
+    this.coverUrl = '',
+    this.artistName = '',
+    this.publishTimeMs = 0,
+  });
+
+  final int id;
+  final String name;
+  final String coverUrl;
+  final String artistName;
+  final int publishTimeMs;
+
+  factory SourceAlbum.fromJson(Map<String, dynamic> json) => SourceAlbum(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: (json['name'] ?? '').toString(),
+        coverUrl: (json['coverUrl'] ?? '').toString(),
+        artistName: (json['artistName'] ?? '').toString(),
+        publishTimeMs: (json['publishTimeMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class SourceAlbumDetail {
+  const SourceAlbumDetail({required this.album, this.tracks = const []});
+  final SourceAlbum album;
+  final List<Song> tracks;
+
+  factory SourceAlbumDetail.fromJson(Map<String, dynamic> json) {
+    final songs = <Song>[];
+    final raw = json['tracks'];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map) {
+          final s = Song.fromJson(Map<String, dynamic>.from(e));
+          if (s.id != 0) songs.add(s);
+        }
+      }
+    }
+    return SourceAlbumDetail(
+      album: SourceAlbum.fromJson(
+          json['album'] is Map ? Map<String, dynamic>.from(json['album'] as Map) : const {}),
+      tracks: songs,
+    );
+  }
+}
+
+class SourceChart {
+  const SourceChart({required this.playlist, this.updateFrequency = ''});
+  final Playlist playlist;
+  final String updateFrequency;
+}
+
+class SourceComment {
+  const SourceComment({
+    this.userId = 0,
+    this.nickname = '匿名用户',
+    this.avatarUrl = '',
+    this.content = '',
+    this.ipLocation = '',
+    this.likedCount = 0,
+    this.timeMs = 0,
+  });
+
+  final int userId;
+  final String nickname;
+  final String avatarUrl;
+  final String content;
+  final String ipLocation;
+  final int likedCount;
+  final int timeMs;
+
+  factory SourceComment.fromJson(Map<String, dynamic> json) => SourceComment(
+        userId: (json['userId'] as num?)?.toInt() ?? 0,
+        nickname: (json['nickname'] ?? '匿名用户').toString(),
+        avatarUrl: (json['avatarUrl'] ?? '').toString(),
+        content: (json['content'] ?? '').toString(),
+        ipLocation: (json['ipLocation'] ?? '').toString(),
+        likedCount: (json['likedCount'] as num?)?.toInt() ?? 0,
+        timeMs: (json['timeMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class SourceCommentsPage {
+  const SourceCommentsPage({
+    this.hot = const [],
+    this.items = const [],
+    this.total = 0,
+  });
+
+  final List<SourceComment> hot;
+  final List<SourceComment> items;
+  final int total;
+
+  factory SourceCommentsPage.fromJson(Map<String, dynamic> json) {
+    List<SourceComment> parse(Object? raw) {
+      if (raw is! List) return const [];
+      return [
+        for (final e in raw)
+          if (e is Map) SourceComment.fromJson(Map<String, dynamic>.from(e)),
+      ];
+    }
+
+    return SourceCommentsPage(
+      hot: parse(json['hot']),
+      items: parse(json['items']),
+      total: (json['total'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// 播客 / 电台节目（节目本身可作为可播曲目）。
+class SourcePodcastEpisode {
+  const SourcePodcastEpisode({
+    required this.song,
+    this.showId = 0,
+    this.showName = '',
+  });
+  final Song song;
+  final int showId;
+  final String showName;
+
+  factory SourcePodcastEpisode.fromJson(Map<String, dynamic> json) {
+    final songMap = json['song'] is Map
+        ? Map<String, dynamic>.from(json['song'] as Map)
+        : <String, dynamic>{};
+    return SourcePodcastEpisode(
+      song: Song.fromJson(songMap),
+      showId: (json['showId'] as num?)?.toInt() ?? 0,
+      showName: (json['showName'] ?? '').toString(),
+    );
+  }
+}
+
+/// 播客 / 电台节目单。
+class SourcePodcastShow {
+  const SourcePodcastShow({
+    this.id = 0,
+    this.name = '',
+    this.coverUrl = '',
+    this.description = '',
+  });
+  final int id;
+  final String name;
+  final String coverUrl;
+  final String description;
+
+  factory SourcePodcastShow.fromJson(Map<String, dynamic> json) =>
+      SourcePodcastShow(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: (json['name'] ?? '').toString(),
+        coverUrl: (json['coverUrl'] ?? '').toString(),
+        description: (json['description'] ?? '').toString(),
+      );
+}
+
 /// 一个在线音乐源必须提供的能力。
 ///
-/// 界面只依赖这个接口，不认识任何具体实现（网易云、QQ 音乐、自建服务…）。
-/// 新增一个源 = 新写一个实现类，界面一行不改。
-///
-/// 约定：
-/// - 曲目、歌单、账号一律返回 [Song] / [Playlist] / [SourceAccount]，
-///   不允许把上游原始 JSON 泄漏给界面；
-/// - 尚未模型化的边角能力（评论、歌手详情、榜单、播客节目）走 [raw]，
-///   这是明确的过渡通道，方法名与协议一致，后续逐个替换为强类型方法。
+/// 界面只依赖这个接口，不认识任何具体实现与上游协议；
+/// 所有数据都是与来源无关的领域模型。新增一个源 = 写一个插件 + 实现该协议。
 abstract interface class MusicSource {
-  /// 源标识，与插件 id 一致（如 `netease`）。
+  /// 源标识，与插件 id 一致。
   String get id;
 
   /// 展示名。
@@ -45,33 +349,22 @@ abstract interface class MusicSource {
 
   // ------------------------------------------------------------ 曲目
 
-  /// 搜索单曲。
   Future<SourcePage<Song>> searchTracks(
     String keyword, {
     int limit = 30,
     int offset = 0,
   });
 
-  /// 搜索电台/播客节目。
-  Future<SourcePage<Song>> searchPodcasts(
-    String keyword, {
-    int limit = 30,
-    int offset = 0,
-  });
-
-  /// 每日推荐。
   Future<List<Song>> dailySongs();
 
-  /// 私人 FM（一次若干首）。
   Future<List<Song>> personalFm();
 
-  /// 按 id 批量取曲目详情（补封面、红心列表补全）。
   Future<List<Song>> songsDetail(List<int> ids);
 
-  /// 批量取播放地址；取不到（无版权 / VIP）的 id 不出现在结果里。
-  Future<Map<int, String>> songUrls(List<int> ids, {int br = 320000});
+  /// 批量取播放流（地址 + 请求头）；取不到的 id 不出现在结果里。
+  Future<Map<int, SourceStream>> songUrls(List<int> ids, {int br = 320000});
 
-  /// 探测播放地址是否可拉流（部分 CDN 节点会直接断连）。
+  /// 探测播放地址是否可拉流。
   Future<bool> probeStream(String url);
 
   /// 歌词（原文 + 译文）。
@@ -82,85 +375,103 @@ abstract interface class MusicSource {
 
   // ------------------------------------------------------------ 歌单
 
-  /// 用户歌单（含「我喜欢的音乐」与收藏）。
-  Future<List<Playlist>> userPlaylists(int uid, {int limit = 100, int offset = 0});
+  Future<List<Playlist>> userPlaylists(int uid,
+      {int limit = 100, int offset = 0});
 
-  /// 歌单详情与曲目。
   Future<SourcePlaylistDetail> playlistDetail(int id);
 
-  /// 推荐歌单。
   Future<List<Playlist>> recommendPlaylists();
 
-  /// 热门歌单（游客可用）。
   Future<List<Playlist>> hotPlaylists({int limit = 30, int offset = 0});
 
-  /// 我喜欢的曲目 id。
+  Future<SourcePage<Playlist>> searchPlaylists(String keyword,
+      {int limit = 30, int offset = 0});
+
   Future<List<int>> likedSongIds(int uid);
 
-  /// 喜欢 / 取消喜欢。
   Future<void> likeSong(int id, {bool like = true});
 
-  /// 歌单增删曲目。
   Future<void> playlistTracks(int pid, List<int> trackIds, {required bool add});
 
-  /// 新建歌单，返回新 id（失败 0）。
   Future<int> playlistCreate(String name);
 
   /// 收藏(1) / 取消收藏(0) / 删除(2)。
   Future<void> playlistSubscribe(int id, {required int t});
 
-  /// 歌单改名 / 改描述。
   Future<void> playlistUpdate(int id, {String? name, String? description});
 
-  /// 删除自己的歌单。
   Future<void> playlistDelete(int id);
 
-  /// 调整歌单内顺序。
   Future<void> playlistReorder(int pid, List<int> orderedIds);
 
-  // ------------------------------------------------------------ 账号
+  // ------------------------------------------------------------ 内容发现
 
-  /// 本地是否还留着登录会话（cookie）。
-  ///
-  /// **不联网、不校验有效性**，只回答「这台机器上还有没有登录凭据」。用途是把
-  /// 「离线（有会话但确认不了）」和「未登录（没有会话）」分开——见
-  /// `state\auth_phase.dart`。真正的「当前是谁」仍然只能问 [account]。
-  bool get hasLoginCookie;
+  /// 排行榜（歌单形态 + 更新频率）。
+  Future<List<SourceChart>> charts();
 
-  /// 当前登录账号；未登录返回 [SourceAccount.anonymous]。
+  Future<SourceArtistDetail> artistDetail(int id);
+
+  Future<SourcePage<Song>> artistSongs(int id,
+      {int offset = 0, int limit = 100});
+
+  Future<SourceAlbumDetail> albumDetail(int id);
+
+  Future<SourceCommentsPage> comments(int songId,
+      {int limit = 20, int offset = 0});
+
+  // ------------------------------------------------------------ 播客
+
+  Future<List<SourcePodcastEpisode>> recommendPodcasts({int limit = 20});
+
+  Future<List<SourcePodcastEpisode>> podcastEpisodes(
+    int showId, {
+    int limit = 50,
+    int offset = 0,
+    bool asc = true,
+    String showName = '',
+  });
+
+  Future<SourcePage<SourcePodcastShow>> searchPodcastShows(
+    String keyword, {
+    int limit = 30,
+    int offset = 0,
+  });
+
+  // ------------------------------------------------------------ 账号 / 社交
+
+  /// 插件本地是否保存着登录会话（不联网）。
+  bool get hasSession;
+
   Future<SourceAccount> account();
 
-  /// 二维码内容（扫码后跳转的地址）。
-  String qrUrl(String key);
-
-  /// 申请二维码 key。
-  Future<String> qrKey();
+  /// 创建登录二维码。
+  Future<QrSession> createQr();
 
   /// 轮询扫码状态。
   Future<QrPollResult> qrCheck(String key);
 
-  /// Cookie 登录（MUSIC_U 或完整 Cookie 串）。
+  /// Cookie 登录（源定义的凭据串）。
   Future<void> loginWithCookie(String raw);
 
-  /// 手机号 + 密码登录。
   Future<void> loginPhone(String phone, String password);
 
-  /// 发送短信验证码。
   Future<void> sendSms(String phone);
 
-  /// 手机号 + 短信验证码登录。
   Future<void> loginSms(String phone, String captcha);
 
-  /// 退出登录并清本地会话。
   Future<void> logout();
 
-  // ------------------------------------------------------------ 过渡通道
+  Future<SourceUserInfo> userDetail(int uid);
 
-  /// 未模型化的边角能力（评论 / 歌手 / 专辑 / 榜单 / 播客 / 用户资料）。
-  ///
-  /// 方法名与协议 `api.call` 一致，返回原始结构。这是过渡方案，
-  /// 不是为了绕过接口——每一项最终都会变成上面的强类型方法。
-  Future<Object?> raw(String method, [Map<String, Object?>? params]);
+  Future<SourceUserLevel> userLevel();
+
+  Future<List<SourceUserInfo>> userFollows(int uid,
+      {int limit = 30, int offset = 0});
+
+  Future<List<SourceArtist>> subscribedArtists(
+      {int limit = 30, int offset = 0});
+
+  Future<List<SourceAlbum>> subscribedAlbums({int limit = 30, int offset = 0});
 }
 
 /// 二维码轮询结果。
@@ -198,34 +509,12 @@ class SourceAccount {
   final bool vip;
 
   static const SourceAccount anonymous = SourceAccount();
-}
 
-/// 由通用插件协议（PLUGIN_PROTOCOL v1）支撑的来源。
-///
-/// 注意：它实现的是**协议层**方法（search / track.get / stream.resolve …），
-/// 与界面使用的 [MusicSource] 不是同一层。第三方源接入时由适配层再包一次。
-class PluginMusicSource {
-  PluginMusicSource({
-    required this.manifestId,
-    required this.displayName,
-    required this.version,
-    required this.capabilities,
-    required PluginProcess process,
-  }) : _process = process;
-
-  final PluginProcess _process;
-  final String manifestId;
-  final String displayName;
-  final String version;
-  final Set<String> capabilities;
-
-  String get id => manifestId;
-
-  bool supports(String capability) => capabilities.contains(capability);
-
-  /// 任意协议方法透传，宿主做二次解析。
-  Future<Object?> call(String method, [Map<String, Object?>? params]) =>
-      _process.call(method, params);
-
-  Future<void> logout() => _process.call('auth.logout');
+  factory SourceAccount.fromJson(Map<String, dynamic> json) => SourceAccount(
+        loggedIn: json['loggedIn'] == true,
+        userId: (json['userId'] as num?)?.toInt() ?? 0,
+        nickname: (json['nickname'] ?? '').toString(),
+        avatarUrl: (json['avatarUrl'] ?? '').toString(),
+        vip: json['vip'] == true,
+      );
 }

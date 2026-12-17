@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
-import '../netease/ncm_exception.dart';
+import '../framework/source/source_exception.dart';
 import 'auth_phase.dart';
 
 export 'auth_phase.dart';
@@ -37,7 +37,7 @@ class AuthController extends ChangeNotifier {
   ///
   /// 与 [isLoggedIn] 的区别就是「离线」与「未登录」的分界：cookie 在、资料没拿到
   /// → 只要网络恢复就会自己好，不该让用户以为被登出。
-  bool get hasSession => api.hasLoginCookie;
+  bool get hasSession => api.hasSession;
 
   /// 四态（booting / online / offline / signedOut）。
   AuthPhase get phase => resolveAuthPhase(
@@ -118,7 +118,7 @@ class AuthController extends ChangeNotifier {
       final ok = await _afterLogin();
       if (!ok) error = '登录失败，请检查手机号与密码';
       return ok;
-    } on NcmException catch (e) {
+    } on SourceException catch (e) {
       error = e.message;
       return false;
     } catch (e) {
@@ -136,7 +136,7 @@ class AuthController extends ChangeNotifier {
       await api.sendSms(phone);
       error = null;
       return true;
-    } on NcmException catch (e) {
+    } on SourceException catch (e) {
       error = e.message;
       return false;
     } catch (e) {
@@ -155,7 +155,7 @@ class AuthController extends ChangeNotifier {
       final ok = await _afterLogin();
       if (!ok) error = '登录失败，请检查手机号与验证码';
       return ok;
-    } on NcmException catch (e) {
+    } on SourceException catch (e) {
       error = e.message;
       return false;
     } catch (e) {
@@ -167,7 +167,7 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  /// Cookie 登录（MUSIC_U 或完整 Cookie 串）。
+  /// 凭据（Cookie）登录，格式由当前在线源插件定义。
   Future<bool> loginWithCookie(String raw) async {
     loading = true;
     error = null;
@@ -175,7 +175,7 @@ class AuthController extends ChangeNotifier {
     try {
       await api.loginWithCookie(raw);
       final ok = await _afterLogin();
-      if (!ok) error = 'Cookie 无效或已过期，请重新复制 MUSIC_U';
+      if (!ok) error = 'Cookie 无效或已过期，请重新填写 Cookie';
       return ok;
     } catch (e) {
       error = '登录失败：$e';

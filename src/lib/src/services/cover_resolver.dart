@@ -7,7 +7,7 @@ import '../framework/source/music_source.dart';
 /// 部分接口返回的曲目不带封面（`al.picUrl` 为空），播放页会「专辑图没了」。
 /// 这里按 id 补一次 `songsDetail` 并缓存，`coverResolver` 自增供界面监听刷新。
 ///
-/// 从 `NcmApi` 抽出来的原因：它是**缓存 + 通知**，不是网络客户端的一部分；
+/// 从在线源抽出来的原因：它是**缓存 + 通知**，不是网络客户端的一部分；
 /// 换源后同样需要，但不应跟着某个源的实现类走。
 class CoverResolver {
   CoverResolver._();

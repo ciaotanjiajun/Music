@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-import '../ui/net_image.dart';
+import '../ui/source_image.dart';
 
 /// 封面取色（Monet/莫奈动态取色）。
 ///
@@ -24,7 +24,7 @@ Future<Color?> extractAccentFromCover(String url) async {
       return bytes.isEmpty ? null : await _accentFromBytes(bytes);
     }
     final resp = await http
-        .get(Uri.parse(ncmImgUrl(url)), headers: ncmImgHeaders)
+        .get(Uri.parse(sourceImgUrl(url)), headers: sourceImgHeaders)
         .timeout(const Duration(seconds: 8));
     if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
     return await _accentFromBytes(resp.bodyBytes);

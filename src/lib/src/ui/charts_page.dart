@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -32,19 +32,9 @@ class _ChartsPageState extends State<ChartsPage> {
       _error = null;
     });
     try {
-      final res = await context.read<MusicSource>().raw('toplists');
-      final raw = res is List ? res : const [];
-      final charts = <Playlist>[];
-      final freq = <String>[];
-      for (final e in raw.whereType<Map>()) {
-        final m = Map<String, dynamic>.from(e);
-        final p = Playlist.fromJson(m);
-        if (p.id == 0) continue;
-        charts.add(p);
-        freq.add((m['updateFrequency'] ?? '').toString());
-      }
-      _charts = charts;
-      _freq = freq;
+      final charts = await context.read<MusicSource>().charts();
+      _charts = [for (final c in charts) if (c.playlist.id != 0) c.playlist];
+      _freq = [for (final c in charts) c.updateFrequency];
     } catch (e) {
       _error = '排行榜加载失败：$e';
     }
@@ -101,7 +91,7 @@ class _ChartsPageState extends State<ChartsPage> {
                                 child: Stack(
                                   fit: StackFit.expand,
                                   children: [
-                                    ncmImage(p.coverUrl,
+                                    sourceImage(p.coverUrl,
                                         fit: BoxFit.cover,
                                         errorBuilder: (_, __, ___) => Container(
                                               color: scheme

@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -19,7 +19,7 @@ class AlbumPage extends StatefulWidget {
 }
 
 class _AlbumPageState extends State<AlbumPage> {
-  Map<String, dynamic>? _album;
+  SourceAlbum? _album;
   List<Song> _songs = [];
   bool _loading = true;
   String? _error;
@@ -36,32 +36,10 @@ class _AlbumPageState extends State<AlbumPage> {
       _error = null;
     });
     try {
-      final res = await context
-          .read<MusicSource>()
-          .raw('albumDetail', {'id': widget.albumId});
-      final json = res is Map
-          ? Map<String, dynamic>.from(res)
-          : <String, dynamic>{};
-      _album = (json['album'] as Map?)?.cast<String, dynamic>();
-      final songs = json['songs'] as List? ?? const [];
-      // 专辑接口的曲目常不带 al.picUrl（封面在 album.picUrl 上），
-      // 注入专辑封面，避免进了播放队列后「专辑图没了」。
-      final albumPic = (_album?['picUrl'] ?? '').toString();
-      _songs = songs
-          .whereType<Map>()
-          .map((e) {
-            final m = Map<String, dynamic>.from(e);
-            if (albumPic.isNotEmpty) {
-              final al = m['al'];
-              if (al is Map && (al['picUrl'] ?? '').toString().isEmpty) {
-                al['picUrl'] = albumPic;
-              } else if (al == null) {
-                m['al'] = {'picUrl': albumPic};
-              }
-            }
-            return Song.fromJson(m);
-          })
-          .toList();
+      final detail =
+          await context.read<MusicSource>().albumDetail(widget.albumId);
+      _album = detail.album;
+      _songs = detail.tracks;
     } catch (e) {
       _error = '专辑信息加载失败：$e';
     }
@@ -71,11 +49,12 @@ class _AlbumPageState extends State<AlbumPage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final name = (_album?['name'] ?? widget.albumName).toString();
-    final cover = (_album?['picUrl'] ?? '').toString();
-    final artist = _album?['artist'];
-    final artistName = artist is Map ? (artist['name'] ?? '').toString() : '';
-    final publishTime = (_album?['publishTime'] as num?)?.toInt() ?? 0;
+    final name = (_album?.name.isNotEmpty ?? false)
+        ? _album!.name
+        : widget.albumName;
+    final cover = _album?.coverUrl ?? '';
+    final artistName = _album?.artistName ?? '';
+    final publishTime = _album?.publishTimeMs ?? 0;
     String date = '';
     if (publishTime > 0) {
       final d = DateTime.fromMillisecondsSinceEpoch(publishTime);
@@ -104,7 +83,7 @@ class _AlbumPageState extends State<AlbumPage> {
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(20),
-                          child: ncmImage(cover,
+                          child: sourceImage(cover,
                               width: 110, height: 110, fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => Container(
                                     width: 110,

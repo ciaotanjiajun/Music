@@ -1,7 +1,7 @@
 // 诊断脚本2：①探测游客歌单接口的真实路径 ②长时间轮询扫码接口观察是否被限流（调试用）
 import 'dart:convert';
 
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 
 const host = 'https://music.163.com';

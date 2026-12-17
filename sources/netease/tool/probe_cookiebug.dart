@@ -3,7 +3,7 @@
 // “网络异常：请切换其他登录方式或升级新版本再试”（调试用）
 import 'dart:convert';
 
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 
 const host = 'https://music.163.com';

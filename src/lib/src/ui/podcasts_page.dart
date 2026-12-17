@@ -1,14 +1,14 @@
-import 'net_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../models/models.dart';
+import 'source_image.dart';
 import '../framework/source/music_source.dart';
+import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'playlist_detail_page.dart';
 
 /// 播客 / 听书页：
-/// 「播客」= 网易云推荐播客节目（可直接播放）；「听书」= 搜索有声书/电台收听。
+/// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目。
 class PodcastsPage extends StatefulWidget {
   const PodcastsPage({super.key});
 
@@ -61,7 +61,7 @@ class _DjTab extends StatefulWidget {
 }
 
 class _DjTabState extends State<_DjTab> {
-  List<dynamic> _items = [];
+  List<SourcePodcastEpisode> _items = [];
   bool _loading = true;
   String? _error;
 
@@ -77,9 +77,8 @@ class _DjTabState extends State<_DjTab> {
       _error = null;
     });
     try {
-      final res =
-          await context.read<MusicSource>().raw('djProgramRecommend', {'limit': 20});
-      final list = res is List ? res : const [];
+      final list =
+          await context.read<MusicSource>().recommendPodcasts(limit: 20);
       if (mounted) setState(() => _items = list);
     } catch (e) {
       if (mounted) _error = '播客加载失败：$e';
@@ -109,31 +108,16 @@ class _DjTabState extends State<_DjTab> {
         itemCount: _items.length,
         separatorBuilder: (_, __) => const SizedBox(height: 6),
         itemBuilder: (context, i) {
-          final item = Map<String, dynamic>.from(_items[i] as Map);
-          final program = Map<String, dynamic>.from(item['program'] as Map? ?? {});
-          final radio = Map<String, dynamic>.from(program['radio'] as Map? ?? {});
-          final cover = (program['coverUrl'] ?? item['picUrl'] ?? '').toString();
-          final radioName = (radio['name'] ?? '').toString();
-          final durationMs = (program['duration'] as num?)?.toInt() ?? 0;
-          final song = Song(
-            id: ((program['mainSong'] is Map
-                        ? (program['mainSong'] as Map)['id']
-                        : program['id']) as num?)
-                    ?.toInt() ??
-                0,
-            name: (program['name'] ?? item['name'] ?? '').toString(),
-            artists: [if (radioName.isNotEmpty) radioName else '播客'],
-            album: radioName,
-            coverUrl: cover,
-            durationMs: durationMs,
-          );
+          final ep = _items[i];
+          final song = ep.song;
+          final showName = ep.showName;
           return Card(
             child: ListTile(
               contentPadding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               leading: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: ncmImage(cover,
+                child: sourceImage(song.coverUrl,
                     width: 64, height: 64, fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) =>
                         const Icon(Icons.podcasts_rounded, size: 36)),
@@ -141,16 +125,16 @@ class _DjTabState extends State<_DjTab> {
               title: Text(song.name,
                   maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text(
-                '${radioName.isEmpty ? '播客' : radioName}'
-                '${durationMs > 0 ? ' · ${_min(durationMs)} 分钟' : ''}',
+                '${showName.isEmpty ? '播客' : showName}'
+                '${song.durationMs > 0 ? ' · ${_min(song.durationMs)} 分钟' : ''}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
               trailing: IconButton(
                 tooltip: '该播客的更多节目',
                 icon: const Icon(Icons.queue_music_rounded),
-                onPressed: () => _openRadio(radio['id'] as num? ?? 0,
-                    (radio['name'] ?? song.name).toString()),
+                onPressed: () => _openRadio(ep.showId,
+                    showName.isEmpty ? song.name : showName),
               ),
               onTap: () =>
                   context.read<PlayerController>().playQueue([song], 0),
@@ -163,79 +147,65 @@ class _DjTabState extends State<_DjTab> {
 
   String _min(int ms) => (ms / 60000).toStringAsFixed(1);
 
-  Future<void> _openRadio(num radioId, String title) async {
-    if (radioId == 0) return;
+  Future<void> _openRadio(int showId, String title) async {
+    if (showId == 0) return;
     final api = context.read<MusicSource>();
-    List<dynamic> programs = [];
+    List<SourcePodcastEpisode> episodes = [];
     try {
-      final res = await api.raw('djPrograms', {
-        'radioId': radioId.toInt(),
-        'limit': 50,
-        'offset': 0,
-        'asc': true,
-      });
-      programs = res is List ? res : [];
+      episodes = await api.podcastEpisodes(showId,
+          limit: 50, offset: 0, asc: true, showName: title);
     } catch (_) {}
     if (!mounted) return;
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: 480,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(title,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700)),
-              ),
-              Expanded(
-                child: programs.isEmpty
-                    ? const Center(child: Text('暂无节目'))
-                    : ListView.builder(
-                        itemCount: programs.length,
-                        itemBuilder: (ctx2, i) {
-                          final p =
-                              Map<String, dynamic>.from(programs[i] as Map);
-                          final mainSong =
-                              Map<String, dynamic>.from(p['mainSong'] as Map? ?? {});
-                          final cover =
-                              (p['coverUrl'] ?? mainSong['picUrl'] ?? '')
-                                  .toString();
-                          final song = Song(
-                            id: (mainSong['id'] as num?)?.toInt() ?? 0,
-                            name: (p['name'] ?? '').toString(),
-                            artists: [title],
-                            album: title,
-                            coverUrl: cover,
-                            durationMs: (p['duration'] as num?)?.toInt() ?? 0,
-                          );
-                          return ListTile(
-                            dense: true,
-                            leading: const Icon(Icons.play_circle_outline_rounded),
-                            title: Text(song.name,
-                                maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(
-                                '${((p['duration'] as num?)?.toInt() ?? 0) / 60000}'
-                                    .replaceAll(RegExp(r'\.0$'), ''),
-                                maxLines: 1),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              context
-                                  .read<PlayerController>()
-                                  .playQueue([song], 0);
-                            },
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
+    showEpisodesSheet(context, title, episodes);
+  }
+}
+
+/// 节目单底部弹层（播客页 / 听书页共用）。
+void showEpisodesSheet(
+    BuildContext context, String title, List<SourcePodcastEpisode> episodes) {
+  showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: SizedBox(
+        height: 480,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(title,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+            Expanded(
+              child: episodes.isEmpty
+                  ? const Center(child: Text('暂无节目'))
+                  : ListView.builder(
+                      itemCount: episodes.length,
+                      itemBuilder: (ctx2, i) {
+                        final song = episodes[i].song;
+                        return ListTile(
+                          dense: true,
+                          leading:
+                              const Icon(Icons.play_circle_outline_rounded),
+                          title: Text(song.name,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                              '${song.durationMs / 60000}'
+                                  .replaceAll(RegExp(r'\.0$'), ''),
+                              maxLines: 1),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            ctx.read<PlayerController>().playQueue([song], 0);
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 // ---------------------------------------------------------------- 听书
@@ -249,8 +219,8 @@ class _AudiobookTab extends StatefulWidget {
 
 class _AudiobookTabState extends State<_AudiobookTab> {
   final _controller = TextEditingController(text: '有声书');
-  List<dynamic> _playlists = [];
-  List<dynamic> _radios = [];
+  List<Playlist> _playlists = [];
+  List<SourcePodcastShow> _radios = [];
   bool _loading = true;
   String? _error;
 
@@ -275,33 +245,11 @@ class _AudiobookTabState extends State<_AudiobookTab> {
     });
     final api = context.read<MusicSource>();
     try {
-      final plRes = await api.raw('search', {
-        'keyword': kw,
-        'type': 1000,
-        'limit': 30,
-      });
-      final pl = plRes is Map ? Map<String, dynamic>.from(plRes) : <String, dynamic>{};
+      final pl = await api.searchPlaylists(kw, limit: 30);
+      final dj = await api.searchPodcastShows(kw, limit: 15);
       if (!mounted) return;
-      _playlists = ((pl['result'] as Map?)?['playlists'] as List?) ?? const [];
-      _radios = ((pl['result'] as Map?)?['djRadios'] as List?) ?? const [];
-      // djRadios 不在歌单搜索结果里时，单独搜一次电台。
-      if (_radios.isEmpty) {
-        try {
-          final djRes = await api.raw('search', {
-            'keyword': kw,
-            'type': 1009,
-            'limit': 15,
-          });
-          final dj = djRes is Map
-              ? Map<String, dynamic>.from(djRes)
-              : <String, dynamic>{};
-          if (mounted) {
-            _radios = ((dj['result'] as Map?)?['djRadios'] as List?) ??
-                ((dj['result'] as Map?)?['djprograms'] as List?) ??
-                const [];
-          }
-        } catch (_) {}
-      }
+      _playlists = pl.items;
+      _radios = dj.items;
     } catch (e) {
       if (mounted) _error = '搜索失败：$e';
     }
@@ -339,16 +287,12 @@ class _AudiobookTabState extends State<_AudiobookTab> {
                         children: [
                           if (_playlists.isNotEmpty) ...[
                             const _SectionTitle('有声书 / 歌单'),
-                            for (final raw in _playlists)
-                              _playlistTile(
-                                  Playlist.fromJson(
-                                      Map<String, dynamic>.from(raw as Map))),
+                            for (final p in _playlists) _playlistTile(p),
                           ],
                           if (_radios.isNotEmpty) ...[
                             const SizedBox(height: 12),
                             const _SectionTitle('电台 / 播客'),
-                            for (final raw in _radios)
-                              _radioTile(Map<String, dynamic>.from(raw as Map)),
+                            for (final r in _radios) _radioTile(r),
                           ],
                           if (_playlists.isEmpty && _radios.isEmpty)
                             const Center(
@@ -370,7 +314,7 @@ class _AudiobookTabState extends State<_AudiobookTab> {
       child: ListTile(
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: ncmImage(p.coverUrl,
+          child: sourceImage(p.coverUrl,
               width: 56, height: 56, fit: BoxFit.cover,
               errorBuilder: (_, __, ___) =>
                   const Icon(Icons.menu_book_rounded, size: 32)),
@@ -386,98 +330,35 @@ class _AudiobookTabState extends State<_AudiobookTab> {
     );
   }
 
-  Widget _radioTile(Map<String, dynamic> r) {
-    final id = (r['id'] as num?)?.toInt() ?? 0;
-    final name = (r['name'] ?? '').toString();
-    final pic = (r['picUrl'] ?? r['coverUrl'] ?? '').toString();
-    final desc = (r['desc'] ?? r['rcmdText'] ?? '').toString();
+  Widget _radioTile(SourcePodcastShow r) {
     return Card(
       child: ListTile(
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: ncmImage(pic,
+          child: sourceImage(r.coverUrl,
               width: 56, height: 56, fit: BoxFit.cover,
               errorBuilder: (_, __, ___) =>
                   const Icon(Icons.podcasts_rounded, size: 32)),
         ),
-        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(desc,
+        title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(r.description,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: () => _openRadio(id, name),
+        onTap: () => _openRadio(r.id, r.name),
       ),
     );
   }
 
-  Future<void> _openRadio(int radioId, String title) async {
-    if (radioId == 0) return;
+  Future<void> _openRadio(int showId, String title) async {
+    if (showId == 0) return;
     final api = context.read<MusicSource>();
-    List<dynamic> programs = [];
+    List<SourcePodcastEpisode> episodes = [];
     try {
-      final res = await api.raw('djPrograms', {
-        'radioId': radioId,
-        'limit': 50,
-        'offset': 0,
-        'asc': true,
-      });
-      programs = res is List ? res : [];
+      episodes = await api.podcastEpisodes(showId,
+          limit: 50, offset: 0, asc: true, showName: title);
     } catch (_) {}
     if (!mounted) return;
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: 480,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(title,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700)),
-              ),
-              Expanded(
-                child: programs.isEmpty
-                    ? const Center(child: Text('暂无节目'))
-                    : ListView.builder(
-                        itemCount: programs.length,
-                        itemBuilder: (ctx2, i) {
-                          final p =
-                              Map<String, dynamic>.from(programs[i] as Map);
-                          final mainSong = Map<String, dynamic>.from(
-                              p['mainSong'] as Map? ?? {});
-                          final song = Song(
-                            id: (mainSong['id'] as num?)?.toInt() ?? 0,
-                            name: (p['name'] ?? '').toString(),
-                            artists: [title],
-                            album: title,
-                            coverUrl:
-                                (p['coverUrl'] ?? mainSong['picUrl'] ?? '')
-                                    .toString(),
-                            durationMs:
-                                (p['duration'] as num?)?.toInt() ?? 0,
-                          );
-                          return ListTile(
-                            dense: true,
-                            leading:
-                                const Icon(Icons.play_circle_outline_rounded),
-                            title: Text(song.name,
-                                maxLines: 1, overflow: TextOverflow.ellipsis),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              context
-                                  .read<PlayerController>()
-                                  .playQueue([song], 0);
-                            },
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    showEpisodesSheet(context, title, episodes);
   }
 }
 
@@ -494,4 +375,3 @@ class _SectionTitle extends StatelessWidget {
     );
   }
 }
-

@@ -9,7 +9,7 @@ import '../../app_version.dart';
 import '../../services/profile_store.dart';
 import '../ipc/json_rpc.dart';
 import '../platform/platform_facts.dart';
-import '../source/music_source.dart';
+import '../source/plugin_music_source.dart';
 import 'plugin_manifest.dart';
 import 'plugin_process.dart';
 import 'plugin_release.dart';
@@ -67,16 +67,6 @@ class PluginHost {
   /// 当前激活的在线源（第一个 ready 的插件）；没有就是 null，界面走"未安装插件"分支。
   PluginMusicSource? get active =>
       ready.isEmpty ? null : ready.first.source;
-
-  /// 取指定 id 的已就绪插件进程。
-  ///
-  /// 主程序用它把「在线源」的业务请求整体转发给插件（见 NcmApi.attach），
-  /// 插件缺席或未就绪时返回 null，调用方回退到内置实现。
-  PluginProcess? processOf(String id) {
-    final e = _entries[id];
-    if (e == null || e.state != PluginState.ready) return null;
-    return e.process;
-  }
 
   String get pluginsDir =>
       '${ProfileStore.instance.rootPath}${Platform.pathSeparator}$_pluginsDirName';
@@ -171,15 +161,17 @@ class PluginHost {
     _emit();
     try {
       await p.start(dataDir: ProfileStore.instance.rootPath);
-      entry.state = PluginState.ready;
-      entry.error = null;
-      entry.source = PluginMusicSource(
+      final source = PluginMusicSource(
         manifestId: entry.manifest.id,
         displayName: entry.manifest.name,
         version: entry.manifest.version,
         capabilities: entry.manifest.capabilities,
         process: p,
       );
+      await source.syncSession();
+      entry.source = source;
+      entry.state = PluginState.ready;
+      entry.error = null;
     } catch (e) {
       entry.state = PluginState.failed;
       entry.error = '$e';
@@ -213,8 +205,8 @@ class PluginHost {
   /// [purgeData] 为 true 时一并删除插件私有数据目录 `<数据根>\<id>\`
   /// （登录态、缓存等）；默认保留，重装后仍可免登录。
   ///
-  /// 卸载当前承载在线源的插件后，[changes] 会通知订阅方（`NcmApi.attach`）
-  /// 回退到内置直连实现，功能不丢。
+  /// 卸载当前承载在线源的插件后，[changes] 会通知订阅方；
+  /// 没有其它就绪插件时在线能力随之消失（主程序不内置任何在线实现）。
   Future<void> uninstall(PluginEntry entry, {bool purgeData = false}) async {
     final id = entry.id;
     await stop(entry);
@@ -354,7 +346,7 @@ class PluginHost {
   /// 检查插件更新：读 manifest.update 指向的 GitHub 仓库里的 Release，比对版本号。
   ///
   /// **续67**：不再读 `/releases/latest`——同一仓库里主程序发布（`v2026.12.14.32`）
-  /// 与插件发布（`netease-v0.1.2`）混在一起，`latest` 会把主程序的 CalVer 当插件版本。
+  /// 与插件发布（如 `demo-v2026.01.01`）混在一起，`latest` 会把主程序的 CalVer 当插件版本。
   /// 改为读列表、只认本插件自己的 tag 前缀（纯规则在 `plugin_release.dart`）。
   ///
   /// 返回远端最新版本；没有更新或检查失败返回 null。

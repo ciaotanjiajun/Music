@@ -125,7 +125,7 @@ class HttpFileDownloader {
     required DownloadCancelToken cancelToken,
     required void Function(int receivedBytes, int totalBytes) onProgress,
     String userAgent = defaultUserAgent,
-    String referer = 'https://music.163.com',
+    Map<String, String> headers = const {},
   }) async {
     if (cancelToken.isCanceled) throw const DownloadCanceled();
     final extension = audioExtensionFromUrl(url);
@@ -176,7 +176,7 @@ class HttpFileDownloader {
           cancelToken: cancelToken,
           onProgress: onProgress,
           userAgent: userAgent,
-          referer: referer,
+          headers: headers,
         );
       } catch (_) {
         // 总超时触发后先让 _run 的 finally 关流并删掉 .part，再改成超时文案。
@@ -201,7 +201,7 @@ class HttpFileDownloader {
     required DownloadCancelToken cancelToken,
     required void Function(int receivedBytes, int totalBytes) onProgress,
     required String userAgent,
-    required String referer,
+    required Map<String, String> headers,
   }) async {
     IOSink? sink;
     try {
@@ -215,7 +215,9 @@ class HttpFileDownloader {
       }
       if (cancelToken.isCanceled) throw const DownloadCanceled();
       request.headers.set(HttpHeaders.userAgentHeader, userAgent);
-      request.headers.set(HttpHeaders.refererHeader, referer);
+      headers.forEach((k, v) {
+        if (v.isNotEmpty) request.headers.set(k, v);
+      });
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
 
       final HttpClientResponse response;

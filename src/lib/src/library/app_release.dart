@@ -54,7 +54,7 @@ List<int> _appVersionSegments(String v) {
 ///
 /// 规则：
 /// - 跳过非 Map、`draft=true`、`prerelease=true`、tag 不符合 `v<CalVer>` 的条目
-///   （插件 tag 如 `netease-v2026.12.16` 自然被排除）；
+///   （插件 tag 如 `demo-v2026.01.01` 自然被排除）；
 /// - 不信任列表顺序，逐条比较版本号取最大；版本号相同的保留靠前那条；
 /// - 没有合格条目返回 null。
 Map<String, dynamic>? pickLatestAppRelease(List<dynamic> rawList) {

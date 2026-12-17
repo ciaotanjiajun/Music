@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -37,7 +37,7 @@ class MiniPlayer extends StatelessWidget {
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(16),
-                          child: ncmImage(song.coverUrl,
+                          child: sourceImage(song.coverUrl,
                               width: 44, height: 44, fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => const Icon(
                                   Icons.music_note_rounded,

@@ -1,6 +1,6 @@
 // 本地搜索历史纯规则（续85，纯 Dart，不 import Flutter）。
 //
-// 本地曲库搜索历史保存在 `music.json` 的 `ncm_local_search_history`（JSON 字符串，
+// 本地曲库搜索历史保存在 `music.json` 的 `app_local_search_history`（JSON 字符串，
 // 由 `AppSettings` 经 `ProfileStore` 读写）。这里只管「怎么清洗 / 去重 / 置前 /
 // 截断 / 编解码」，不碰磁盘也不碰界面，方便纯 Dart 自检。
 //

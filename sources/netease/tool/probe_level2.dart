@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 Future<void> main() async {
   final prefsFile = File(r'C:\Users\Admin\AppData\Roaming\com.example\cloud_player\shared_preferences.json');
@@ -14,10 +14,8 @@ Future<void> main() async {
     final raw = utf8.decode(resp.bodyBytes);
     return raw.isEmpty ? <String, dynamic>{} : jsonDecode(raw) as Map<String, dynamic>;
   }
-  for (final path in ['search/get', 'search/complex/web', 'search/pc', 'cloudsearch/all/search', 'search']) {
-    try {
-      final p = await w(path, {'s': '石头歌', 'type': '1', 'limit': '2', 'offset': '0', 'total': 'true'});
-      print('[$path] code=${p['code']} keys=${p.keys.join(',')}${p['result'] is Map ? ' resultKeys=' + (p['result'] as Map).keys.join(',') : ''}');
-    } catch (e) { print('[$path] ERR $e'); }
-  }
+  final r = await w('user/level', {});
+  print('full=${jsonEncode(r['full'])}');
+  final d = r['data'];
+  if (d is Map) { print('data keys=${d.keys.join(',')}'); print(jsonEncode(d).substring(0, 400)); }
 }

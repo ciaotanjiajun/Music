@@ -18,7 +18,7 @@ class LikeButton extends StatelessWidget {
   final double size;
   final Color? color;
 
-  /// 仅对网易云在线歌曲生效；本地歌曲（无在线 id）请传 false。
+  /// 仅对在线歌曲生效；本地歌曲（无在线 id）请传 false。
   final bool enabled;
 
   @override

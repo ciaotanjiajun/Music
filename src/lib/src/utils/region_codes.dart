@@ -1,4 +1,4 @@
-/// 省 / 市编码→名称（网易云 profile.province / city 使用）。
+/// 省 / 市编码→名称（账号资料里的 province / city 使用）。
 library;
 
 const kProvinceNames = <String, String>{

@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:music/src/netease/weapi.dart';
+import 'package:netease_source/weapi.dart';
 import 'package:http/http.dart' as http;
 Future<void> main() async {
   final prefsFile = File(r'C:\Users\Admin\AppData\Roaming\com.example\cloud_player\shared_preferences.json');

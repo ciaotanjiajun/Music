@@ -1,4 +1,4 @@
-import 'net_image.dart';
+import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -19,7 +19,7 @@ class ArtistPage extends StatefulWidget {
 }
 
 class _ArtistPageState extends State<ArtistPage> {
-  Map<String, dynamic>? _artist;
+  SourceArtist? _artist;
   List<Song> _hotSongs = [];
   final List<Song> _allSongs = [];
   int _allTotal = 0;
@@ -44,29 +44,15 @@ class _ArtistPageState extends State<ArtistPage> {
     });
     final api = context.read<MusicSource>();
     try {
-      final results = await Future.wait([
-        api.raw('artistDetail', {'id': widget.artistId}),
-        api.raw('artistSongs',
-            {'id': widget.artistId, 'offset': 0, 'limit': 100}),
-      ]);
-      final detail = results[0] is Map
-          ? Map<String, dynamic>.from(results[0] as Map)
-          : <String, dynamic>{};
-      final all = results[1] is Map
-          ? Map<String, dynamic>.from(results[1] as Map)
-          : <String, dynamic>{};
-      _artist = (detail['artist'] as Map?)?.cast<String, dynamic>();
-      _hotSongs = ((detail['hotSongs'] as List?) ?? const [])
-          .whereType<Map>()
-          .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+      final detail = await api.artistDetail(widget.artistId);
+      final all = await api.artistSongs(widget.artistId, offset: 0, limit: 100);
+      _artist = detail.artist;
+      _hotSongs = detail.hotSongs;
       _allSongs
         ..clear()
-        ..addAll(((all['songs'] as List?) ?? const [])
-            .whereType<Map>()
-            .map((e) => Song.fromJson(Map<String, dynamic>.from(e))));
-      _allTotal = (all['total'] as num?)?.toInt() ?? _allSongs.length;
-      _allMore = all['more'] == true;
+        ..addAll(all.items);
+      _allTotal = all.total > 0 ? all.total : _allSongs.length;
+      _allMore = all.hasMore;
     } catch (e) {
       _error = '歌手信息加载失败：$e';
     }
@@ -79,22 +65,12 @@ class _ArtistPageState extends State<ArtistPage> {
     setState(() => _loadingMore = true);
     try {
       final api = context.read<MusicSource>();
-      final res = await api.raw('artistSongs', {
-        'id': widget.artistId,
-        'offset': _allSongs.length,
-        'limit': 100,
-      });
-      final json = res is Map
-          ? Map<String, dynamic>.from(res)
-          : <String, dynamic>{};
-      final page = ((json['songs'] as List?) ?? const [])
-          .whereType<Map>()
-          .map((e) => Song.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+      final page = await api.artistSongs(widget.artistId,
+          offset: _allSongs.length, limit: 100);
       final existing = _allSongs.map((s) => s.id).toSet();
-      _allSongs.addAll(page.where((s) => !existing.contains(s.id)));
-      _allTotal = (json['total'] as num?)?.toInt() ?? _allTotal;
-      _allMore = json['more'] == true;
+      _allSongs.addAll(page.items.where((s) => !existing.contains(s.id)));
+      if (page.total > 0) _allTotal = page.total;
+      _allMore = page.hasMore;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -107,9 +83,9 @@ class _ArtistPageState extends State<ArtistPage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final name = (_artist?['name'] ?? widget.artistName).toString();
-    final cover = (_artist?['img1v1Url'] ?? _artist?['picUrl'] ?? '').toString();
-    final brief = (_artist?['briefDesc'] ?? '').toString();
+    final name = (_artist?.name.isNotEmpty ?? false) ? _artist!.name : widget.artistName;
+    final cover = _artist?.avatarUrl ?? '';
+    final brief = _artist?.briefDesc ?? '';
     final songs = _songs;
     return Scaffold(
       appBar: AppBar(title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
@@ -134,7 +110,7 @@ class _ArtistPageState extends State<ArtistPage> {
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(20),
-                          child: ncmImage(cover,
+                          child: sourceImage(cover,
                               width: 110, height: 110, fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => Container(
                                     width: 110,
