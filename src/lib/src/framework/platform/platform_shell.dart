@@ -62,6 +62,13 @@ abstract class PlatformShell {
   /// 为 true 时「扫描目录」直接打开系统文件管理器；为 false 时保留手动输入路径。
   bool get hasNativeDirectoryDialog => false;
 
+  /// 是否有**原生单文件选择器**（用于导入 `.js` 插件脚本，Android 走 SAF
+  /// ACTION_OPEN_DOCUMENT，桌面走文件对话框）。
+  bool get hasPluginFilePicker => false;
+
+  /// 弹出系统文件选择器读取一个插件脚本文本，返回 `{name, content}`；取消返回 null。
+  Future<Map<String, String>?> pickPluginFile() async => null;
+
   /// 打开系统目录选择器，返回可扫描的本地路径；取消或失败返回 null。
   Future<String?> pickDirectory({String? initial}) async => null;
 

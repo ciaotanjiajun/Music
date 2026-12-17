@@ -1,0 +1,94 @@
+name: Build Windows release
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter 3.50.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.2
+          channel: stable
+          cache: true
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust core (music_core.dll)
+        shell: pwsh
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: link.exe
+        run: |
+          Set-Location src/rust
+          cargo build --release --locked
+          Get-Item target/release/music_core.dll | Format-List Name, Length
+
+      - name: Flutter pub get
+        shell: pwsh
+        run: |
+          Set-Location src
+          flutter pub get
+
+      - name: Build Windows app
+        shell: pwsh
+        run: |
+          Set-Location src
+          flutter build windows --release
+
+      - name: Assemble release folder
+        shell: pwsh
+        run: |
+          $release = 'src/build/windows/x64/runner/Release'
+          Copy-Item 'src/rust/target/release/music_core.dll' "$release/music_core.dll" -Force
+          Get-ChildItem $release -Recurse -File | ForEach-Object {
+            '{0} {1}' -f $_.Length, $_.FullName.Substring((Resolve-Path $release).Path.Length + 1)
+          }
+
+      - name: Write exe icon and version metadata
+        shell: pwsh
+        run: |
+          $rcedit = "$env:RUNNER_TEMP/rcedit-x64.exe"
+          curl.exe -L --fail --retry 3 -o $rcedit https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
+          $exe = 'src/build/windows/x64/runner/Release/music.exe'
+          & $rcedit $exe `
+            --set-icon '_setup/app_icon.ico' `
+            --set-file-version '2026.12.18.5' `
+            --set-product-version '2026.12.18.5' `
+            --set-version-string 'ProductName' '音乐' `
+            --set-version-string 'FileDescription' '音乐' `
+            --set-version-string 'CompanyName' 'Music' `
+            --set-version-string 'LegalCopyright' 'Copyright (C) 2026 Music' `
+            --set-version-string 'OriginalFilename' 'music.exe'
+          if ($LASTEXITCODE -ne 0) { throw "rcedit failed: $LASTEXITCODE" }
+          (Get-Item $exe).VersionInfo | Format-List FileVersion, ProductVersion, ProductName
+
+      - name: Verify QuickJS plugin runtime in built bundle
+        shell: pwsh
+        run: |
+          Set-Location src
+          $env:LIBQUICKJSC_TEST_PATH = (Resolve-Path 'build/windows/x64/runner/Release/quickjs_c_bridge_plugin.dll').Path
+          flutter test --no-pub test/js_plugin_runtime_test.dart
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $release = Resolve-Path 'src/build/windows/x64/runner/Release'
+          $out = 'dist'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $zip = Join-Path $out 'music-win64-2026.12.18.5.zip'
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "$release\*" -DestinationPath $zip -CompressionLevel Optimal
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + '  ' + (Get-Item $zip).Length
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-win64-2026.12.18.5
+          path: dist/music-win64-2026.12.18.5.zip
+          if-no-files-found: error

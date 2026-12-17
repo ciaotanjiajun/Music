@@ -85,8 +85,21 @@ class AndroidShell extends PlatformShell {
   bool get hasNativeDirectoryDialog => true;
 
   @override
+  bool get hasPluginFilePicker => true;
+
+  @override
   Future<String?> pickDirectory({String? initial}) =>
       _invoke<String>('pickDirectory', {'initial': initial ?? ''});
+
+  @override
+  Future<Map<String, String>?> pickPluginFile() async {
+    final raw = await _invoke<Map<Object?, Object?>>('pickPluginFile');
+    if (raw == null) return null;
+    final name = (raw['name'] ?? 'plugin.js').toString();
+    final content = (raw['content'] ?? '').toString();
+    if (content.isEmpty) return null;
+    return {'name': name, 'content': content};
+  }
 
   @override
   Future<bool> openExternalUrl(String url) async =>
