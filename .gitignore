@@ -50,3 +50,6 @@ Thumbs.db
 /_setup/samples/
 *.exe
 *.zip
+
+# 本地协作记录，不进 GitHub
+交接文档.md
