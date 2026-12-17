@@ -27,6 +27,12 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // 本包只产出 arm64-v8a（Flutter 侧用 --target-platform android-arm64 编译）；
+        // media_kit 等 AAR 自带的多 ABI so 一并裁掉，避免清单声明了没有引擎的 ABI。
+        ndk {
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }
     }
 
     buildTypes {

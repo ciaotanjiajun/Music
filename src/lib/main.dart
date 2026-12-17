@@ -8,6 +8,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:provider/provider.dart';
 
 import 'src/framework/plugin/plugin_host.dart';
+import 'src/framework/platform/android_permissions.dart';
 import 'src/framework/source/music_source.dart';
 import 'src/library/keyboard_shortcuts.dart';
 import 'src/library/open_paths.dart';
@@ -34,6 +35,10 @@ import 'src/framework/platform/platform_shell.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Android 13+ 读公共音乐目录需要 READ_MEDIA_AUDIO（旧系统为
+  // READ_EXTERNAL_STORAGE）。放在曲库扫描之前等用户选择；拒绝也不阻塞启动。
+  await requestAndroidAudioPermission();
 
   // 单实例：已有「音乐」在跑时，Rust 侧会把旧窗口置前、把本次命令行的音频
   // 文件转发过去，本进程直接退出（避免多开导致多个 SMTC 会话抢媒体卡）。
