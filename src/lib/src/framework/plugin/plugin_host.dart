@@ -6,30 +6,30 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../../app_version.dart';
-import '../../plugins/builtin_plugins.dart';
 import '../../services/profile_store.dart';
 import '../ipc/json_rpc.dart';
 import '../platform/platform_facts.dart';
 import '../source/plugin_music_source.dart';
+import 'js_plugin_process.dart';
 import 'plugin_manifest.dart';
 import 'plugin_process.dart';
 import 'plugin_release.dart';
 
 /// 一个已发现插件的宿主条目。
 class PluginEntry {
-  PluginEntry(this.manifest, {this.builtin = false});
+  PluginEntry(this.manifest);
 
   final PluginManifest manifest;
-  /// 是否为主程序内置的跨平台插件（不走外部 exe 进程）。
-  final bool builtin;
   PluginProcessHandle? process;
   PluginMusicSource? source;
   PluginState state = PluginState.discovered;
   String? error;
   String? availableUpdate; // 远端最新版本（仅检查过才有）
 
-  /// 续67：检查更新时选中的那条插件发布（带资产地址 / 体积 / 摘要），
-  /// `updatePlugin` 直接用它下载；没有可用更新时为 null。
+  /// 检查更新时抓到的脚本文本，点「更新」时直接安装，避免重复下载。
+  String? availableScript;
+
+  /// 历史 exe 插件更新时选中的发布项。
   PluginRelease? availableRelease;
 
   String get id => manifest.id;
@@ -42,18 +42,23 @@ class PluginEntry {
 ///
 /// 目录约定（全部位于用户数据根下，见 ProfileStore）：
 /// ```text
-/// <数据根>\plugins\<id>\manifest.json     已安装（解压后）
-/// <数据根>\plugins\<id>.plugin.zip         安装包（放进来即可在插件页安装）
-/// <数据根>\plugins\.tmp_<ms>\              安装中的临时解压目录（成功后删除）
-/// <数据根>\<id>\                           插件私有数据（登录态等，卸载时可一并清除）
-/// <数据根>\logs\plugins.log                所有插件 stderr
+/// <数据根>/plugins/<id>/plugin.js        JavaScript 插件脚本（跨平台同一份）
+/// <数据根>/plugins/<id>/manifest.json    由脚本头部元数据自动生成的清单
+/// <数据根>/plugins/.tmp_<ms>/            安装中的临时目录（成功后删除）
+/// <数据根>/<id>/state.json               插件私有状态（登录态等，清理数据时删除）
+/// <数据根>/logs/plugins.log              插件运行日志
 /// ```
-/// 禁用不搬目录：只写 `plugin.<id>.enabled=false` 并停止进程，文件留在原处。
+/// 禁用不搬目录：只写 `plugin.<id>.enabled=false` 并停止运行时。
 class PluginHost {
   PluginHost._();
   static final PluginHost instance = PluginHost._();
 
   static const String _pluginsDirName = 'plugins';
+  static const int maxScriptBytes = 2 * 1024 * 1024;
+
+  /// 官方网易云插件脚本地址（与主程序 Release 同仓库、跨平台同一份 `.js`）。
+  static const String officialPluginUrl =
+      'https://github.com/ciaotanjiajun/music/releases/latest/download/netease.js';
 
   final Map<String, PluginEntry> _entries = {};
   final StreamController<List<PluginEntry>> _changes =
@@ -75,7 +80,8 @@ class PluginHost {
       '${ProfileStore.instance.rootPath}${Platform.pathSeparator}$_pluginsDirName';
 
   File get _logFile {
-    final dir = Directory('${ProfileStore.instance.rootPath}${Platform.pathSeparator}logs');
+    final dir = Directory(
+        '${ProfileStore.instance.rootPath}${Platform.pathSeparator}logs');
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return File('${dir.path}${Platform.pathSeparator}plugins.log');
   }
@@ -91,9 +97,8 @@ class PluginHost {
 
   /// 扫描插件目录，注册清单；不自动启动。
   ///
-  /// **必须复用仍在运行的条目**：早期实现无条件 `_entries.clear()`，
-  /// 把 `PluginEntry.process` 句柄连同登记一起丢掉，插件进程却还在跑，
-  /// 于是 ①再点刷新会重复拉起一份进程 ②卸载时拿不到句柄、文件被占用删不掉（errno=5）。
+  /// 必须复用仍在运行的条目，避免刷新一次重复创建 JS 运行时；
+  /// 旧的没有 process 的条目也会被新的清单替换。
   Future<void> scan() async {
     final previous = Map<String, PluginEntry>.from(_entries);
     _entries.clear();
@@ -104,18 +109,31 @@ class PluginHost {
     } else {
       for (final sub in dir.listSync(followLinks: false)) {
         if (sub is! Directory) continue;
-        final manifestFile = File('${sub.path}${Platform.pathSeparator}manifest.json');
+        final base = sub.path.split(Platform.pathSeparator).last;
+        if (base.startsWith('.')) continue; // 跳过 .tmp_ 安装目录
+        final manifestFile =
+            File('${sub.path}${Platform.pathSeparator}manifest.json');
         if (!manifestFile.existsSync()) continue;
         final manifest = PluginManifest.parse(manifestFile.readAsStringSync());
         if (manifest == null) {
           _log('清单不合法：${manifestFile.path}');
           continue;
         }
-        // 同 id 的内置插件优先；旧的平台专属 exe 包不再覆盖跨平台内置模块。
-        if (isBuiltinPluginId(manifest.id)) continue;
+        if (!manifest.isScript) {
+          _log('忽略非 JavaScript 插件：${manifestFile.path}');
+          continue;
+        }
+        if (manifest.isScript &&
+            !File(manifest.copyWith(dir: sub).entryPath).existsSync()) {
+          _log('脚本入口不存在：$base/${manifest.entry}');
+          continue;
+        }
         final old = previous[manifest.id];
         final PluginEntry entry;
-        if (old != null && old.process != null && old.state == PluginState.ready) {
+        if (old != null &&
+            old.process != null &&
+            old.state == PluginState.ready &&
+            old.manifest.version == manifest.version) {
           entry = old;
         } else {
           entry = PluginEntry(manifest.copyWith(dir: sub));
@@ -124,27 +142,11 @@ class PluginHost {
         _order.add(entry);
       }
     }
-
-    // 跨平台内置插件在所有平台统一登记，不依赖下载 exe / zip。
-    for (final builtin in builtinPlugins) {
-      final id = builtin.manifest.id;
-      final old = previous[id];
-      final PluginEntry entry;
-      if (old != null && old.process != null && old.state == PluginState.ready) {
-        entry = old;
-      } else {
-        entry = PluginEntry(builtin.manifest, builtin: true);
-      }
-      _entries[id] = entry;
-      _order.add(entry);
-    }
-
     _order.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
     _emit();
   }
 
   /// 启动所有已启用插件；单个失败不影响其它。
-  /// 已有进程的条目会跳过（`start` 内部幂等），避免刷新一次多起一份进程。
   Future<void> startEnabled() async {
     for (final entry in _order) {
       if (!entry.enabled) continue;
@@ -161,19 +163,19 @@ class PluginHost {
   }
 
   Future<void> start(PluginEntry entry) async {
-    if (entry.state == PluginState.ready) return;
+    if (entry.state == PluginState.ready && entry.process != null) return;
     // 协议主版本必须一致，否则拒绝启动，避免新版协议把旧宿主带崩。
     if (entry.manifest.protocol != kPluginProtocolVersion) {
       throw StateError(
           '协议版本不兼容：插件 ${entry.manifest.protocol}，宿主 $kPluginProtocolVersion');
     }
     final PluginProcessHandle p;
-    if (entry.builtin) {
-      final builtin = builtinPluginById(entry.id);
-      if (builtin == null) {
-        throw StateError('内置插件注册缺失：${entry.id}');
-      }
-      p = builtin.createProcess();
+    if (entry.manifest.isScript) {
+      p = JsPluginProcess(
+        entry.manifest,
+        onLog: _log,
+        onEvent: (method, params) => _log('event ${entry.id} $method'),
+      );
     } else {
       p = PluginProcess(
         entry.manifest,
@@ -183,6 +185,7 @@ class PluginHost {
     }
     entry.process = p;
     entry.state = PluginState.starting;
+    entry.error = null;
     _emit();
     try {
       await p.start(dataDir: ProfileStore.instance.rootPath);
@@ -201,6 +204,9 @@ class PluginHost {
       entry.state = PluginState.failed;
       entry.error = '$e';
       entry.process = null;
+      try {
+        await p.stop();
+      } catch (_) {}
       rethrow;
     } finally {
       _emit();
@@ -225,21 +231,16 @@ class PluginHost {
     _emit();
   }
 
-  /// 卸载插件：停进程 → 删插件目录 → 从登记表移除。
+  /// 卸载插件：停运行时 → 删插件目录 → 从登记表移除。
   ///
-  /// [purgeData] 为 true 时一并删除插件私有数据目录 `<数据根>\<id>\`
+  /// [purgeData] 为 true 时一并删除插件私有数据目录 `<数据根>/<id>/`
   /// （登录态、缓存等）；默认保留，重装后仍可免登录。
-  ///
-  /// 卸载当前承载在线源的插件后，[changes] 会通知订阅方；
-  /// 没有其它就绪插件时在线能力随之消失（主程序不内置任何在线实现）。
   Future<void> uninstall(PluginEntry entry, {bool purgeData = false}) async {
-    if (entry.builtin) {
-      throw StateError('内置插件随主程序提供，不能卸载；可在插件页关闭开关');
-    }
     final id = entry.id;
     await stop(entry);
-    // 兜底：句柄可能因历史 scan 丢失，磁盘上仍可能残留同名进程占用文件。
-    await _killStray(entry.manifest.entry);
+    if (!entry.manifest.isScript) {
+      await _killStray(entry.manifest.entry);
+    }
 
     final root = ProfileStore.instance.rootPath;
     final installDir = entry.manifest.dir ??
@@ -259,26 +260,21 @@ class PluginHost {
     _emit();
   }
 
-  /// 按可执行文件名强杀残留进程。
-  ///
-  /// 历史上 `scan()` 会丢句柄，导致插件进程变孤儿；孤儿进程握着 exe 映像锁，
-  /// 删除/覆盖安装都会得到 errno=5。这里按 manifest 的入口文件名兜底清一遍。
+  /// 按可执行文件名强杀残留进程（仅历史 exe 插件兜底）。
   Future<void> _killStray(String entryPath) async {
     final name = entryPath.split(RegExp(r'[\\/]')).last;
     if (name.isEmpty) return;
     final cmd = PlatformFacts.current().killByNameCommand(name);
-    if (cmd == null) return; // 平台没有这个能力：静默跳过，别让卸载失败
+    if (cmd == null) return;
     try {
       await Process.run(cmd.first, cmd.sublist(1));
-    } catch (_) {
-      // 没有残留进程时 taskkill/pkill 返回非 0，属正常情况。
-    }
-    // 给系统一点时间回收映像锁。
+    } catch (_) {}
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
 
-  /// 删除 [dir]，但必须严格位于 [boundary] 之内；进程刚停时文件句柄可能延迟释放，重试几次。
-  Future<void> _deleteInside(Directory dir, String boundary) async {    if (!dir.existsSync()) return;
+  /// 删除 [dir]，但必须严格位于 [boundary] 之内。
+  Future<void> _deleteInside(Directory dir, String boundary) async {
+    if (!dir.existsSync()) return;
     final base = boundary.endsWith(Platform.pathSeparator)
         ? boundary
         : '$boundary${Platform.pathSeparator}';
@@ -297,47 +293,73 @@ class PluginHost {
     }
   }
 
-  /// 安装一个 `.plugin.zip`：解压到插件目录，校验清单，覆盖旧版本。
+  /// 安装一个 `.js` 插件脚本：解析头部元数据 → 校验导出 → 写入插件目录并启动。
   ///
-  /// zip 内部必须直接包含 `manifest.json`（不允许多套一层目录）。
-  /// [expectVersion] 非空时要求包内清单的版本号与它一致（续67：自动更新用发布
-  /// 版本核对包内容，避免挂错资产），不一致在动旧目录之前就抛错。
-  Future<PluginEntry> installZip(File zip, {String? expectVersion}) async {
-    final tmp = Directory('${pluginsDir}${Platform.pathSeparator}.tmp_${DateTime.now().millisecondsSinceEpoch}');
+  /// 与落雪音乐 / MusicFree 的本地与在线导入一致：用户只需要一个可独立分发的
+  /// 单文件脚本，目录结构与 manifest 由宿主自动生成，Windows 与 Android 通用。
+  Future<PluginEntry> installScript(
+    String script, {
+    String? fileName,
+    String? sourceUrl,
+    String? expectVersion,
+  }) async {
+    if (script.length > maxScriptBytes) {
+      throw StateError('脚本超过 ${maxScriptBytes ~/ 1024}KB 限制');
+    }
+    final meta = PluginManifest.parseScript(script, fileName: fileName ?? 'plugin.js');
+    if (meta == null) {
+      throw StateError(
+          '不是有效的 JavaScript 插件：需要头部 @name/@version 元数据并导出 module.exports = { dispatch }');
+    }
+    if (expectVersion != null &&
+        comparePluginVersions(meta.version, expectVersion) != 0) {
+      throw StateError(
+          '插件脚本版本不符：期望 $expectVersion，脚本声明 ${meta.version}');
+    }
+
+    final id = meta.id;
+    final target = Directory('$pluginsDir${Platform.pathSeparator}$id');
+    final old = _entries[id];
+    if (old != null) await stop(old);
+    if (target.existsSync()) target.deleteSync(recursive: true);
+    Directory(pluginsDir).createSync(recursive: true);
+
+    final tmp = Directory(
+        '$pluginsDir${Platform.pathSeparator}.tmp_${DateTime.now().millisecondsSinceEpoch}');
     tmp.createSync(recursive: true);
     try {
-      await _extract(zip, tmp);
-      final manifestFile = File('${tmp.path}${Platform.pathSeparator}manifest.json');
-      if (!manifestFile.existsSync()) {
-        throw StateError('安装包缺少 manifest.json');
-      }
-      final manifest = PluginManifest.parse(manifestFile.readAsStringSync());
-      if (manifest == null) throw StateError('manifest.json 不合法');
-      if (isBuiltinPluginId(manifest.id)) {
-        throw StateError('${manifest.name} 已内置并支持当前平台，无需安装插件包');
-      }
-      if (expectVersion != null && manifest.version != expectVersion) {
-        throw StateError(
-            '插件包版本不符：发布写 $expectVersion，清单写 ${manifest.version}');
-      }
+      File('${tmp.path}${Platform.pathSeparator}plugin.js')
+          .writeAsStringSync(script, flush: true);
 
-      final target =
-          Directory('${pluginsDir}${Platform.pathSeparator}${manifest.id}');
-      if (target.existsSync()) {
-        // 覆盖安装：先停进程，再兜底清孤儿，最后整目录替换。
-        final old = _entries[manifest.id];
-        if (old != null) await stop(old);
-        await _killStray(manifest.entry);
-        target.deleteSync(recursive: true);
-      }
-      await _copyDir(tmp, target);
+      final fallbackUpdate = (sourceUrl ?? '').trim();
+      final installed = PluginManifest(
+        id: id,
+        name: meta.name,
+        version: meta.version,
+        entry: 'plugin.js',
+        kind: 'js',
+        protocol: kPluginProtocolVersion,
+        capabilities: meta.capabilities,
+        description: meta.description,
+        author: meta.author,
+        homepage: meta.homepage,
+        updateUrl: (meta.updateUrl ?? '').trim().isNotEmpty
+            ? meta.updateUrl
+            : (fallbackUpdate.isEmpty ? null : fallbackUpdate),
+        minAppVersion: meta.minAppVersion,
+        dir: target,
+      );
+      File('${tmp.path}${Platform.pathSeparator}manifest.json')
+          .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(installed.toJson()));
+      tmp.renameSync(target.path);
 
-      final entry = PluginEntry(manifest.copyWith(dir: target));
-      _entries[manifest.id] = entry;
+      final entry = PluginEntry(installed);
+      _entries[id] = entry;
       _order
-        ..removeWhere((e) => e.id == manifest.id)
+        ..removeWhere((e) => e.id == id)
         ..add(entry);
       _order.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
+      _log('install script $id@${installed.version} from ${sourceUrl ?? fileName ?? 'local'}');
       if (entry.enabled) await start(entry);
       _emit();
       return entry;
@@ -350,9 +372,50 @@ class PluginHost {
     }
   }
 
-  /// 拉取仓库最近 50 条 Release（GitHub 按创建时间倒序）。
-  ///
-  /// 失败返回 null 并记日志（不抛：检查更新失败不该把插件页打断）。
+  /// 从本地 `.js` 文件安装。
+  Future<PluginEntry> installScriptFile(File file) async {
+    final name = file.uri.pathSegments.isEmpty ? 'plugin.js' : file.uri.pathSegments.last;
+    final text = await file.readAsString();
+    return installScript(text, fileName: name);
+  }
+
+  /// 从网络地址安装 `.js` 插件（MusicFree / 落雪音乐的「在线导入」同款交互）。
+  Future<PluginEntry> installScriptUrl(String url, {String? expectVersion}) async {
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      throw StateError('请输入 http/https 开头的插件脚本地址');
+    }
+    final text = await _fetchScriptText(trimmed);
+    final segs = uri.pathSegments;
+    final rawName = segs.isEmpty ? '' : segs.last;
+    final fileName = rawName.toLowerCase().endsWith('.js') ? rawName : 'plugin.js';
+    return installScript(text, fileName: fileName, sourceUrl: trimmed, expectVersion: expectVersion);
+  }
+
+  Future<String> _fetchScriptText(String url) async {
+    final resp = await http.get(Uri.parse(url), headers: {
+      'User-Agent': 'Music/${AppVersion.full}',
+      'Cache-Control': 'no-cache',
+      'Accept': 'application/javascript, text/plain, */*',
+    }).timeout(const Duration(seconds: 30));
+    if (resp.statusCode != 200) {
+      throw StateError('下载失败：HTTP ${resp.statusCode}');
+    }
+    if (resp.bodyBytes.length > maxScriptBytes) {
+      throw StateError('脚本超过 ${maxScriptBytes ~/ 1024}KB 限制');
+    }
+    try {
+      return utf8.decode(resp.bodyBytes);
+    } on FormatException {
+      throw StateError('下载内容不是 UTF-8 文本');
+    }
+  }
+
+  /// 一键安装官方插件（网易云音乐 `.js`）。
+  Future<PluginEntry> installOfficialPlugin() => installScriptUrl(officialPluginUrl);
+
+  /// 拉取仓库最近 50 条 Release（历史 exe 插件更新用）。
   Future<List<dynamic>?> _fetchReleases(String repo) async {
     final uri =
         Uri.parse('https://api.github.com/repos/$repo/releases?per_page=50');
@@ -374,16 +437,38 @@ class PluginHost {
     }
   }
 
-  /// 检查插件更新：读 manifest.update 指向的 GitHub 仓库里的 Release，比对版本号。
-  ///
-  /// **续67**：不再读 `/releases/latest`——同一仓库里主程序发布（`v2026.12.14.32`）
-  /// 与插件发布（如 `demo-v2026.01.01`）混在一起，`latest` 会把主程序的 CalVer 当插件版本。
-  /// 改为读列表、只认本插件自己的 tag 前缀（纯规则在 `plugin_release.dart`）。
+  /// 检查插件更新：
+  /// - JS 插件：拉取 `updateUrl` 返回的脚本，按 `@version` 比较；
+  /// - 历史 exe 插件：按 GitHub Release tag 筛选。
   ///
   /// 返回远端最新版本；没有更新或检查失败返回 null。
   Future<String?> checkUpdate(PluginEntry entry) async {
     final m = entry.manifest;
     if (!m.canUpdate) return null;
+    if (m.isScript) {
+      final url = (m.updateUrl ?? '').trim();
+      if (url.isEmpty) return null;
+      try {
+        final text = await _fetchScriptText(url);
+        final remote = PluginManifest.parseScript(text, fileName: 'plugin.js');
+        if (remote == null) {
+          _log('检查更新失败 ${m.id}: 远端不是有效插件脚本');
+          return null;
+        }
+        if (comparePluginVersions(remote.version, m.version) > 0) {
+          entry.availableUpdate = remote.version;
+          entry.availableScript = text;
+        } else {
+          entry.availableUpdate = null;
+          entry.availableScript = null;
+        }
+        _emit();
+        return entry.availableUpdate;
+      } catch (e) {
+        _log('检查更新失败 ${m.id}: $e');
+        return null;
+      }
+    }
     final list = await _fetchReleases(m.updateRepo!);
     if (list == null) return null;
     final releases = pluginReleasesFromJson(m.id, m.updateAsset!, list);
@@ -394,14 +479,32 @@ class PluginHost {
     return pick?.version;
   }
 
-  /// 下载并安装插件更新（zip 资产名支持 `{version}` 占位）。
-  ///
-  /// **续67**：用 `availableRelease` 里选好的那条资产地址；下完先核对体积与
-  /// GitHub 给的 sha256 摘要（`digest`），解压后还要求包内 manifest 版本等于发布
-  /// 版本（`installZip(expectVersion:)`）——三道闸门任一不过都不动已装目录。
+  /// 下载并安装插件更新（主程序不需要更新）。
   Future<PluginEntry?> updatePlugin(PluginEntry entry) async {
     final m = entry.manifest;
     if (!m.canUpdate) return null;
+    if (m.isScript) {
+      var version = entry.availableUpdate;
+      var text = entry.availableScript;
+      if (version == null || text == null) {
+        final v = await checkUpdate(entry);
+        if (v == null) return null;
+        version = entry.availableUpdate;
+        text = entry.availableScript;
+      }
+      if (version == null || text == null) return null;
+      final updated = await installScript(
+        text,
+        fileName: 'plugin.js',
+        sourceUrl: m.updateUrl,
+        expectVersion: version,
+      );
+      entry.availableUpdate = null;
+      entry.availableScript = null;
+      _log('插件已更新 ${m.id}: ${m.version} -> ${updated.manifest.version}');
+      return updated;
+    }
+
     var rel = entry.availableRelease;
     if (rel == null) {
       final v = await checkUpdate(entry);
@@ -447,8 +550,57 @@ class PluginHost {
     }
   }
 
+  /// 历史兼容：安装 `.plugin.zip`（仅桌面旧 exe 插件）。界面已不再提供该入口。
+  Future<PluginEntry> installZip(File zip, {String? expectVersion}) async {
+    final tmp = Directory(
+        '${pluginsDir}${Platform.pathSeparator}.tmp_${DateTime.now().millisecondsSinceEpoch}');
+    tmp.createSync(recursive: true);
+    try {
+      await _extract(zip, tmp);
+      final manifestFile =
+          File('${tmp.path}${Platform.pathSeparator}manifest.json');
+      if (!manifestFile.existsSync()) {
+        throw StateError('安装包缺少 manifest.json');
+      }
+      final manifest = PluginManifest.parse(manifestFile.readAsStringSync());
+      if (manifest == null) throw StateError('manifest.json 不合法');
+      if (manifest.isScript) {
+        throw StateError('JavaScript 插件请直接导入 .js 脚本，不再使用 zip 包装');
+      }
+      if (expectVersion != null && manifest.version != expectVersion) {
+        throw StateError(
+            '插件包版本不符：发布写 $expectVersion，清单写 ${manifest.version}');
+      }
+
+      final target =
+          Directory('${pluginsDir}${Platform.pathSeparator}${manifest.id}');
+      if (target.existsSync()) {
+        final old = _entries[manifest.id];
+        if (old != null) await stop(old);
+        await _killStray(manifest.entry);
+        target.deleteSync(recursive: true);
+      }
+      await _copyDir(tmp, target);
+
+      final entry = PluginEntry(manifest.copyWith(dir: target));
+      _entries[manifest.id] = entry;
+      _order
+        ..removeWhere((e) => e.id == manifest.id)
+        ..add(entry);
+      _order.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
+      if (entry.enabled) await start(entry);
+      _emit();
+      return entry;
+    } finally {
+      if (tmp.existsSync()) {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
+
   Future<void> _extract(File zip, Directory dest) async {
-    // 解压命令按平台从事实层取：Windows 走 PowerShell Expand-Archive，其它桌面平台走 unzip。
     final cmd = PlatformFacts.current().unzipCommand(zip.path, dest.path);
     if (cmd == null) {
       throw StateError('当前平台没有内置解压能力（需要系统 unzip），无法安装插件包');
@@ -470,7 +622,7 @@ class PluginHost {
     }
   }
 
-  /// 插件包内容摘要，用于安装前展示体积与文件数。
+  /// 插件包内容摘要，保留供历史测试使用。
   static Future<String> digestOf(File zip) async {
     final bytes = await zip.readAsBytes();
     final h = sha256.convert(bytes).toString().substring(0, 16);

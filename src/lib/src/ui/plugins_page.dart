@@ -1,21 +1,20 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
 import '../framework/platform/file_picker.dart';
 import '../framework/platform/platform_facts.dart';
 import '../framework/platform/platform_shell.dart';
-import 'path_prompt.dart';
 import '../framework/plugin/plugin_host.dart';
 import '../framework/plugin/plugin_manifest.dart';
+import 'path_prompt.dart';
 
 /// 插件管理。
 ///
-/// 插件是独立可执行文件 + `manifest.json`，放在
-/// `%LOCALAPPDATA%\音乐\plugins\<id>\`。三条安装路径（参考落雪音乐等播放器的
-/// 「自定义源」交互）：**本地导入**（选文件）、**在线导入**（粘贴地址）、
-/// 以及把包直接丢进插件目录后重扫。插件可独立升级，不需要更新主程序。
+/// 插件是可独立分发的 JavaScript 脚本（`.js`），由 QuickJS 引擎在 Windows /
+/// Android 上动态加载，主程序不包含任何在线音源实现。三条安装路径（参考
+/// MusicFree / 落雪音乐「自定义源」交互）：**从文件导入**、**从地址导入**，
+/// 以及官方插件一键安装；插件可独立开关、更新、卸载，不需要重装主程序。
 class PluginsPage extends StatefulWidget {
   const PluginsPage({super.key});
 
@@ -23,9 +22,10 @@ class PluginsPage extends StatefulWidget {
   State<PluginsPage> createState() => _PluginsPageState();
 }
 
+enum _InstallOrigin { local, url, official }
+
 class _PluginsPageState extends State<PluginsPage> {
   List<PluginEntry> _entries = const [];
-  List<File> _pendingZips = const [];
   bool _busy = false;
   String? _notice;
 
@@ -35,25 +35,15 @@ class _PluginsPageState extends State<PluginsPage> {
     _reload();
   }
 
-  /// 只重扫磁盘，不自动拉起进程：进程由宿主启动流程与开关负责，
-  /// 页面刷新时再拉一次会造出重复进程（历史 bug，见协同文档 D.10）。
+  /// 只重扫磁盘，不重复创建 JS 运行时：运行中的条目由宿主保持不变。
   Future<void> _reload() async {
     setState(() => _busy = true);
     try {
       final host = PluginHost.instance;
       await host.scan();
-      final dir = Directory(host.pluginsDir);
-      final zips = dir.existsSync()
-          ? dir
-              .listSync()
-              .whereType<File>()
-              .where((f) => f.path.toLowerCase().endsWith('.zip'))
-              .toList()
-          : <File>[];
       if (!mounted) return;
       setState(() {
         _entries = host.entries;
-        _pendingZips = zips;
         _busy = false;
       });
     } catch (e) {
@@ -65,26 +55,59 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
-  Future<void> _install(File zip) async {
+  Future<void> _installScriptText(String script, String name) async {
     setState(() {
       _busy = true;
-      _notice = '正在安装 ${zip.uri.pathSegments.last}…';
+      _notice = '正在安装 $name…';
     });
     try {
-      final host = PluginHost.instance;
-      final entry = await host.installZip(zip);
-      // 装完清掉插件目录里的待安装包，否则每次刷新都还会挂在「待安装」。
-      final pluginDir = Directory(host.pluginsDir).absolute.path.toLowerCase();
-      if (zip.absolute.parent.path.toLowerCase() == pluginDir) {
-        try {
-          zip.deleteSync();
-        } catch (_) {}
-      }
+      final entry =
+          await PluginHost.instance.installScript(script, fileName: name);
       if (!mounted) return;
-      setState(() => _notice = '已安装 ${entry.manifest.name} ${entry.manifest.version}');
+      setState(() => _notice =
+          '已安装 ${entry.manifest.name} ${entry.manifest.version}');
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice = '安装失败：$e');
+    } finally {
+      await _reload();
+    }
+  }
+
+  Future<void> _installFromUrl(String url) async {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _notice = '正在下载并安装插件脚本…';
+    });
+    try {
+      final entry = await PluginHost.instance.installScriptUrl(trimmed);
+      if (!mounted) return;
+      setState(() => _notice =
+          '已安装 ${entry.manifest.name} ${entry.manifest.version}');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _notice = '在线导入失败：$e');
+    } finally {
+      await _reload();
+    }
+  }
+
+  Future<void> _installOfficial() async {
+    setState(() {
+      _busy = true;
+      _notice = '正在下载官方插件（网易云音乐 .js）…';
+    });
+    try {
+      final entry = await PluginHost.instance.installOfficialPlugin();
+      if (!mounted) return;
+      setState(() => _notice =
+          '已安装 ${entry.manifest.name} ${entry.manifest.version}');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _notice =
+          '官方插件安装失败：$e\n可改用「＋ → 从地址导入」或「从文件导入」安装 .js 脚本');
     } finally {
       await _reload();
     }
@@ -95,7 +118,7 @@ class _PluginsPageState extends State<PluginsPage> {
     try {
       await PluginHost.instance.setEnabled(e, on);
     } catch (err) {
-      setState(() => _notice = '切换失败：$err');
+      if (mounted) setState(() => _notice = '切换失败：$err');
     } finally {
       await _reload();
     }
@@ -108,19 +131,16 @@ class _PluginsPageState extends State<PluginsPage> {
     });
     try {
       final v = await PluginHost.instance.checkUpdate(e);
+      if (!mounted) return;
       setState(() => _notice =
           v == null ? '${e.manifest.name} 已是最新（${e.manifest.version}）' : '发现 ${e.manifest.name} $v');
     } catch (err) {
-      setState(() => _notice = '检查失败：$err');
+      if (mounted) setState(() => _notice = '检查失败：$err');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  /// 续67：把「检查更新」找到的那一版下载、校验、热更进插件目录。
-  ///
-  /// 走 `PluginHost.updatePlugin`（体积 + sha256 摘要 + 包内版本三道闸门），
-  /// 成功后宿主 `changes` 会把在线请求切到新进程——主程序不动。
   Future<void> _applyUpdate(PluginEntry e) async {
     setState(() {
       _busy = true;
@@ -154,7 +174,7 @@ class _PluginsPageState extends State<PluginsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '将从插件目录删除该插件。卸载后在线音乐能力随之消失，'
+                '将从插件目录删除该插件脚本。卸载后在线音乐能力随之消失，'
                 '侧边栏「流媒体」分组会隐藏；本地曲库不受影响。',
                 style: text.bodySmall?.copyWith(height: 1.6),
               ),
@@ -197,9 +217,9 @@ class _PluginsPageState extends State<PluginsPage> {
     });
     try {
       await PluginHost.instance.uninstall(e, purgeData: purge);
-      setState(() => _notice = '已卸载 ${e.manifest.name}');
+      if (mounted) setState(() => _notice = '已卸载 ${e.manifest.name}');
     } catch (err) {
-      setState(() => _notice = '卸载失败：$err');
+      if (mounted) setState(() => _notice = '卸载失败：$err');
     } finally {
       await _reload();
     }
@@ -207,14 +227,10 @@ class _PluginsPageState extends State<PluginsPage> {
 
   Future<void> _openDir() async {
     final facts = PlatformFacts.current();
-    if (!facts.isDesktop) {
-      setState(() => _notice = '内置插件已打包在应用内，无需打开插件目录');
-      return;
-    }
+    if (!facts.isDesktop) return;
     final dir = Directory(PluginHost.instance.pluginsDir);
     try {
       if (!dir.existsSync()) dir.createSync(recursive: true);
-      // 命令按平台给（explorer / open / xdg-open），别在这里写死 explorer.exe。
       final cmd = facts.openDirCommand(dir.path);
       await Process.start(cmd.first, cmd.sublist(1));
     } catch (e) {
@@ -223,71 +239,64 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
-  /// 本地导入：选一个 zip 直接安装（不必先放进插件目录）。
-  ///
-  /// 没有原生对话框的平台（macOS/Linux）退回「手动输入路径」——
-  /// 以前这里直接 return 并提示「暂不支持」，等于功能死掉（S2.3 第二批）。
+  /// 本地导入：桌面走系统文件对话框；Android 走 SAF ACTION_OPEN_DOCUMENT；
+  /// 其它桌面平台退回手动输入路径。
   Future<void> _importLocal() async {
-    final String? path;
-    if (PlatformShell.instance.hasNativeFileDialog) {
-      path = await pickFile(
-        title: '选择插件包',
-        filter: '插件包 (*.zip)',
-        pattern: '*.zip',
-        initialDir: PluginHost.instance.pluginsDir,
-      );
+    String? script;
+    String name = 'plugin.js';
+    if (PlatformShell.instance.hasPluginFilePicker) {
+      final picked = await PlatformShell.instance.pickPluginFile();
+      if (picked == null) return;
+      script = picked['content'];
+      name = picked['name'] ?? name;
     } else {
-      path = await promptPath(
-        context,
-        title: '安装插件包',
-        hint: '/home/you/Download/example-plugin-2026.01.01.zip',
-        initial: PluginHost.instance.pluginsDir,
-      );
+      final String? path;
+      if (PlatformShell.instance.hasNativeFileDialog) {
+        path = await pickFile(
+          title: '选择插件脚本',
+          filter: 'JavaScript 插件 (*.js)',
+          pattern: '*.js',
+          initialDir: PluginHost.instance.pluginsDir,
+        );
+      } else {
+        path = await promptPath(
+          context,
+          title: '导入插件脚本',
+          hint: '/home/you/Download/netease.js',
+          initial: PluginHost.instance.pluginsDir,
+        );
+      }
+      if (path == null || path.isEmpty) return;
+      final file = File(path);
+      if (!file.existsSync()) {
+        setState(() => _notice = '文件不存在：$path');
+        return;
+      }
+      try {
+        if (file.lengthSync() > PluginHost.maxScriptBytes) {
+          setState(() => _notice = '脚本文件过大（超过 2MB）');
+          return;
+        }
+        script = await file.readAsString();
+        name = file.uri.pathSegments.isEmpty
+            ? 'plugin.js'
+            : file.uri.pathSegments.last;
+      } catch (e) {
+        setState(() => _notice = '读取脚本失败：$e');
+        return;
+      }
     }
-    if (path == null || path.isEmpty) return;
-    final file = File(path);
-    if (!file.existsSync()) {
-      setState(() => _notice = '文件不存在：$path');
+    if (script == null || script.trim().isEmpty) {
+      setState(() => _notice = '脚本内容为空或读取被取消');
       return;
     }
-    await _install(file);
+    await _installScriptText(script, name);
   }
 
-  /// 在线导入：粘贴地址 → 下载到插件目录 → 落到「待安装」由用户确认。
-  ///
-  /// 不在下载后自动安装：包来自网络，先让用户看到文件名与体积再点安装，
-  /// 和落雪音乐的「在线导入后需勾选启用」是同一层确认语义。
   Future<void> _importUrl() async {
     final url = await _askUrl();
     if (url == null || url.trim().isEmpty) return;
-    setState(() {
-      _busy = true;
-      _notice = '正在下载插件包…';
-    });
-    try {
-      final res = await http
-          .get(Uri.parse(url.trim()))
-          .timeout(const Duration(seconds: 30));
-      if (res.statusCode != 200) throw 'HTTP ${res.statusCode}';
-      final bytes = res.bodyBytes;
-      if (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4B) {
-        throw '不是有效的 zip 包（缺少 ZIP 头）';
-      }
-      final dir = Directory(PluginHost.instance.pluginsDir);
-      if (!dir.existsSync()) dir.createSync(recursive: true);
-      final segs = Uri.parse(url.trim()).pathSegments;
-      final rawName = segs.isEmpty ? '' : segs.last;
-      final name = rawName.toLowerCase().endsWith('.zip')
-          ? rawName
-          : 'plugin-${DateTime.now().millisecondsSinceEpoch}.zip';
-      final file = File('${dir.path}${Platform.pathSeparator}$name');
-      await file.writeAsBytes(bytes, flush: true);
-      setState(() => _notice = '已下载 $name（${(bytes.length / 1024).toStringAsFixed(0)} KB），点「待安装」条目完成安装');
-    } catch (e) {
-      setState(() => _notice = '下载失败：$e');
-    } finally {
-      await _reload();
-    }
+    await _installFromUrl(url);
   }
 
   Future<String?> _askUrl() async {
@@ -295,13 +304,14 @@ class _PluginsPageState extends State<PluginsPage> {
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('在线导入插件'),
+        title: const Text('从地址导入插件'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '粘贴插件包（.zip）的下载地址。下载完成后在「待安装」里确认安装。',
+              '粘贴插件脚本（.js）的下载地址，例如 GitHub Release 的插件直链。'
+              '下载后会校验脚本元数据并立即安装。',
               style: Theme.of(ctx).textTheme.bodySmall?.copyWith(height: 1.6),
             ),
             const SizedBox(height: 12),
@@ -309,8 +319,8 @@ class _PluginsPageState extends State<PluginsPage> {
               controller: ctrl,
               autofocus: true,
               decoration: const InputDecoration(
-                labelText: '下载地址',
-                hintText: 'https://…/example-plugin-2026.01.01.zip',
+                labelText: '脚本地址',
+                hintText: 'https://…/netease.js',
                 border: OutlineInputBorder(),
               ),
               onSubmitted: (v) => Navigator.of(ctx).pop(v),
@@ -337,47 +347,62 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final facts = PlatformFacts.current();
-    final isDesktop = facts.isDesktop;
+    final isDesktop = PlatformFacts.current().isDesktop;
+    final hasOfficial = _entries.any((e) => e.id == 'netease');
     return Scaffold(
       appBar: AppBar(
         title: const Text('插件'),
         actions: [
-          if (isDesktop)
-            PopupMenuButton<String>(
-              enabled: !_busy,
-              icon: const Icon(Icons.add_rounded),
-              tooltip: '添加插件',
-              onSelected: (v) {
-                if (v == 'file') {
+          PopupMenuButton<_InstallOrigin>(
+            enabled: !_busy,
+            icon: const Icon(Icons.add_rounded),
+            tooltip: '添加插件',
+            onSelected: (v) {
+              switch (v) {
+                case _InstallOrigin.local:
                   _importLocal();
-                } else if (v == 'url') {
+                  break;
+                case _InstallOrigin.url:
                   _importUrl();
-                }
-              },
-              itemBuilder: (ctx) => const [
-                PopupMenuItem(
-                  value: 'file',
-                  child: Row(
-                    children: [
-                      Icon(Icons.upload_file_rounded, size: 20),
-                      SizedBox(width: 12),
-                      Text('从文件导入'),
-                    ],
-                  ),
+                  break;
+                case _InstallOrigin.official:
+                  _installOfficial();
+                  break;
+              }
+            },
+            itemBuilder: (ctx) => const [
+              PopupMenuItem(
+                value: _InstallOrigin.local,
+                child: Row(
+                  children: [
+                    Icon(Icons.upload_file_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('从文件导入 .js'),
+                  ],
                 ),
-                PopupMenuItem(
-                  value: 'url',
-                  child: Row(
-                    children: [
-                      Icon(Icons.link_rounded, size: 20),
-                      SizedBox(width: 12),
-                      Text('从地址导入'),
-                    ],
-                  ),
+              ),
+              PopupMenuItem(
+                value: _InstallOrigin.url,
+                child: Row(
+                  children: [
+                    Icon(Icons.link_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('从地址导入 .js'),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              PopupMenuItem(
+                value: _InstallOrigin.official,
+                child: Row(
+                  children: [
+                    Icon(Icons.verified_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('安装官方网易云插件'),
+                  ],
+                ),
+              ),
+            ],
+          ),
           IconButton(
             onPressed: _busy ? null : () => _reload(),
             icon: const Icon(Icons.refresh_rounded),
@@ -395,9 +420,8 @@ class _PluginsPageState extends State<PluginsPage> {
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: [
           Text(
-            '内置在线源随主程序在所有平台统一提供，无需下载 exe 或 zip，'
-            '可在下方开启或关闭。桌面端仍支持从右上角「＋」导入第三方插件包。'
-            '在线能力只由插件提供，关闭全部插件后不显示在线分组。',
+            '插件是可独立分发的 JavaScript 脚本（.js），由 QuickJS 引擎在 Windows 与 Android 上动态加载，'
+            '主程序不打包任何在线音源。导入后会自动生成插件目录与清单，可随时开关、更新、卸载。',
             style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.6),
           ),
           if (_busy) ...[
@@ -417,9 +441,13 @@ class _PluginsPageState extends State<PluginsPage> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline_rounded,
-                      size: 18, color: scheme.onSecondaryContainer),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Icon(Icons.info_outline_rounded,
+                        size: 18, color: scheme.onSecondaryContainer),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(_notice!,
@@ -430,24 +458,61 @@ class _PluginsPageState extends State<PluginsPage> {
               ),
             ),
           ],
-          const SizedBox(height: 16),
-          if (_pendingZips.isNotEmpty) ...[
-            _card(context, '待安装', [
-              for (final z in _pendingZips)
-                ListTile(
-                  leading: Icon(Icons.inventory_2_outlined, color: scheme.primary),
-                  title: Text(z.uri.pathSegments.last,
-                      style: const TextStyle(fontSize: 14)),
-                  subtitle: Text(
-                      '${(z.lengthSync() / 1024).toStringAsFixed(0)} KB · 点击安装',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
-                  trailing: const Icon(Icons.download_rounded, size: 20),
-                  onTap: _busy ? null : () => _install(z),
-                ),
-            ]),
+          if (!hasOfficial) ...[
             const SizedBox(height: 16),
+            _card(context, '官方插件', [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: scheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.cloud_download_rounded,
+                              color: scheme.onPrimaryContainer),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('网易云音乐',
+                                  style: text.titleSmall
+                                      ?.copyWith(fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 2),
+                              Text('官方 JavaScript 插件 · Windows / Android 通用',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: scheme.onSurfaceVariant)),
+                            ],
+                          ),
+                        ),
+                        FilledButton(
+                          onPressed: _busy ? null : _installOfficial,
+                          child: const Text('一键安装'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '从 GitHub Release 下载 netease.js 并安装（与本地/在线导入的是同一份脚本）；'
+                      '也可用右上角「＋」导入自行分发的 .js 插件。',
+                      style: text.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant, height: 1.6),
+                    ),
+                  ],
+                ),
+              ),
+            ]),
           ],
+          const SizedBox(height: 16),
           if (_entries.isEmpty)
             _card(context, '已安装', [
               Padding(
@@ -461,16 +526,27 @@ class _PluginsPageState extends State<PluginsPage> {
                     Text(
                       '在线音乐能力由插件提供。装一个在线源插件，侧边栏才会出现'
                       '「流媒体」分组（发现 / 我的歌单 / 播客·听书 / 搜索）。\n\n'
-                      '三种安装方式：右上角「＋ → 从文件导入」选 .zip；'
-                      '「＋ → 从地址导入」粘贴下载链接；或把包放进插件目录后点刷新。',
+                      '安装方式：点上方「官方插件 → 一键安装」；或右上角「＋ → 从文件导入 .js」'
+                      '选择脚本文件；或使用「从地址导入 .js」粘贴下载链接。',
                       style: text.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant, height: 1.6),
                     ),
                     const SizedBox(height: 14),
-                    FilledButton.icon(
-                      onPressed: _busy ? null : _importLocal,
-                      icon: const Icon(Icons.upload_file_rounded, size: 18),
-                      label: const Text('从文件导入'),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _busy ? null : _importLocal,
+                          icon: const Icon(Icons.upload_file_rounded, size: 18),
+                          label: const Text('从文件导入'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _importUrl,
+                          icon: const Icon(Icons.link_rounded, size: 18),
+                          label: const Text('从地址导入'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -533,9 +609,15 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            'v${m.version} · ${e.builtin ? '跨平台内置' : '协议 ${m.protocol}'} · ${m.id}',
+            'v${m.version} · JavaScript 插件 · ${m.id}',
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
+          if (m.description.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(m.description,
+                style: TextStyle(
+                    fontSize: 12, color: scheme.onSurfaceVariant, height: 1.5)),
+          ],
           if (m.capabilities.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(
@@ -581,28 +663,28 @@ class _PluginsPageState extends State<PluginsPage> {
                         style: const TextStyle(fontSize: 12)),
                   ),
                 ),
-              if (!e.builtin) ...[
-                const Spacer(),
-                if (e.state == PluginState.failed)
-                  TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () async {
-                            try {
-                              await PluginHost.instance.start(e);
-                            } catch (err) {
+              const Spacer(),
+              if (e.state == PluginState.failed)
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          try {
+                            await PluginHost.instance.start(e);
+                          } catch (err) {
+                            if (mounted) {
                               setState(() => _notice = '启动失败：$err');
                             }
-                            await _reload();
-                          },
-                    child: const Text('重启', style: TextStyle(fontSize: 12)),
-                  ),
-                TextButton(
-                  onPressed: _busy ? null : () => _confirmUninstall(e),
-                  child: Text('卸载',
-                      style: TextStyle(fontSize: 12, color: scheme.error)),
+                          }
+                          await _reload();
+                        },
+                  child: const Text('重启', style: TextStyle(fontSize: 12)),
                 ),
-              ],
+              TextButton(
+                onPressed: _busy ? null : () => _confirmUninstall(e),
+                child: Text('卸载',
+                    style: TextStyle(fontSize: 12, color: scheme.error)),
+              ),
             ],
           ),
         ],

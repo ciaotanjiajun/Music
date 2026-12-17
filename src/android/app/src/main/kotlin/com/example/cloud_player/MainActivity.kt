@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
@@ -26,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingOverlayResult: MethodChannel.Result? = null
     private var pendingDirectoryResult: MethodChannel.Result? = null
+    private var pendingPluginFileResult: MethodChannel.Result? = null
     private var pendingInstallPath: String? = null
     private var channel: MethodChannel? = null
 
@@ -56,6 +58,8 @@ class MainActivity : FlutterActivity() {
         pendingPermissionResult = null
         pendingDirectoryResult?.success(null)
         pendingDirectoryResult = null
+        pendingPluginFileResult?.success(null)
+        pendingPluginFileResult = null
         pendingInstallPath = null
         super.onDestroy()
     }
@@ -65,6 +69,7 @@ class MainActivity : FlutterActivity() {
             "requestAudioPermission" -> requestAudioPermission(result)
             "ensureOverlayPermission" -> ensureOverlayPermission(result)
             "pickDirectory" -> pickDirectory(result)
+            "pickPluginFile" -> pickPluginFile(result)
             "openUrl" -> openUrl(call.argument<String>("url") ?: "", result)
             "installApk" -> installApk(call.argument<String>("path") ?: "", result)
 
@@ -224,6 +229,24 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /// 打开系统文件管理器（SAF）选择一个 `.js` 插件脚本并读出文本。
+    private fun pickPluginFile(result: MethodChannel.Result) {
+        pendingPluginFileResult?.success(null)
+        pendingPluginFileResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_PLUGIN_FILE)
+        } catch (_: Throwable) {
+            pendingPluginFileResult = null
+            result.success(null)
+        }
+    }
+
     private fun treeUriToPath(uri: Uri): String? {
         val docId = try {
             DocumentsContract.getTreeDocumentId(uri)
@@ -350,6 +373,44 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
             }
+        } else if (requestCode == REQUEST_PLUGIN_FILE) {
+            val result = pendingPluginFileResult
+            if (result != null) {
+                pendingPluginFileResult = null
+                val uri = data?.data
+                if (resultCode != Activity.RESULT_OK || uri == null) {
+                    result.success(null)
+                } else {
+                    try {
+                        var name = "plugin.js"
+                        try {
+                            contentResolver.query(
+                                uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                            )?.use { c ->
+                                if (c.moveToFirst()) {
+                                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                    if (idx >= 0) {
+                                        val n = c.getString(idx)
+                                        if (!n.isNullOrBlank()) name = n
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        }
+                        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        if (bytes == null || bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) {
+                            result.success(null)
+                        } else {
+                            val map = HashMap<String, Any>()
+                            map["name"] = name
+                            map["content"] = String(bytes, Charsets.UTF_8)
+                            result.success(map)
+                        }
+                    } catch (_: Throwable) {
+                        result.success(null)
+                    }
+                }
+            }
         } else if (requestCode == REQUEST_INSTALL_PERMISSION) {
             val path = pendingInstallPath
             pendingInstallPath = null
@@ -383,5 +444,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_OVERLAY_PERMISSION = 9003
         private const val REQUEST_DIRECTORY = 9004
         private const val REQUEST_INSTALL_PERMISSION = 9005
+        private const val REQUEST_PLUGIN_FILE = 9006
     }
 }
