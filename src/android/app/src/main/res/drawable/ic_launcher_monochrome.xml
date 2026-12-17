@@ -1,17 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 13+ themed icon layer; system tints this monochrome silhouette. -->
+<!-- Android 13+ themed icon layer: vinyl record rings + spindle, system tints silhouette. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:translateX="21"
-        android:translateY="19"
-        android:scaleX="2.75"
-        android:scaleY="2.75">
-        <path
-            android:fillColor="#000000"
-            android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
-    </group>
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="4.6"
+        android:pathData="M54,27 C68.912,27 81,39.088 81,54 C81,68.912 68.912,81 54,81 C39.088,81 27,68.912 27,54 C27,39.088 39.088,27 54,27 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2.2"
+        android:pathData="M54,35 C64.493,35 73,43.507 73,54 C73,64.493 64.493,73 54,73 C43.507,73 35,64.493 35,54 C35,43.507 43.507,35 54,35 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M54,45.5 C58.694,45.5 62.5,49.306 62.5,54 C62.5,58.694 58.694,62.5 54,62.5 C49.306,62.5 45.5,58.694 45.5,54 C45.5,49.306 49.306,45.5 54,45.5 Z" />
 </vector>

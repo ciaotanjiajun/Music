@@ -605,16 +605,18 @@ class PlayerController extends ChangeNotifier {
           remainMs <= 5500) {
         _beginCrossfade(remainMs);
       }
-      // 淡入淡出（未开智能过渡时）：曲末 2.5s 内顺序渐弱，下一首起播再淡入。
+      // 淡入淡出（与智能过渡互斥）：按设置的 1–12 秒时长曲末渐弱，下一首起播再渐强。
+      final fadeSec = AppSettings.instance.fadeDurationSeconds.clamp(1, 12);
+      final fadeWindowMs = fadeSec * 1000;
       if (!AppSettings.instance.smartFade &&
           AppSettings.instance.fadeInOut &&
           !_crossfading &&
           remainMs > 0) {
-        if (remainMs > 2800) {
+        if (remainMs > fadeWindowMs + 300) {
           _fadeOutSongId = -1;
         } else if (_fadeOutSongId != song.id) {
           _fadeOutSongId = song.id;
-          _ramp(_activeLevel, 0.0, remainMs.clamp(400, 2500));
+          _ramp(_activeLevel, 0.0, remainMs.clamp(400, fadeWindowMs));
         }
       }
     }
@@ -627,7 +629,9 @@ class PlayerController extends ChangeNotifier {
     if (!_crossfading && _fadeInSongId != song.id) {
       _fadeInSongId = song.id;
       if (fadeOn) {
-        _ramp(_activeLevel, 1.0, 1200);
+        final fadeMs =
+            AppSettings.instance.fadeDurationSeconds.clamp(1, 12) * 1000;
+        _ramp(_activeLevel, 1.0, fadeMs);
       } else if (_activeLevel != 1.0) {
         _writeActiveLevel(1.0);
       }
@@ -779,7 +783,9 @@ class PlayerController extends ChangeNotifier {
     _fadeInSongId = song.id;
     _fadeOutSongId = -1;
     if (AppSettings.instance.fadeInOut) {
-      _ramp(_activeLevel, 1.0, 1200);
+      final fadeMs =
+          AppSettings.instance.fadeDurationSeconds.clamp(1, 12) * 1000;
+      _ramp(_activeLevel, 1.0, fadeMs);
     } else if (_activeLevel != 1.0) {
       // 即便关闭淡入淡出，也绝不能把上一首的残留在 0 电平带进新歌。
       _writeActiveLevel(1.0);
