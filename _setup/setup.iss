@@ -1,11 +1,11 @@
 #define AppName "音乐"
 ; 版本号口径：CalVer 日期版 · 正式版 / debug 版双通道（见 src\lib\src\app_version.dart）
-; 正式版只有日期（2026.12.18）；debug 版在日期后加 .1（2026.12.18.1）。
+; 正式版只有日期（2026.12.19）；debug 版在日期后加 .N（N = 当天第 N 版，如 2026.12.19.2）。
 ; 一律用 _setup\set_version.ps1 -Channel release|debug 写入，勿手改。
 ; AppFull = 用户可见版本（文件名用）；AppVer4 = 安装包资源四段版本（正式版补 .0）。
 #define AppVersion "2026.12.19"
-#define AppFull "2026.12.19.1"
-#define AppVer4 "2026.12.19.1"
+#define AppFull "2026.12.19.2"
+#define AppVer4 "2026.12.19.2"
 #define AppExeName "music.exe"
 #define SrcDir "D:\music\程序"
 

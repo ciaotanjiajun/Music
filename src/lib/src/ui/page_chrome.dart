@@ -214,6 +214,28 @@ class PageTonalAction extends StatelessWidget {
   }
 }
 
+/// 让 PageView 的页签页在滑走 / 切走之后保持存活（不丢已加载数据与滚动位置）。
+class KeepAlivePage extends StatefulWidget {
+  const KeepAlivePage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
 /// 页面级分段导航（本地曲库的六个页签、插件页的发现/歌单/播客/搜索）。
 ///
 /// 2026-12-19：去掉 SegmentedButton 的外框与竖分割线，改成无边框胶囊页签，
@@ -371,6 +393,163 @@ class PageSectionTitle extends StatelessWidget {
         ),
         if (trailing != null) trailing!,
       ],
+    );
+  }
+}
+
+/// 页面级搜索框：本地曲库与在线搜索页共用同一套外观。
+///
+/// 圆角胶囊、surfaceContainerHigh 填充、无描边；左右留白与 [kPageGutter] 对齐，
+/// 高度、字号、图标尺寸不随页面变化。右侧操作统一走 [PageSearchAction]。
+class PageSearchField extends StatelessWidget {
+  const PageSearchField({
+    super.key,
+    required this.controller,
+    required this.hintText,
+    this.onChanged,
+    this.onSubmitted,
+    this.suffixIcon,
+    this.autofocus = false,
+    this.padding = const EdgeInsets.fromLTRB(kPageGutter, 2, kPageGutter, 8),
+  });
+
+  final TextEditingController controller;
+  final String hintText;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final Widget? suffixIcon;
+  final bool autofocus;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(26);
+    final border = OutlineInputBorder(
+      borderRadius: radius,
+      borderSide: BorderSide.none,
+    );
+    return Padding(
+      padding: padding,
+      child: TextField(
+        controller: controller,
+        autofocus: autofocus,
+        textInputAction: TextInputAction.search,
+        onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        style: const TextStyle(fontSize: 15),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hintText,
+          hintStyle: TextStyle(fontSize: 14.5, color: scheme.onSurfaceVariant),
+          contentPadding: const EdgeInsets.symmetric(vertical: 15),
+          prefixIcon: Icon(Icons.search_rounded,
+              size: 21, color: scheme.onSurfaceVariant),
+          prefixIconConstraints:
+              const BoxConstraints(minWidth: 46, minHeight: 46),
+          suffixIcon: suffixIcon,
+          suffixIconConstraints:
+              const BoxConstraints(minWidth: 44, minHeight: 44),
+          filled: true,
+          fillColor: scheme.surfaceContainerHigh,
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border,
+        ),
+      ),
+    );
+  }
+}
+
+/// 搜索框右侧的图标按钮（清除 / 搜索语法等），两页统一 40dp 热区与 19dp 图标。
+class PageSearchAction extends StatelessWidget {
+  const PageSearchAction({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.iconSize = 19,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+      iconSize: iconSize,
+      color: scheme.onSurfaceVariant,
+      icon: Icon(icon, size: iconSize),
+    );
+  }
+}
+
+/// 页面级空态 / 无结果态：本地曲库与在线搜索页共用同一套居中排版。
+///
+/// 56dp 图标 + 16dp w700 标题 + 13.5dp 说明 + 可选胶囊操作按钮。
+class PageEmptyState extends StatelessWidget {
+  const PageEmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.actions = const <Widget>[],
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 56, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text(title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700)),
+              if (subtitle != null && subtitle!.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  subtitle!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.45,
+                      color: scheme.onSurfaceVariant),
+                ),
+              ],
+              if (actions.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: actions,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

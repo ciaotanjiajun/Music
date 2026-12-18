@@ -292,6 +292,7 @@ class AndroidShell extends PlatformShell {
     bool onTop = true,
     int style = 1,
     int weight = 2,
+    bool locked = false,
   }) {
     _fire('floatConfig', {
       'fontSize': fontSize,
@@ -300,6 +301,7 @@ class AndroidShell extends PlatformShell {
       'onTop': onTop,
       'style': style,
       'weight': weight,
+      'locked': locked,
     });
   }
 

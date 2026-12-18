@@ -169,6 +169,7 @@ abstract class PlatformShell {
     bool onTop = true,
     int style = 1,
     int weight = 2,
+    bool locked = false,
   });
 
   Map<String, int>? floatGetConfig();

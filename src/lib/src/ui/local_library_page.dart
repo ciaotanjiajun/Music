@@ -52,6 +52,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   final LibraryService _lib = LibraryService.instance;
   final LocalPlaylistService _lists = LocalPlaylistService.instance;
   final TextEditingController _search = TextEditingController();
+  final PageController _page = PageController();
+  int? _animatingToTab;
 
   int _tab = 0;
   String _query = '';
@@ -100,6 +102,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   @override
   void dispose() {
     _search.dispose();
+    _page.dispose();
     super.dispose();
   }
 
@@ -444,55 +447,59 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
           [_lib, _lists, ResumeService.instance, AppSettings.instance]),
       builder: (context, _) {
         final scheme = Theme.of(context).colorScheme;
-        final compact = MediaQuery.sizeOf(context).width < 520;
         final currentPath = context
             .select<PlayerController, String?>((p) => p.current?.filePath);
+        final searching = _query.trim().isNotEmpty;
+        final emptyLibrary = _lib.count == 0 &&
+            !searching &&
+            !(_lib.scanning && _lib.scanTotal > 0);
+        final canSwipeTabs = _booted &&
+            !emptyLibrary &&
+            _folder == null &&
+            !searching &&
+            !_selection.active;
+        Widget? overlay;
+        if (!_booted) {
+          overlay = const Center(child: CircularProgressIndicator());
+        } else if (emptyLibrary) {
+          // 静默重扫（文件监听触发）没有进度可报，不要拿它去顶掉空态。
+          overlay = _empty();
+        } else if (_folder != null || searching) {
+          overlay = _content(context, scheme, currentPath);
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _header(context, scheme),
             if (_lib.scanning && _lib.scanTotal > 0) _scanBar(scheme),
             if (_lib.error != null) _errorBar(scheme, _lib.error!),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-              child: TextField(
-                controller: _search,
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: '搜索歌曲、歌手、专辑',
-                  hintStyle: TextStyle(
-                    fontSize: compact ? 14 : 14,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                  prefixIcon: const Icon(Icons.search_rounded, size: 21),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '清除',
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () {
-                            _search.clear();
-                            setState(() {
-                              _query = '';
-                              _selection = LocalSelection.idle;
-                            });
-                          },
-                        ),
-                  filled: true,
-                  fillColor: scheme.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(26),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-                textInputAction: TextInputAction.search,
-                onSubmitted: _rememberSearch,
-                onChanged: (v) => setState(() {
-                  _query = v;
-                  if (_selection.active) _selection = LocalSelection.idle;
-                }),
-              ),
+            // 与在线插件页保持一致：页头 → 页签 → 搜索框 → 内容。
+            if (_folder == null) _tabsRow(),
+            PageSearchField(
+              controller: _search,
+              hintText: '搜索歌曲、歌手、专辑',
+              onSubmitted: _rememberSearch,
+              onChanged: (v) => setState(() {
+                _query = v;
+                if (_selection.active) _selection = LocalSelection.idle;
+              }),
+              suffixIcon: _query.isEmpty
+                  ? PageSearchAction(
+                      icon: Icons.tune_rounded,
+                      tooltip: '搜索语法',
+                      onPressed: _openSearchSyntax,
+                    )
+                  : PageSearchAction(
+                      icon: Icons.close_rounded,
+                      tooltip: '清除',
+                      onPressed: () {
+                        _search.clear();
+                        setState(() {
+                          _query = '';
+                          _selection = LocalSelection.idle;
+                        });
+                      },
+                    ),
             ),
             _searchHintRow(scheme),
             _searchHistoryBar(),
@@ -501,13 +508,33 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               builder: (context, _) =>
                   _resumeCard(context, scheme) ?? const SizedBox.shrink(),
             ),
-            if (!_booted)
-              const Expanded(child: Center(child: CircularProgressIndicator()))
-            // 静默重扫（文件监听触发）没有进度可报，不要拿它去顶掉空态。
-            else if (_lib.count == 0 && !(_lib.scanning && _lib.scanTotal > 0))
-              Expanded(child: _empty(context, scheme))
-            else
-              Expanded(child: _content(context, scheme, currentPath)),
+            Expanded(
+              child: Stack(
+                children: [
+                  PageView.builder(
+                    controller: _page,
+                    physics: canSwipeTabs
+                        ? const PageScrollPhysics()
+                        : const NeverScrollableScrollPhysics(),
+                    itemCount: 6,
+                    onPageChanged: _onTabPageChanged,
+                    itemBuilder: (context, i) => KeepAlivePage(
+                      child: KeyedSubtree(
+                        key: ValueKey('local-tab-$i'),
+                        child: _tabContent(context, scheme, currentPath, i),
+                      ),
+                    ),
+                  ),
+                  if (overlay != null)
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: Theme.of(context).scaffoldBackgroundColor,
+                        child: overlay,
+                      ),
+                    ),
+                ],
+              ),
+            ),
             if (_selection.active && _canSelect) _selectionBar(),
           ],
         );
@@ -517,38 +544,27 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   // ------------------------------------------------------------ 头部
 
-  /// 搜索框下的轻量工具行：只保留「多选 / 搜索语法」，不再堆示例和筛选说明。
+  /// 搜索框下的轻量工具行：只保留「多选」；「搜索语法」收进搜索框右侧按钮。
   Widget _searchHintRow(ColorScheme scheme) {
-    final showSelect = !_selection.active && _canSelect && _selectionPool().isNotEmpty;
-    if (!showSelect && _selection.active) return const SizedBox.shrink();
+    final showSelect =
+        !_selection.active && _canSelect && _selectionPool().isNotEmpty;
+    if (!showSelect) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 12, 2),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          if (showSelect)
-            TextButton(
-              key: const ValueKey('local-selection-enter'),
-              onPressed: _enterSelection,
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                minimumSize: const Size(0, 34),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-              ),
-              child: const Text('多选', style: TextStyle(fontSize: 13)),
+          TextButton(
+            key: const ValueKey('local-selection-enter'),
+            onPressed: _enterSelection,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              minimumSize: const Size(0, 34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
             ),
-          if (!_selection.active)
-            TextButton(
-              onPressed: _openSearchSyntax,
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                minimumSize: const Size(0, 34),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-              ),
-              child: const Text('搜索语法', style: TextStyle(fontSize: 13)),
-            ),
+            child: const Text('多选', style: TextStyle(fontSize: 13)),
+          ),
         ],
       ),
     );
@@ -614,14 +630,14 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         onPressed: () => _shuffle(current),
         icon: Icons.shuffle_rounded,
       ));
-    } else {
+    } else if (_lib.count > 0) {
       actions.add(PagePrimaryAction(
         label: '全部播放',
-        onPressed: _lib.count == 0 ? null : () => _play(_lib.tracks, 0),
+        onPressed: () => _play(_lib.tracks, 0),
       ));
       actions.add(PageTonalAction(
         tooltip: '随机播放',
-        onPressed: _lib.count == 0 ? null : () => _shuffle(_lib.tracks),
+        onPressed: () => _shuffle(_lib.tracks),
         icon: Icons.shuffle_rounded,
       ));
       actions.add(PageTonalAction(
@@ -719,6 +735,64 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   // ------------------------------------------------------------ 内容
 
+  /// 页签行：位置与在线插件页一致（页头下方、搜索框上方）。
+  Widget _tabsRow() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(kPageGutter, 2, 12, 10),
+      child: Row(
+        children: [
+          // 6 个页签在 360dp 竖屏放不下：PageTabs 内部横向滚动；
+          // 轻量胶囊无外框，与内容区连成一体。
+          Expanded(
+            child: PageTabs(
+              labels: const ['歌曲', '专辑', '艺术家', '文件夹', '歌单', '最近'],
+              selected: _tab,
+              onSelected: _selectTab,
+            ),
+          ),
+          if (_tab == 0 && _query.trim().isEmpty) ...[
+            const SizedBox(width: 4),
+            _sortButton(),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 切换页签时同时清空搜索词，避免出现「换了页签仍显示搜索结果」的错位。
+  /// 点页签时驱动 PageView 动画；左右滑时由 PageView 回调，不再反向滚动。
+  void _selectTab(int i, {bool fromSwipe = false}) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final changed = i != _tab;
+    setState(() {
+      _tab = i;
+      _selection = LocalSelection.idle;
+      if (_query.isNotEmpty) {
+        _search.clear();
+        _query = '';
+      }
+    });
+    if (!fromSwipe && changed && _page.hasClients) {
+      _animatingToTab = i;
+      _page
+          .animateToPage(
+            i,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (_animatingToTab == i) _animatingToTab = null;
+      });
+    }
+  }
+
+  void _onTabPageChanged(int i) {
+    // 点页签跨多页动画会途经中间页，忽略期间回调，避免高亮在中间页闪一下。
+    if (_animatingToTab != null) return;
+    if (i == _tab) return;
+    _selectTab(i, fromSwipe: true);
+  }
+
   Widget _content(
       BuildContext context, ColorScheme scheme, String? currentPath) {
     if (_folder != null) {
@@ -727,40 +801,19 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (_query.trim().isNotEmpty) {
       return _trackList(context, _lib.search(_query), currentPath);
     }
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 12, 8),
-          child: Row(
-            children: [
-              // 6 个页签在 360dp 竖屏放不下：PageTabs 内部横向滚动；
-              // 轻量胶囊无外框，与内容区连成一体。
-              Expanded(
-                child: PageTabs(
-                  labels: const ['歌曲', '专辑', '艺术家', '文件夹', '歌单', '最近'],
-                  selected: _tab,
-                  onSelected: (i) => setState(() {
-                    _tab = i;
-                    _selection = LocalSelection.idle;
-                  }),
-                ),
-              ),
-              if (_tab == 0) ...[const SizedBox(width: 4), _sortButton()],
-            ],
-          ),
-        ),
-        Expanded(
-          child: switch (_tab) {
-            0 => _trackList(context, _lib.tracks, currentPath),
-            1 => _albumGrid(context, scheme),
-            2 => _artistList(context, scheme),
-            3 => _folderList(context, scheme),
-            4 => _playlistList(context, scheme),
-            _ => _recentList(context, currentPath),
-          },
-        ),
-      ],
-    );
+    return _tabContent(context, scheme, currentPath, _tab);
+  }
+
+  Widget _tabContent(
+      BuildContext context, ColorScheme scheme, String? currentPath, int tab) {
+    return switch (tab) {
+      0 => _trackList(context, _lib.tracks, currentPath),
+      1 => _albumGrid(context, scheme),
+      2 => _artistList(context, scheme),
+      3 => _folderList(context, scheme),
+      4 => _playlistList(context, scheme),
+      _ => _recentList(context, currentPath),
+    };
   }
 
   Widget _trackList(
@@ -861,10 +914,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   Widget _buildTrackList(
       BuildContext context, List<LocalTrack> tracks, String? currentPath) {
     if (tracks.isEmpty) {
-      return Center(
-        child: Text('没有匹配的曲目',
-            style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      return const PageEmptyState(
+        icon: Icons.search_off_rounded,
+        title: '没有匹配的曲目',
+        subtitle: '换个关键词或检查搜索语法',
       );
     }
     return ListView.builder(
@@ -1109,9 +1162,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   Widget _albumGrid(BuildContext context, ColorScheme scheme) {
     final albums = _lib.albums;
     if (albums.isEmpty) {
-      return Center(
-          child: Text('还没有识别到专辑',
-              style: TextStyle(color: scheme.onSurfaceVariant)));
+      return const PageEmptyState(
+        icon: Icons.album_outlined,
+        title: '还没有识别到专辑',
+        subtitle: '确保音乐文件里写入了专辑标签',
+      );
     }
     return GridView.builder(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -1137,9 +1192,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   Widget _artistList(BuildContext context, ColorScheme scheme) {
     final artists = _lib.artists;
     if (artists.isEmpty) {
-      return Center(
-          child: Text('还没有识别到艺术家',
-              style: TextStyle(color: scheme.onSurfaceVariant)));
+      return const PageEmptyState(
+        icon: Icons.person_outline_rounded,
+        title: '还没有识别到艺术家',
+        subtitle: '确保音乐文件里写入了歌手标签',
+      );
     }
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
@@ -1170,27 +1227,17 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       children: [
         Expanded(
           child: lists.isEmpty
-              ? Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.queue_music_rounded,
-                            size: 52, color: scheme.onSurfaceVariant),
-                        const SizedBox(height: 12),
-                        const Text('还没有歌单',
-                            style: TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 14),
-                        FilledButton.tonalIcon(
-                          onPressed: () => _newPlaylist(context),
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('新建歌单'),
-                        ),
-                      ],
+              ? PageEmptyState(
+                  icon: Icons.queue_music_rounded,
+                  title: '还没有歌单',
+                  subtitle: '新建歌单来整理本地曲目',
+                  actions: [
+                    FilledButton.tonalIcon(
+                      onPressed: () => _newPlaylist(context),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('新建歌单'),
                     ),
-                  ),
+                  ],
                 )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
@@ -1454,44 +1501,23 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     );
   }
 
-  Widget _empty(BuildContext context, ColorScheme scheme) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.library_music_outlined,
-                size: 56, color: scheme.onSurfaceVariant),
-            const SizedBox(height: 12),
-            const Text('还没有本地音乐',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            Text(
-              '添加音乐文件夹后重新扫描即可开始播放',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: _lib.scanning ? null : _lib.scan,
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('开始扫描'),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: _lib.scanning ? null : _rootsDialog,
-                  icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-                  label: const Text('指定文件夹'),
-                ),
-              ],
-            ),
-          ],
+  Widget _empty() {
+    return PageEmptyState(
+      icon: Icons.library_music_outlined,
+      title: '还没有本地音乐',
+      subtitle: '添加音乐文件夹后重新扫描即可开始播放',
+      actions: [
+        FilledButton.icon(
+          onPressed: _lib.scanning ? null : _lib.scan,
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('开始扫描'),
         ),
-      ),
+        OutlinedButton.icon(
+          onPressed: _lib.scanning ? null : _rootsDialog,
+          icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+          label: const Text('指定文件夹'),
+        ),
+      ],
     );
   }
 

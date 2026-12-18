@@ -1,13 +1,12 @@
 /// 主程序 Release 选择与 CalVer 比较（纯 Dart，续81；双通道规则见下）。
 ///
-/// 版本通道（2026-12-18 定，续101 发布口径）：
+/// 版本通道（2026-12-18 定，续101 发布口径；2026-12-19 起支持预发布序号叠加）：
 /// - **正式版**：tag 形如 `vYYYY.MM.DD`（只有日期），如 `v2026.12.18`，发普通 GitHub Release（非 prerelease）
-/// - **测试版（debug）**：tag 形如 `vYYYY.MM.DD.1`（日期后追加 `.1`），如 `v2026.12.18.1`，
-///   发 GitHub Pre-release（`prerelease=true`，带构建资产，不影响 Latest）
+/// - **测试版（debug）**：tag 形如 `vYYYY.MM.DD.N`（日期后追加预发布序号，N≥1，可叠 `.1` `.2`…），
+///   如 `v2026.12.19.2`，发 GitHub Pre-release（`prerelease=true`，带构建资产，不影响 Latest）
 ///
-/// 旧的四段序号 tag（`v2026.12.18.9` 这类）不再视为可更新版本：它们和新
-/// debug 版同形，但数字比较里会压过新的日期正式版 `2026.12.18`（9 > 0），
-/// 所以候选判定改成「三段的日期 tag，或四段且尾段恰为 1 的 debug tag」。
+/// 候选判定：三段的日期 tag（且非 prerelease），或四段且尾段为正整数的 debug tag
+/// （测试版渠道接收）。正式版渠道只认三段日期 tag，测试版 tag 不参与。
 ///
 /// 选择规则：不信任 GitHub `/releases` 列表顺序（两位数序号时代实测乱序），
 /// 扫描整个列表、按四段数字逐段比较取最大。
@@ -23,11 +22,11 @@ String normalizeAppTag(String raw) =>
 bool isStableAppReleaseTag(String tag) =>
     RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}$').hasMatch(tag.trim());
 
-/// debug 版 tag 形状：`vYYYY.MM.DD.1`（日期后追加 `.1`，且只能是 `.1`）。
+/// debug 版 tag 形状：`vYYYY.MM.DD.N`（日期后追加预发布序号，N≥1）。
 bool isDebugAppReleaseTag(String tag) =>
-    RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}\.1$').hasMatch(tag.trim());
+    RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}\.[1-9]\d*$').hasMatch(tag.trim());
 
-/// 主程序发布 tag 形状：正式版 `vYYYY.MM.DD` 或 debug 版 `vYYYY.MM.DD.1`。
+/// 主程序发布 tag 形状：正式版 `vYYYY.MM.DD` 或 debug 版 `vYYYY.MM.DD.N`。
 ///
 /// 与 `framework\plugin\plugin_release.dart` 的 `isAppReleaseTag` 同一条判据；
 /// 这里留一份是因为 `update_service.dart` 不依赖插件层。
@@ -68,7 +67,7 @@ List<int> _appVersionSegments(String v) {
 /// 从 GitHub `/releases` 返回的原始列表里选出**版本号最大**的候选主程序发布。
 ///
 /// - 跳过非 Map、`draft=true`、tag 不是「正式版 `vYYYY.MM.DD`」或「debug 版
-///   `vYYYY.MM.DD.1`」的条目（插件 tag、旧序号 tag `v2026.12.18.9` 都被排除）；
+///   `vYYYY.MM.DD.N`」的条目（插件 tag 等都被排除）；
 /// - [includeDebug] 为 false（稳定版渠道）：只认非 prerelease 的正式版 tag；
 /// - [includeDebug] 为 true（测试版渠道）：正式版与预发布 tag 都认（预发布在
 ///   GitHub 上标 prerelease，测试版客户端要能收到它）；

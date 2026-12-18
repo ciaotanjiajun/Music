@@ -54,6 +54,7 @@ class FloatLyricService extends ChangeNotifier {
       onTop: s.floatOnTop,
       style: s.floatStyle,
       weight: s.floatWeight,
+      locked: s.floatLocked,
     );
     notifyListeners();
   }

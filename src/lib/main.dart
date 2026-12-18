@@ -155,7 +155,9 @@ Future<void> main(List<String> args) async {
     MultiProvider(
       providers: [
         Provider<MusicSource>.value(value: source),
-        Provider<AppSettings>.value(value: AppSettings.instance),
+        // AppSettings 继承 ChangeNotifier：必须用 ChangeNotifierProvider 才会在
+        // notifyListeners() 时刷新依赖方（否则设置页切换要等其它重建才生效）。
+        ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
         ChangeNotifierProvider.value(value: auth),
         ChangeNotifierProvider.value(value: player),
         ChangeNotifierProvider.value(value: timer),

@@ -29,6 +29,7 @@ class AppSettings extends ChangeNotifier {
   static const _kFloatOpacity = 'app_float_opacity';
   static const _kFloatOnTop = 'app_float_on_top';
   static const _kFloatWeight = 'app_float_weight';
+  static const _kFloatLocked = 'app_float_locked';
   static const _kFloatX = 'app_float_x';
   static const _kFloatY = 'app_float_y';
   static const _kMonet = 'app_monet';
@@ -56,6 +57,7 @@ class AppSettings extends ChangeNotifier {
   double _floatOpacity = 1.0;
   bool _floatOnTop = true;
   int _floatWeight = 2;
+  bool _floatLocked = false;
   int? _floatPosX;
   int? _floatPosY;
   bool _monet = true;
@@ -105,6 +107,9 @@ class AppSettings extends ChangeNotifier {
 
   /// 悬浮歌词字粗细（0 细 ~ 4 粗）。
   int get floatWeight => _floatWeight;
+
+  /// 悬浮歌词锁定位置（Android）：锁定后窗口不拦截触摸，操作可穿透。
+  bool get floatLocked => _floatLocked;
 
   /// 悬浮歌词窗口位置（歌词卡片左上角屏幕坐标；null = 未保存过，居中开）。
   int? get floatPosX => _floatPosX;
@@ -156,6 +161,7 @@ class AppSettings extends ChangeNotifier {
     _floatOpacity = p.getDouble(_kFloatOpacity) ?? 1.0;
     _floatOnTop = p.getBool(_kFloatOnTop) ?? true;
     _floatWeight = p.getInt(_kFloatWeight) ?? 2;
+    _floatLocked = p.getBool(_kFloatLocked) ?? false;
     _floatPosX = p.getInt(_kFloatX);
     _floatPosY = p.getInt(_kFloatY);
     _monet = p.getBool(_kMonet) ?? true;
@@ -248,6 +254,14 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 锁定悬浮歌词位置（Android）：锁定后窗口设为不可触摸，点击可穿透到下方界面。
+  Future<void> setFloatLocked(bool v) async {
+    if (_floatLocked == v) return;
+    _floatLocked = v;
+    notifyListeners();
+    await ProfileStore.instance.setBool(_kFloatLocked, v);
+  }
+
   /// 保存悬浮歌词窗口位置（拖动后回写，重启时恢复）。
   Future<void> setFloatPos(int x, int y) async {
     _floatPosX = x;
@@ -269,15 +283,19 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> setCoverStyle(String v) async {
-    _coverStyle = v == 'round' ? 'round' : 'square';
-    await ProfileStore.instance.setString(_kCoverStyle, _coverStyle);
+    final next = v == 'round' ? 'round' : 'square';
+    if (_coverStyle == next) return;
+    _coverStyle = next;
+    // 先通知界面再落盘：设置页分段切换不等待异步保存，点下即选中。
     notifyListeners();
+    await ProfileStore.instance.setString(_kCoverStyle, _coverStyle);
   }
 
   Future<void> setCoverSpin(bool v) async {
+    if (_coverSpin == v) return;
     _coverSpin = v;
-    await ProfileStore.instance.setBool(_kCoverSpin, v);
     notifyListeners();
+    await ProfileStore.instance.setBool(_kCoverSpin, v);
   }
 
   Future<void> setCloseToTray(bool v) async {

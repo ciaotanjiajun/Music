@@ -52,8 +52,9 @@ class SongTags extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(left: 6),
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                height: 16,
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: _bg(scheme, key),
                   borderRadius: BorderRadius.circular(4),
@@ -61,9 +62,13 @@ class SongTags extends StatelessWidget {
                 child: Text(
                   _labels[key]!,
                   maxLines: 1,
+                  textAlign: TextAlign.center,
+                  textHeightBehavior: const TextHeightBehavior(
+                    leadingDistribution: TextLeadingDistribution.even,
+                  ),
                   style: TextStyle(
                     fontSize: 9.5,
-                    height: 1.15,
+                    height: 1.0,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.2,
                     color: _fg(scheme, key),

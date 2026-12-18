@@ -10,11 +10,10 @@
 #       -Assets @('发布\release\music-setup-2026.12.18.1.exe')
 #
 # tag 约定（双通道；更新通道靠它分流，别乱改）：
-#   主程序正式版  v<日期>    如 v2026.12.18   → 正式 Release（非 prerelease，Latest，应用内正式版更新只认这种）
-#   主程序测试版  v<日期>.1  如 v2026.12.18.1 → Pre-release（prerelease=true，带资产，非 Latest，debug 版更新认）
-#   插件正式版    <id>-v<日期>       如 netease-v2026.12.18
-#   插件测试版    <id>-v<日期>.1     如 netease-v2026.12.18.1 → Pre-release
-#   旧的四段序号 tag（v2026.12.18.9 / .10）已弃用，仅作为历史 tag 留档，程序会忽略。
+#   主程序正式版  v<日期>    如 v2026.12.19   → 正式 Release（非 prerelease，Latest，应用内正式版更新只认这种）
+#   主程序测试版  v<日期>.N  如 v2026.12.19.2 → Pre-release（prerelease=true，带资产，非 Latest，debug 版更新认；N = 当天第 N 版）
+#   插件正式版    <id>-v<日期>       如 netease-v2026.12.19
+#   插件测试版    <id>-v<日期>.N     如 netease-v2026.12.19.2 → Pre-release
 #
 # 为什么不是一条 Invoke-WebRequest 到底（续96 实测）：
 # - 当前网络到 api.github.com / uploads.github.com 会随机「远程主机强迫关闭连接」，所有 API 调用都要能重试；
@@ -57,10 +56,10 @@ if ($NotesFile) {
   $Notes = [IO.File]::ReadAllText((Join-Path $root $NotesFile), [Text.Encoding]::UTF8)
 }
 
-$isTestTag = $Tag -match '^v\d{4}\.\d{1,2}\.\d{1,2}\.1$'
+$isTestTag = $Tag -match '^v\d{4}\.\d{1,2}\.\d{1,2}\.[1-9]\d*$'
 $isStableTag = $Tag -match '^v\d{4}\.\d{1,2}\.\d{1,2}$'
 if (-not ($isTestTag -or $isStableTag)) {
-  throw "非法 tag '$Tag'：正式版应为 vYYYY.MM.DD，测试版应为 vYYYY.MM.DD.1（旧的四段序号已弃用）"
+  throw "非法 tag '$Tag'：正式版应为 vYYYY.MM.DD，测试版应为 vYYYY.MM.DD.N（N = 当天第 N 版）"
 }
 
 # 带重试的 GitHub API 调用（只把预期内的状态码当结果返回，其余状态码与网络异常都重试）

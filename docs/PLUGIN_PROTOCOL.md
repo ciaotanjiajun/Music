@@ -64,10 +64,10 @@ await musicHost.request({ url, method, headers, body })
 - 曲目：`search.tracks` / `track.detail` / `stream.resolve` / `lyric.get`
 - 歌单：`playlist.get` / `playlist.hot` / `playlist.tracks` / `playlist.create` / `playlist.subscribe` / `playlist.update` / `playlist.delete` / `playlist.reorder` / `playlist.likedIds` / `recommend.playlists`
 - 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`
-- 艺人 / 专辑 / 评论：`artist.detail` / `artist.songs` / `album.detail` / `comments.list`
+- 艺人 / 专辑 / 评论：`artist.detail` / `artist.songs` / `album.detail` / `comments.get` / `comments.add`
 - 播客：`podcast.recommend` / `podcast.episodes` / `search.podcastShows` / `podcast.detail`
 
-请求参数与返回值遵循 `PluginMusicSource` 的 DTO；`search.tracks` 返回 `{ items, total, limit, offset }`，`stream.resolve` 返回 `{ "<id>": { url, headers } }`。
+请求参数与返回值遵循 `PluginMusicSource` 的 DTO；`search.tracks` 返回 `{ items, total, limit, offset }`，`stream.resolve` 返回 `{ "<id>": { url, headers } }`，`comments.add` 接收 `{ id, content }`（需已登录，失败时抛出带可读文案的错误）。
 
 ## 5. 运行与验证
 

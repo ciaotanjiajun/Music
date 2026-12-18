@@ -156,6 +156,11 @@ class _PlayerPageState extends State<PlayerPage> {
     // 手机横屏（宽 > 高 且未到 PC 双栏阈值）：左封面 + 右信息/歌词/紧凑控制。
     final landscapeCompact = !wide && mqSize.width > mqSize.height;
     final compact = !wide;
+    // 播放页始终使用深色氛围底：由莫奈主色与深色基底调和出同色系蓝调渐变，
+    // 既保留封面的朦胧纹理，又不会像纯黑遮罩那样把整页压成灰暗一块。
+    final deepBase = Color.lerp(scheme.surface, Colors.black, 0.55)!;
+    final washTop = Color.lerp(deepBase, scheme.primary, 0.46)!;
+    final washMid = Color.lerp(deepBase, scheme.primary, 0.20)!;
 
     // 全屏播放页底色始终是模糊封面 + 暗色渐变遮罩，系统栏图标固定用浅色，
     // 否则浅色主题下深色状态栏图标会消失在深色封面上（edge-to-edge）。
@@ -201,11 +206,11 @@ class _PlayerPageState extends State<PlayerPage> {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      scheme.primary.withValues(alpha: 0.30),
-                      Colors.black.withValues(alpha: 0.32),
-                      Colors.black.withValues(alpha: 0.54),
+                      washTop.withValues(alpha: 0.82),
+                      washMid.withValues(alpha: 0.72),
+                      deepBase.withValues(alpha: 0.94),
                     ],
-                    stops: const [0.0, 0.5, 1.0],
+                    stops: const [0.0, 0.52, 1.0],
                   ),
                 ),
               ),
@@ -223,6 +228,9 @@ class _PlayerPageState extends State<PlayerPage> {
                       children: [
                         AppBar(
                           backgroundColor: Colors.transparent,
+                          surfaceTintColor: Colors.transparent,
+                          scrolledUnderElevation: 0,
+                          foregroundColor: scheme.onSurface,
                           toolbarHeight: compact ? 44 : kToolbarHeight,
                           centerTitle: false,
                           automaticallyImplyLeading: false,
@@ -242,7 +250,8 @@ class _PlayerPageState extends State<PlayerPage> {
                               ? Text(song.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
+                                      color: scheme.onSurface,
                                       fontSize: 15,
                                       fontWeight: FontWeight.w600))
                               : const Text('正在播放'),
@@ -772,7 +781,8 @@ class _PlayerPageState extends State<PlayerPage> {
                                     settings);
                               }
                               return _mobileBody(player, lyric, scheme, lines,
-                                  coverRound, coverSpin, lyricSize, settings);
+                                  coverRound, coverSpin, lyricSize, settings,
+                                  timer);
                             },
                           ),
                         ),
@@ -784,20 +794,34 @@ class _PlayerPageState extends State<PlayerPage> {
                               final pos = snap.data ?? Duration.zero;
                               final total =
                                   player.player.duration ?? song.duration;
+                              final bottom = compact ? 10.0 : 28.0;
+                              final side = landscapeCompact ? 12.0 : (compact ? 22.0 : 32.0);
                               return Center(
                                 child: ConstrainedBox(
                                   constraints:
                                       const BoxConstraints(maxWidth: 880),
                                   child: Padding(
-                                    padding: EdgeInsets.fromLTRB(0,
-                                        compact ? 4 : 12, 0, compact ? 12 : 32),
+                                    padding: EdgeInsets.fromLTRB(
+                                        side, compact ? 2 : 12, side, bottom),
                                     child: Column(
                                       children: [
-                                        _transportRow(player, timer, scheme,
-                                            compact: compact),
-                                        SizedBox(height: compact ? 2 : 6),
-                                        _progressRow(player, pos, total, scheme,
-                                            compact: compact),
+                                        if (compact) ...[
+                                          // 参考网易云播放页：细进度条与时间/音质在上，
+                                          // 极简三键播控在下，整页重心更稳。
+                                          _progressRow(player, pos, total, scheme,
+                                              compact: true,
+                                              stacked: true,
+                                              center: _qualityCenter(song, settings, scheme)),
+                                          const SizedBox(height: 2),
+                                          _transportRow(player, timer, scheme,
+                                              compact: true, showAux: false),
+                                        ] else ...[
+                                          _transportRow(player, timer, scheme,
+                                              compact: false),
+                                          const SizedBox(height: 6),
+                                          _progressRow(player, pos, total, scheme,
+                                              compact: false),
+                                        ],
                                         if (player.abRepeatArmed)
                                           Padding(
                                             padding:
@@ -885,6 +909,41 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
+  /// 进度条下方居中的音质/本地标识（参考网易云官方：进度条下中间挂「无损」）。
+  Widget _qualityCenter(
+      Song song, AppSettings settings, ColorScheme scheme) {
+    final local = song.filePath != null;
+    final label = local ? '本地' : qualityLabel(settings.qualityBr);
+    final color = scheme.onSurface.withValues(alpha: 0.58);
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: color,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.4,
+          ),
+        ),
+        if (!local) ...[
+          const SizedBox(width: 1),
+          Icon(Icons.expand_more_rounded, size: 13, color: color),
+        ],
+      ],
+    );
+    if (local) return content;
+    return InkResponse(
+      onTap: () => _showQualitySheet(settings),
+      radius: 18,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: content,
+      ),
+    );
+  }
+
   /// 播放音质选择（底部弹出），切换后写入设置并刷新徽标。
   void _showQualitySheet(AppSettings api) {
     showModalBottomSheet<void>(
@@ -930,34 +989,24 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  Widget _roundBtn({
+  /// 低干扰的纯图标控制件：无填充底色，只保留图标与足够热区。
+  Widget _plainControl({
     required IconData icon,
     required VoidCallback onTap,
-    bool big = false,
-    bool highlight = false,
+    required Color color,
     String? tooltip,
+    double size = 22,
+    double touch = 44,
   }) {
-    final scheme = Theme.of(context).colorScheme;
-    final size = big ? 50.0 : 42.0;
-    final btn = GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: AppCurve.decelerate,
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: highlight
-              ? scheme.primaryContainer
-              : scheme.surfaceContainerHighest,
-          shape: BoxShape.circle,
-        ),
-        child: Icon(icon,
-            size: big ? 32 : 24,
-            color: highlight ? scheme.onPrimaryContainer : scheme.onSurface),
-      ),
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon, size: size),
+      color: color,
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tightFor(width: touch, height: touch),
+      visualDensity: VisualDensity.compact,
+      onPressed: onTap,
     );
-    return tooltip == null ? btn : Tooltip(message: tooltip, child: btn);
   }
 
   /// 播放页的「下一首」预告（S1.13）。
@@ -1043,106 +1092,215 @@ class _PlayerPageState extends State<PlayerPage> {
         ),
       );
 
-  /// 底部主控制区：播放模式 / 上一首 / 播放暂停 / 下一首 / 定时关闭。
-  /// 手机竖屏、手机横屏与 PC 共用同一套视觉与语义。
+  /// 底部主控制区：上一首 / 播放暂停 / 下一首。
+  /// 参考网易云官方播放页，主控只保留三枚居中大按钮，左右辅控弱化为无底色小图标；
+  /// 手机竖屏把播放模式与定时收进曲目信息下方的工具行（[showAux] = false）。
   Widget _transportRow(
     PlayerController player,
     SleepTimerController timer,
     ColorScheme scheme, {
     bool compact = false,
+    bool showAux = true,
   }) {
-    final playSize = compact ? 56.0 : 68.0;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        _roundBtn(
-          icon: _playModeIcon(player.playMode),
-          tooltip: _playModeLabel(player.playMode),
-          onTap: player.cyclePlayMode,
-        ),
-        _roundBtn(
-          icon: Icons.skip_previous_rounded,
-          big: true,
-          onTap: player.previous,
-        ),
-        GestureDetector(
-          onTap: player.toggle,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 260),
-            curve: AppCurve.decelerate,
-            width: playSize,
-            height: playSize,
-            decoration: BoxDecoration(
-              color: scheme.primary,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: scheme.primary.withValues(alpha: 0.32),
-                  blurRadius: compact ? 12 : 18,
-                  offset: Offset(0, compact ? 4 : 6),
-                ),
-              ],
-            ),
-            child: Icon(
-              player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              size: compact ? 32 : 38,
-              color: scheme.onPrimary,
-            ),
+    final playSize = compact ? 62.0 : 74.0;
+    final auxColor = scheme.onSurfaceVariant;
+    final play = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: player.toggle,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: AppCurve.decelerate,
+        width: playSize,
+        height: playSize,
+        decoration: BoxDecoration(
+          color: scheme.onSurface.withValues(alpha: 0.10),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: scheme.onSurface.withValues(alpha: 0.10),
+            width: 1,
           ),
         ),
-        _roundBtn(
-          icon: Icons.skip_next_rounded,
-          big: true,
-          onTap: player.next,
+        child: Icon(
+          player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          size: compact ? 34 : 40,
+          color: scheme.onSurface,
         ),
-        _roundBtn(
-          icon: timer.active ? Icons.timer_rounded : Icons.timer_outlined,
-          tooltip: '定时关闭',
-          highlight: timer.active,
-          onTap: () => SleepTimerSheet.show(context),
+      ),
+    );
+    return Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: showAux
+                ? _plainControl(
+                    icon: _playModeIcon(player.playMode),
+                    tooltip: _playModeLabel(player.playMode),
+                    color: auxColor,
+                    size: 21,
+                    onTap: player.cyclePlayMode,
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            _plainControl(
+              icon: Icons.skip_previous_rounded,
+              tooltip: '上一首',
+              color: scheme.onSurface,
+              size: compact ? 32 : 36,
+              touch: compact ? 46 : 52,
+              onTap: player.previous,
+            ),
+            SizedBox(width: compact ? 10 : 16),
+            play,
+            SizedBox(width: compact ? 10 : 16),
+            _plainControl(
+              icon: Icons.skip_next_rounded,
+              tooltip: '下一首',
+              color: scheme.onSurface,
+              size: compact ? 32 : 36,
+              touch: compact ? 46 : 52,
+              onTap: player.next,
+            ),
+          ],
+        ),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: showAux
+                ? _plainControl(
+                    icon: timer.active
+                        ? Icons.timer_rounded
+                        : Icons.timer_outlined,
+                    tooltip: '定时关闭',
+                    color: timer.active ? scheme.primary : auxColor,
+                    size: 21,
+                    onTap: () => SleepTimerSheet.show(context),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ),
       ],
     );
   }
 
-  /// 进度条 + 左右时间。手机端压薄轨道和滑块，桌面端保持大触控区。
+  SliderThemeData _sliderStyle(ColorScheme scheme,
+      {required bool compact, required bool stacked}) {
+    return SliderTheme.of(context).copyWith(
+      trackHeight: stacked ? 2.5 : (compact ? 3 : 4),
+      activeTrackColor: scheme.onSurface.withValues(alpha: 0.92),
+      inactiveTrackColor: scheme.onSurface.withValues(alpha: 0.22),
+      thumbColor: scheme.onSurface,
+      overlayColor: scheme.onSurface.withValues(alpha: 0.10),
+      thumbShape: RoundSliderThumbShape(
+          enabledThumbRadius: stacked ? 4.5 : (compact ? 5 : 7)),
+      overlayShape:
+          RoundSliderOverlayShape(overlayRadius: stacked ? 12 : 16),
+      trackShape: const RoundedRectSliderTrackShape(),
+    );
+  }
+
+  /// 进度条。手机竖屏用官方同款「细轨道 + 下方左时长 / 中间音质 / 右总时长」；
+  /// 桌面与横屏保留单行紧凑样式。
   Widget _progressRow(
     PlayerController player,
     Duration pos,
     Duration total,
     ColorScheme scheme, {
     bool compact = false,
+    bool stacked = false,
+    Widget? center,
   }) {
     final maxMs = total.inMilliseconds.toDouble();
     final posMs = pos.inMilliseconds.clamp(0, maxMs > 0 ? maxMs : 1);
-    final labelStyle =
-        TextStyle(fontSize: compact ? 11 : 12, color: scheme.onSurfaceVariant);
-    return Row(
-      children: [
-        SizedBox(
-          width: compact ? 38 : 44,
-          child: Text(formatDuration(pos), style: labelStyle),
+    final labelStyle = TextStyle(
+      fontSize: compact ? 11 : 12,
+      color: scheme.onSurface.withValues(alpha: 0.62),
+      fontFeatures: [ui.FontFeature.tabularFigures()],
+    );
+    final sliderTheme = Theme(
+      data: Theme.of(context).copyWith(
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: SliderTheme(
+        data: _sliderStyle(scheme, compact: compact, stacked: stacked),
+        child: Slider(
+          value: posMs.toDouble(),
+          max: maxMs > 0 ? maxMs : 1,
+          onChanged: (v) => player.seek(Duration(milliseconds: v.round())),
         ),
-        Expanded(
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: compact ? 3 : 4,
-              thumbShape:
-                  RoundSliderThumbShape(enabledThumbRadius: compact ? 6 : 8),
-            ),
-            child: Slider(
-              value: posMs.toDouble(),
-              max: maxMs > 0 ? maxMs : 1,
-              onChanged: (v) => player.seek(Duration(milliseconds: v.round())),
-            ),
+      ),
+    );
+    if (!stacked) {
+      return Row(
+        children: [
+          SizedBox(
+            width: compact ? 38 : 44,
+            child: Text(formatDuration(pos), style: labelStyle),
+          ),
+          Expanded(child: sliderTheme),
+          SizedBox(
+            width: compact ? 38 : 44,
+            child: Text(formatDuration(total),
+                textAlign: TextAlign.right, style: labelStyle),
+          ),
+        ],
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        sliderTheme,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              Text(formatDuration(pos), style: labelStyle),
+              Expanded(
+                child: Center(
+                  child: center ?? const SizedBox.shrink(),
+                ),
+              ),
+              Text(formatDuration(total), style: labelStyle),
+            ],
           ),
         ),
-        SizedBox(
-          width: compact ? 38 : 44,
-          child: Text(formatDuration(total),
-              textAlign: TextAlign.right, style: labelStyle),
-        ),
       ],
+    );
+  }
+
+  /// 圆形封面外的同色系光环舞台（参考网易云官方播放页的环形光晕）。
+  Widget _mobileCoverStage(String coverUrl, double side, bool coverRound,
+      bool coverSpin, bool playing, ColorScheme scheme) {
+    if (!coverRound) {
+      return _mobileCover(coverUrl, side, coverRound, coverSpin, playing, scheme);
+    }
+    final halo = side * 1.36;
+    return SizedBox(
+      width: halo,
+      height: halo,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _CoverAuraPainter(
+                    primary: scheme.primary,
+                    secondary: scheme.tertiary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          _mobileCover(coverUrl, side, coverRound, coverSpin, playing, scheme),
+        ],
+      ),
     );
   }
 
@@ -1177,6 +1335,11 @@ class _PlayerPageState extends State<PlayerPage> {
               blurRadius: 28,
               offset: const Offset(0, 10),
             ),
+            BoxShadow(
+              color: scheme.primary.withValues(alpha: 0.26),
+              blurRadius: 46,
+              spreadRadius: 2,
+            ),
           ],
         ),
         child: ClipOval(child: img),
@@ -1199,8 +1362,9 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  /// 手机竖版播放页主体（参考网易云最新播放页）：居中大圆封面 + 歌名/歌手 +
-  /// 单行动态歌词 + 歌词/倍速/音质/收藏/评论入口。底部控制区由外层共用。
+  /// 手机竖版播放页主体（参考网易云官方播放页）：居中封面 + 柔和光环、
+  /// 左对齐歌名/歌手与右侧收藏/评论/加歌单动作、单行动态歌词、低干扰工具行。
+  /// 进度条与主控由外层共用，主控只保留三枚居中按钮。
   Widget _mobileBody(
       PlayerController player,
       LyricController lyric,
@@ -1209,17 +1373,21 @@ class _PlayerPageState extends State<PlayerPage> {
       bool coverRound,
       bool coverSpin,
       double lyricSize,
-      AppSettings settings) {
+      AppSettings settings,
+      SleepTimerController timer) {
     final song = player.current;
     if (song == null) return const SizedBox.shrink();
     final coverUrl = _coverOf(song);
+    final subtitle = song.album.isEmpty
+        ? song.artistText
+        : '${song.artistText} · ${song.album}';
+    void openLyrics() => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => _LyricsPage(player: player, lyric: lyric),
+        ));
     return LayoutBuilder(
       builder: (context, constraints) {
         final availH =
             constraints.maxHeight.isFinite ? constraints.maxHeight : 800.0;
-        // 封面用「吃掉剩余高度」的方式排：Expanded + 取宽高较小值，
-        // 屏高多少封面就长多大（受宽度与 420 上限约束），
-        // 剩余空间自然为 0，不会再出现上轻下重或中间一段空档。
         final short = availH < 430;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1227,114 +1395,178 @@ class _PlayerPageState extends State<PlayerPage> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, box) {
+                  final wLimit = box.maxWidth * (coverRound ? 0.70 : 0.72);
+                  final hLimit =
+                      box.maxHeight * (coverRound ? 1 / 1.36 : 0.92);
                   final side = math
-                      .min(box.maxWidth, box.maxHeight)
-                      .clamp(96.0, 420.0)
+                      .min(math.min(wLimit, hLimit), 310.0)
+                      .clamp(72.0, 310.0)
                       .toDouble();
                   return Center(
-                    child: _mobileCover(coverUrl, side, coverRound, coverSpin,
-                        player.playing, scheme),
+                    child: _mobileCoverStage(coverUrl, side, coverRound,
+                        coverSpin, player.playing, scheme),
                   );
                 },
               ),
             ),
-            SizedBox(height: short ? 10 : 14),
-            Center(
-              child: SongTitle(
-                song: song,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                    color: scheme.onSurface),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(song.artistText,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style:
-                    TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5)),
             SizedBox(height: short ? 6 : 10),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: _mobileLyricStrip(player, lyric, lines, scheme, lyricSize),
-            ),
-            SizedBox(height: short ? 6 : 8),
-            Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: '完整歌词',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.lyrics_outlined, size: 22),
-                      onPressed: () =>
-                          Navigator.of(context).push(MaterialPageRoute<void>(
-                        builder: (_) =>
-                            _LyricsPage(player: player, lyric: lyric),
-                      )),
-                    ),
-                    const SizedBox(width: 4),
-                    GestureDetector(
-                      onTap: () => showPlaybackSpeedSheet(context, player),
-                      child: _infoTag(
-                        scheme,
-                        playbackSpeedLabel(player.playbackSpeed),
-                        trailing: Icons.expand_more_rounded,
-                        highlight:
-                            !isDefaultPlaybackSpeed(player.playbackSpeed),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    GestureDetector(
-                      onTap: song.filePath == null
-                          ? () => _showQualitySheet(settings)
-                          : null,
-                      child: ListenableBuilder(
-                        listenable: AppSettings.instance,
-                        builder: (_, __) => _infoTag(
-                          scheme,
-                          song.filePath != null
-                              ? '本地文件'
-                              : qualityLabel(AppSettings.instance.qualityBr),
-                          trailing: song.filePath == null
-                              ? Icons.expand_more_rounded
-                              : null,
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SongTitle(
+                          song: song,
+                          textAlign: TextAlign.start,
+                          style: TextStyle(
+                            color: scheme.onSurface,
+                            fontSize: 21,
+                            height: 1.25,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 3),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: scheme.onSurface.withValues(alpha: 0.66),
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
                     ),
-                    if (song.filePath == null) ...[
-                      const SizedBox(width: 6),
-                      LikeButton(songId: song.id, size: 22),
-                      IconButton(
-                        tooltip: '评论',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.chat_bubble_outline_rounded,
-                            size: 21),
-                        onPressed: () =>
-                            CommentsSheet.show(context, song.id, song.name),
-                      ),
-                      IconButton(
-                        tooltip: '添加到歌单',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.playlist_add_rounded, size: 22),
-                        onPressed: () => showAddToPlaylist(context, song),
-                      ),
-                    ],
+                  ),
+                  if (song.filePath == null) ...[
+                    LikeButton(songId: song.id, size: 23),
+                    _plainControl(
+                      icon: Icons.chat_bubble_outline_rounded,
+                      tooltip: '评论',
+                      color: scheme.onSurfaceVariant,
+                      size: 21,
+                      touch: 40,
+                      onTap: () =>
+                          CommentsSheet.show(context, song.id, song.name),
+                    ),
+                    _plainControl(
+                      icon: Icons.playlist_add_rounded,
+                      tooltip: '添加到歌单',
+                      color: scheme.onSurfaceVariant,
+                      size: 23,
+                      touch: 40,
+                      onTap: () => showAddToPlaylist(context, song),
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
-            // 封面已用 Expanded 吃掉全部剩余高度，这里只留 6dp
-            // 把工具行与下方控制区分开，避免贴死。
-            const SizedBox(height: 6),
+            SizedBox(height: short ? 4 : 8),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: openLyrics,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                child: _mobileLyricStrip(
+                    player, lyric, lines, scheme, lyricSize),
+              ),
+            ),
+            SizedBox(height: short ? 2 : 4),
+            _mobileUtilityRow(player, lyric, timer, scheme),
+            const SizedBox(height: 4),
           ],
         );
       },
+    );
+  }
+
+  /// 手机竖屏的低干扰工具行：播放模式 / 完整歌词 / 倍速 / 定时关闭。
+  Widget _mobileUtilityRow(PlayerController player, LyricController lyric,
+      SleepTimerController timer, ColorScheme scheme) {
+    Widget item({
+      required IconData icon,
+      String? label,
+      required String tooltip,
+      required VoidCallback onTap,
+      bool highlight = false,
+    }) {
+      final fg = highlight ? scheme.primary : scheme.onSurfaceVariant;
+      return Tooltip(
+        message: tooltip,
+        child: InkResponse(
+          onTap: onTap,
+          radius: 22,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 20, color: fg),
+                if (label != null) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 12,
+                      fontWeight:
+                          highlight ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Center(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            item(
+              icon: _playModeIcon(player.playMode),
+              tooltip: _playModeLabel(player.playMode),
+              onTap: player.cyclePlayMode,
+            ),
+            const SizedBox(width: 4),
+            item(
+              icon: Icons.lyrics_outlined,
+              label: '歌词',
+              tooltip: '完整歌词',
+              onTap: () =>
+                  Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => _LyricsPage(player: player, lyric: lyric),
+              )),
+            ),
+            const SizedBox(width: 4),
+            item(
+              icon: Icons.speed_rounded,
+              label: playbackSpeedLabel(player.playbackSpeed),
+              tooltip: '播放倍速',
+              highlight: !isDefaultPlaybackSpeed(player.playbackSpeed),
+              onTap: () => showPlaybackSpeedSheet(context, player),
+            ),
+            const SizedBox(width: 4),
+            item(
+              icon: timer.active ? Icons.timer_rounded : Icons.timer_outlined,
+              label: '定时',
+              tooltip: '定时关闭',
+              highlight: timer.active,
+              onTap: () => SleepTimerSheet.show(context),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1490,6 +1722,46 @@ class _PlayerPageState extends State<PlayerPage> {
       },
     );
   }
+}
+
+/// 圆形封面外的同色系数字光环（细环由内向外渐淡 + 柔和径向光晕）。
+class _CoverAuraPainter extends CustomPainter {
+  const _CoverAuraPainter({required this.primary, required this.secondary});
+
+  final Color primary;
+  final Color secondary;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2;
+    final glow = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          primary.withValues(alpha: 0.34),
+          primary.withValues(alpha: 0.12),
+          Colors.transparent,
+        ],
+        stops: const [0.42, 0.72, 1.0],
+      ).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawCircle(center, radius, glow);
+
+    final ringColor = Color.lerp(primary, secondary, 0.28) ?? primary;
+    for (var i = 0; i < 4; i++) {
+      final factor = 0.785 + i * 0.048;
+      final alpha = 0.32 - i * 0.065;
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = i == 0 ? 1.6 : 1.0
+        ..color = ringColor.withValues(alpha: alpha)
+        ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, 0.8);
+      canvas.drawCircle(center, radius * factor, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CoverAuraPainter oldDelegate) =>
+      oldDelegate.primary != primary || oldDelegate.secondary != secondary;
 }
 
 /// 歌词行：当前行用“逐句进度填充”（左半亮色渐变推进），并带字号/颜色过渡。
