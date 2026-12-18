@@ -113,12 +113,11 @@ class LocalTrackTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // 列表行只保留最必要的「歌手 · 专辑 / 备注」；
+    // 码率、格式、时长、播放次数这类小字不再堆在副标题里。
     final sub = [
-      track.artistText,
+      if (track.artistText.isNotEmpty) track.artistText,
       if (showAlbum && track.album.isNotEmpty) track.album,
-      localFormatOf(track),
-      localDuration(track.durationMs),
-      if (playCount > 0) '听过 $playCount 次',
       if (note != null && note!.isNotEmpty) note!,
     ].join(' · ');
     Widget? leading;
@@ -150,7 +149,7 @@ class LocalTrackTile extends StatelessWidget {
     return ListTile(
       dense: dense,
       selected: playing,
-      selectedTileColor: scheme.primaryContainer,
+      selectedTileColor: scheme.secondaryContainer,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       leading: leading,
       title: Text(
@@ -159,19 +158,22 @@ class LocalTrackTile extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontWeight: playing ? FontWeight.w700 : FontWeight.w500,
-          color: playing ? scheme.onPrimaryContainer : null,
+          color: playing ? scheme.onSecondaryContainer : null,
         ),
       ),
-      subtitle: Text(
-        sub,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: playing
-              ? scheme.onPrimaryContainer.withValues(alpha: 0.75)
-              : scheme.onSurfaceVariant,
-        ),
-      ),
+      subtitle: sub.isEmpty
+          ? null
+          : Text(
+              sub,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                color: playing
+                    ? scheme.onSecondaryContainer.withValues(alpha: 0.78)
+                    : scheme.onSurfaceVariant,
+              ),
+            ),
       // 尾部只能放**一个**控件，而且不要用 IconButton：release 下
       // `ListTile.trailing` 里放 `Row(时长 + ⋯)` 只有第一个孩子会画出来，
       // 换成单个 IconButton 也不出图（S1.4.1 整窗取证才发现，以前抓图被裁、
@@ -186,8 +188,9 @@ class LocalTrackTile extends StatelessWidget {
                 child: Icon(
                   Icons.more_vert_rounded,
                   size: 20,
-                  color:
-                      playing ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+                  color: playing
+                      ? scheme.onSecondaryContainer
+                      : scheme.onSurfaceVariant,
                 ),
               ),
             ),

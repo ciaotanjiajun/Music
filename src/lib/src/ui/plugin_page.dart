@@ -68,16 +68,13 @@ class _PluginPageState extends State<PluginPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final labels = [for (final t in _tabs) t.label];
-    final subtitle = _tabs.isEmpty
-        ? '在线流媒体'
-        : '在线流媒体 · ${labels.join(' / ')}';
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        PageHeader(title: widget.source.displayName, subtitle: subtitle),
+        PageHeader(title: widget.source.displayName),
         if (_tabs.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(kPageGutter, 0, kPageGutter, 8),
+            padding: const EdgeInsets.fromLTRB(kPageGutter, 2, kPageGutter, 10),
             child: PageTabs(
               labels: labels,
               selected: _index,

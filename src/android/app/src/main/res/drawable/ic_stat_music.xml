@@ -1,5 +1,4 @@
-<!-- 通知栏小图标：与启动器/应用内品牌块同一枚「黑胶」（续95 统一视觉）。
-     24dp 单色矢量化简：外盘实心 + 一圈纹路镂空 + 唱片芯 + 中心孔，evenOdd 一次成形。 -->
+<!-- 通知栏小图标：与启动器/应用内品牌块同一枚「极光音符」。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -7,6 +6,21 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M12,2 A10,10 0 1,0 12,22 A10,10 0 1,0 12,2 Z M12,5 A7,7 0 1,0 12,19 A7,7 0 1,0 12,5 Z M12,8.8 A3.2,3.2 0 1,0 12,15.2 A3.2,3.2 0 1,0 12,8.8 Z M12,10.8 A1.2,1.2 0 1,0 12,13.2 A1.2,1.2 0 1,0 12,10.8 Z" />
+        android:pathData="M8.953,6.445 L10.734,6.445 L10.734,16.172 L8.953,16.172 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M16.641,4.805 L18.422,4.805 L18.422,14.203 L16.641,14.203 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.953,6.141 L18.422,4.172 L18.422,6.188 L8.953,8.156 Z" />
+    <group android:rotation="-18" android:pivotX="8.016" android:pivotY="16.172">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M5.109,16.172 a2.906,2.25 0 1,0 5.813,0 a2.906,2.25 0 1,0 -5.813,0 Z" />
+    </group>
+    <group android:rotation="-18" android:pivotX="15.703" android:pivotY="14.203">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M12.797,14.203 a2.906,2.25 0 1,0 5.812,0 a2.906,2.25 0 1,0 -5.812,0 Z" />
+    </group>
 </vector>

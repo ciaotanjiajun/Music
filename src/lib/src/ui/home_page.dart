@@ -295,7 +295,6 @@ class _HomePageState extends State<HomePage> {
       width: 216,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
-        border: Border(right: BorderSide(color: scheme.outlineVariant)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -319,15 +318,19 @@ class _HomePageState extends State<HomePage> {
           // —— 在线：每个就绪插件独占一个入口，插件缺席时整组不渲染 ——
           for (final item in pluginItems) _navItem(item),
           const Spacer(),
-          // —— 设置：常驻，不随在线源消失 ——
+          // —— 设置：常驻，不随在线源/账号卡出现与否而上下跳 ——
           _navItem(settings),
-          const SizedBox(height: 6),
-          // 账号卡片跟着当前在线插件页签走：本地/设置页不显示。
-          if (plugins.isNotEmpty && _tabKey.startsWith(_pluginPrefix))
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: _SideUser(),
+          const SizedBox(height: 8),
+          // 账号卡只在在线插件页出现；高度固定占位，保证「设置」永远在同一条线上。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: SizedBox(
+              height: 54,
+              child: plugins.isNotEmpty && _tabKey.startsWith(_pluginPrefix)
+                  ? const _SideUser()
+                  : null,
             ),
+          ),
         ],
       ),
     );
@@ -345,7 +348,7 @@ class _HomePageState extends State<HomePage> {
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            color: selected ? scheme.primaryContainer : Colors.transparent,
+            color: selected ? scheme.secondaryContainer : Colors.transparent,
             borderRadius: BorderRadius.circular(16),
           ),
           child: Row(
@@ -353,7 +356,7 @@ class _HomePageState extends State<HomePage> {
               Icon(selected ? item.activeIcon : item.icon,
                   size: 22,
                   color: selected
-                      ? scheme.onPrimaryContainer
+                      ? scheme.onSecondaryContainer
                       : scheme.onSurfaceVariant),
               const SizedBox(width: 12),
               Expanded(
@@ -364,7 +367,7 @@ class _HomePageState extends State<HomePage> {
                         fontWeight:
                             selected ? FontWeight.w700 : FontWeight.w500,
                         color: selected
-                            ? scheme.onPrimaryContainer
+                            ? scheme.onSecondaryContainer
                             : scheme.onSurfaceVariant)),
               ),
             ],

@@ -162,7 +162,6 @@ class _PluginsPageState extends State<PluginsPage> {
   /// 卸载确认：默认保留插件数据，勾选后才清登录态与缓存。
   Future<void> _confirmUninstall(PluginEntry e) async {
     final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
     var purge = false;
     final ok = await showDialog<bool>(
       context: context,
@@ -173,11 +172,8 @@ class _PluginsPageState extends State<PluginsPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '将从插件目录删除该插件脚本。卸载后在线音乐能力随之消失，'
-                '侧边栏「流媒体」分组会隐藏；本地曲库不受影响。',
-                style: text.bodySmall?.copyWith(height: 1.6),
-              ),
+              Text('删除插件及其在线音乐能力。',
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               const SizedBox(height: 8),
               CheckboxListTile(
                 value: purge,
@@ -185,12 +181,7 @@ class _PluginsPageState extends State<PluginsPage> {
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 dense: true,
-                title: const Text('同时删除插件数据', style: TextStyle(fontSize: 13)),
-                subtitle: Text(
-                  purge ? '登录态与缓存将被清除，重装后需重新登录' : '保留登录态与缓存，重装后仍是登录状态',
-                  style:
-                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                ),
+                title: const Text('同时删除插件数据', style: TextStyle(fontSize: 14)),
               ),
             ],
           ),
@@ -310,12 +301,6 @@ class _PluginsPageState extends State<PluginsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '粘贴插件脚本（.js）的下载地址，例如 GitHub Release 的插件直链。'
-              '下载后会校验脚本元数据并立即安装。',
-              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(height: 1.6),
-            ),
-            const SizedBox(height: 12),
             TextField(
               controller: ctrl,
               autofocus: true,
@@ -405,22 +390,47 @@ class _PluginsPageState extends State<PluginsPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
-          Text(
-            '插件是跨平台的 JavaScript 脚本（.js），由 QuickJS 在 Windows 与 Android 上动态加载，'
-            '主程序不打包任何在线音源。每个源装在自己的独立文件夹 plugins/<id>/ 里'
-            '（plugin.js、manifest.json、state.json），两端目录结构一致；可随时开关、更新、卸载。',
-            style: text.bodySmall
-                ?.copyWith(color: scheme.onSurfaceVariant, height: 1.6),
-          ),
           if (_busy) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 4),
             LinearProgressIndicator(
               minHeight: 2,
               color: scheme.primary,
               backgroundColor: scheme.surfaceContainerHighest,
             ),
+          ],
+          if (!hasOfficial) ...[
+            const SizedBox(height: 8),
+            _card(context, '官方插件', [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: scheme.secondaryContainer,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.cloud_download_rounded,
+                          color: scheme.onSecondaryContainer),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text('网易云音乐',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700)),
+                    ),
+                    FilledButton(
+                      onPressed: _busy ? null : _installOfficial,
+                      child: const Text('一键安装'),
+                    ),
+                  ],
+                ),
+              ),
+            ]),
           ],
           if (_notice != null) ...[
             const SizedBox(height: 12),
@@ -428,7 +438,7 @@ class _PluginsPageState extends State<PluginsPage> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: scheme.secondaryContainer,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -441,87 +451,24 @@ class _PluginsPageState extends State<PluginsPage> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(_notice!,
-                        style: text.bodySmall
-                            ?.copyWith(color: scheme.onSecondaryContainer)),
+                        style: TextStyle(
+                            fontSize: 13, color: scheme.onSecondaryContainer)),
                   ),
                 ],
               ),
             ),
           ],
-          if (!hasOfficial) ...[
-            const SizedBox(height: 16),
-            _card(context, '官方插件', [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: scheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(Icons.cloud_download_rounded,
-                              color: scheme.onPrimaryContainer),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('网易云音乐',
-                                  style: text.titleSmall
-                                      ?.copyWith(fontWeight: FontWeight.w700)),
-                              const SizedBox(height: 2),
-                              Text('官方 JavaScript 插件 · Windows / Android 通用',
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color: scheme.onSurfaceVariant)),
-                            ],
-                          ),
-                        ),
-                        FilledButton(
-                          onPressed: _busy ? null : _installOfficial,
-                          child: const Text('一键安装'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      '从 GitHub Release 下载 netease.js 并安装（与本地/在线导入的是同一份脚本）；'
-                      '也可用右上角「＋」导入自行分发的 .js 插件。',
-                      style: text.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant, height: 1.6),
-                    ),
-                  ],
-                ),
-              ),
-            ]),
-          ],
           const SizedBox(height: 16),
           if (_entries.isEmpty)
             _card(context, '已安装', [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 18, 16, 22),
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('还没有安装任何插件',
                         style: text.titleSmall
                             ?.copyWith(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 8),
-                    Text(
-                      '在线音乐能力由插件提供。装一个在线源插件，侧边栏才会出现'
-                      '「流媒体」分组（发现 / 我的歌单 / 播客·听书 / 搜索）。\n\n'
-                      '安装方式：点上方「官方插件 → 一键安装」；或右上角「＋ → 从文件导入 .js」'
-                      '选择脚本文件；或使用「从地址导入 .js」粘贴下载链接。',
-                      style: text.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant, height: 1.6),
-                    ),
                     const SizedBox(height: 14),
                     Wrap(
                       spacing: 10,
@@ -546,7 +493,7 @@ class _PluginsPageState extends State<PluginsPage> {
           else
             _card(context, '已安装', [
               for (var i = 0; i < _entries.length; i++) ...[
-                if (i > 0) const Divider(height: 1),
+                if (i > 0) const SizedBox(height: 6),
                 _entryTile(context, _entries[i]),
               ],
             ]),
@@ -566,7 +513,7 @@ class _PluginsPageState extends State<PluginsPage> {
       PluginState.discovered => ('未启动', scheme.onSurfaceVariant),
     };
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -582,66 +529,75 @@ class _PluginsPageState extends State<PluginsPage> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest,
+                  color: scheme.secondaryContainer,
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(label,
                     style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: color)),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               Switch(
                 value: e.enabled,
                 onChanged: _busy ? null : (v) => _toggle(e, v),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            'v${m.version} · JavaScript 插件 · 文件夹 plugins/${m.id}/',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          Padding(
+            padding: const EdgeInsets.only(left: 30),
+            child: Text('v${m.version}',
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
           ),
           if (m.description.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(m.description,
-                style: TextStyle(
-                    fontSize: 12, color: scheme.onSurfaceVariant, height: 1.5)),
+            Padding(
+              padding: const EdgeInsets.only(left: 30),
+              child: Text(m.description,
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: scheme.onSurfaceVariant,
+                      height: 1.45)),
+            ),
           ],
           if (m.capabilities.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final c in m.capabilities.take(8))
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(8),
+            Padding(
+              padding: const EdgeInsets.only(left: 30),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final c in m.capabilities.take(8))
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(c,
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
                     ),
-                    child: Text(c,
-                        style: TextStyle(
-                            fontSize: 11, color: scheme.onSurfaceVariant)),
-                  ),
-              ],
+                ],
+              ),
             ),
           ],
           if (e.error != null) ...[
             const SizedBox(height: 8),
-            Text(e.error!, style: TextStyle(fontSize: 12, color: scheme.error)),
+            Text(e.error!,
+                style: TextStyle(fontSize: 13, color: scheme.error)),
           ],
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Row(
             children: [
               if (m.canUpdate)
                 TextButton.icon(
                   onPressed: _busy ? null : () => _checkUpdate(e),
                   icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-                  label: const Text('检查更新', style: TextStyle(fontSize: 12)),
+                  label: const Text('检查更新', style: TextStyle(fontSize: 13)),
                 ),
               if (e.availableUpdate != null)
                 Padding(
@@ -649,7 +605,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   child: TextButton(
                     onPressed: _busy ? null : () => _applyUpdate(e),
                     child: Text('更新到 ${e.availableUpdate}',
-                        style: const TextStyle(fontSize: 12)),
+                        style: const TextStyle(fontSize: 13)),
                   ),
                 ),
               const Spacer(),
@@ -667,12 +623,12 @@ class _PluginsPageState extends State<PluginsPage> {
                           }
                           await _reload();
                         },
-                  child: const Text('重启', style: TextStyle(fontSize: 12)),
+                  child: const Text('重启', style: TextStyle(fontSize: 13)),
                 ),
               TextButton(
                 onPressed: _busy ? null : () => _confirmUninstall(e),
                 child: Text('卸载',
-                    style: TextStyle(fontSize: 12, color: scheme.error)),
+                    style: TextStyle(fontSize: 13, color: scheme.error)),
               ),
             ],
           ),
@@ -686,19 +642,16 @@ class _PluginsPageState extends State<PluginsPage> {
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(24),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
             child: Text(title,
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.primary)),
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w700)),
           ),
           ...children,
         ],

@@ -82,43 +82,41 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   Widget _quickTile({
     required IconData icon,
     required String label,
-    required String hint,
     required VoidCallback onTap,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    return InkWell(
+    return Material(
+      color: scheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(20),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: scheme.outlineVariant),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 26, color: scheme.primary),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label,
-                      style: text.titleSmall
-                          ?.copyWith(fontWeight: FontWeight.w700)),
-                  Text(hint,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 11, color: scheme.onSurfaceVariant)),
-                ],
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 22, color: scheme.onSecondaryContainer),
               ),
-            ),
-            Icon(Icons.chevron_right_rounded,
-                size: 20, color: scheme.onSurfaceVariant),
-          ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -131,8 +129,6 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final auth = context.watch<AuthController>();
     final loggedIn = auth.isLoggedIn;
     final phase = auth.phase;
-    // 够宽才显示专辑列 + 添加按钮列，窄窗不挤爆行。
-    final wide = MediaQuery.sizeOf(context).width >= 560;
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -141,67 +137,44 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          // 每日推荐主视觉卡（MD3 tonal 卡：primaryContainer，替代旧的渐变大卡）
+          // 每日推荐主视觉卡（MD3 tonal 卡）
           Card(
             elevation: 0,
             margin: EdgeInsets.zero,
-            color: Theme.of(context).colorScheme.primaryContainer,
+            color: scheme.primaryContainer,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(24),
             ),
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Row(
                 children: [
                   Container(
-                    width: 56,
-                    height: 56,
+                    width: 52,
+                    height: 52,
                     decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primary,
-                      borderRadius: BorderRadius.circular(18),
+                      color: scheme.primary,
+                      shape: BoxShape.circle,
                     ),
                     child: Icon(Icons.wb_sunny_outlined,
-                        size: 28,
-                        color: Theme.of(context).colorScheme.onPrimary),
+                        size: 26, color: scheme.onPrimary),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('每日推荐',
-                            style: text.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onPrimaryContainer)),
-                        const SizedBox(height: 4),
-                        Text(
-                          loggedIn
-                              ? '根据你的口味生成 · ${_daily.length} 首'
-                              : authNeedLoginText(
-                                  phase,
-                                  signIn: '登录后同步你的专属每日推荐',
-                                  offline: '账号暂时确认不了，先听本地也顺手',
-                                ),
-                          style: TextStyle(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onPrimaryContainer
-                                  .withValues(alpha: 0.8)),
-                        ),
-                      ],
-                    ),
+                    child: Text('每日推荐',
+                        style: text.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: scheme.onPrimaryContainer)),
                   ),
                   if (_daily.isNotEmpty)
                     FilledButton.icon(
                       onPressed: () =>
                           context.read<PlayerController>().playQueue(_daily, 0),
                       icon: const Icon(Icons.play_arrow_rounded),
-                      label: const Text('播放全部'),
+                      label: const Text('播放'),
                     )
                   else if (!loggedIn)
-                    FilledButton.icon(
+                    FilledButton(
                       onPressed: () => authWantsRetry(phase)
                           ? context.read<AuthController>().retry()
                           : Navigator.push(
@@ -209,24 +182,20 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                               MaterialPageRoute(
                                   builder: (_) => const LoginPage()),
                             ),
-                      icon: Icon(authWantsRetry(phase)
-                          ? Icons.refresh_rounded
-                          : Icons.login_rounded),
-                      label: Text(authWantsRetry(phase) ? '重试' : '去登录'),
+                      child: Text(authWantsRetry(phase) ? '重试' : '去登录'),
                     ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 8),
-          // 快捷入口：私人FM / 排行榜。
+          const SizedBox(height: 12),
+          // 快捷入口：私人FM / 排行榜（无边框 tonal 块）
           Row(
             children: [
               Expanded(
                 child: _quickTile(
                   icon: Icons.radio_rounded,
                   label: '私人FM',
-                  hint: '不知道听什么就随机推',
                   onTap: _playFm,
                 ),
               ),
@@ -235,7 +204,6 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                 child: _quickTile(
                   icon: Icons.leaderboard_rounded,
                   label: '排行榜',
-                  hint: '官方榜 · 特色榜 · 场景榜',
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const ChartsPage()),
@@ -244,129 +212,19 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(_error!, style: TextStyle(color: scheme.error)),
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(_error!,
+                  style: TextStyle(fontSize: 13, color: scheme.error)),
             ),
-          if (_daily.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 32),
-              child: Center(
-                child: Text(loggedIn
-                    ? '今日暂无每日推荐，刷新试试'
-                    : authNeedLoginText(
-                        phase,
-                        signIn: '未登录也能听：下面这些热门歌单随便逛',
-                        offline: '账号确认不了，热门歌单可能刷不出来；本地曲库照常',
-                      )),
-              ),
-            )
-          else ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text('歌曲',
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant)),
-                  ),
-                  if (wide)
-                    SizedBox(
-                      width: 220,
-                      child: Text('专辑',
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant)),
-                    ),
-                  SizedBox(
-                    width: 64,
-                    child: Text('时长',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant)),
-                  ),
-                  const SizedBox(width: 40),
-                ],
-              ),
-            ),
-            ..._daily.asMap().entries.map((entry) {
-              final i = entry.key;
-              final song = entry.value;
-              final d = song.duration;
-              final durText =
-                  '${d.inMinutes}:${d.inSeconds.remainder(60).toString().padLeft(2, '0')}';
-              return InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () =>
-                    context.read<PlayerController>().playQueue(_daily, i),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                  child: Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: sourceImage(song.coverUrl,
-                            width: 48,
-                            height: 48,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) =>
-                                const Icon(Icons.music_note_rounded, size: 32)),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(song.name,
-                                maxLines: 1, overflow: TextOverflow.ellipsis),
-                            Text(song.artistText,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: scheme.onSurfaceVariant)),
-                          ],
-                        ),
-                      ),
-                      if (wide)
-                        SizedBox(
-                          width: 220,
-                          child: Text(song.album,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.onSurfaceVariant)),
-                        ),
-                      SizedBox(
-                        width: 64,
-                        child: Text(durText,
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                                fontSize: 12, color: scheme.onSurfaceVariant)),
-                      ),
-                      SizedBox(
-                        width: 40,
-                        height: 40,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          iconSize: 18,
-                          tooltip: '添加到歌单',
-                          icon: const Icon(Icons.playlist_add_rounded),
-                          onPressed: () => showAddToPlaylist(context, song),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }),
+          if (_daily.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            for (var i = 0; i < _daily.length; i++)
+              _dailyRow(context, _daily[i], i),
           ],
-          const SizedBox(height: 16),
           if (_recommend.isNotEmpty) ...[
+            const SizedBox(height: 20),
             PageSectionTitle(loggedIn ? '推荐歌单' : '热门歌单'),
             const SizedBox(height: 12),
             Wrap(
@@ -398,9 +256,12 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                                       child: const Icon(Icons.album, size: 40),
                                     )),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 8),
                           Text(p.name,
-                              maxLines: 2, overflow: TextOverflow.ellipsis),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 13.5, fontWeight: FontWeight.w500)),
                         ],
                       ),
                     ),
@@ -409,6 +270,59 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _dailyRow(BuildContext context, Song song, int index) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => context.read<PlayerController>().playQueue(_daily, index),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: sourceImage(song.coverUrl,
+                    width: 48,
+                    height: 48,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.music_note_rounded, size: 30)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(song.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 14.5, fontWeight: FontWeight.w500)),
+                    if (song.artistText.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(song.artistText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 13, color: scheme.onSurfaceVariant)),
+                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: '添加到歌单',
+                icon: const Icon(Icons.playlist_add_rounded, size: 21),
+                onPressed: () => showAddToPlaylist(context, song),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

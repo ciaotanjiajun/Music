@@ -59,7 +59,7 @@ class MiniPlayer extends StatelessWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 12.5,
                                       color: player.error != null
                                           ? scheme.error
                                           : scheme.onSurfaceVariant)),

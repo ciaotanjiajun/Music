@@ -35,7 +35,7 @@ class LocalSearchHistoryBar extends StatelessWidget {
             padding: const EdgeInsets.only(left: 18, right: 8),
             child: Text(
               '最近搜索',
-              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
             ),
           ),
           Expanded(
