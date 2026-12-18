@@ -8,6 +8,7 @@ import '../services/download_manager.dart';
 import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
+import 'song_tags.dart';
 
 /// 歌单详情页：曲目列表 + 播放全部。
 /// 自有歌单支持「排序」（拖动调序，实时保存）与「批量管理」（多选下载/加歌单/移除）。
@@ -170,9 +171,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                   key: ValueKey('${song.id}-$i'),
                                   contentPadding: EdgeInsets.zero,
                                   leading: const Icon(Icons.drag_handle_rounded),
-                                  title: Text(song.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis),
+                                  title: SongTitle(song: song),
                                   subtitle: Text(song.artistText,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis),
@@ -205,9 +204,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                                   style: text.bodyMedium),
                                             ),
                                           ),
-                                    title: Text(song.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis),
+                                    title: SongTitle(song: song),
                                     subtitle: Text(song.artistText,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis),

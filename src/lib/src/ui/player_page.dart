@@ -31,6 +31,7 @@ import 'playback_speed_sheet.dart';
 import 'volume_sheet.dart';
 import 'queue_sheet.dart';
 import 'song_sheets.dart';
+import 'song_tags.dart';
 import 'home_page.dart' show formatDuration;
 import 'sleep_timer_sheet.dart';
 import 'theme.dart' show AppCurve;
@@ -427,16 +428,18 @@ class _PlayerPageState extends State<PlayerPage> {
                                               ),
                                             ),
                                             const SizedBox(height: 24),
-                                            Text(song.name,
+                                            Center(
+                                              child: SongTitle(
+                                                song: song,
                                                 textAlign: TextAlign.center,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
                                                 style: Theme.of(context)
                                                     .textTheme
                                                     .titleLarge
                                                     ?.copyWith(
                                                         fontWeight:
-                                                            FontWeight.w800)),
+                                                            FontWeight.w800),
+                                              ),
+                                            ),
                                             const SizedBox(height: 12),
                                             // 来源 / 音质 标签（本地文件 / 在线流）。
                                             Wrap(
@@ -1207,31 +1210,38 @@ class _PlayerPageState extends State<PlayerPage> {
       builder: (context, constraints) {
         final availH =
             constraints.maxHeight.isFinite ? constraints.maxHeight : 800.0;
-        // 封面按可用高度的 58% 取（上限 340）：把竖向空间尽量吃满，
-        // 而不是留一大块空白再靠 Spacer 去分。
-        final maxCover = (availH * 0.58).clamp(120.0, 340.0);
-        final cover = constraints.maxWidth.clamp(120.0, maxCover).toDouble();
+        // 封面用「吃掉剩余高度」的方式排：Expanded + 取宽高较小值，
+        // 屏高多少封面就长多大（受宽度与 420 上限约束），
+        // 剩余空间自然为 0，不会再出现上轻下重或中间一段空档。
         final short = availH < 430;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Spacer(),
-            Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: _mobileCover(coverUrl, cover, coverRound, coverSpin,
-                    player.playing, scheme),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final side = math
+                      .min(box.maxWidth, box.maxHeight)
+                      .clamp(96.0, 420.0)
+                      .toDouble();
+                  return Center(
+                    child: _mobileCover(coverUrl, side, coverRound, coverSpin,
+                        player.playing, scheme),
+                  );
+                },
               ),
             ),
             SizedBox(height: short ? 10 : 14),
-            Text(song.name,
+            Center(
+              child: SongTitle(
+                song: song,
                 textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w800,
-                    color: scheme.onSurface)),
+                    color: scheme.onSurface),
+              ),
+            ),
             const SizedBox(height: 4),
             Text(song.artistText,
                 textAlign: TextAlign.center,

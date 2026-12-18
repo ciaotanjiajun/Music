@@ -31,6 +31,11 @@ class Song {
   /// 路由回真正产出这首歌的插件。
   final String sourceId;
 
+  /// 曲目标签（机器可读 key，见 `ui/song_tags.dart` 的映射表）：
+  /// `original` 原曲 / `vip` 会员 / `sq` 无损 / `hires` 高解析 / `exclusive` 独家 …
+  /// 由在线源在 Track 里给，本地曲目为空。
+  final List<String> tags;
+
   const Song({
     required this.id,
     required this.name,
@@ -42,6 +47,7 @@ class Song {
     this.albumId = 0,
     this.filePath,
     this.sourceId = '',
+    this.tags = const [],
   });
 
   Song withSource(String sourceId) => Song(
@@ -55,6 +61,7 @@ class Song {
         albumId: albumId,
         filePath: filePath,
         sourceId: sourceId,
+        tags: tags,
       );
 
   String get artistText =>
@@ -94,7 +101,18 @@ class Song {
       albumId: (json['albumId'] as num?)?.toInt() ?? 0,
       coverUrl: _firstNonEmpty([json['coverUrl'], json['albumCoverUrl']]),
       durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      tags: _parseTags(json['tags']),
     );
+  }
+
+  static List<String> _parseTags(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <String>[];
+    for (final e in raw) {
+      final key = e?.toString().trim() ?? '';
+      if (key.isNotEmpty && !out.contains(key)) out.add(key);
+    }
+    return out;
   }
 
   Map<String, dynamic> toSourceJson() => {

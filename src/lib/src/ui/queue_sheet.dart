@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'source_image.dart';
 import 'song_sheets.dart';
+import 'song_tags.dart';
 
 /// 播放列表（当前播放队列）面板：查看 / 切歌 / 长按拖动排序 / 移除 / 清空。
 ///
@@ -227,9 +228,8 @@ class QueueRow extends StatelessWidget {
                   child: const Icon(Icons.music_note, size: 22),
                 )),
       ),
-      title: Text(song.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+      title: SongTitle(
+          song: song,
           style: TextStyle(
               fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500)),
       subtitle: Text(

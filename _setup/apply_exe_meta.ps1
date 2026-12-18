@@ -24,8 +24,8 @@ $rcedit = 'C:\Users\Admin\Downloads\rcedit\rcedit-x64.exe'
 $ico    = Join-Path $PSScriptRoot 'app_icon.ico'
 
 # 版本口径与 lib\src\app_version.dart、pubspec.yaml、setup.iss 保持一致
-$fileVer = '2026.12.18.9'
-$prodVer = '2026.12.18.9'
+$fileVer = '2026.12.18.10'
+$prodVer = '2026.12.18.10'
 
 if (-not (Test-Path -LiteralPath $rcedit)) { throw "缺少 rcedit：$rcedit" }
 if (-not (Test-Path -LiteralPath $ico))    { throw "缺少图标：$ico" }
