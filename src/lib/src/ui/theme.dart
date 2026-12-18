@@ -187,7 +187,7 @@ class AppTheme {
         color: surfaceLow,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         margin: EdgeInsets.zero,
       ),
 
@@ -198,7 +198,7 @@ class AppTheme {
         labelStyle: TextStyle(color: s.onSurfaceVariant),
         prefixIconColor: s.onSurfaceVariant,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           borderSide: BorderSide.none,
         ),
       ),
@@ -212,9 +212,11 @@ class AppTheme {
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 20),
       ),
 
-      // 以留白为主，分割线仅在必要处使用。
-      dividerTheme:
-          DividerThemeData(color: s.outlineVariant, space: 1, thickness: 1),
+      // 以留白为主，分割线仅在必要处使用，并压低对比避免把版面切开。
+      dividerTheme: DividerThemeData(
+          color: s.outlineVariant.withValues(alpha: 0.45),
+          space: 1,
+          thickness: 1),
 
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: surfaceHigh,

@@ -80,7 +80,7 @@ class PlaylistTile extends StatelessWidget {
         ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 11),
+        style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
       ),
       trailing: trailing,
       onTap: onTap,

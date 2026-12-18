@@ -44,7 +44,6 @@ class _SettingsPageState extends State<SettingsPage> {
   double _progress = 0;
   UpdateInfo? _latest;
   String? _updateError;
-  DateTime? _lastCheckAt;
 
   String get _updateTitle {
     if (_verifying) return '正在校验安装包…';
@@ -55,25 +54,25 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     if (_checking) return '正在检查更新…';
     if (_latest != null) return '发现新版本 ${_latest!.version}';
+    if (_updateError != null) {
+      return _updateError!.startsWith('已是最新') ? '已是最新版本' : '检查更新失败';
+    }
     return '检查更新';
   }
 
-  String get _updateSubtitle {
-    if (_updateError != null) return _updateError!;
-    if (_latest != null) {
-      final info = _latest!;
-      final asset =
-          Platform.isAndroid ? info.androidApk : (info.setup ?? info.portable);
-      final size = asset?.sizeText ?? '';
-      final action = asset != null ? '点击下载并安装' : '点击打开 Release 页面';
-      return '当前 ${AppVersion.full} → 最新 ${info.version}'
-          '${size.isEmpty ? '' : ' · $size'} · $action';
-    }
-    final t = _lastCheckAt;
-    final tail = t == null
-        ? ''
-        : ' · 上次检查 ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    return '当前 ${AppVersion.full}$tail · 通过 GitHub Releases 分发';
+  String? get _updateValue {
+    final info = _latest;
+    if (info == null) return 'v${AppVersion.full}';
+    final asset =
+        Platform.isAndroid ? info.androidApk : (info.setup ?? info.portable);
+    final size = asset?.sizeText ?? '';
+    return size.isEmpty ? '点击更新' : '$size · 点击更新';
+  }
+
+  String? get _updateNotice {
+    final err = _updateError;
+    if (err == null || err.startsWith('已是最新')) return null;
+    return err;
   }
 
   Future<void> _checkUpdate() async {
@@ -86,7 +85,6 @@ class _SettingsPageState extends State<SettingsPage> {
       final info = await UpdateService.instance.fetchLatest();
       if (!mounted) return;
       setState(() {
-        _lastCheckAt = DateTime.now();
         _latest = (info != null &&
                 UpdateService.isNewer(info.version, AppVersion.full))
             ? info
@@ -101,7 +99,6 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _latest = null;
-        _lastCheckAt = DateTime.now();
         _updateError = '检查失败：$e';
       });
     } finally {
@@ -210,231 +207,223 @@ class _SettingsPageState extends State<SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 与本地曲库 / 插件页同一套页头：同一字号、同一左基线、同一上下留白。
-        const PageHeader(title: '设置', subtitle: '播放 · 外观 · 插件 · 关于'),
+        const PageHeader(title: '设置'),
         Expanded(
           child: ListView(
             padding:
-                const EdgeInsets.fromLTRB(kPageGutter, 0, kPageGutter, 32),
+                const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 32),
             children: [
               if (online) ...[
-          SettingsSectionCard(
-            title: '流媒体',
-            subtitle: '仅作用于在线流媒体插件；本地播放按歌曲文件本身的音质',
-            child: Column(
-              children: [
-                SettingsNavRow(
-                  icon: Icons.high_quality_rounded,
-                  title: '播放音质',
-                  value: _qualityLabel(api.qualityBr),
-                  onTap: () => _showQualitySheet(context, api),
+                SettingsSectionCard(
+                  title: '流媒体',
+                  child: Column(
+                    children: [
+                      SettingsNavRow(
+                        icon: Icons.high_quality_rounded,
+                        title: '播放音质',
+                        value: _qualityLabel(api.qualityBr),
+                        onTap: () => _showQualitySheet(context, api),
+                      ),
+                      SettingsNavRow(
+                        icon: Icons.download_rounded,
+                        title: '下载任务',
+                        onTap: () => _showDownloads(context),
+                      ),
+                    ],
+                  ),
                 ),
-                const Divider(height: 1),
-                SettingsNavRow(
-                  icon: Icons.download_rounded,
-                  title: '下载任务',
-                  onTap: () => _showDownloads(context),
+                const SizedBox(height: 12),
+              ],
+              SettingsSectionCard(
+                title: '播放与音效',
+                child: Column(
+                  children: [
+                    SettingsNavRow(
+                      icon: volumeIconFor(player.volume, muted: player.muted),
+                      title: '音量',
+                      value: volumeLabel(player.volume, muted: player.muted),
+                      onTap: () => showVolumeSheet(context, player),
+                    ),
+                    SettingsNavRow(
+                      icon: Icons.graphic_eq_rounded,
+                      title: '均衡器',
+                      value: player.eqEnabled ? player.eqSummaryText : '已关闭',
+                      onTap: () => showEqualizerSheet(context, player),
+                    ),
+                    SettingsNavRow(
+                      icon: Icons.speed_rounded,
+                      title: '播放速度',
+                      value: playbackSpeedLabel(player.playbackSpeed),
+                      onTap: () => showPlaybackSpeedSheet(context, player),
+                    ),
+                    SettingsNavRow(
+                      icon: Icons.compare_arrows_rounded,
+                      title: '播放效果',
+                      value: effectsSummary,
+                      onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => const PlaybackEffectsPage())),
+                    ),
+                    // 系统音频焦点：只在 Android 上有这条开关（桌面本来就是共享混音）。
+                    if (android)
+                      SettingsSwitchRow(
+                        icon: Icons.call_merge_rounded,
+                        title: '允许与其他应用同时播放',
+                        value: api.simultaneousPlayback,
+                        onChanged: (v) {
+                          api.setSimultaneousPlayback(v);
+                          player.applySimultaneousPlayback();
+                          setState(() {});
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              SettingsSectionCard(
+                title: '个性化',
+                child: Column(
+                  children: [
+                    SettingsNavRow(
+                      icon: Icons.lyrics_rounded,
+                      title: '歌词设置',
+                      value: '字号 ${lyricFontSizeLabel(api.lyricFontSize)}',
+                      onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => const LyricsSettingsPage())),
+                    ),
+                    SettingsNavRow(
+                      icon: Icons.palette_rounded,
+                      title: '外观设置',
+                      value: appearanceSummary,
+                      onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => const AppearanceSettingsPage())),
+                    ),
+                    SettingsNavRow(
+                      icon: Icons.extension_rounded,
+                      title: '插件管理',
+                      onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => const PluginsPage())),
+                    ),
+                  ],
+                ),
+              ),
+              if (!android) ...[
+                const SizedBox(height: 12),
+                SettingsSectionCard(
+                  title: '桌面',
+                  child: Column(
+                    children: [
+                      SettingsSwitchRow(
+                        icon: Icons.minimize_rounded,
+                        title: '关闭窗口时最小化到托盘',
+                        value: api.closeToTray,
+                        onChanged: (v) {
+                          api.setCloseToTray(v);
+                          PlatformShell.instance.setCloseToTray(v);
+                          setState(() {});
+                        },
+                      ),
+                      SettingsNavRow(
+                        icon: Icons.keyboard_rounded,
+                        title: '键盘快捷键',
+                        onTap: () => showKeyboardShortcutsSheet(context),
+                      ),
+                      SettingsNavRow(
+                        icon: Icons.monitor_heart_outlined,
+                        title: '媒体会话诊断',
+                        onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                                builder: (_) => const MediaSessionDiagPage())),
+                      ),
+                      SettingsNavRow(
+                        icon: Icons.audio_file_rounded,
+                        title: '设为默认音频播放器',
+                        onTap: _openDefaultApps,
+                      ),
+                      SettingsNavRow(
+                        icon: Icons.rule_rounded,
+                        title: '按文件类型指定默认应用',
+                        onTap: _openDefaultAppsByType,
+                      ),
+                    ],
+                  ),
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: 16),
-        ],
-        SettingsSectionCard(
-          title: '播放与音效',
-          child: Column(
-            children: [
-              SettingsNavRow(
-                icon: volumeIconFor(player.volume, muted: player.muted),
-                title: '音量',
-                value: volumeLabel(player.volume, muted: player.muted),
-                onTap: () => showVolumeSheet(context, player),
-              ),
-              const Divider(height: 1),
-              SettingsNavRow(
-                icon: Icons.graphic_eq_rounded,
-                title: '均衡器',
-                value: player.eqEnabled ? player.eqSummaryText : '已关闭',
-                onTap: () => showEqualizerSheet(context, player),
-              ),
-              const Divider(height: 1),
-              SettingsNavRow(
-                icon: Icons.speed_rounded,
-                title: '播放速度',
-                value: playbackSpeedLabel(player.playbackSpeed),
-                onTap: () => showPlaybackSpeedSheet(context, player),
-              ),
-              const Divider(height: 1),
-              SettingsNavRow(
-                icon: Icons.compare_arrows_rounded,
-                title: '播放效果',
-                value: effectsSummary,
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => const PlaybackEffectsPage())),
-              ),
-              // 系统音频焦点：只在 Android 上有这条开关（桌面本来就是共享混音）。
-              if (android) ...[
-                const Divider(height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const SettingsIconBox(Icons.call_merge_rounded),
-                  value: api.simultaneousPlayback,
-                  title: const Text('允许与其他应用同时播放',
-                      style: TextStyle(fontSize: 15)),
-                  subtitle: Text(
-                      '开启后不独占系统音频焦点，可与视频、游戏等同时出声',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
-                  onChanged: (v) {
-                    api.setSimultaneousPlayback(v);
-                    player.applySimultaneousPlayback();
-                    setState(() {});
-                  },
+              const SizedBox(height: 12),
+              SettingsSectionCard(
+                title: '关于与更新',
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
+                      child: Row(
+                        children: [
+                          const BrandMark(size: 48),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('音乐',
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700)),
+                                const SizedBox(height: 2),
+                                Text('版本 ${AppVersion.full}',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: scheme.onSurfaceVariant)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SettingsNavRow(
+                      icon: Icons.system_update_alt_rounded,
+                      title: _updateTitle,
+                      value: _updateValue,
+                      trailing: _checking || _downloading || _verifying
+                          ? SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2.4,
+                                  value: _downloading && _progress > 0
+                                      ? _progress
+                                      : null,
+                                  color: scheme.primary))
+                          : null,
+                      onTap: _checking || _downloading || _verifying
+                          ? null
+                          : (_latest != null
+                              ? _startUpdate
+                              : () => _checkUpdate()),
+                    ),
+                    if (_updateNotice != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(_updateNotice!,
+                              style: TextStyle(
+                                  fontSize: 13, color: scheme.error)),
+                        ),
+                      ),
+                    SettingsNavRow(
+                      icon: Icons.code_rounded,
+                      title: 'GitHub 仓库',
+                      value: '${UpdateService.owner}/${UpdateService.repo}',
+                      trailing: Icon(Icons.open_in_new_rounded,
+                          size: 18, color: scheme.onSurfaceVariant),
+                      onTap: () => _launchSettings(UpdateService.repoUrl),
+                    ),
+                  ],
                 ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        SettingsSectionCard(
-          title: '个性化',
-          child: Column(
-            children: [
-              SettingsNavRow(
-                icon: Icons.lyrics_rounded,
-                title: '歌词设置',
-                value: '字号 ${lyricFontSizeLabel(api.lyricFontSize)}',
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => const LyricsSettingsPage())),
               ),
-              const Divider(height: 1),
-              SettingsNavRow(
-                icon: Icons.palette_rounded,
-                title: '外观设置',
-                value: appearanceSummary,
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => const AppearanceSettingsPage())),
-              ),
-              const Divider(height: 1),
-              SettingsNavRow(
-                icon: Icons.extension_rounded,
-                title: '插件管理',
-                subtitle: '在线能力由插件提供',
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => const PluginsPage())),
-              ),
-            ],
-          ),
-        ),
-        if (!android) ...[
-          const SizedBox(height: 16),
-          SettingsSectionCard(
-            title: '桌面',
-            child: Column(
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const SettingsIconBox(Icons.minimize_rounded),
-                  value: api.closeToTray,
-                  title:
-                      const Text('关闭窗口时最小化到托盘', style: TextStyle(fontSize: 15)),
-                  subtitle: Text('关闭后音乐继续播放，双击托盘图标恢复；关闭此项则关窗即退出',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
-                  onChanged: (v) {
-                    api.setCloseToTray(v);
-                    PlatformShell.instance.setCloseToTray(v);
-                    setState(() {});
-                  },
-                ),
-                const Divider(height: 1),
-                SettingsNavRow(
-                  icon: Icons.keyboard_rounded,
-                  title: '键盘快捷键',
-                  onTap: () => showKeyboardShortcutsSheet(context),
-                ),
-                const Divider(height: 1),
-                SettingsNavRow(
-                  icon: Icons.monitor_heart_outlined,
-                  title: '媒体会话诊断',
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                          builder: (_) => const MediaSessionDiagPage())),
-                ),
-                const Divider(height: 1),
-                SettingsNavRow(
-                  icon: Icons.audio_file_rounded,
-                  title: '设为默认音频播放器',
-                  onTap: _openDefaultApps,
-                ),
-                const Divider(height: 1),
-                SettingsNavRow(
-                  icon: Icons.rule_rounded,
-                  title: '按文件类型指定默认应用',
-                  onTap: _openDefaultAppsByType,
-                ),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        SettingsSectionCard(
-          title: '关于与更新',
-          child: Column(
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const BrandMark(size: 44),
-                title: const Text('音乐',
-                    style:
-                        TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                subtitle: Text(
-                    '版本 ${AppVersion.full}（${AppVersion.isDebug ? 'debug 版' : '正式版'}）\n'
-                    '本地优先的音乐管理器 · 可自扩展流媒体源',
-                    style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
-                        height: 1.5)),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const SettingsIconBox(Icons.system_update_alt_rounded),
-                title: Text(_updateTitle, style: const TextStyle(fontSize: 15)),
-                subtitle: Text(_updateSubtitle,
-                    style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant)),
-                trailing: _checking || _downloading || _verifying
-                    ? SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2.4,
-                            value: _downloading && _progress > 0
-                                ? _progress
-                                : null,
-                            color: scheme.primary))
-                    : Icon(Icons.chevron_right_rounded,
-                        size: 20, color: scheme.onSurfaceVariant),
-                onTap: _checking || _downloading || _verifying
-                    ? null
-                    : (_latest != null ? _startUpdate : () => _checkUpdate()),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const SettingsIconBox(Icons.code_rounded),
-                title: const Text('GitHub 仓库', style: TextStyle(fontSize: 15)),
-                subtitle: Text(
-                    '${UpdateService.owner}/${UpdateService.repo} · 源码与发布记录',
-                    style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant)),
-                trailing: Icon(Icons.open_in_new_rounded,
-                    size: 18, color: scheme.onSurfaceVariant),
-                onTap: () => _launchSettings(UpdateService.repoUrl),
-              ),
-            ],
-          ),
-        ),
             ],
           ),
         ),
@@ -458,25 +447,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       .textTheme
                       .titleMedium
                       ?.copyWith(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              Text('仅作用于在线流媒体插件；本地播放按歌曲文件本身的音质',
-                  style: TextStyle(
-                      fontSize: 12,
-                      color:
-                          Theme.of(sheetContext).colorScheme.onSurfaceVariant)),
-              const SizedBox(height: 8),
-              for (final (br, label, desc) in kQualityTiers)
+              const SizedBox(height: 12),
+              for (final (br, label, _) in kQualityTiers)
                 RadioListTile<int>(
                   contentPadding: EdgeInsets.zero,
                   value: br,
                   groupValue: api.qualityBr,
                   title: Text(label),
-                  subtitle: Text(desc,
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(sheetContext)
-                              .colorScheme
-                              .onSurfaceVariant)),
                   onChanged: (v) {
                     if (v != null) api.setQualityBr(v);
                     Navigator.of(sheetContext).pop();
@@ -591,7 +568,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                   Text(statusText,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 11)),
+                                      style: const TextStyle(fontSize: 12.5)),
                                   if (t.status == DownloadStatus.downloading)
                                     Padding(
                                       padding: const EdgeInsets.only(top: 4),

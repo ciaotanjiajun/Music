@@ -216,7 +216,8 @@ class PageTonalAction extends StatelessWidget {
 
 /// 页面级分段导航（本地曲库的六个页签、插件页的发现/歌单/播客/搜索）。
 ///
-/// 用与页面按钮同族的胶囊语汇；窄屏放不下时横向滚动，不做省略号。
+/// 2026-12-19：去掉 SegmentedButton 的外框与竖分割线，改成无边框胶囊页签，
+/// 选中只铺一层柔和底色，避免把页面「切开」。窄屏横向滚动，不做省略号。
 class PageTabs extends StatelessWidget {
   const PageTabs({
     super.key,
@@ -232,26 +233,31 @@ class PageTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (labels.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
     final index = selected.clamp(0, labels.length - 1);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: SegmentedButton<int>(
-        showSelectedIcon: false,
-        segments: [
+      child: Row(
+        children: [
           for (var i = 0; i < labels.length; i++)
-            ButtonSegment<int>(value: i, label: Text(labels[i])),
+            Padding(
+              padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 4),
+              child: _SoftTab(
+                label: labels[i],
+                selected: i == index,
+                onTap: () => onSelected(i),
+                background: scheme.secondaryContainer,
+                foreground: scheme.onSecondaryContainer,
+                idleForeground: scheme.onSurfaceVariant,
+              ),
+            ),
         ],
-        selected: {index},
-        onSelectionChanged: (s) => onSelected(s.first),
       ),
     );
   }
 }
 
-/// 页面内二级分段（歌单页的四组、播客页的播客/听书）。
-///
-/// 比 [PageTabs] 小一号：用小胶囊 chips，和页面级分段拉开层级，
-/// 不会出现两排一样重的控件抢视线。
+/// 页面内二级分段（歌单页的四组、播客页的播客/听书）与设置页小切换共用。
 class PageSubTabs extends StatelessWidget {
   const PageSubTabs({
     super.key,
@@ -267,30 +273,72 @@ class PageSubTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final labelStyle =
-        Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 13);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           for (var i = 0; i < labels.length; i++)
             Padding(
-              padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 8),
-              child: ChoiceChip(
-                label: Text(labels[i]),
+              padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 6),
+              child: _SoftTab(
+                label: labels[i],
                 selected: i == selected,
-                showCheckmark: false,
-                labelStyle: labelStyle,
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                selectedColor: scheme.secondaryContainer,
-                backgroundColor: scheme.surfaceContainerHigh,
-                side: BorderSide.none,
-                shape: const StadiumBorder(),
-                onSelected: (_) => onSelected(i),
+                onTap: () => onSelected(i),
+                background: scheme.secondaryContainer,
+                foreground: scheme.onSecondaryContainer,
+                idleForeground: scheme.onSurfaceVariant,
+                compact: true,
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _SoftTab extends StatelessWidget {
+  const _SoftTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    required this.background,
+    required this.foreground,
+    required this.idleForeground,
+    this.compact = false,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Color background;
+  final Color foreground;
+  final Color idleForeground;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(compact ? 14 : 18);
+    return Material(
+      color: selected ? background : Colors.transparent,
+      borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: radius,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 12 : 15,
+            vertical: compact ? 7 : 10,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: compact ? 12.5 : 13.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? foreground : idleForeground,
+            ),
+          ),
+        ),
       ),
     );
   }

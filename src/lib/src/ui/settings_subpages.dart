@@ -7,6 +7,7 @@ import '../services/float_lyric_service.dart';
 import '../state/lyric_controller.dart';
 import '../state/monet_controller.dart';
 import 'lyric_font_size_sheet.dart';
+import 'page_chrome.dart';
 import 'settings_widgets.dart';
 
 /// 二级页：播放效果（智能过渡 / 淡入淡出 + 时长）。
@@ -32,96 +33,71 @@ class _PlaybackEffectsPageState extends State<PlaybackEffectsPage> {
         children: [
           SettingsSectionCard(
             title: '过渡效果',
-            subtitle: '智能过渡与淡入淡出互斥，开启一个会自动关闭另一个',
             child: Column(
               children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
+                SettingsSwitchRow(
+                  icon: Icons.auto_awesome_rounded,
+                  title: '智能过渡',
                   value: api.smartFade,
-                  title: const Text('智能过渡'),
-                  subtitle: Text('智能分析音乐，让歌曲丝滑衔接，让听感更流畅',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
                   onChanged: (v) {
                     api.setSmartFade(v);
                     setState(() {});
                   },
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
+                SettingsSwitchRow(
+                  icon: Icons.swap_horiz_rounded,
+                  title: '淡入淡出',
                   value: api.fadeInOut,
-                  title: const Text('淡入淡出'),
-                  subtitle: Text('上一首声音渐弱，下一首声音渐强，交叉过渡',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
                   onChanged: (v) {
                     api.setFadeInOut(v);
                     setState(() {});
                   },
                 ),
-                if (api.fadeInOut) ...[
-                  const Divider(height: 1),
+                if (api.fadeInOut)
                   Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 6),
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
                     child: Column(
                       children: [
                         Row(
                           children: [
                             const Text('过渡时长',
                                 style: TextStyle(
-                                    fontSize: 13, fontWeight: FontWeight.w600)),
+                                    fontSize: 14, fontWeight: FontWeight.w600)),
                             const Spacer(),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 3),
+                                  horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(
                                 color: scheme.secondaryContainer,
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: Text('$seconds秒',
+                              child: Text('$seconds 秒',
                                   style: TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 13,
                                       fontWeight: FontWeight.w700,
                                       color: scheme.onSecondaryContainer)),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            Text('1秒',
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: scheme.onSurfaceVariant)),
-                            Expanded(
-                              child: Slider(
-                                value: seconds.toDouble(),
-                                min: 1,
-                                max: 12,
-                                divisions: 11,
-                                label: '$seconds秒',
-                                onChanged: (v) {
-                                  final next = v.round();
-                                  setState(() => _dragSeconds = next);
-                                },
-                                onChangeEnd: (v) {
-                                  final next = v.round();
-                                  api.setFadeDurationSeconds(next);
-                                  setState(() => _dragSeconds = null);
-                                },
-                              ),
-                            ),
-                            Text('12秒',
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: scheme.onSurfaceVariant)),
-                          ],
+                        Slider(
+                          value: seconds.toDouble(),
+                          min: 1,
+                          max: 12,
+                          divisions: 11,
+                          label: '$seconds 秒',
+                          onChanged: (v) {
+                            final next = v.round();
+                            setState(() => _dragSeconds = next);
+                          },
+                          onChangeEnd: (v) {
+                            final next = v.round();
+                            api.setFadeDurationSeconds(next);
+                            setState(() => _dragSeconds = null);
+                          },
                         ),
                       ],
                     ),
                   ),
-                ],
               ],
             ),
           ),
@@ -137,7 +113,6 @@ class LyricsSettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final android = Theme.of(context).platform == TargetPlatform.android;
     return Scaffold(
       appBar: AppBar(title: const Text('歌词设置')),
@@ -153,55 +128,36 @@ class LyricsSettingsPage extends StatelessWidget {
                 title: '歌词显示',
                 child: Column(
                   children: [
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const SettingsIconBox(Icons.format_size_rounded),
-                      title: const Text('歌词字号', style: TextStyle(fontSize: 15)),
-                      subtitle: Text(
-                          isDefaultLyricFontSize(api.lyricFontSize)
-                              ? '标准字号（默认 17 px）'
-                              : '当前行约 ${activeLyricFontSize(api.lyricFontSize).toStringAsFixed(1)} px',
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant)),
+                    SettingsNavRow(
+                      icon: Icons.format_size_rounded,
+                      title: '歌词字号',
+                      value: isDefaultLyricFontSize(api.lyricFontSize)
+                          ? '标准'
+                          : '${activeLyricFontSize(api.lyricFontSize).toStringAsFixed(1)} px',
                       trailing: TextButton(
                         onPressed: () => showLyricFontSizeSheet(context, api),
                         child: const Text('调整'),
                       ),
+                      onTap: () => showLyricFontSizeSheet(context, api),
                     ),
-                    const Divider(height: 1),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      secondary: const SettingsIconBox(Icons.translate_rounded),
+                    SettingsSwitchRow(
+                      icon: Icons.translate_rounded,
+                      title: '显示歌词翻译',
                       value: api.showTranslation,
-                      title:
-                          const Text('显示歌词翻译', style: TextStyle(fontSize: 15)),
-                      subtitle: Text('有译文时在原文下方显示',
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant)),
                       onChanged: (v) => api.setShowTranslation(v),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               SettingsSectionCard(
                 title: '悬浮歌词',
-                subtitle: '系统悬浮窗逐行显示并卡拉 OK 高亮，可拖动位置',
                 child: Column(
                   children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      secondary: SettingsIconBox(
-                        Icons.picture_in_picture_alt_rounded,
-                        color: floating ? null : scheme.onSurfaceVariant,
-                      ),
+                    SettingsSwitchRow(
+                      icon: Icons.picture_in_picture_alt_rounded,
+                      title: '开启悬浮歌词',
                       value: floating,
-                      title:
-                          const Text('开启悬浮歌词', style: TextStyle(fontSize: 15)),
-                      subtitle: Text(
-                          android ? '首次开启需授予「显示在其他应用上层」权限' : '独立悬浮窗，实时跟随播放进度',
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant)),
                       onChanged: (v) async {
                         final ok = await context
                             .read<LyricController>()
@@ -216,11 +172,18 @@ class LyricsSettingsPage extends StatelessWidget {
                         }
                       },
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
                     _FloatStylePanel(api: api),
                   ],
                 ),
               ),
+              if (android)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                  child: Text('首次开启悬浮歌词需授予「显示在其他应用上层」权限',
+                      style: TextStyle(
+                          fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                ),
             ],
           );
         },
@@ -244,43 +207,31 @@ class _FloatStylePanel extends StatelessWidget {
     }
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('悬浮歌词样式',
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurfaceVariant)),
+          const Text('悬浮歌词样式',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (var i = 0; i < styles.length; i++)
-                ChoiceChip(
-                  label: Text(styles[i]),
-                  selected: api.floatStyle == i,
-                  onSelected: (_) async {
-                    await api.setFloatStyle(i);
-                    await refresh();
-                  },
-                ),
-            ],
+          PageSubTabs(
+            labels: styles,
+            selected: api.floatStyle,
+            onSelected: (i) async {
+              await api.setFloatStyle(i);
+              await refresh();
+            },
           ),
           const SizedBox(height: 8),
           Row(
             children: [
               Text('字号',
-                  style:
-                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatFontSize,
@@ -293,17 +244,16 @@ class _FloatStylePanel extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                width: 28,
+                width: 30,
                 child: Text('${api.floatFontSize.round()}',
-                    style: const TextStyle(fontSize: 12)),
+                    style: const TextStyle(fontSize: 13)),
               ),
             ],
           ),
           Row(
             children: [
               Text('粗细',
-                  style:
-                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatWeight.toDouble(),
@@ -317,17 +267,16 @@ class _FloatStylePanel extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                width: 28,
+                width: 30,
                 child: Text('${api.floatWeight}',
-                    style: const TextStyle(fontSize: 12)),
+                    style: const TextStyle(fontSize: 13)),
               ),
             ],
           ),
           Row(
             children: [
               Text('透明度',
-                  style:
-                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatOpacity,
@@ -341,22 +290,20 @@ class _FloatStylePanel extends StatelessWidget {
               ),
             ],
           ),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
+          SettingsSwitchRow(
+            icon: Icons.subtitles_rounded,
+            title: '显示副行（译文 / 歌手）',
             value: api.floatShowSub,
-            title: const Text('显示副行（译文 / 歌手）', style: TextStyle(fontSize: 13)),
             onChanged: (v) async {
               await api.setFloatShowSub(v);
               await refresh();
             },
           ),
           if (!android)
-            SwitchListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+            SettingsSwitchRow(
+              icon: Icons.push_pin_rounded,
+              title: '窗口置顶',
               value: api.floatOnTop,
-              title: const Text('窗口置顶', style: TextStyle(fontSize: 13)),
               onChanged: (v) async {
                 await api.setFloatOnTop(v);
                 await refresh();
@@ -375,7 +322,6 @@ class AppearanceSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final api = context.watch<AppSettings>();
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('外观设置')),
       body: ListView(
@@ -385,14 +331,10 @@ class AppearanceSettingsPage extends StatelessWidget {
             title: '主题与封面',
             child: Column(
               children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const SettingsIconBox(Icons.palette_rounded),
+                SettingsSwitchRow(
+                  icon: Icons.palette_rounded,
+                  title: '莫奈取色',
                   value: api.monet,
-                  title: const Text('莫奈取色', style: TextStyle(fontSize: 15)),
-                  subtitle: Text('主题色随当前歌曲封面动态变化（全局默认开启）',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
                   onChanged: (v) async {
                     await api.setMonet(v);
                     if (context.mounted) {
@@ -400,37 +342,27 @@ class AppearanceSettingsPage extends StatelessWidget {
                     }
                   },
                 ),
-                const Divider(height: 1),
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
                   child: Row(
                     children: [
                       const SettingsIconBox(Icons.album_rounded),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: 14),
                       const Expanded(
                         child: Text('专辑封面', style: TextStyle(fontSize: 15)),
                       ),
-                      SegmentedButton<String>(
-                        segments: const [
-                          ButtonSegment(value: 'square', label: Text('方形')),
-                          ButtonSegment(value: 'round', label: Text('圆形')),
-                        ],
-                        selected: {api.coverStyle},
-                        onSelectionChanged: (s) {
-                          api.setCoverStyle(s.first);
-                        },
+                      PageSubTabs(
+                        labels: const ['方形', '圆形'],
+                        selected: api.coverStyle == 'round' ? 1 : 0,
+                        onSelected: (i) => api.setCoverStyle(i == 1 ? 'round' : 'square'),
                       ),
                     ],
                   ),
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
+                SettingsSwitchRow(
+                  icon: Icons.rotate_right_rounded,
+                  title: '圆形唱片旋转',
                   value: api.coverSpin,
-                  title: const Text('圆形唱片旋转', style: TextStyle(fontSize: 15)),
-                  subtitle: Text('圆形封面播放时是否持续旋转（仅圆形封面生效）',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
                   onChanged: (v) => api.setCoverSpin(v),
                 ),
               ],

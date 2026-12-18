@@ -95,15 +95,8 @@ class _LoginGuide extends StatelessWidget {
           Icon(Icons.lock_person_rounded,
               size: 56, color: Theme.of(context).colorScheme.onSurfaceVariant),
           const SizedBox(height: 12),
-          Text(retry ? '离线中，账号歌单暂时拉不到' : '登录后同步你的歌单、收藏与关注'),
-          if (retry) ...[
-            const SizedBox(height: 6),
-            Text(
-              '本地曲库与自建歌单不受影响，联网后会自动恢复',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant),
-            ),
-          ],
+          Text(retry ? '离线中，账号歌单暂时拉不到' : '登录后同步歌单、收藏与关注',
+              style: const TextStyle(fontSize: 14)),
           const SizedBox(height: 16),
           FilledButton(
             onPressed: () => retry

@@ -9,7 +9,6 @@ import '../library/library_service.dart';
 import '../library/listen_review.dart';
 import '../library/local_playlist.dart';
 import '../library/local_playlist_service.dart';
-import '../library/local_search.dart';
 import '../library/local_selection.dart';
 import '../library/local_track.dart';
 import '../library/play_stats.dart';
@@ -240,17 +239,20 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (list.isEmpty) return null;
     final p = list.first;
     final more = list.length - 1;
-    // 「继续上次播放 · 3 分钟前」里的时间是相对值，坐着不动也会变，
-    // 所以整张卡片套一层 30 秒 tick（红线 35），别让它永远停在「刚刚」。
     return PeriodicRebuild(
       builder: (context) {
         final ago = resumeSavedLabel(p.savedAtMs);
+        final meta = [
+          '停在 ${p.clock}',
+          if (ago.isNotEmpty) ago,
+          if (more > 0) '还有 $more 条',
+        ].join(' · ');
         return Container(
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+          margin: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
           decoration: BoxDecoration(
-            color: scheme.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(14),
+            color: scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(20),
           ),
           child: Row(
             children: [
@@ -258,42 +260,35 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(ago.isEmpty ? '继续上次播放' : '继续上次播放 · $ago',
-                        style: TextStyle(
-                            fontSize: 11, color: scheme.onSurfaceVariant)),
-                    const SizedBox(height: 2),
                     Text(p.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w500)),
-                    const SizedBox(height: 2),
-                    Text('停在 ${p.clock}${p.queueText}',
-                        style: TextStyle(
-                            fontSize: 11, color: scheme.onSurfaceVariant)),
-                    // 还有别的没听完的：只给一行纯文字入口，点开选一条。
-                    // 不塞进右边按钮排——那排已经两个按钮，第三个会被挤没（红线 22）。
-                    if (more > 0)
-                      InkWell(
-                        onTap: () => _showResumePicker(context, list),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 4, right: 4),
-                          child: Text('还有 $more 条未听完 · 换一个  ›',
-                              style: TextStyle(
-                                  fontSize: 11, color: scheme.primary)),
-                        ),
-                      ),
+                            fontSize: 14.5, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 3),
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12.5, color: scheme.onSurfaceVariant),
+                    ),
                   ],
                 ),
               ),
+              if (more > 0)
+                TextButton(
+                  onPressed: () => _showResumePicker(context, list),
+                  child: const Text('换一条'),
+                ),
               TextButton(
                 onPressed: () => _resumeFrom(context, p),
                 child: const Text('继续播放'),
               ),
-              TextButton(
+              IconButton(
+                tooltip: '忽略',
                 onPressed: () => ResumeService.instance.clear(),
-                child: const Text('忽略'),
+                icon: const Icon(Icons.close_rounded, size: 20),
               ),
             ],
           ),
@@ -464,8 +459,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                 controller: _search,
                 decoration: InputDecoration(
                   isDense: true,
-                  hintText:
-                      compact ? '搜索歌曲、歌手、专辑' : '搜索本地歌曲；支持 歌手: / 专辑: / 格式:',
+                  hintText: '搜索歌曲、歌手、专辑',
                   hintStyle: TextStyle(
                     fontSize: compact ? 14 : 14,
                     color: scheme.onSurfaceVariant,
@@ -523,51 +517,37 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   // ------------------------------------------------------------ 头部
 
-  /// 搜索框下的提示行：空输入时给可抄的示例；有字段条件时显示当前筛选摘要。
+  /// 搜索框下的轻量工具行：只保留「多选 / 搜索语法」，不再堆示例和筛选说明。
   Widget _searchHintRow(ColorScheme scheme) {
-    final parsed = parseLocalSearchQuery(_query);
-    final summary = localSearchFilterSummary(parsed);
-    final hint = summary.isNotEmpty
-        ? '当前筛选：$summary'
-        : _query.trim().isNotEmpty
-            ? '空格并列，- 排除；支持 歌手: / 专辑: / 格式:'
-            : (MediaQuery.sizeOf(context).width < 520
-                ? '支持 歌手: / 专辑: / 格式: 等高级搜索'
-                : '示例：歌手:林火 专辑:"夜航 精选" -格式:mp3');
+    final showSelect = !_selection.active && _canSelect && _selectionPool().isNotEmpty;
+    if (!showSelect && _selection.active) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 0, 12, 6),
+      padding: const EdgeInsets.fromLTRB(16, 0, 12, 2),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Expanded(
-            child: Text(
-              hint,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-            ),
-          ),
-          if (!_selection.active && _canSelect && _selectionPool().isNotEmpty)
+          if (showSelect)
             TextButton(
               key: const ValueKey('local-selection-enter'),
               onPressed: _enterSelection,
               style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 34),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 visualDensity: VisualDensity.compact,
               ),
-              child: const Text('多选', style: TextStyle(fontSize: 12)),
+              child: const Text('多选', style: TextStyle(fontSize: 13)),
             ),
           if (!_selection.active)
             TextButton(
               onPressed: _openSearchSyntax,
               style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 34),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 visualDensity: VisualDensity.compact,
               ),
-              child: const Text('搜索语法', style: TextStyle(fontSize: 12)),
+              child: const Text('搜索语法', style: TextStyle(fontSize: 13)),
             ),
         ],
       ),
@@ -621,11 +601,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   Widget _header(BuildContext context, ColorScheme scheme) {
     final drilled = _folder != null;
     final title = _folder?.name ?? '本地曲库';
-    final sub = _folder != null
-        ? '${_folder!.path} · ${_folder!.tracks.length} 首'
-        : _lib.scanning && _lib.scanTotal > 0
-            ? '扫描中 ${_lib.scannedCount}/${_lib.scanTotal}'
-            : '共 ${_lib.count} 首 · ${_lib.albums.length} 张专辑';
     final current = _folder?.tracks;
 
     final actions = <Widget>[];
@@ -691,7 +666,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
     return PageHeader(
       title: title,
-      subtitle: sub,
       leading: drilled
           ? PageTonalAction(
               icon: Icons.arrow_back_rounded,
@@ -715,7 +689,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
           LinearProgressIndicator(value: ratio, minHeight: 3),
           const SizedBox(height: 4),
           Text('正在解析标签与封面 ${_lib.scannedCount}/${total == 0 ? '…' : total}',
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
         ],
       ),
     );
@@ -736,7 +710,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(msg,
-                style: TextStyle(fontSize: 12, color: scheme.onErrorContainer)),
+                style: TextStyle(fontSize: 13, color: scheme.onErrorContainer)),
           ),
         ],
       ),
@@ -756,11 +730,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 2, 12, 8),
           child: Row(
             children: [
-              // 6 个分段在 360dp 竖屏放不下：PageTabs 内部横向滚动，
-              // 保证每个 label 完整可读，且与插件页 / 设置页同一套胶囊语汇。
+              // 6 个页签在 360dp 竖屏放不下：PageTabs 内部横向滚动；
+              // 轻量胶囊无外框，与内容区连成一体。
               Expanded(
                 child: PageTabs(
                   labels: const ['歌曲', '专辑', '艺术家', '文件夹', '歌单', '最近'],
@@ -771,8 +745,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                   }),
                 ),
               ),
-              // 排序只对「歌曲」页签有意义。放在这一行尾部而不是上方按钮排里：
-              // 那一排已经四个控件，release 下尾部控件有只画第一个的前科（红线 27）。
               if (_tab == 0) ...[const SizedBox(width: 4), _sortButton()],
             ],
           ),
@@ -873,7 +845,14 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       child: IgnorePointer(
         child: TextButton(
           onPressed: () {},
-          child: Text('排序：${labels[_sort]}  ▾'),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            minimumSize: const Size(0, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+          ),
+          child: Text('排序：${labels[_sort]}  ▾',
+              style: const TextStyle(fontSize: 13)),
         ),
       ),
     );
@@ -958,10 +937,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                   Text('还没有播放记录',
                       style: TextStyle(
                           fontSize: 15, color: scheme.onSurfaceVariant)),
-                  const SizedBox(height: 6),
-                  Text('在「歌曲」页签播几首，这里会按时间倒序列出来',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
                 ],
               ),
             );
@@ -1193,13 +1168,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Text(
-            lists.isEmpty ? '还没有歌单' : '${lists.length} 个歌单 · 新建 / 导入在右上角',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-          ),
-        ),
         Expanded(
           child: lists.isEmpty
               ? Center(
@@ -1214,13 +1182,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                         const Text('还没有歌单',
                             style: TextStyle(
                                 fontSize: 16, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 6),
-                        Text(
-                          '在任意曲目行尾点「⋯」→ 添加到歌单，或先在这里建一个空歌单。',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant),
-                        ),
                         const SizedBox(height: 14),
                         FilledButton.tonalIcon(
                           onPressed: () => _newPlaylist(context),
@@ -1481,9 +1442,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
           subtitle: Text(f.path,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11)),
+              style: const TextStyle(fontSize: 12.5)),
           trailing: Text('${f.tracks.length} 首',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
           onTap: () => setState(() {
             _folder = f;
             _selection = LocalSelection.idle;
@@ -1507,10 +1468,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
             Text(
-              '把音乐放进用户「音乐」目录或各盘 Music 文件夹，\n'
-              '也可以指定任意文件夹后重新扫描。',
+              '添加音乐文件夹后重新扫描即可开始播放',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
             Row(
@@ -1585,10 +1545,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                 children: [
                   Text(
                     nativeDir
-                        ? '通过系统文件管理器选择存放音乐的文件夹；也可以选择系统「音乐」目录或外置存储卡里的音乐文件夹。'
-                        : '默认只扫用户「音乐」目录与各盘 Music / 音乐 / 歌曲；\n其他目录（下载、桌面等）请手动添加，避免把缓存和录屏当歌。',
+                        ? '选择存放音乐的文件夹。'
+                        : '输入存放音乐的文件夹路径。',
                     style:
-                        TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                        TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
                   if (nativeDir) ...[
@@ -1622,7 +1582,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                   if (hint != null) ...[
                     const SizedBox(height: 8),
                     Text(hint!,
-                        style: TextStyle(fontSize: 12, color: scheme.error)),
+                        style: TextStyle(fontSize: 13, color: scheme.error)),
                   ],
                   const SizedBox(height: 8),
                   Flexible(
@@ -1647,7 +1607,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                               maxLines: 1, overflow: TextOverflow.ellipsis),
                           subtitle: Text(
                             custom ? '自定义' : '默认',
-                            style: const TextStyle(fontSize: 11),
+                            style: const TextStyle(fontSize: 12.5),
                           ),
                           trailing: custom
                               ? IconButton(
@@ -1704,13 +1664,14 @@ class _AlbumCard extends StatelessWidget {
           Text(album.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 2),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 3),
           Text(
             '${album.artist} · ${album.tracks.length} 首',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
           ),
         ],
       ),
