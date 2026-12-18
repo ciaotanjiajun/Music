@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 
 /// 品牌标识（Brand Mark）＝**应用图标本体**，任何尺寸都由同一段几何绘制。
 ///
-/// 2026-12-19 简约版：纯色圆角底 + 单色双符干音符，无渐变、无光晕、无投影。
+/// 2026-12-19 简约版：纯色圆角底 + 单一超大音符（参考 QQ 音乐 / SPlayer 的
+/// 大主体图标思路），去掉原先占满画面的双符干方块感。
 /// 配色不再写死品牌紫，而是取当前 Material 3 主题的 primaryContainer /
 /// onPrimaryContainer：莫奈取色开着时跟着当前歌曲封面动态变化，关闭时回退
 /// 默认紫色主题，与应用其余控件保持一致。
@@ -32,56 +33,76 @@ class BrandMark extends StatelessWidget {
         painter: _BrandPainter(
           square: square,
           background: scheme.primaryContainer,
-          foreground:
-              square ? scheme.onPrimaryContainer : scheme.primary,
+          foreground: square ? scheme.onPrimaryContainer : scheme.primary,
         ),
       ),
     );
   }
 }
 
-/// 1024 基准下的音符几何。所有端（Flutter / PowerShell / Android）共用同一套坐标。
+/// 1024 基准下的单音符几何。所有端（Flutter / PowerShell / Android）共用同一套坐标。
 ///
-/// 音符取「水平横梁 + 垂直双符干 + 水平双符头」的端正站姿，不再用斜梁/斜椭圆，
-/// 包围盒严格落在画布中心 (512,512)，桌面图标不会看起来向上/向左歪。
+/// 结构对齐 QQ 音乐：一个占满安全区的大符头 + 圆角竖符干 + 右上弯钩符尾。
+/// 符头 -22° 倾斜，外接框 x=208..820 / y=170..860，包围盒中心约 (514,515)，
+/// 与画布中心误差 2–3px（0.2–0.3dp），整体不再出现双符干导致的右倾错觉。
 Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
   final k = s / 1024.0;
   Offset p(double x, double y) => Offset((x + dx) * k, (y + dy) * k);
 
-  // 全部坐标已整体平移 (+6,-6)，让外接矩形 x=224..800 / y=244..780
-  // 的中心正好是 (512,512)。
-  final stemLeft = Path()
-    ..addPolygon([
-      p(388, 244),
-      p(464, 244),
-      p(464, 684),
-      p(388, 684),
-    ], true);
-  final stemRight = Path()
-    ..addPolygon([
-      p(716, 244),
-      p(792, 244),
-      p(792, 684),
-      p(716, 684),
-    ], true);
-  final beam = Path()
-    ..addPolygon([
-      p(388, 244),
-      p(792, 244),
-      p(792, 330),
-      p(388, 330),
-    ], true);
+  // 符尾：从符干顶部向右下扫出的弯钩。
+  final flag = Path()
+    ..moveTo(p(505, 189).dx, p(505, 189).dy)
+    ..cubicTo(p(675, 194).dx, p(675, 194).dy, p(805, 289).dx, p(805, 289).dy,
+        p(821, 479).dx, p(821, 479).dy)
+    ..cubicTo(p(783, 379).dx, p(783, 379).dy, p(693, 315).dx, p(693, 315).dy,
+        p(505, 307).dx, p(505, 307).dy)
+    ..close();
 
-  Path head(double cx, double cy) {
-    return Path()
-      ..addOval(Rect.fromCenter(
-          center: p(cx, cy), width: 248 * k, height: 192 * k));
+  // 符干：圆角竖条，底部埋进符头里消除拼缝。
+  final stem = Path()
+    ..addRRect(RRect.fromLTRBR(
+      505 * k + dx * k,
+      169 * k + dy * k,
+      593 * k + dx * k,
+      710 * k + dy * k,
+      Radius.circular(44 * k),
+    ));
+
+  // 符头：-22° 倾斜椭圆（4 段三次贝塞尔，避免多边形折线）。
+  const cx = 402.0, cy = 694.0, rx = 200.0, ry = 162.0;
+  final rot = -22 * math.pi / 180;
+  final cosR = math.cos(rot);
+  final sinR = math.sin(rot);
+  Offset e(double ux, double uy) {
+    final x = cx + ux * cosR - uy * sinR;
+    final y = cy + ux * sinR + uy * cosR;
+    return p(x, y);
   }
 
-  var out = Path.combine(PathOperation.union, stemLeft, stemRight);
-  out = Path.combine(PathOperation.union, out, beam);
-  out = Path.combine(PathOperation.union, out, head(348, 684));
-  out = Path.combine(PathOperation.union, out, head(676, 684));
+  const kappa = 0.5522847498307936;
+  Offset kx(double v) => e(v, 0);
+  Offset ky(double v) => e(0, v);
+  Offset kxy(double ax, double ay) => e(ax, ay);
+  final a = kx(rx);
+  final head = Path()
+    ..moveTo(a.dx, a.dy)
+    ..cubicTo(kxy(rx, kappa * ry).dx, kxy(rx, kappa * ry).dy,
+        kxy(kappa * rx, ry).dx, kxy(kappa * rx, ry).dy, ky(ry).dx, ky(ry).dy)
+    ..cubicTo(kxy(-kappa * rx, ry).dx, kxy(-kappa * rx, ry).dy, kx(-rx).dx,
+        kx(-rx).dy, kxy(-rx, kappa * ry).dx, kxy(-rx, kappa * ry).dy)
+    ..cubicTo(
+        kxy(-rx, -kappa * ry).dx,
+        kxy(-rx, -kappa * ry).dy,
+        kxy(-kappa * rx, -ry).dx,
+        kxy(-kappa * rx, -ry).dy,
+        ky(-ry).dx,
+        ky(-ry).dy)
+    ..cubicTo(kxy(kappa * rx, -ry).dx, kxy(kappa * rx, -ry).dy,
+        kxy(rx, -kappa * ry).dx, kxy(rx, -kappa * ry).dy, a.dx, a.dy)
+    ..close();
+
+  var out = Path.combine(PathOperation.union, flag, stem);
+  out = Path.combine(PathOperation.union, out, head);
   return out;
 }
 

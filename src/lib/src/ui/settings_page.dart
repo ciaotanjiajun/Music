@@ -15,7 +15,6 @@ import '../services/source_hub.dart';
 import '../services/update_service.dart';
 import '../utils/quality_labels.dart';
 import '../state/player_controller.dart';
-import 'brand_mark.dart';
 import 'equalizer_sheet.dart';
 import 'keyboard_shortcuts_sheet.dart';
 import 'media_diag_page.dart';
@@ -211,7 +210,8 @@ class _SettingsPageState extends State<SettingsPage> {
         const PageHeader(title: '设置'),
         Expanded(
           child: withTopFade(ListView(
-            padding: EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, homeScrollBottom(context, 32)),
+            padding: EdgeInsets.fromLTRB(
+                kPageGutter, 4, kPageGutter, homeScrollBottom(context, 32)),
             children: [
               if (online) ...[
                 SettingsSectionCard(
@@ -363,7 +363,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       child: Row(
                         children: [
                           // 与其它设置项共用同一 38dp 图标底座尺寸与行内边线。
-                          const BrandMark(size: 38),
+                          const SettingsIconBox(Icons.music_note_rounded),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(

@@ -44,9 +44,10 @@ class _PlaylistsPageState extends State<PlaylistsPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 页面内二级分段：与插件页顶部的 PageTabs 同一族但小一号，
-        // 不抢一级分段的视觉重量。
+        // 不抢一级分段的视觉重量。顶部留出 16dp，避开 PageView 顶部 16dp
+        // 的滚动渐隐遮罩，避免二级分段上沿被压暗。
         Padding(
-          padding: const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 8),
+          padding: const EdgeInsets.fromLTRB(kPageGutter, 16, kPageGutter, 8),
           child: AnimatedBuilder(
             animation: _tab,
             builder: (context, _) => PageSubTabs(
@@ -189,7 +190,8 @@ class _PlaylistTabState extends State<_PlaylistTab> {
           child: RefreshIndicator(
             onRefresh: _load,
             child: ListView.separated(
-              padding: EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
+              padding:
+                  EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
               itemCount: _playlists.length,
               separatorBuilder: (_, __) => const SizedBox(height: 4),
               itemBuilder: (context, i) {
@@ -199,11 +201,14 @@ class _PlaylistTabState extends State<_PlaylistTab> {
                   leading: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
                     child: sourceImage(p.coverUrl,
-                        width: 56, height: 56, fit: BoxFit.cover,
+                        width: 56,
+                        height: 56,
+                        fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) =>
                             const Icon(Icons.queue_music_rounded, size: 36)),
                   ),
-                  title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text(p.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text('${p.trackCount} 首 · ${p.creatorName}'),
                   trailing: PopupMenuButton<String>(
                     tooltip: '歌单操作',
@@ -243,9 +248,12 @@ class _PlaylistTabState extends State<_PlaylistTab> {
       builder: (d) => AlertDialog(
         title: const Text('新建歌单'),
         content: TextField(
-            controller: ctrl, autofocus: true, decoration: const InputDecoration(hintText: '歌单名称')),
+            controller: ctrl,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: '歌单名称')),
         actions: [
-          TextButton(onPressed: () => Navigator.of(d).pop(), child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.of(d).pop(), child: const Text('取消')),
           FilledButton(
               onPressed: () => Navigator.of(d).pop(ctrl.text.trim()),
               child: const Text('创建')),
@@ -262,7 +270,8 @@ class _PlaylistTabState extends State<_PlaylistTab> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('新建失败：$e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('新建失败：$e')));
       }
     }
   }
@@ -275,7 +284,8 @@ class _PlaylistTabState extends State<_PlaylistTab> {
         title: const Text('重命名歌单'),
         content: TextField(controller: ctrl, autofocus: true),
         actions: [
-          TextButton(onPressed: () => Navigator.of(d).pop(), child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.of(d).pop(), child: const Text('取消')),
           FilledButton(
               onPressed: () => Navigator.of(d).pop(ctrl.text.trim()),
               child: const Text('保存')),
@@ -286,12 +296,14 @@ class _PlaylistTabState extends State<_PlaylistTab> {
     try {
       await context.read<MusicSource>().playlistUpdate(p.id, name: name);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已重命名')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已重命名')));
         _load();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('重命名失败：$e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('重命名失败：$e')));
       }
     }
   }
@@ -303,7 +315,9 @@ class _PlaylistTabState extends State<_PlaylistTab> {
         title: const Text('删除歌单'),
         content: Text('确定删除歌单「${p.name}」？此操作不可恢复。'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(d).pop(false), child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.of(d).pop(false),
+              child: const Text('取消')),
           FilledButton(
               style: FilledButton.styleFrom(
                   backgroundColor: Theme.of(context).colorScheme.error),
@@ -316,12 +330,14 @@ class _PlaylistTabState extends State<_PlaylistTab> {
     try {
       await context.read<MusicSource>().playlistDelete(p.id);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已删除')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已删除')));
         _load();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('删除失败：$e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('删除失败：$e')));
       }
     }
   }
@@ -330,12 +346,14 @@ class _PlaylistTabState extends State<_PlaylistTab> {
     try {
       await context.read<MusicSource>().playlistSubscribe(p.id, t: 0);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已取消收藏')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已取消收藏')));
         _load();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('取消收藏失败：$e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('取消收藏失败：$e')));
       }
     }
   }
@@ -439,7 +457,8 @@ class _LikedTabState extends State<_LikedTab> {
         ),
         Expanded(
           child: ListView.builder(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, homeScrollBottom(context, 24)),
+            padding:
+                EdgeInsets.fromLTRB(16, 4, 16, homeScrollBottom(context, 24)),
             itemCount: songs.length,
             itemBuilder: (context, i) {
               final s = songs[i];
@@ -448,7 +467,9 @@ class _LikedTabState extends State<_LikedTab> {
                 leading: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: sourceImage(s.coverUrl,
-                      width: 48, height: 48, fit: BoxFit.cover,
+                      width: 48,
+                      height: 48,
+                      fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) =>
                           const Icon(Icons.music_note_rounded, size: 40)),
                 ),
@@ -561,15 +582,14 @@ class _SubsTabState extends State<_SubsTab> {
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: sourceImage(pic,
-              width: 52, height: 52, fit: BoxFit.cover,
+              width: 52,
+              height: 52,
+              fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Icon(icon, size: 30)),
         ),
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle:
-            Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     );
   }
 }
-
-

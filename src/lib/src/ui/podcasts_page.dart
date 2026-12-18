@@ -34,7 +34,7 @@ class _PodcastsPageState extends State<PodcastsPage>
       children: [
         // 二级分段与歌单页同一套 chips：比插件页顶部的一级分段小一号。
         Padding(
-          padding: const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 8),
+          padding: const EdgeInsets.fromLTRB(kPageGutter, 16, kPageGutter, 8),
           child: AnimatedBuilder(
             animation: _tab,
             builder: (context, _) => PageSubTabs(
@@ -122,12 +122,14 @@ class _DjTabState extends State<_DjTab> {
               leading: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: sourceImage(song.coverUrl,
-                    width: 64, height: 64, fit: BoxFit.cover,
+                    width: 64,
+                    height: 64,
+                    fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) =>
                         const Icon(Icons.podcasts_rounded, size: 36)),
               ),
-              title: Text(song.name,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              title:
+                  Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text(
                 '${showName.isEmpty ? '播客' : showName}'
                 '${song.durationMs > 0 ? ' · ${_min(song.durationMs)} 分钟' : ''}',
@@ -137,8 +139,8 @@ class _DjTabState extends State<_DjTab> {
               trailing: IconButton(
                 tooltip: '该播客的更多节目',
                 icon: const Icon(Icons.queue_music_rounded),
-                onPressed: () => _openRadio(ep.showId,
-                    showName.isEmpty ? song.name : showName),
+                onPressed: () => _openRadio(
+                    ep.showId, showName.isEmpty ? song.name : showName),
               ),
               onTap: () =>
                   context.read<PlayerController>().playQueue([song], 0),
@@ -287,7 +289,8 @@ class _AudiobookTabState extends State<_AudiobookTab> {
                   : RefreshIndicator(
                       onRefresh: _search,
                       child: ListView(
-                        padding: EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
+                        padding: EdgeInsets.fromLTRB(
+                            16, 8, 16, homeScrollBottom(context, 24)),
                         children: [
                           if (_playlists.isNotEmpty) ...[
                             const _SectionTitle('有声书 / 歌单'),
@@ -319,7 +322,9 @@ class _AudiobookTabState extends State<_AudiobookTab> {
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: sourceImage(p.coverUrl,
-              width: 56, height: 56, fit: BoxFit.cover,
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
               errorBuilder: (_, __, ___) =>
                   const Icon(Icons.menu_book_rounded, size: 32)),
         ),
@@ -340,13 +345,15 @@ class _AudiobookTabState extends State<_AudiobookTab> {
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: sourceImage(r.coverUrl,
-              width: 56, height: 56, fit: BoxFit.cover,
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
               errorBuilder: (_, __, ___) =>
                   const Icon(Icons.podcasts_rounded, size: 32)),
         ),
         title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(r.description,
-            maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle:
+            Text(r.description, maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => _openRadio(r.id, r.name),
       ),

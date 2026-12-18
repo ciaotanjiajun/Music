@@ -32,11 +32,12 @@ class LyricText extends StatelessWidget {
       // AnimatedDefaultTextStyle 会把外层 family 整个替换掉，歌词会掉回
       // 引擎默认字体——中文在测试环境直接变方块，真机上则与全应用字体不一致。
       fontFamily: DefaultTextStyle.of(context).style.fontFamily,
-      fontSize: active
-          ? (activeSize ?? activeLyricFontSize(baseSize))
-          : baseSize,
+      fontSize:
+          active ? (activeSize ?? activeLyricFontSize(baseSize)) : baseSize,
       height: 1.2,
-      fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+      // 对齐网易云/QQ音乐：当前行只比邻行略大并加半粗，不再用 25px 特大号
+      // + w800 压出过重的视觉重心。
+      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
     );
     final scheme = Theme.of(context).colorScheme;
     final dim = scheme.onSurfaceVariant;
@@ -70,4 +71,3 @@ class LyricText extends StatelessWidget {
     );
   }
 }
-

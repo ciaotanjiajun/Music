@@ -29,11 +29,14 @@ void main() {
   check('presets.len', kLyricFontSizePresets.length == 5);
   var sorted = true;
   for (var i = 1; i < kLyricFontSizePresets.length; i++) {
-    if (kLyricFontSizePresets[i] <= kLyricFontSizePresets[i - 1]) sorted = false;
+    if (kLyricFontSizePresets[i] <= kLyricFontSizePresets[i - 1])
+      sorted = false;
   }
   check('presets.sorted', sorted);
-  check('presets.inRange', kLyricFontSizePresets
-      .every((e) => e >= kLyricFontSizeMin && e <= kLyricFontSizeMax));
+  check(
+      'presets.inRange',
+      kLyricFontSizePresets
+          .every((e) => e >= kLyricFontSizeMin && e <= kLyricFontSizeMax));
   check('presets.hasDefault', kLyricFontSizePresets.contains(17));
 
   // ------------------------------------------------ 归一化
@@ -49,18 +52,19 @@ void main() {
   check('norm.within', normalizeLyricFontSize(22) == 22);
 
   // ------------------------------------------------ 派生字号
-  check('active.default', near(activeLyricFontSize(17), 25.0));
-  check('active.min', near(activeLyricFontSize(14), 14 * 25 / 17));
-  check('active.max', near(activeLyricFontSize(30), 30 * 25 / 17));
-  check('mobile.default', near(mobileActiveLyricFontSize(17), 19.0));
-  check('mobile.min', near(mobileActiveLyricFontSize(14), 14 * 19 / 17));
+  check('active.default', near(activeLyricFontSize(17), 20.0));
+  check('active.min', near(activeLyricFontSize(14), 14 * 20 / 17));
+  check('active.max', near(activeLyricFontSize(30), 30 * 20 / 17));
+  check('mobile.default', near(mobileActiveLyricFontSize(17), 18.0));
+  check('mobile.min', near(mobileActiveLyricFontSize(14), 14 * 18 / 17));
   check('trans.activeDefault',
-      near(lyricTranslationFontSize(17, active: true), 14.0));
+      near(lyricTranslationFontSize(17, active: true), 13.0));
   check('trans.inactiveDefault',
-      near(lyricTranslationFontSize(17, active: false), 12.5));
-  check('trans.scales',
-      near(lyricTranslationFontSize(30, active: true), 30 * 14 / 17) &&
-          near(lyricTranslationFontSize(30, active: false), 30 * 12.5 / 17));
+      near(lyricTranslationFontSize(17, active: false), 11.5));
+  check(
+      'trans.scales',
+      near(lyricTranslationFontSize(30, active: true), 30 * 13 / 17) &&
+          near(lyricTranslationFontSize(30, active: false), 30 * 11.5 / 17));
   var monotonic = true;
   for (final p in kLyricFontSizePresets) {
     if (activeLyricFontSize(p) <= p) monotonic = false;
@@ -87,11 +91,12 @@ void main() {
   check('label.max', lyricFontSizeLabel(30) == '30 px');
   check('label.null', lyricFontSizeLabel(null) == '17 px');
   check('label.round', lyricFontSizeLabel(18.6) == '19 px');
-  check('isDefault.true', isDefaultLyricFontSize(17) && isDefaultLyricFontSize(17.2));
-  check('isDefault.false', !isDefaultLyricFontSize(18) && !isDefaultLyricFontSize(14));
+  check('isDefault.true',
+      isDefaultLyricFontSize(17) && isDefaultLyricFontSize(17.2));
+  check('isDefault.false',
+      !isDefaultLyricFontSize(18) && !isDefaultLyricFontSize(14));
 
-  stdout.writeln(_fail == 0
-      ? '\nALL DONE  PASS=$_pass'
-      : '\n$_fail CHECK(S) FAILED');
+  stdout.writeln(
+      _fail == 0 ? '\nALL DONE  PASS=$_pass' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
 }
