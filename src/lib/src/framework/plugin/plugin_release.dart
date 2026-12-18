@@ -27,11 +27,13 @@ String? pluginVersionFromTag(String id, String tag) {
   return v;
 }
 
-/// 主程序发布的 tag 形状：`v` + 四位年份开头的 CalVer（`v2026.12.14.32`）。
+/// 主程序发布的 tag 形状（2026-12-18 双通道口径）：
+/// 正式版 `vYYYY.MM.DD`（只有日期）或 debug 版 `vYYYY.MM.DD.1`（日期后加 `.1`）。
 ///
+/// 与 `library\app_release.dart` 的 `isAppReleaseTag` 同一条判据；
 /// 插件 tag（如 `demo-v2026.01.01`）不以年份开头，不匹配。
 bool isAppReleaseTag(String tag) =>
-    RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}(\.\d+)?$').hasMatch(tag.trim());
+    RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}(\.1)?$').hasMatch(tag.trim());
 
 /// 一条插件自己的 release（已经从 release 列表里筛出来的候选）。
 class PluginRelease {

@@ -145,7 +145,12 @@ class UpdateService {
       }).toList();
       // **续81**：不取第一条，扫描全部并按版本号取最大——GitHub 列表在两位数
       // 构建号（.10 vs .9）下不按版本排序，取第一条会漏掉真正最新版。
-      final map = app_release.pickLatestAppRelease(compatible);
+      // **续96**：双通道口径——正式版只认 `vYYYY.MM.DD`（非 prerelease）；
+      // debug 版本地额外认 `vYYYY.MM.DD.1`（GitHub 上标 prerelease）。
+      final map = app_release.pickLatestAppRelease(
+        compatible,
+        includeDebug: AppVersion.isDebug,
+      );
       if (map == null) {
         // 仓库里有正式版，但还没有当前平台的安装包：不向用户虚报新版本。
         return null;
@@ -189,9 +194,9 @@ class UpdateService {
   /// `v2026.12.13.3` → `2026.12.13.3`（实现见纯 Dart 的 [app_release]）。
   static String normalize(String raw) => app_release.normalizeAppTag(raw);
 
-  /// 主程序发布的 tag 形状：`v` + 四位年份开头的 CalVer（`v2026.12.14.32`）。
+  /// 主程序发布的 tag 形状：正式版 `vYYYY.MM.DD` 或 debug 版 `vYYYY.MM.DD.1`。
   ///
-  /// 与 `framework\plugin\plugin_release.dart` 的 `isAppReleaseTag` 同一条正则；
+  /// 与 `framework\plugin\plugin_release.dart` 的 `isAppReleaseTag` 同一条判据；
   /// 这里留一份是因为 `update_service.dart` 不依赖插件层。
   static bool isAppReleaseTag(String tag) =>
       app_release.isAppReleaseTag(tag);

@@ -1,8 +1,11 @@
 #define AppName "音乐"
-; 版本号口径：CalVer 日期版，与 exe 资源 FileVersion、pubspec、app_version.dart 对齐
-; 规则：YYYY.MM.DD + 当日构建序号；发布日变更即改 AppVersion / AppFull 两个值。
+; 版本号口径：CalVer 日期版 · 正式版 / debug 版双通道（见 src\lib\src\app_version.dart）
+; 正式版只有日期（2026.12.18）；debug 版在日期后加 .1（2026.12.18.1）。
+; 一律用 _setup\set_version.ps1 -Channel release|debug 写入，勿手改。
+; AppFull = 用户可见版本（文件名用）；AppVer4 = 安装包资源四段版本（正式版补 .0）。
 #define AppVersion "2026.12.18"
-#define AppFull "2026.12.18.10"
+#define AppFull "2026.12.18"
+#define AppVer4 "2026.12.18.0"
 #define AppExeName "music.exe"
 #define SrcDir "D:\music\程序"
 
@@ -29,9 +32,9 @@ SetupIconFile=app_icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 WizardStyle=modern
 ; 安装包自身的版本资源（四段纯数字，Windows 属性页与卸载列表读取）
-VersionInfoVersion={#AppFull}
+VersionInfoVersion={#AppVer4}
 VersionInfoProductName={#AppName}
-VersionInfoProductVersion={#AppFull}
+VersionInfoProductVersion={#AppVer4}
 VersionInfoCompany=Music
 VersionInfoDescription={#AppName} 安装程序
 VersionInfoCopyright=Copyright (C) 2026 Music

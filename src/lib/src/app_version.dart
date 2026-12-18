@@ -1,23 +1,27 @@
 /// 应用版本口径（CalVer · 日期版）
 ///
-/// 规则（参照 Ubuntu / VS Code 等大厂的日期版本实践，并兼容 Windows 版本资源四段格式）：
-/// - 展示版本：`YYYY.MM.DD`，同一天有多次构建时追加 `.N`，如 `2026.12.13.2`
-/// - 二进制四段：`YYYY.MM.DD.N`（写入 exe 版本资源与安装包 VersionInfo，由 rcedit / Inno Setup 设置）
-/// - pubspec 构建号：`YYYYMMDDNN` 纯整数（Dart/Flutter 要求 build number 为整数）
+/// 规则（2026-12-18 起，正式版 / debug 版双通道）：
+/// - **正式版**（[channel] = `release`）：版本号只有日期，如 `2026.12.18`
+/// - **debug 版**（[channel] = `debug`）：日期后追加 `.1`，如 `2026.12.18.1`
 ///
-/// **发布时五处必须同步**：本文件、`pubspec.yaml` 的 `version:`、`_setup\setup.iss` 的
-/// `AppVersion` 与 `VersionInfoVersion`、`_setup\apply_exe_meta.ps1` 的 `$fileVer`、
-/// `_setup\do_aot.bat` 里 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER` 两条 base64。
+/// 六处同步（一律走 `_setup\set_version.ps1 -Channel release|debug`）：
+/// 本文件、`pubspec.yaml` 的 `version:`、`_setup\setup.iss` 的 `AppVersion` /
+/// `AppFull`、`_setup\apply_exe_meta.ps1` 的 `$fileVer`、`_setup\do_aot.bat` 里
+/// `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER` 两条 base64、
+/// `.github\workflows\build-windows.yml` 里 rcedit / zip 的版本串。
 class AppVersion {
-  /// 用户可见版本号：`2026.12.18`
-  static const String display = '2026.12.18';
+  /// 发布通道：`release` 正式版 / `debug` debug 版
+  static const String channel = 'release';
 
-  /// 构建日期（用于关于页展示）
-  static const String buildDate = '2026-12-18';
+  /// 版本日期：`YYYY.MM.DD`
+  static const String date = '2026.12.18';
 
-  /// 当日构建序号（同日多次发布递增）
-  static const int buildNo = 10;
+  /// 是否 debug 版
+  static const bool isDebug = channel == 'debug';
 
-  /// 完整四段版本：`2026.12.18.10`
-  static const String full = '2026.12.18.10';
+  /// 完整版本号：正式版 = 日期；debug 版 = 日期 + `.1`
+  static const String full = isDebug ? '$date.1' : date;
+
+  /// 用户可见版本号（与 [full] 同值）
+  static const String display = full;
 }
