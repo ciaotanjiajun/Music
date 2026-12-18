@@ -11,7 +11,7 @@
 /// `.github\workflows\build-windows.yml` 里 rcedit / zip 的版本串。
 class AppVersion {
   /// 发布通道：`release` 正式版 / `debug` debug 版
-  static const String channel = 'release';
+  static const String channel = 'debug';
 
   /// 版本日期：`YYYY.MM.DD`
   static const String date = '2026.12.19';
