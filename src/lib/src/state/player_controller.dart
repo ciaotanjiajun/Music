@@ -99,9 +99,6 @@ class PlayerController extends ChangeNotifier {
     return _sourceResolver?.call(id) ?? api;
   }
 
-  String _streamCacheKey(Song song) =>
-      song.sourceId.isEmpty ? '${song.id}' : '${song.sourceId}:${song.id}';
-
   // ------------------------------------------------------------ 均衡器
   static const String _kEqualizer = 'app_equalizer';
   bool _eqEnabled = false;
@@ -297,12 +294,21 @@ class PlayerController extends ChangeNotifier {
     }));
   }
 
+  /// 预载器音量写操作串行链：16ms 心跳会不断排入 setVolume，
+  /// 停播换载前必须等这些写入落完，否则会在 just_audio 释放平台后撞上 disposed。
+  Future<void> _preloadVolChain = Future<void>.value();
+
   /// 写入预载播放器的逻辑电平（预载静音 0.0 / 交叠渐入 newVol）。
   void _pushPreloadLevel([AudioPlayer? target]) {
+    final player = target ?? _preload;
     final vol = _scaled(_preloadLevel);
-    unawaited((target ?? _preload).setVolume(vol).catchError((Object e) {
-      _log('volume: preload failed $e');
-    }));
+    _preloadVolChain = _preloadVolChain.then((_) async {
+      try {
+        await player.setVolume(vol);
+      } catch (e) {
+        _log('volume: preload failed $e');
+      }
+    });
   }
 
   // ------------------------------------------------------------ 播放倍速
@@ -653,8 +659,11 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// 交叠淡入淡出：旧曲末段渐弱，同时下一首渐入，二者短暂重叠衔接。
-  /// 用「等功率」曲线（cos²+sin²=1）保持全程响度恒定，听感接近官方
-  /// 智能过渡 AutoMix / DJ 混音的无缝衔接，避免线性淡化中段的响度凹陷。
+  ///
+  /// 关键时序：**在交叠开始的这一刻就完成换手**（界面/歌词/媒体会话立即指向
+  /// 下一首，新曲从 0 起播），旧曲只作为渐弱尾音留在 `_preload` 上。以前是
+  /// 旧曲继续当「当前曲」直到交叠结束才换手，还会把已经渐入 5 秒的新曲
+  /// `seek(0)` 重播一遍——听感上就是「临近尾声切一次、进度条没了又切一次」。
   void _beginCrossfade(int remainMs) {
     if (_crossfading || _handoffBusy) return;
     // 曲末会被「播完这首停」拦截：不交叠，否则交叠提前换手会绕过拦截、
@@ -664,55 +673,140 @@ class PlayerController extends ChangeNotifier {
     final target = _preloadForIndex;
     if (target < 0 || target == index || target >= queue.length) return;
     if (_preloadForId != queue[target].id) return; // 队列已变：作废本次交叠
-    final next = _preload; // 已预载的下一首（渐入）
-    _crossfading = true;
+    final outgoing = _player;
+    final incoming = _preload;
     // 交叠覆盖整段尾部（越长越接近 DJ 无缝接歌），上限 8s。
-    final fadeMs = remainMs.clamp(800, 8000);
-    final sw = Stopwatch()..start();
-    // 新曲从 0 音量起播，与旧曲交叠。
-    _preloadLevel = 0.0;
-    next.setVolume(0.0);
-    next.play();
-    // 续90：按真实经过时间驱动（16ms 心跳 + Stopwatch），不再按固定 64 步
-    // 累加——定时器抖动或卡顿后会直接追到正确进度，交叠不会拖长/跑偏。
-    _crossfadeTimer = Timer.periodic(
-      const Duration(milliseconds: 16),
-      (t) {
-        if (!_crossfading || !identical(t, _crossfadeTimer)) {
-          t.cancel();
-          return;
-        }
-        final elapsed = sw.elapsedMilliseconds;
-        final p = fadeProgress(elapsed, fadeMs);
-        // 等功率交叉：旧 cos、新 sin，瞬时功率之和恒为 1。
-        final gains = crossfadeGains(p);
-        _activeLevel = gains.outgoing;
-        _preloadLevel = gains.incoming;
-        _pushActiveLevel();
-        _pushPreloadLevel(next);
-        if (elapsed >= fadeMs) {
-          t.cancel();
-          _crossfadeTimer = null;
-          sw.stop();
-          _activeLevel = 0.0;
-          _pushActiveLevel();
-          _preloadLevel = 1.0;
-          _pushPreloadLevel(next);
-          // 交叠一结束立即接棒（不等旧曲自然播完）：旧曲此刻已静音，
-          // 立即换手保证「正在放的歌」与界面/歌词/媒体卡永远一致——
-          // 否则拖动进度、网络卡顿、播完暂停等都会造成「界面是 A、出声是 B」。
-          if (_crossfading && _preloadReady && _preloadForIndex == target) {
-            _seamlessHandoff(target);
-          } else {
-            // 目标已失效：恢复旧曲音量、停掉渐入的新曲，绝不停在半哑状态。
-            _crossfading = false;
+    final fadeMs = remainMs.clamp(800, 8000).toDouble();
+    final epoch = ++_playEpoch; // 作废在飞的 _playCurrent
+    _loadingMedia = false;
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _fadeOutSongId = -1;
+    _loadGen++; // 作废任何在途预载装载
+    _preloadReady = false;
+    _preloadForIndex = -2;
+    _preloadForId = -2;
+    _preloadBusy = false;
+    // 立即换手：incoming = 新活动播放器；outgoing = 尾音（暂放 _preload 槽）。
+    _player = incoming;
+    _preload = outgoing;
+    _crossfading = true;
+    _activeLevel = 0.0; // 新曲从 0 音量起播
+    _preloadLevel = 1.0; // 旧曲保持满音量开始渐弱
+    index = target;
+    _resetAbRepeat(); // 交叠换到下一首：上一首的 A-B 片段作废
+    error = null;
+    _forcedNextKey = null;
+    _history.record(target); // 交叠开始即真的换了一首，历史要记
+    final song = current;
+    if (song != null) {
+      _fadeInSongId = song.id;
+      // 接棒也是「真的出声了一次」：交叠自动切歌也要计入播放统计。
+      final path = song.filePath;
+      if (path != null) PlayStatsService.instance.markPlayed(path);
+    }
+    _skipCount = 0;
+    _retriedOnce = false;
+    // 先把监听切到新活动播放器，UI/歌词/媒体状态从交叠起点就与新曲一致。
+    _wireActive();
+    _posCtrl.add(Duration.zero);
+    _durCtrl.add(incoming.duration ?? song?.duration);
+    // 旧曲保持当前音量，新曲先静音；随后 _runCrossfade 归零漂移并起播。
+    _pushPreloadLevel(outgoing);
+    _pushActiveLevel();
+    if (song != null) _smtcAnnounce(song);
+    _log('crossfade: begin id=${song?.id} name=${song?.name} '
+        'fade=${fadeMs.round()}ms');
+    notifyListeners();
+    unawaited(_runCrossfade(song, epoch, fadeMs, outgoing, incoming));
+  }
+
+  /// 起播交叠的新曲并驱动等功率淡入淡出；结束后停掉并释放旧曲播放器。
+  Future<void> _runCrossfade(
+      Song? song, int epoch, double fadeMs, AudioPlayer outgoing, AudioPlayer incoming) async {
+    try {
+      // 预载器在 pause() 后可能仍自己往前走，起播前必须先归零。
+      final prePos = incoming.position;
+      if (prePos > const Duration(milliseconds: 300)) {
+        _log('crossfade: preroll drift=${prePos.inMilliseconds}ms -> seek(0)');
+        await incoming.seek(Duration.zero);
+        if (epoch != _playEpoch || !_crossfading) return;
+      }
+      await incoming.setVolume(_scaled(0.0));
+      if (epoch != _playEpoch || !_crossfading) return;
+      if (song == null) return;
+      _beginPlayback(song: song, epoch: epoch);
+      // 续90：按真实经过时间驱动（16ms 心跳 + Stopwatch），不再按固定 64 步
+      // 累加——定时器抖动或卡顿后会直接追到正确进度，交叠不会拖长/跑偏。
+      final sw = Stopwatch()..start();
+      _crossfadeTimer = Timer.periodic(
+        const Duration(milliseconds: 16),
+        (t) {
+          if (!_crossfading || !identical(t, _crossfadeTimer)) {
+            t.cancel();
+            return;
+          }
+          final elapsed = sw.elapsedMilliseconds;
+          final p = fadeProgress(elapsed, fadeMs.round());
+          if (elapsed >= fadeMs) {
+            t.cancel();
+            _crossfadeTimer = null;
+            sw.stop();
             _activeLevel = 1.0;
             _pushActiveLevel();
-            _killOrphanPreload();
+            // 不在停播前异步写旧曲音量：just_audio 的 stop() 会释放底层平台，
+            // 在途 setVolume 会撞上已释放的 Player。静音与停播在 _finishCrossfade 里串行做。
+            unawaited(_finishCrossfade(epoch, outgoing));
+            return;
           }
-        }
-      },
-    );
+          // 等功率交叉：旧 cos、新 sin，瞬时功率之和恒为 1。
+          final gains = crossfadeGains(p);
+          _activeLevel = gains.incoming; // 活动播放器 = 新曲
+          _preloadLevel = gains.outgoing; // 预载槽 = 旧曲尾音
+          _pushActiveLevel();
+          _pushPreloadLevel(outgoing);
+        },
+      );
+    } catch (e) {
+      _log('crossfade: start failed $e');
+      if (epoch == _playEpoch && _crossfading) {
+        _crossfading = false;
+        _activeLevel = 1.0;
+        _pushActiveLevel();
+        _preloadLevel = 0.0;
+        _pushPreloadLevel(outgoing);
+        try {
+          await _preloadVolChain;
+          await outgoing.stop();
+        } catch (_) {}
+        unawaited(_ensurePreloaded());
+      }
+    }
+  }
+
+  /// 交叠淡出结束：停掉旧曲并释放预载槽，为再下一首预载做准备。
+  Future<void> _finishCrossfade(int epoch, AudioPlayer outgoing) async {
+    try {
+      // 先等此前排队的音量写入落完，再收 0 并停播（stop 会释放底层播放器）。
+      final zero = _preloadVolChain.then((_) => outgoing.setVolume(0.0)).catchError((Object e) {
+        _log('volume: preload failed $e');
+      });
+      _preloadVolChain = zero;
+      await zero;
+      await outgoing.stop();
+    } catch (_) {}
+    if (epoch != _playEpoch || !_crossfading) return;
+    if (!identical(_preload, outgoing)) return;
+    _crossfading = false;
+    _preloadLevel = 0.0;
+    _preloadReady = false;
+    _preloadForIndex = -2;
+    _preloadForId = -2;
+    _preloadBusy = false;
+    _log('crossfade: end id=${current?.id}');
+    unawaited(_ensurePreloaded());
   }
 
   /// 单轨淡入淡出（如新歌 0→1 淡入）：同样按真实经过时间驱动，
@@ -815,7 +909,7 @@ class PlayerController extends ChangeNotifier {
   Song? get current => (queue.isEmpty || index < 0 || index >= queue.length)
       ? null
       : queue[index];
-  bool get playing => _player.playing;
+  bool get playing => _player.playing || _crossfading;
 
   /// 曲目自然播完时拦截（供“播完当前歌曲后停止”使用）。
   /// 返回 true 表示已处理，不再自动切下一首。
@@ -853,14 +947,45 @@ class PlayerController extends ChangeNotifier {
   /// 那一步已经由 `_history` 自己移动游标，再记一次会把 redo 分支截断。
   Future<void> playAt(int i, {bool record = true}) async {
     if (i < 0 || i >= queue.length) return;
+    // 目标正是已经预载就绪的下一首：直接换播放器接棒，不再重新取流 + setUrl。
+    if (!_handoffBusy && _preloadReady && !_preloadBusy && _preloadMatches(i)) {
+      error = null;
+      _skipCount = 0;
+      _forcedNextKey = null;
+      await _seamlessHandoff(i, recordHistory: record);
+      return;
+    }
+    // 目标正在预载：界面立即切过去、旧音频先停，等这次预载完成再接棒；
+    // 不在中途杀掉重新向插件取地址，避免白等一轮网络往返。
+    final inFlight =
+        _preloadBusy && _preloadMatches(i) ? _preloadFuture : null;
     index = i;
     error = null;
     _skipCount = 0;
     _forcedNextKey = null;
     if (record) _history.record(i);
     notifyListeners();
+    if (inFlight != null) {
+      final epoch = _playEpoch;
+      try {
+        if (_player.playing) await _player.pause();
+      } catch (_) {}
+      await inFlight;
+      // 等待期间又被新的切歌/播放命令顶掉：让后发的那次赢。
+      if (index != i || epoch != _playEpoch) return;
+      if (!_handoffBusy && _preloadReady && !_preloadBusy && _preloadMatches(i)) {
+        await _seamlessHandoff(i, recordHistory: false);
+        return;
+      }
+    }
     await _playCurrent();
   }
+
+  bool _preloadMatches(int i) =>
+      i >= 0 &&
+      i < queue.length &&
+      _preloadForIndex == i &&
+      _preloadForId == queue[i].id;
 
   /// 从播放队列移除一首（index 自动校正；移除的是当前曲则自动切到下一首）。
   Future<void> removeFromQueue(int i) async {
@@ -1070,15 +1195,10 @@ class PlayerController extends ChangeNotifier {
 
   int _skipCount = 0;
 
-  /// 已预取的播放流（切歌秒开）。key 带 sourceId，避免不同插件的同 id 曲目撞车。
-  final _urlCache = <String, SourceStream>{};
-
   /// 按优先级依次尝试清晰度：用户选的音质拿不到地址时（例如无损需要会员），
   /// 自动降到标准/较高/极高，而不是直接把歌判成不可播。
   Future<SourceStream?> _resolveStreamOnline(
       Song song, MusicSource source, int epoch) async {
-    final cached = _urlCache.remove(_streamCacheKey(song));
-    if (cached != null && cached.url.isNotEmpty) return cached;
     final preferred = AppSettings.instance.qualityBr;
     final qualities = <int>[preferred];
     for (final q in const [128000, 192000, 320000, 999000]) {
@@ -1109,6 +1229,12 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _playCurrentInner(Song song, int epoch) async {
     _resetAbRepeat(); // 切歌即解除 A-B 循环
+    // 切歌指令一到就先停下旧音频：后面的取地址 / setUrl 可能要等几百毫秒，
+    // 不能界面已经切到新歌、耳朵里还在放旧歌。
+    try {
+      if (_player.playing) await _player.pause();
+    } catch (_) {}
+    if (epoch != _playEpoch) return;
     // 手动切歌：取消可能残留的交叠淡入淡出状态，并停掉「正在出声」的预载播放器
     // （交叠被打断时它会变成孤儿音频 → 两首歌同时播放）。详见 _killOrphanPreload。
     _crossfadeTimer?.cancel();
@@ -1139,6 +1265,7 @@ class PlayerController extends ChangeNotifier {
         _smtcAnnounce(song);
         _log('play: started (local)');
         notifyListeners();
+        unawaited(_ensurePreloaded()); // 立刻预载下一首，手动切歌也能秒切
         return;
       }
       final source = _apiFor(song);
@@ -1189,7 +1316,7 @@ class PlayerController extends ChangeNotifier {
       _startFadeIn();
       _smtcAnnounce(song);
       _log('play: started (net)');
-      _prefetchNext(); // 后台预取下一首，切歌更快
+      unawaited(_ensurePreloaded()); // 后台预载下一首（取流 + 装载），切歌更快
     } on SourceException catch (e) {
       _log('play: SourceException $e');
       if (epoch != _playEpoch) return;
@@ -1213,32 +1340,17 @@ class PlayerController extends ChangeNotifier {
 
   bool _retriedOnce = false;
 
-  void _prefetchNext() {
-    if (queue.length < 2) return;
-    final next = queue[(index + 1) % queue.length];
-    if (next.filePath != null) return; // 本地曲目不需要解析在线地址
-    final cacheKey = _streamCacheKey(next);
-    if (_urlCache.containsKey(cacheKey)) return;
-    _apiFor(next)
-        .songUrls([next.id], br: AppSettings.instance.qualityBr)
-        .then((urls) {
-      final s = urls[next.id];
-      if (s != null && s.url.isNotEmpty) {
-        _urlCache[cacheKey] = s;
-        while (_urlCache.length > 4) {
-          _urlCache.remove(_urlCache.keys.first);
-        }
-      }
-    }).catchError((_) {});
-  }
-
   Future<void> toggle() async {
     if (current == null) return;
-    if (_player.playing) {
+    if (_crossfading || _player.playing) {
       // 暂停也要停掉交叠残留（预载器可能正在渐入出声），否则暂停后另一首仍在放。
-      _crossfadeTimer?.cancel();
-      _crossfading = false;
-      await _killOrphanPreload();
+      // 没有交叠时保留已经就绪的下一首预载：暂停中手动切歌仍能直接接棒。
+      if (_crossfading || _preload.playing) {
+        _crossfadeTimer?.cancel();
+        _crossfadeTimer = null;
+        _crossfading = false;
+        await _killOrphanPreload();
+      }
       if (_activeLevel != 1.0) await _writeActiveLevel(1.0);
       await _player.pause();
     } else {
@@ -1257,6 +1369,8 @@ class PlayerController extends ChangeNotifier {
         final s = current;
         if (s != null) _smtcAnnounce(s);
         PlatformShell.instance.mediaStatus(true);
+        // 暂停期间如果预载被清掉了（交叠中断/队列变化），恢复播放后补一次。
+        unawaited(_ensurePreloaded());
       }
     }
     notifyListeners();
@@ -1454,6 +1568,7 @@ class PlayerController extends ChangeNotifier {
   int _preloadForId = -2; // 预载目标歌曲 id：队列变动后校验，防错歌接棒
   int _loadGen = 0; // 预载装载代际：换手/杀预载后，在途装载必须中止
   bool _handoffBusy = false; // 无缝接续进行中：防重复换手、防与完成事件打架
+  Future<void>? _preloadFuture; // 在途预载 Future：切歌可复用它等这次装载完成
 
   /// 停掉「正在出声」的预载播放器，杜绝交叠被打断后残留的孤儿音频（两首同播）。
   ///
@@ -1466,8 +1581,9 @@ class PlayerController extends ChangeNotifier {
     _preloadLevel = 0.0;
     if (_preload.playing) {
       try {
-        await _preload.stop();
+        await _preloadVolChain;
         await _preload.setVolume(0.0);
+        await _preload.stop();
       } catch (_) {}
     }
     _preloadReady = false;
@@ -1476,8 +1592,19 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// 预载下一首到 _preload（缓冲好、待接棒），供无缝接续。
-  Future<void> _ensurePreloaded() async {
-    if (_preloadBusy) return;
+  ///
+  /// 同一时刻只有一次预载：已有装载在途时返回同一个 Future，切歌流程可以等它
+  /// 完成而不是杀掉重来。
+  Future<void> _ensurePreloaded() {
+    // 交叠期间预载槽还住着正在渐弱的旧曲，等 _finishCrossfade 释放后再预载。
+    if (_crossfading) return Future<void>.value();
+    if (_preloadBusy) return _preloadFuture ?? Future<void>.value();
+    final task = _runPreload();
+    _preloadFuture = task;
+    return task;
+  }
+
+  Future<void> _runPreload() async {
     if (queue.isEmpty) return;
     // 预载目标一旦钉住就不再重摇（shuffle 每次重随机会反复重载、甚至
     // 在交叠中途把正在渐入的歌 stop 掉重装，导致出声的歌和界面不一致）。
@@ -1535,16 +1662,17 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// 无缝接续：预载好的 _preload 立即接棒，旧播放器转为下一次的预载器。
-  Future<void> _seamlessHandoff(int i) async {
+  Future<void> _seamlessHandoff(int i, {bool recordHistory = true}) async {
     if (_handoffBusy) return; // 防重复换手（完成事件与交叠结束同时触发）
     if (i < 0 || i >= queue.length) return;
     if (_preloadForId != queue[i].id) {
       // 预载的歌与目标对不上（队列中途变过）：放弃无缝，走常规切歌兜底。
-      playAt(i);
+      await playAt(i, record: recordHistory);
       return;
     }
     _handoffBusy = true;
     _playEpoch++; // 作废在飞的 _playCurrent：它要播的那首已经不是「当前的」了
+    _loadingMedia = false; // 接棒即新媒体已就绪，别让旧 _playCurrent 留下装载锁
     _crossfadeTimer?.cancel();
     _crossfadeTimer = null;
     _crossfading = false;
@@ -1566,7 +1694,7 @@ class PlayerController extends ChangeNotifier {
       _resetAbRepeat(); // 无缝换到下一首：上一首的 A-B 片段作废
       error = null;
       _forcedNextKey = null; // 钉子已经兑现（这一首就是它），别留给下一轮
-      _history.record(i); // 无缝接续也是「真的换了一首」，历史要记
+      if (recordHistory) _history.record(i); // 无缝接续也是「真的换了一首」，历史要记
       final song = current;
       if (song != null) {
         _fadeInSongId = song.id;
@@ -1616,8 +1744,7 @@ class PlayerController extends ChangeNotifier {
       }
       if (song != null) _smtcAnnounce(song); // 无缝接续：更新媒体会话曲目
       notifyListeners();
-      _prefetchNext();
-      _ensurePreloaded(); // 预载再下一首
+      unawaited(_ensurePreloaded()); // 预载再下一首
     } finally {
       _handoffBusy = false;
     }

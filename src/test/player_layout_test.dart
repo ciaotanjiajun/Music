@@ -96,4 +96,141 @@ void main() {
     auth.dispose();
     liked.dispose();
   });
+
+  testWidgets('手机竖屏顶栏：标题左对齐，不与右侧动作重叠', (tester) async {
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    final timer = SleepTimerController(player);
+    final auth = AuthController(api);
+    final liked = LikedController(api);
+
+    const song = Song(
+      id: 7,
+      name: '金色のマーチ',
+      artists: ['下地紫野'],
+      album: 'テスト',
+      coverUrl: '',
+      durationMs: 183000,
+      filePath: r'C:\Music\test.mp3',
+    );
+    player.queue = [song];
+    player.index = 0;
+
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<PlayerController>.value(value: player),
+        ChangeNotifierProvider<LyricController>.value(value: lyric),
+        ChangeNotifierProvider<SleepTimerController>.value(value: timer),
+        ChangeNotifierProvider<AuthController>.value(value: auth),
+        ChangeNotifierProvider<LikedController>.value(value: liked),
+        ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+      ],
+      child: const MaterialApp(home: PlayerPage()),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final titleInBar = find.descendant(
+        of: find.byType(AppBar), matching: find.text(song.name));
+    expect(titleInBar, findsOneWidget);
+    final titleRect = tester.getRect(titleInBar);
+    final backRight = tester
+        .getTopRight(find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byIcon(Icons.expand_more_rounded)))
+        .dx;
+    final pipLeft = tester
+        .getTopLeft(find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byIcon(Icons.picture_in_picture_alt_outlined)))
+        .dx;
+    // 标题紧跟返回键左对齐，右侧给三枚动作留出独立空间。
+    expect(titleRect.left, greaterThan(backRight));
+    expect(titleRect.right, lessThanOrEqualTo(pipLeft));
+    expect(titleRect.left, lessThan(392 / 2));
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 3));
+    player.dispose();
+    lyric.dispose();
+    timer.dispose();
+    auth.dispose();
+    liked.dispose();
+  });
+
+  testWidgets('播放页「添加到歌单」只有一个入口（在线工具行 / 本地更多面板）',
+      (tester) async {
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    final timer = SleepTimerController(player);
+    final auth = AuthController(api);
+    final liked = LikedController(api);
+
+    Widget app() => MultiProvider(
+          providers: [
+            ChangeNotifierProvider<PlayerController>.value(value: player),
+            ChangeNotifierProvider<LyricController>.value(value: lyric),
+            ChangeNotifierProvider<SleepTimerController>.value(value: timer),
+            ChangeNotifierProvider<AuthController>.value(value: auth),
+            ChangeNotifierProvider<LikedController>.value(value: liked),
+            ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+          ],
+          child: const MaterialApp(home: PlayerPage()),
+        );
+
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+
+    // 在线歌曲：工具行已有独立图标，更多面板不再重复。
+    player.queue = const [
+      Song(
+        id: 11,
+        name: '在线歌曲',
+        artists: ['歌手'],
+        album: '专辑',
+        coverUrl: '',
+        durationMs: 180000,
+      )
+    ];
+    player.index = 0;
+    await tester.pumpWidget(app());
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('添加到歌单'), findsOneWidget);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加到歌单'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 本地歌曲：工具行没有该入口，保留更多面板这一处。
+    player.queue = const [
+      Song(
+        id: 12,
+        name: '本地歌曲',
+        artists: ['歌手'],
+        album: '专辑',
+        coverUrl: '',
+        durationMs: 180000,
+        filePath: r'C:\Music\local.mp3',
+      )
+    ];
+    player.index = 0;
+    await tester.pumpWidget(app());
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('添加到歌单'), findsNothing);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加到歌单'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+    player.dispose();
+    lyric.dispose();
+    timer.dispose();
+    auth.dispose();
+    liked.dispose();
+  });
 }
