@@ -109,7 +109,7 @@ class _PluginPageState extends State<PluginPage> {
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 )
-              : PageView.builder(
+              : withTopFade(PageView.builder(
                   controller: _page,
                   itemCount: _tabs.length,
                   onPageChanged: _onPageChanged,
@@ -119,7 +119,7 @@ class _PluginPageState extends State<PluginPage> {
                       child: Builder(builder: _tabs[i].builder),
                     ),
                   ),
-                ),
+                )),
         ),
       ],
     );

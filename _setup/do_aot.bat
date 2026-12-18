@@ -14,5 +14,5 @@ set HTTP_PROXY=
 set HTTPS_PROXY=
 set ALL_PROXY=
 cd /d %PROJECT_DIR%
-call "%FLUTTER_ROOT%\bin\flutter.bat" assemble --no-version-check --output=build -dTargetPlatform=windows-x64 -dTrackWidgetCreation=true -dBuildMode=release "-dTargetFile=lib/main.dart" -dTreeShakeIcons=true -dDartObfuscation=false "--DartDefines=RkxVVFRFUl9CVUlMRF9OQU1FPTIwMjYuMTIuMTkuMw==,RkxVVFRFUl9CVUlMRF9OVU1CRVI9MjAyNjEyMTkz,RkxVVFRFUl9WRVJTSU9OPTMuNTAuMg==,RkxVVFRFUl9DSEFOTkVMPXN0YWJsZQ==,RkxVVFRFUl9HSVRfVVJMPWh0dHBzOi8vZ2l0aHViLmNvbS9mbHV0dGVyL2ZsdXR0ZXIuZ2l0,RkxVVFRFUl9GUkFNRVdPUktfUkVWSVNJT049N2JhMDVkZGY5Yg==,RkxVVFRFUl9FTkdJTkVfUkVWSVNJT049MjQzZmQ4OTM2Nw==,RkxVVFRFUl9EQVJUX1ZFUlNJT049My4xNC4y" aot_elf_release
+call "%FLUTTER_ROOT%\bin\flutter.bat" assemble --no-version-check --output=build -dTargetPlatform=windows-x64 -dTrackWidgetCreation=true -dBuildMode=release "-dTargetFile=lib/main.dart" -dTreeShakeIcons=true -dDartObfuscation=false "--DartDefines=RkxVVFRFUl9CVUlMRF9OQU1FPTIwMjYuMTIuMTkuNA==,RkxVVFRFUl9CVUlMRF9OVU1CRVI9MjAyNjEyMTk0,RkxVVFRFUl9WRVJTSU9OPTMuNTAuMg==,RkxVVFRFUl9DSEFOTkVMPXN0YWJsZQ==,RkxVVFRFUl9HSVRfVVJMPWh0dHBzOi8vZ2l0aHViLmNvbS9mbHV0dGVyL2ZsdXR0ZXIuZ2l0,RkxVVFRFUl9GUkFNRVdPUktfUkVWSVNJT049N2JhMDVkZGY5Yg==,RkxVVFRFUl9FTkdJTkVfUkVWSVNJT049MjQzZmQ4OTM2Nw==,RkxVVFRFUl9EQVJUX1ZFUlNJT049My4xNC4y" aot_elf_release
 echo AOT_EXIT=%errorlevel%

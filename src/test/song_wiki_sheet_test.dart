@@ -1,0 +1,104 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+
+import 'package:music/src/framework/source/music_source.dart';
+import 'package:music/src/models/models.dart';
+import 'package:music/src/ui/song_sheets.dart';
+
+class _FakeWikiSource implements MusicSource {
+  _FakeWikiSource(this.wiki);
+  final SourceSongWiki wiki;
+
+  @override
+  bool get hasSession => false;
+
+  @override
+  Future<SourceSongWiki> songWiki(int id) async => wiki;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+void main() {
+  testWidgets('歌曲百科面板：展示分栏目胶囊与基本信息', (tester) async {
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const song = Song(
+      id: 1330348068,
+      name: '晴天',
+      artists: ['周杰伦'],
+      album: '叶惠美',
+      coverUrl: '',
+      durationMs: 269000,
+    );
+    final api = _FakeWikiSource(const SourceSongWiki(
+      sections: [
+        SourceSongWikiSection(title: '曲风', values: ['流行', '摇滚']),
+        SourceSongWikiSection(title: '语种', values: ['日语']),
+      ],
+    ));
+    await tester.pumpWidget(MultiProvider(
+      providers: [Provider<MusicSource>.value(value: api)],
+      child: MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showSongInfo(context, song),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('歌曲百科'), findsOneWidget);
+    expect(find.text('曲风'), findsOneWidget);
+    expect(find.text('流行'), findsOneWidget);
+    expect(find.text('日语'), findsOneWidget);
+    expect(find.text('基本信息'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('歌曲百科面板：接口无数据时显示兜底文案', (tester) async {
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const song = Song(
+      id: 42,
+      name: '空百科歌曲',
+      artists: ['测试歌手'],
+      album: '测试专辑',
+      coverUrl: '',
+      durationMs: 180000,
+    );
+    final api = _FakeWikiSource(const SourceSongWiki());
+    await tester.pumpWidget(MultiProvider(
+      providers: [Provider<MusicSource>.value(value: api)],
+      child: MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showSongInfo(context, song),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('该歌曲暂无百科资料'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

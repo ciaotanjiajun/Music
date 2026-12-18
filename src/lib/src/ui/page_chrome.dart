@@ -20,15 +20,16 @@ import 'package:flutter/material.dart';
 /// 页面左右统一内边距。
 const double kPageGutter = 16;
 
-/// 紧凑布局（<600dp）里悬浮迷你播放条压住内容时，滚动列表底部要额外让出的高度。
-/// 迷你条自身高度约 77dp（44 封面 + 上下 8 + 3 进度 + 外上 4 / 外下 10），再多留 15dp 呼吸位。
+/// 紧凑布局（<600dp）里悬浮迷你播放条 + 底部导航胶囊压住内容时，滚动列表
+/// 底部要额外让出的高度。迷你条自身高度约 77dp（44 封面 + 上下 8 + 3 进度 +
+/// 外上 4 / 外下 10），再多留 15dp 呼吸位；底部导航高度由首页按安全区另加。
 const double kHomeFloatingMiniReserve = 92;
 
-/// 把「悬浮迷你播放条占据的底部空间」传给首页内各个可滚动页面。
+/// 把「悬浮迷你播放条 + 悬浮底部导航占据的底部空间」传给首页内各个可滚动页面。
 ///
-/// 紧凑首页的迷你条改成悬浮在内容之上（对齐网易云：内容从它下面滚过、底部导航
-/// 仍独立在最下方不被遮住）。列表末尾必须补上这段 padding，否则最后一项滑不到
-/// 迷你条上方。非紧凑布局 / 没有在播歌曲时 [bottom] 为 0，不影响原有布局。
+/// 紧凑首页的迷你条与底部导航都悬浮在内容之上（对齐网易云 / Apple Music：
+/// 内容从它们下面滚过、底部渐隐，不再被独立占位的导航条硬切）。列表末尾必须补上
+/// 这段 padding，否则最后一项滑不到悬浮控件上方。非紧凑布局调用方不使用本组件。
 class HomeFloatingMiniInset extends InheritedWidget {
   const HomeFloatingMiniInset({
     super.key,
@@ -248,6 +249,54 @@ class PageTonalAction extends StatelessWidget {
 }
 
 /// 让 PageView 的页签页在滑走 / 切走之后保持存活（不丢已加载数据与滚动位置）。
+/// 顶部渐隐遮罩：固定页头 / 页签下方的滚动内容滚到边界时，
+/// 不是被 PageView / ListView 的视口硬切成一条直线，而是在顶部 16dp 内
+/// 平滑淡入页面底色。所有「页头 + 可滚动内容」的根页面统一套这一层。
+class TopFadeScrim extends StatelessWidget {
+  const TopFadeScrim({super.key, this.height = 16});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return IgnorePointer(
+      child: SizedBox(
+        height: height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                surface,
+                surface.withValues(alpha: 0.82),
+                surface.withValues(alpha: 0),
+              ],
+              stops: const [0.0, 0.48, 1.0],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 给任意可滚动内容套一层顶部渐隐：内容铺满剩余区域，顶部 16dp 叠遮罩。
+Widget withTopFade(Widget child, {double height = 16}) {
+  return Stack(
+    children: [
+      Positioned.fill(child: child),
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: TopFadeScrim(height: height),
+      ),
+    ],
+  );
+}
+
 class KeepAlivePage extends StatefulWidget {
   const KeepAlivePage({super.key, required this.child});
 

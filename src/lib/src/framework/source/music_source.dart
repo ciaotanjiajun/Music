@@ -148,6 +148,55 @@ class SourceArtist {
       );
 }
 
+/// 歌曲百科的一个条目（如 曲风 / 语种 / BPM / 推荐标签）。
+class SourceSongWikiSection {
+  const SourceSongWikiSection({required this.title, this.values = const []});
+  final String title;
+  final List<String> values;
+
+  factory SourceSongWikiSection.fromJson(Map<String, dynamic> json) {
+    final list = <String>[];
+    final raw = json['values'];
+    if (raw is List) {
+      for (final e in raw) {
+        final t = e == null ? '' : e.toString().trim();
+        if (t.isNotEmpty) list.add(t);
+      }
+    }
+    return SourceSongWikiSection(
+      title: (json['title'] ?? '').toString(),
+      values: list,
+    );
+  }
+}
+
+/// 在线曲目的「歌曲百科」数据（音乐百科）。
+class SourceSongWiki {
+  const SourceSongWiki({this.title = '音乐百科', this.sections = const []});
+  final String title;
+  final List<SourceSongWikiSection> sections;
+
+  bool get isEmpty => sections.isEmpty;
+
+  factory SourceSongWiki.fromJson(Map<String, dynamic> json) {
+    final out = <SourceSongWikiSection>[];
+    final raw = json['sections'];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map) {
+          final sec =
+              SourceSongWikiSection.fromJson(Map<String, dynamic>.from(e));
+          if (sec.title.isNotEmpty && sec.values.isNotEmpty) out.add(sec);
+        }
+      }
+    }
+    return SourceSongWiki(
+      title: (json['title'] ?? '音乐百科').toString(),
+      sections: out,
+    );
+  }
+}
+
 class SourceArtistDetail {
   const SourceArtistDetail({required this.artist, this.hotSongs = const []});
   final SourceArtist artist;
@@ -429,6 +478,9 @@ abstract interface class MusicSource {
   Future<List<SourceChart>> charts();
 
   Future<SourceArtistDetail> artistDetail(int id);
+
+  /// 歌曲百科（音乐百科）；旧版插件没有该能力时抛 [SourceException]。
+  Future<SourceSongWiki> songWiki(int id);
 
   Future<SourcePage<Song>> artistSongs(int id,
       {int offset = 0, int limit = 100});

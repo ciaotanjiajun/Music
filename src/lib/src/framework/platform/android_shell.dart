@@ -246,7 +246,7 @@ class AndroidShell extends PlatformShell {
     _pendingSub = sub;
     _pendingProgress = progress.clamp(0.0, 1.0);
     final now = DateTime.now().millisecondsSinceEpoch;
-    const minInterval = 50; // 20Hz 足够动画；避免 60fps 跨通道刷爆主线程
+    const minInterval = 32; // ~30Hz：配合悬浮窗 Choreographer 插值，肉眼连续不跳段
     final wait = minInterval - (now - _lastFloatSendMs);
     if (wait <= 0) {
       _flushFloat();

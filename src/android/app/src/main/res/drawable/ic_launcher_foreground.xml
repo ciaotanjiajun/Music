@@ -2,7 +2,9 @@
 <!-- Adaptive icon foreground + Android 13 monochrome layer.
      色彩引用 @color/ic_launcher_foreground：Android 12+ 由系统 Material You
      调色板驱动，桌面图标背景/音符随壁纸与深浅色自动变色；Android 8–11 回退
-     静态白音符。整组按 0.70 缩进 66dp 安全区，圆形/圆角遮罩下不裁切。 -->
+     静态白音符。整组按 0.70 缩进 66dp 安全区，圆形/圆角遮罩下不裁切。
+     音符为端正站姿（水平横梁 + 垂直双符干 + 水平双符头），外接矩形中心严格
+     位于 24×24 视口中心，几何与 Dart brandNotePath 保持同一套 1024 坐标。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -15,22 +17,18 @@
         android:pivotY="12">
         <path
             android:fillColor="@color/ic_launcher_foreground"
-            android:pathData="M8.953,6.445 L10.734,6.445 L10.734,16.172 L8.953,16.172 Z" />
+            android:pathData="M9.09375,5.71875 L10.875,5.71875 L10.875,16.03125 L9.09375,16.03125 Z" />
         <path
             android:fillColor="@color/ic_launcher_foreground"
-            android:pathData="M16.641,4.805 L18.422,4.805 L18.422,14.203 L16.641,14.203 Z" />
+            android:pathData="M16.78125,5.71875 L18.5625,5.71875 L18.5625,16.03125 L16.78125,16.03125 Z" />
         <path
             android:fillColor="@color/ic_launcher_foreground"
-            android:pathData="M8.953,6.141 L18.422,4.172 L18.422,6.188 L8.953,8.156 Z" />
-        <group android:rotation="-18" android:pivotX="8.016" android:pivotY="16.172">
-            <path
-                android:fillColor="@color/ic_launcher_foreground"
-                android:pathData="M5.109,16.172 a2.906,2.25 0 1,0 5.813,0 a2.906,2.25 0 1,0 -5.813,0 Z" />
-        </group>
-        <group android:rotation="-18" android:pivotX="15.703" android:pivotY="14.203">
-            <path
-                android:fillColor="@color/ic_launcher_foreground"
-                android:pathData="M12.797,14.203 a2.906,2.25 0 1,0 5.812,0 a2.906,2.25 0 1,0 -5.812,0 Z" />
-        </group>
+            android:pathData="M9.09375,5.71875 L18.5625,5.71875 L18.5625,7.734375 L9.09375,7.734375 Z" />
+        <path
+            android:fillColor="@color/ic_launcher_foreground"
+            android:pathData="M5.25,16.03125 a2.90625,2.25 0 1,0 5.8125,0 a2.90625,2.25 0 1,0 -5.8125,0 Z" />
+        <path
+            android:fillColor="@color/ic_launcher_foreground"
+            android:pathData="M12.9375,16.03125 a2.90625,2.25 0 1,0 5.8125,0 a2.90625,2.25 0 1,0 -5.8125,0 Z" />
     </group>
 </vector>

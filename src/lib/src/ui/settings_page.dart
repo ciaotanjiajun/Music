@@ -210,7 +210,7 @@ class _SettingsPageState extends State<SettingsPage> {
         // 与本地曲库 / 插件页同一套页头：同一字号、同一左基线、同一上下留白。
         const PageHeader(title: '设置'),
         Expanded(
-          child: ListView(
+          child: withTopFade(ListView(
             padding: EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, homeScrollBottom(context, 32)),
             children: [
               if (online) ...[
@@ -358,10 +358,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 9),
                       child: Row(
                         children: [
-                          const BrandMark(size: 48),
+                          // 与其它设置项共用同一 38dp 图标底座尺寸与行内边线。
+                          const BrandMark(size: 38),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
@@ -431,7 +433,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ],
-          ),
+          )),
         ),
       ],
     );

@@ -27,7 +27,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $proj    = Split-Path -Parent $PSScriptRoot
-$flutter = 'C:\Users\Admin\Downloads\dev_tools\flutter'
+$flutter = 'C:\Users\Admin\Downloads\flutter'
 $subset  = Join-Path $flutter 'bin\cache\artifacts\engine\windows-x64\font-subset.exe'
 $full    = Join-Path $flutter 'bin\cache\artifacts\material_fonts\materialicons-regular.otf'
 $iconsDart = Join-Path $flutter 'packages\flutter\lib\src\material\icons.dart'

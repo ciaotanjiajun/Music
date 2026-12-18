@@ -158,40 +158,78 @@ class _HomePageState extends State<HomePage> {
     final navItems = _buildNavItems(plugins);
 
     if (compact) {
+      final scheme = Theme.of(context).colorScheme;
+      final safeBottom = MediaQuery.paddingOf(context).bottom;
+      final bottomPad = safeBottom < 8 ? 8.0 : safeBottom;
+      // 与 _bottomNav 的实际高度一致：68dp 胶囊 + 底部安全区（至少 8dp）。
+      final navReserve = 68.0 + bottomPad;
       return Scaffold(
         // Android 15+ 强制 edge-to-edge：系统栏透明、内容画到屏幕边缘。
         // 顶部安全区交给 SafeArea，状态栏区域由 Scaffold 的 surface 底色充当
         // scrim，页面标题与操作按钮一律落在状态栏下方；底部用悬浮胶囊
         // NavigationBar（对齐简音 / Apple Music / YouTube Music 的移动端布局）。
         //
-        // 迷你播放条对齐网易云：绝对定位悬浮在页面内容之上，内容从它下面滚过；
-        // 底部 NavigationBar 仍由 Scaffold.bottomNavigationBar 独立占位，不被遮挡。
-        // 播放条出现时通过 HomeFloatingMiniInset 给各根页面列表补底部滚动留白。
+        // 迷你播放条与底部导航胶囊都绝对定位悬浮在页面内容之上，内容从它们
+        // 下面滚过（和网易云 / Apple Music 的层叠关系一致）；底部渐隐层压住
+        // 导航背后的列表，避免露出半截行。播放条出现时通过 HomeFloatingMiniInset
+        // 给各根页面列表补底部滚动留白，最后一项能滚到悬浮控件上方。
         body: SafeArea(
           bottom: false,
           child: Consumer<PlayerController>(
             builder: (context, player, _) {
               final hasSong = player.current != null;
               return HomeFloatingMiniInset(
-                bottom: hasSong ? kHomeFloatingMiniReserve : 0,
+                bottom:
+                    navReserve + (hasSong ? kHomeFloatingMiniReserve : 0),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     _content(navItems, plugins, showMiniPlayer: false),
-                    if (hasSong)
-                      const Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: MiniPlayer(),
+                    // 底部渐隐层：列表滑到底部导航背后时平滑隐入页面底色，
+                    // 不再在导航胶囊上沿留出一条硬切口。
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: navReserve + 20,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                scheme.surface.withValues(alpha: 0),
+                                scheme.surface.withValues(alpha: 0.96),
+                                scheme.surface,
+                              ],
+                              stops: const [0.0, 0.55, 0.80],
+                            ),
+                          ),
+                        ),
                       ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (hasSong) const MiniPlayer(),
+                          KeyedSubtree(
+                            key: const ValueKey('home-bottom-nav'),
+                            child: _bottomNav(context, navItems),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               );
             },
           ),
         ),
-        bottomNavigationBar: _bottomNav(context, navItems),
       );
     }
     return Scaffold(
@@ -434,14 +472,19 @@ class _SideUser extends StatelessWidget {
             ),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 16,
-                  backgroundColor: scheme.surfaceContainerHighest,
-                  backgroundImage: hasAvatar
-                      ? sourceImageProvider(profile!.avatarUrl)
-                      : null,
-                  child: hasAvatar ? null : _avatarIcon(phase, scheme),
-                ),
+                hasAvatar
+                    ? avatarImage(
+                        profile!.avatarUrl,
+                        size: 32,
+                        iconSize: 18,
+                        iconColor: scheme.onSurfaceVariant,
+                        backgroundColor: scheme.surfaceContainerHighest,
+                      )
+                    : CircleAvatar(
+                        radius: 16,
+                        backgroundColor: scheme.surfaceContainerHighest,
+                        child: _avatarIcon(phase, scheme),
+                      ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -595,21 +638,25 @@ class _TopAccount extends StatelessWidget {
             },
             child: SizedBox.square(
               dimension: 36,
-              child: CircleAvatar(
-                radius: 18,
-                backgroundColor: scheme.surfaceContainerHighest,
-                backgroundImage:
-                    hasAvatar ? sourceImageProvider(profile!.avatarUrl) : null,
-                child: hasAvatar
-                    ? null
-                    : Icon(
+              child: hasAvatar
+                  ? avatarImage(
+                      profile!.avatarUrl,
+                      size: 36,
+                      iconSize: 20,
+                      iconColor: scheme.onSurfaceVariant,
+                      backgroundColor: scheme.surfaceContainerHighest,
+                    )
+                  : CircleAvatar(
+                      radius: 18,
+                      backgroundColor: scheme.surfaceContainerHighest,
+                      child: Icon(
                         phase == AuthPhase.offline
                             ? Icons.cloud_off_rounded
                             : Icons.person,
                         size: 20,
                         color: scheme.onSurfaceVariant,
                       ),
-              ),
+                    ),
             ),
           ),
         );

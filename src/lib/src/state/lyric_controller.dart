@@ -43,6 +43,14 @@ class LyricController extends ChangeNotifier {
   StreamSubscription<Duration>? _posSub;
   Duration _lastPos = Duration.zero;
 
+  // 悬浮歌词高刷外推：just_audio 的 positionStream 在普通歌曲上约 5Hz
+  // 才 emit 一次，只靠它驱动悬浮窗会一顿一顿。播放中用 16ms 墙钟定时器
+  // 在最近一次真实进度上外推，把进度以 ~30Hz 推给悬浮窗，由 Android 侧
+  // Choreographer 在相邻两次推送之间继续插值。
+  Timer? _floatTick;
+  DateTime _tickAnchorWall = DateTime.now();
+  Duration _tickAnchorPos = Duration.zero;
+
   // ------------------------------------------------------------ 歌词偏移
   static const String _kOffsetsKey = 'app_lyric_offsets';
   final Map<String, int> _offsetBySong = <String, int>{};
@@ -190,6 +198,7 @@ class LyricController extends ChangeNotifier {
       lines, index, shiftedLyricPosition(pos, offsetMs));
 
   void _onPlayerChanged() {
+    _syncFloatTicker();
     final song = player.current;
     if (song == null) {
       if (songId != -1) {
@@ -218,6 +227,8 @@ class LyricController extends ChangeNotifier {
     plain = '';
     index = -1;
     _lastPos = Duration.zero;
+    _tickAnchorPos = Duration.zero;
+    _tickAnchorWall = DateTime.now();
     offsetMs = normalizeLyricOffsetMs(_offsetBySong[_keyFor(song)]);
     notifyListeners();
 
@@ -252,6 +263,9 @@ class LyricController extends ChangeNotifier {
 
   void _onPosition(Duration pos) {
     _lastPos = pos;
+    _tickAnchorPos = pos;
+    _tickAnchorWall = DateTime.now();
+    _syncFloatTicker();
     final idx =
         LrcParser.indexAt(lines, shiftedLyricPosition(pos, offsetMs));
     if (idx != index) {
@@ -267,6 +281,40 @@ class LyricController extends ChangeNotifier {
       _lastPush = now;
       _pushFloat(pos);
     }
+  }
+
+  /// 是否应该运行墙钟外推定时器。只在「正在播放 + 悬浮歌词开启」时需要。
+  void _syncFloatTicker() {
+    final want = player.playing && AppSettings.instance.floatLyric;
+    if (want) {
+      _floatTick ??= Timer.periodic(
+          const Duration(milliseconds: 16), (_) => _onFloatTick());
+    } else {
+      _floatTick?.cancel();
+      _floatTick = null;
+    }
+  }
+
+  void _onFloatTick() {
+    if (!player.playing || !AppSettings.instance.floatLyric) {
+      _floatTick?.cancel();
+      _floatTick = null;
+      return;
+    }
+    var elapsed = DateTime.now().difference(_tickAnchorWall);
+    // 极端情况下真实进度回调长时间没来（缓冲/卡顿）：外推封顶 450ms，
+    // 避免进度条越跑越远；真实回调一恢复就会重新锚定。
+    if (elapsed > const Duration(milliseconds: 450)) {
+      elapsed = const Duration(milliseconds: 450);
+    }
+    final est = _tickAnchorPos + elapsed;
+    final idx =
+        LrcParser.indexAt(lines, shiftedLyricPosition(est, offsetMs));
+    if (idx != index && idx >= 0 && idx < lines.length) {
+      index = idx;
+      notifyListeners();
+    }
+    _pushFloat(est);
   }
 
   /// 把当前歌词行推送到悬浮窗（含逐字进度）。
@@ -301,17 +349,21 @@ class LyricController extends ChangeNotifier {
       final ok = await FloatLyricService.instance.open();
       await AppSettings.instance.setFloatLyric(ok);
       if (ok) _pushFloat();
+      _syncFloatTicker();
       notifyListeners();
       return ok;
     }
     await FloatLyricService.instance.close();
     await AppSettings.instance.setFloatLyric(false);
+    _syncFloatTicker();
     notifyListeners();
     return true;
   }
 
   @override
   void dispose() {
+    _floatTick?.cancel();
+    _floatTick = null;
     _posSub?.cancel();
     player.removeListener(_onPlayerChanged);
     super.dispose();

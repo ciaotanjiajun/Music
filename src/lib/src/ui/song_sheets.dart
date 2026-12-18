@@ -27,7 +27,7 @@ import 'track_info_sheet.dart';
 bool _isLikedPlaylist(String name) =>
     name.contains('喜欢的音乐') || name.endsWith('我喜欢');
 
-/// 歌曲「更多操作」面板：添加到歌单 / 歌曲信息 / 从歌单移除。
+/// 歌曲「更多操作」面板：添加到歌单 / 歌曲百科 / 从歌单移除。
 ///
 /// [includeAddToPlaylist] 供播放页关闭：播放页已有独立「添加到歌单」图标入口，
 /// 更多面板里不再重复出现同名入口。
@@ -140,7 +140,7 @@ void showSongActions(BuildContext context, Song song,
             ),
           ListTile(
             leading: const Icon(Icons.info_outline_rounded),
-            title: const Text('歌曲信息'),
+            title: const Text('歌曲百科'),
             onTap: () {
               Navigator.of(sheetCtx).pop();
               showSongInfo(context, song);
@@ -187,9 +187,46 @@ void showSongInfo(BuildContext context, Song song) {
   );
 }
 
-class _SongInfoSheet extends StatelessWidget {
+class _SongInfoSheet extends StatefulWidget {
   final Song song;
   const _SongInfoSheet({required this.song});
+
+  @override
+  State<_SongInfoSheet> createState() => _SongInfoSheetState();
+}
+
+class _SongInfoSheetState extends State<_SongInfoSheet> {
+  SourceSongWiki? _wiki;
+  bool _wikiLoading = false;
+  bool _wikiFailed = false;
+
+  Song get song => widget.song;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWiki();
+  }
+
+  Future<void> _loadWiki() async {
+    if (song.filePath != null || song.id <= 0) return;
+    setState(() => _wikiLoading = true);
+    try {
+      final api = context.read<MusicSource>();
+      final wiki = await api.songWiki(song.id);
+      if (!mounted) return;
+      setState(() {
+        _wiki = wiki;
+        _wikiLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _wikiFailed = true;
+        _wikiLoading = false;
+      });
+    }
+  }
 
   String _fmt(Duration d) {
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -205,43 +242,47 @@ class _SongInfoSheet extends StatelessWidget {
     final local = (filePath != null && filePath.isNotEmpty)
         ? LibraryService.instance.trackOf(filePath)
         : null;
-    if (local != null) {
-      final lib = LibraryService.instance;
-      AlbumBucket? album;
-      for (final a in lib.albums) {
-        if (a.tracks.any((t) => t.key == local.key)) {
-          album = a;
-          break;
-        }
-      }
-      ArtistBucket? artist;
-      for (final a in lib.artists) {
-        if (a.tracks.any((t) => t.key == local.key)) {
-          artist = a;
-          break;
-        }
-      }
-      void goLocalAlbum() {
-        final nav = Navigator.of(context, rootNavigator: true);
-        nav.pop();
-        nav.push(MaterialPageRoute(
-            builder: (_) => LocalAlbumPage(album: album!)));
-      }
+    if (local != null) return _localPanel(context, local);
+    return _onlinePanel(context);
+  }
 
-      void goLocalArtist() {
-        final nav = Navigator.of(context, rootNavigator: true);
-        nav.pop();
-        nav.push(MaterialPageRoute(
-            builder: (_) => LocalArtistPage(artist: artist!)));
+  Widget _localPanel(BuildContext context, LocalTrack local) {
+    final lib = LibraryService.instance;
+    AlbumBucket? album;
+    for (final a in lib.albums) {
+      if (a.tracks.any((t) => t.key == local.key)) {
+        album = a;
+        break;
       }
-
-      return TrackInfoPanel(
-        track: local,
-        onViewAlbum: album == null ? null : goLocalAlbum,
-        onViewArtist: artist == null ? null : goLocalArtist,
-      );
+    }
+    ArtistBucket? artist;
+    for (final a in lib.artists) {
+      if (a.tracks.any((t) => t.key == local.key)) {
+        artist = a;
+        break;
+      }
+    }
+    void goLocalAlbum() {
+      final nav = Navigator.of(context, rootNavigator: true);
+      nav.pop();
+      nav.push(MaterialPageRoute(builder: (_) => LocalAlbumPage(album: album!)));
     }
 
+    void goLocalArtist() {
+      final nav = Navigator.of(context, rootNavigator: true);
+      nav.pop();
+      nav.push(
+          MaterialPageRoute(builder: (_) => LocalArtistPage(artist: artist!)));
+    }
+
+    return TrackInfoPanel(
+      track: local,
+      onViewAlbum: album == null ? null : goLocalAlbum,
+      onViewArtist: artist == null ? null : goLocalArtist,
+    );
+  }
+
+  Widget _onlinePanel(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final artistId = song.artistIds.isNotEmpty ? song.artistIds.first : 0;
@@ -251,7 +292,7 @@ class _SongInfoSheet extends StatelessWidget {
     void goArtist() {
       if (artistId == 0) return;
       final nav = Navigator.of(context, rootNavigator: true);
-      nav.pop(); // 关闭信息面板
+      nav.pop();
       nav.push(MaterialPageRoute(
           builder: (_) =>
               ArtistPage(artistId: artistId, artistName: artistName)));
@@ -262,20 +303,58 @@ class _SongInfoSheet extends StatelessWidget {
       final nav = Navigator.of(context, rootNavigator: true);
       nav.pop();
       nav.push(MaterialPageRoute(
-          builder: (_) =>
-              AlbumPage(albumId: albumId, albumName: song.album)));
+          builder: (_) => AlbumPage(albumId: albumId, albumName: song.album)));
     }
 
+    final wiki = _wiki;
+    final hasWiki = wiki != null && !wiki.isEmpty;
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('歌曲信息',
-                style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 16),
+            Row(
+              children: [
+                Icon(Icons.auto_stories_outlined, size: 20, color: scheme.primary),
+                const SizedBox(width: 8),
+                Text('歌曲百科',
+                    style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              song.album.isEmpty
+                  ? song.artistText
+                  : '${song.name} · ${song.artistText} · ${song.album}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            if (_wikiLoading) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: const LinearProgressIndicator(minHeight: 3),
+              ),
+            ],
+            if (hasWiki) ...[
+              const SizedBox(height: 14),
+              for (final sec in wiki.sections) ...[
+                _wikiSection(context, sec),
+                const SizedBox(height: 10),
+              ],
+            ] else if (!_wikiLoading && (_wikiFailed || _wiki != null)) ...[
+              const SizedBox(height: 12),
+              Text('该歌曲暂无百科资料',
+                  style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+            ],
+            const SizedBox(height: 6),
+            Text('基本信息',
+                style: text.labelLarge?.copyWith(
+                    color: scheme.primary, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
             _infoRow(context, '歌曲名', song.name),
             _infoRow(context, '歌手', song.artistText),
             _infoRow(context, '专辑', song.album.isEmpty ? '—' : song.album),
@@ -301,7 +380,6 @@ class _SongInfoSheet extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
             if (artistId == 0 && albumId == 0)
               Center(
                 child: Padding(
@@ -313,6 +391,48 @@ class _SongInfoSheet extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _wikiSection(BuildContext context, SourceSongWikiSection sec) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(sec.title,
+              style: text.labelMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final v in sec.values)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(v,
+                      style: text.bodySmall?.copyWith(
+                          color: scheme.onSurface,
+                          fontWeight: FontWeight.w600)),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -339,7 +459,6 @@ class _SongInfoSheet extends StatelessWidget {
     );
   }
 }
-
 /// 添加到歌单面板：列出我的歌单（指定哪个加哪个），顶部可新建歌单。
 void showAddToPlaylist(BuildContext context, Song song) =>
     showAddToPlaylistSongs(context, [song]);

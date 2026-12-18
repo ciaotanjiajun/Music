@@ -273,6 +273,10 @@ class PluginMusicSource implements MusicSource {
       SourceArtistDetail.fromJson(_asMap(await _call('artist.detail', {'id': id})));
 
   @override
+  Future<SourceSongWiki> songWiki(int id) async =>
+      SourceSongWiki.fromJson(_asMap(await _call('track.wiki', {'id': id})));
+
+  @override
   Future<SourcePage<Song>> artistSongs(int id,
       {int offset = 0, int limit = 100}) async {
     final r = _asMap(
