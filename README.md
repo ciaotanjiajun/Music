@@ -81,7 +81,7 @@ flutter build windows   # 或 linux / macos / apk
 
 ```
 src/lib/            Dart 层：UI、状态、插件宿主 / QuickJS 运行时、Rust FFI 绑定
-plugins/            独立分发的 JavaScript 插件（netease.js）
+plugins/            独立分发的 JavaScript 插件（一个源一个文件夹：plugins/<id>/plugin.js）
 src/rust/           Rust 核心：音频解码、悬浮歌词、托盘、SMTC、全局快捷键
 src/windows/        Flutter Windows runner（C++）
 src/linux|macos|ios|android/   平台骨架
@@ -90,7 +90,7 @@ _setup/             构建、图标、签名、打包脚本
 
 ## 扩展流媒体源
 
-插件是单文件 JavaScript 脚本：头部 JSDoc 声明 `@id` / `@name` / `@version` / `@capabilities`，导出 `module.exports = { dispatch(method, params) }`，通过宿主提供的 `musicHost.request` 联网。宿主用 QuickJS 在 Windows / Android 上运行同一份脚本，不依赖 exe 子进程或 zip 包装。协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)，官方实现见 [`plugins/netease.js`](plugins/netease.js)。
+插件是单文件 JavaScript 脚本：头部 JSDoc 声明 `@id` / `@name` / `@version` / `@capabilities`，导出 `module.exports = { dispatch(method, params) }`，通过宿主提供的 `musicHost.request` 联网。宿主用 QuickJS 在 Windows / Android 上运行同一份脚本，不依赖 exe 子进程或 zip 包装。协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)，官方实现见 [`plugins/netease/plugin.js`](plugins/netease/plugin.js)。安装后每个源独占 `plugins/<id>/` 文件夹（`plugin.js` / `manifest.json` / `state.json`），Windows 与 Android 完全同构。
 
 ## 数据目录
 

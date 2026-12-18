@@ -16,7 +16,8 @@ import 'plugin_process.dart';
 /// - 脚本入口是插件目录里的 `plugin.js`，导出 `module.exports = { dispatch(method, params) }`；
 /// - 宿主提供 `musicHost.request / saveState / log`，脚本用 Promise / async-await 编写业务逻辑；
 /// - 宿主在 Dart 侧完成 HTTP 请求并回注结果，脚本本身不依赖任何平台 API 或 Node/浏览器扩展；
-/// - 会话状态写入 `<数据根>/<插件id>/state.json`，卸载插件并勾选清理数据时一并删除。
+/// - 会话状态写入插件自己的文件夹 `<plugins>/<id>/state.json`（Windows / Android 同构），
+///   卸载插件并勾选清理数据时一并删除；旧布局 `<数据根>/<id>/state.json` 仅作迁移回退。
 class JsPluginProcess implements PluginProcessHandle {
   JsPluginProcess(this.manifest, {this.onLog, this.onEvent});
 
@@ -72,20 +73,33 @@ class JsPluginProcess implements PluginProcessHandle {
 
     _stateFile = null;
     String stateJson = '{}';
-    if (dataDir != null && dataDir.isNotEmpty) {
-      try {
-        final dir = Directory(
-            '$dataDir${Platform.pathSeparator}${manifest.id}');
+    try {
+      final dir = manifest.dir ??
+          (dataDir != null && dataDir.isNotEmpty
+              ? Directory('$dataDir${Platform.pathSeparator}${manifest.id}')
+              : null);
+      if (dir != null) {
         if (!dir.existsSync()) dir.createSync(recursive: true);
         final sf = File('${dir.path}${Platform.pathSeparator}state.json');
         _stateFile = sf;
         if (sf.existsSync()) {
           final raw = sf.readAsStringSync().trim();
           if (raw.startsWith('{')) stateJson = raw;
+        } else if (dataDir != null && dataDir.isNotEmpty) {
+          // 兼容旧布局：状态文件还在 <数据根>/<id>/state.json。
+          final legacy = File('$dataDir${Platform.pathSeparator}${manifest.id}'
+              '${Platform.pathSeparator}state.json');
+          if (legacy.existsSync()) {
+            final raw = legacy.readAsStringSync().trim();
+            if (raw.startsWith('{')) {
+              stateJson = raw;
+              sf.writeAsStringSync(raw, flush: true);
+            }
+          }
         }
-      } catch (_) {
-        // 数据目录不可写不阻止插件启动，只是会话态不持久化。
       }
+    } catch (_) {
+      // 数据目录不可写不阻止插件启动，只是会话态不持久化。
     }
 
     try {
@@ -103,7 +117,8 @@ class JsPluginProcess implements PluginProcessHandle {
       if (boot.isError) {
         throw StateError('初始化运行桥失败：${boot.stringResult}');
       }
-      runtime.evaluate('var module = { exports: {} }; var exports = module.exports; 1;');
+      runtime.evaluate(
+          'var module = { exports: {} }; var exports = module.exports; 1;');
       final evaled = runtime.evaluate(script, sourceUrl: entry);
       if (evaled.isError) {
         throw StateError('插件脚本语法/运行错误：${evaled.stringResult}');
@@ -169,8 +184,7 @@ class JsPluginProcess implements PluginProcessHandle {
   ) async {
     final rt = _runtime;
     if (rt == null || _state == PluginState.stopped) {
-      throw RpcException(
-          RpcErrorCode.internalError, '插件未运行：${manifest.id}');
+      throw RpcException(RpcErrorCode.internalError, '插件未运行：${manifest.id}');
     }
     final paramsJson = jsonEncode(params ?? const <String, Object?>{});
     final started = rt.evaluate(
@@ -183,8 +197,7 @@ class JsPluginProcess implements PluginProcessHandle {
     final sw = Stopwatch()..start();
     while (true) {
       if (!identical(_runtime, rt) || _state == PluginState.stopped) {
-        throw RpcException(
-            RpcErrorCode.internalError, '插件已停止：${manifest.id}');
+        throw RpcException(RpcErrorCode.internalError, '插件已停止：${manifest.id}');
       }
       rt.executePendingJob();
       final take = rt.evaluate('__musicHostTakeResult()');
@@ -220,7 +233,8 @@ class JsPluginProcess implements PluginProcessHandle {
         final payloadMap = payload is Map
             ? Map<String, Object?>.from(payload)
             : <String, Object?>{};
-        final redirect = (payloadMap['redirectUrl'] ?? payloadMap['url'])?.toString();
+        final redirect =
+            (payloadMap['redirectUrl'] ?? payloadMap['url'])?.toString();
         if (redirect != null && redirect.isNotEmpty) {
           throw RpcException(1005, message, {
             'redirectUrl': redirect,
@@ -295,7 +309,9 @@ class JsPluginProcess implements PluginProcessHandle {
       ..connectionTimeout = const Duration(seconds: 15);
     try {
       final uri = Uri.parse(url);
-      final request = await client.openUrl(method, uri).timeout(const Duration(seconds: 15));
+      final request = await client
+          .openUrl(method, uri)
+          .timeout(const Duration(seconds: 15));
       request.followRedirects = true;
       request.maxRedirects = 8;
       headers.forEach((k, v) {
@@ -379,7 +395,9 @@ class JsPluginProcess implements PluginProcessHandle {
 
   static String _jsString(String s) {
     final encoded = jsonEncode(s);
-    return encoded.replaceAll('\u2028', r'\u2028').replaceAll('\u2029', r'\u2029');
+    return encoded
+        .replaceAll('\u2028', r'\u2028')
+        .replaceAll('\u2029', r'\u2029');
   }
 
   String _bootstrapScript(String stateJson) {
