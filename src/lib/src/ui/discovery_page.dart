@@ -227,46 +227,58 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
             const SizedBox(height: 20),
             PageSectionTitle(loggedIn ? '推荐歌单' : '热门歌单'),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 16,
-              runSpacing: 16,
-              children: [
-                for (final p in _recommend)
-                  GestureDetector(
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => PlaylistDetailPage(playlist: p)),
-                    ),
-                    child: SizedBox(
-                      width: 156,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(18),
-                            child: sourceImage(p.coverUrl,
-                                width: 156,
-                                height: 156,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                      width: 156,
-                                      height: 156,
-                                      color: scheme.surfaceContainerHighest,
-                                      child: const Icon(Icons.album, size: 40),
-                                    )),
+            LayoutBuilder(
+              builder: (context, box) {
+                const gap = 16.0;
+                // 两列起、宽屏自动增列；卡宽按可用宽度均分，左右留白严格对称。
+                final columns = (box.maxWidth / 172).floor().clamp(2, 6);
+                final cardWidth =
+                    (box.maxWidth - gap * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: 16,
+                  children: [
+                    for (final p in _recommend)
+                      GestureDetector(
+                        key: ValueKey('playlist-card-${p.id}'),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => PlaylistDetailPage(playlist: p)),
+                        ),
+                        child: SizedBox(
+                          width: cardWidth,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(18),
+                                child: sourceImage(p.coverUrl,
+                                    width: cardWidth,
+                                    height: cardWidth,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Container(
+                                          width: cardWidth,
+                                          height: cardWidth,
+                                          color: scheme.surfaceContainerHighest,
+                                          child:
+                                              const Icon(Icons.album, size: 40),
+                                        )),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(p.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w500)),
+                            ],
                           ),
-                          const SizedBox(height: 8),
-                          Text(p.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 13.5, fontWeight: FontWeight.w500)),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ],
         ],
