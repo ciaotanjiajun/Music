@@ -5,16 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -31,6 +26,10 @@ import kotlin.math.min
  * 所有状态由 Flutter 侧通过 MainActivity 的 MethodChannel 推过来；系统通知栏、
  * 锁屏、耳机线控、蓝牙按键以及 Android 13+ 的媒体输出切换都走标准 MediaSession，
  * 控制动作再通过 MediaChannel 回传给 Dart 的 PlayerController 执行。
+ *
+ * 音频焦点与 ACTION_AUDIO_BECOMING_NOISY 统一交给 just_audio 的 audio_session
+ * 管理。这里**禁止**再次 requestAudioFocus：同一应用两个焦点客户端会互相触发
+ * AUDIOFOCUS_LOSS，导致刚起播就被自己暂停。
  */
 class PlaybackMediaService : Service() {
     companion object {
@@ -168,51 +167,11 @@ class PlaybackMediaService : Service() {
     }
 
     private lateinit var session: MediaSession
-    private lateinit var audioManager: AudioManager
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var hasAudioFocus = false
-    private var focusTransient = false
-    private var resumeAfterFocusGain = false
     private var foregroundStarted = false
-
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                focusTransient = false
-                if (resumeAfterFocusGain) {
-                    resumeAfterFocusGain = false
-                    PlatformBridge.sendMediaAction(2)
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (playing) {
-                    focusTransient = true
-                    resumeAfterFocusGain = true
-                    PlatformBridge.sendMediaAction(3)
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                focusTransient = false
-                resumeAfterFocusGain = false
-                if (playing) PlatformBridge.sendMediaAction(3)
-                abandonFocus()
-            }
-        }
-    }
-
-    private val noisyReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && playing) {
-                PlatformBridge.sendMediaAction(3)
-            }
-        }
-    }
 
     override fun onCreate() {
         super.onCreate()
         service = this
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         createNotificationChannel()
         session = MediaSession(this, "MusicSession").apply {
             setFlags(
@@ -246,15 +205,6 @@ class PlaybackMediaService : Service() {
             })
             isActive = true
         }
-        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                registerReceiver(noisyReceiver, filter)
-            }
-        } catch (_: Throwable) {
-        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -269,11 +219,6 @@ class PlaybackMediaService : Service() {
                 active = true
                 ensureForeground()
                 updateSession(updateNotification = true)
-                if (playing) {
-                    requestFocusIfNeeded()
-                } else if (!focusTransient && !resumeAfterFocusGain) {
-                    abandonFocus()
-                }
                 return START_STICKY
             }
             ACTION_POSITION -> {
@@ -303,11 +248,6 @@ class PlaybackMediaService : Service() {
     }
 
     override fun onDestroy() {
-        try {
-            unregisterReceiver(noisyReceiver)
-        } catch (_: Throwable) {
-        }
-        abandonFocus()
         try {
             session.isActive = false
             session.release()
@@ -504,46 +444,5 @@ class PlaybackMediaService : Service() {
         }
         active = false
         stopSelf()
-    }
-
-    private fun requestFocusIfNeeded() {
-        if (hasAudioFocus) return
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = audioFocusRequest ?: AudioFocusRequest.Builder(
-                AudioManager.AUDIOFOCUS_GAIN
-            )
-                .setAudioAttributes(attrs)
-                .setWillPauseWhenDucked(true)
-                .setOnAudioFocusChangeListener(focusListener)
-                .build().also { audioFocusRequest = it }
-            audioManager.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(
-                focusListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN
-            )
-        }
-        hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-        if (!hasAudioFocus) {
-            // 系统拒绝音频焦点时直接让 Flutter 侧暂停，避免和别的音频同时响。
-            PlatformBridge.sendMediaAction(3)
-        }
-    }
-
-    private fun abandonFocus() {
-        if (!hasAudioFocus) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.abandonAudioFocus(focusListener)
-        }
-        hasAudioFocus = false
     }
 }

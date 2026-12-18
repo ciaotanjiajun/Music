@@ -107,7 +107,10 @@ Future<void> main(List<String> args) async {
   await _loadSystemFont();
   // 界面与状态层只依赖 MusicSource 接口。
   final auth = AuthController(source);
-  final player = PlayerController(source);
+  final player = PlayerController(
+    source,
+    sourceFor: (id) => host.sourceById(id) ?? source,
+  );
   final timer = SleepTimerController(player);
   final lyric = LyricController(source, player);
   final monet = MonetController(player);

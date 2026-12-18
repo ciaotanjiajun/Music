@@ -55,12 +55,14 @@ class MiniPlayer extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700)),
-                              Text(song.artistText,
+                              Text(player.error ?? song.artistText,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                       fontSize: 12,
-                                      color: scheme.onSurfaceVariant)),
+                                      color: player.error != null
+                                          ? scheme.error
+                                          : scheme.onSurfaceVariant)),
                             ],
                           ),
                         ),

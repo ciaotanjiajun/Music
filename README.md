@@ -90,7 +90,7 @@ _setup/             构建、图标、签名、打包脚本
 
 ## 扩展流媒体源
 
-插件是单文件 JavaScript 脚本：头部 JSDoc 声明 `@id` / `@name` / `@version` / `@capabilities`，导出 `module.exports = { dispatch(method, params) }`，通过宿主提供的 `musicHost.request` 联网。宿主用 QuickJS 在 Windows / Android 上运行同一份脚本，不依赖 exe 子进程或 zip 包装。协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)，官方实现见 [`plugins/netease/plugin.js`](plugins/netease/plugin.js)。安装后每个源独占 `plugins/<id>/` 文件夹（`plugin.js` / `manifest.json` / `state.json`），Windows 与 Android 完全同构。
+插件是单文件 JavaScript 脚本：头部 JSDoc 声明 `@id` / `@name` / `@version` / `@capabilities`，导出 `module.exports = { dispatch(method, params) }`，通过宿主提供的 `musicHost.request` 联网。宿主用 QuickJS 在 Windows / Android 上运行同一份脚本，不依赖 exe 子进程或 zip 包装。协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)，官方插件源码独立存放在 [`ciaotanjiajun/music-plugins`](https://github.com/ciaotanjiajun/music-plugins) 仓库的 `plugins/netease/plugin.js`。安装后每个源独占 `plugins/<id>/` 文件夹（`plugin.js` / `manifest.json` / `state.json`），Windows 与 Android 完全同构。
 
 ## 数据目录
 

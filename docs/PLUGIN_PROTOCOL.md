@@ -11,11 +11,11 @@
 /**
  * @id netease
  * @name 网易云音乐
- * @version 2026.12.18.6
+ * @version 2026.12.18.8
  * @author ...
  * @description ...
  * @capabilities search,playlist,stream,lyric,podcast,auth
- * @updateUrl https://github.com/<owner>/<repo>/releases/latest/download/netease.js
+ * @updateUrl https://github.com/ciaotanjiajun/music-plugins/releases/latest/download/netease.js
  */
 module.exports = {
   async dispatch(method, params) { /* 返回可 JSON 序列化的结果 */ }
@@ -29,7 +29,7 @@ module.exports = {
 ## 2. 安装与数据布局（一个源一个文件夹，Windows / Android 同构）
 
 ```text
-仓库源码：plugins/<id>/plugin.js          一个源一个文件夹
+仓库源码：music-plugins 仓库内 plugins/<id>/plugin.js   一个源一个文件夹（与主程序仓库分离）
 <数据根>/plugins/<id>/plugin.js           由宿主自动写入
 <数据根>/plugins/<id>/manifest.json       由脚本头部元数据生成
 <数据根>/plugins/<id>/state.json          插件私有状态（登录态 / cookie 等）
@@ -71,6 +71,6 @@ await musicHost.request({ url, method, headers, body })
 
 ## 5. 运行与验证
 
-- 正式测试：`src/test/js_plugin_runtime_test.dart`（需设置 `LIBQUICKJSC_TEST_PATH` 指向 `quickjs_c_bridge_plugin.dll`，未设置时跳过）。
-- 官方插件源码：`plugins/netease/plugin.js`；发布时作为 Release 资产 `netease.js` 单独分发。
+- 正式测试：`src/test/js_plugin_runtime_test.dart` 的内联夹具测试 QuickJS 协议装载（需设置 `LIBQUICKJSC_TEST_PATH` 指向 `quickjs_c_bridge_plugin.dll`，未设置时跳过）；真实网易云脚本的联网集成测试在检出独立插件仓库后运行（可用 `MUSIC_NETEASE_PLUGIN_PATH` 指定脚本）。
+- 官方插件仓库：[`ciaotanjiajun/music-plugins`](https://github.com/ciaotanjiajun/music-plugins)，源码 `plugins/netease/plugin.js`；推送 `main` 后自动发布 Release 资产 `netease.js`，主程序宿主的官方安装/更新地址指向该仓库。
 - Android 播放地址优先使用 HTTPS（网易云 CDN 支持），并保留 `android:usesCleartextTraffic="true"` 兼容其它源的 HTTP 流。
