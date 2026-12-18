@@ -118,7 +118,7 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+      padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
       itemCount: _results.length,
       itemBuilder: (context, i) {
         final song = _results[i];

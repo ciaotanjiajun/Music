@@ -166,7 +166,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('手机端智能关闭开启后显示枕头旁引导并隐藏选择时间', (tester) async {
+  testWidgets('手机端智能关闭开启后显示枕头旁引导且整张面板间距不变', (tester) async {
     final mic = _MicShell();
     PlatformShell.debugOverride(mic);
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -184,16 +184,59 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('选择时间'), findsOneWidget);
+    expect(
+      tester
+          .widget<Visibility>(find.byKey(const ValueKey('sleep-time-card')))
+          .visible,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<Visibility>(find.byKey(const ValueKey('sleep-guide-card')))
+          .visible,
+      isFalse,
+    );
     expect(find.text('根据睡眠状况动态调整定时'), findsOneWidget);
+    final mainBefore =
+        tester.getRect(find.byKey(const ValueKey('sleep-main-card')));
+    final smartBefore =
+        tester.getRect(find.byKey(const ValueKey('sleep-smart-card')));
+    final afterBefore =
+        tester.getRect(find.byKey(const ValueKey('sleep-after-current')));
+
     await tester.tap(find.byType(Switch).last);
     await tester.pumpAndSettle();
 
     expect(timer.autoSleepEnabled, isTrue);
     expect(mic.started, isTrue);
     expect(find.text('将手机放置在枕头旁'), findsOneWidget);
-    expect(find.text('选择时间'), findsNothing);
+    expect(
+      tester
+          .widget<Visibility>(find.byKey(const ValueKey('sleep-time-card')))
+          .visible,
+      isFalse,
+    );
+    expect(
+      tester
+          .widget<Visibility>(find.byKey(const ValueKey('sleep-guide-card')))
+          .visible,
+      isTrue,
+    );
     expect(find.text('播放时自动检测睡眠状态'), findsOneWidget);
+    // 开关切换只换卡 1 的内部内容，不改变卡 1/卡 2/底部选项的矩形，
+    // 否则底部弹层会整体长高，用户看到间距跳动。
+    expect(
+      tester.getRect(find.byKey(const ValueKey('sleep-main-card'))),
+      mainBefore,
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('sleep-smart-card'))),
+      smartBefore,
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('sleep-after-current'))),
+      afterBefore,
+    );
     expect(tester.takeException(), isNull);
   });
 }

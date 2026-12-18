@@ -20,6 +20,39 @@ import 'package:flutter/material.dart';
 /// 页面左右统一内边距。
 const double kPageGutter = 16;
 
+/// 紧凑布局（<600dp）里悬浮迷你播放条压住内容时，滚动列表底部要额外让出的高度。
+/// 迷你条自身高度约 77dp（44 封面 + 上下 8 + 3 进度 + 外上 4 / 外下 10），再多留 15dp 呼吸位。
+const double kHomeFloatingMiniReserve = 92;
+
+/// 把「悬浮迷你播放条占据的底部空间」传给首页内各个可滚动页面。
+///
+/// 紧凑首页的迷你条改成悬浮在内容之上（对齐网易云：内容从它下面滚过、底部导航
+/// 仍独立在最下方不被遮住）。列表末尾必须补上这段 padding，否则最后一项滑不到
+/// 迷你条上方。非紧凑布局 / 没有在播歌曲时 [bottom] 为 0，不影响原有布局。
+class HomeFloatingMiniInset extends InheritedWidget {
+  const HomeFloatingMiniInset({
+    super.key,
+    required this.bottom,
+    required super.child,
+  });
+
+  final double bottom;
+
+  static double of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<HomeFloatingMiniInset>()
+          ?.bottom ??
+      0;
+
+  @override
+  bool updateShouldNotify(HomeFloatingMiniInset oldWidget) =>
+      oldWidget.bottom != bottom;
+}
+
+/// 根页面滚动列表的底部 padding：基础值 + 悬浮迷你条占位。
+double homeScrollBottom(BuildContext context, double base) =>
+    base + HomeFloatingMiniInset.of(context);
+
 /// 页面标题字号（手机 / 宽屏）。
 const double kPageTitleCompact = 28;
 const double kPageTitleWide = 22;

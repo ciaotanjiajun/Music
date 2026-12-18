@@ -135,7 +135,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
         children: [
           // 每日推荐主视觉卡（MD3 tonal 卡）
           Card(

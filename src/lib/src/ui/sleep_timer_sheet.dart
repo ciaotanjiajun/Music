@@ -107,128 +107,162 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                   ),
                   const SizedBox(height: 12),
 
-                  // —— 卡片 1：智能关闭时切换为「枕头旁」引导图，否则选择时间 ——
-                  if (smartActive)
-                    _smartGuideCard(scheme)
-                  else
-                    _card(
-                      scheme,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '选择时间',
-                                  style: text.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 18,
-                                  ),
-                                ),
-                              ),
-                              Switch(
-                                value: countdownOn,
-                                onChanged: (on) {
-                                  final t =
-                                      context.read<SleepTimerController>();
-                                  if (on) {
-                                    t.startCountdown(
-                                        Duration(minutes: _selectedMinutes));
-                                  } else {
-                                    t.cancel();
-                                  }
-                                  setState(() {});
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          LayoutBuilder(
-                            builder: (context, box) {
-                              // 六等分轨道，圆心严格等距；圆径统一，选中只换填充色。
-                              final cell = box.maxWidth / 6;
-                              final size = (cell - 6).clamp(36.0, 46.0);
-                              return Row(
-                                children: [
-                                  for (final m in _presets)
+                  // —— 卡片 1：选择时间 / 「枕头旁」引导共用固定卡位 ——
+                  // 用 Visibility(maintainSize) 让两种内容同时参与布局，
+                  // 切换智能关闭时只交叉显隐、不改变卡片高度与下方间距。
+                  _card(
+                    scheme,
+                    key: const ValueKey('sleep-main-card'),
+                    padding: EdgeInsets.zero,
+                    child: Stack(
+                      alignment: Alignment.topCenter,
+                      children: [
+                        Visibility(
+                          key: const ValueKey('sleep-time-card'),
+                          visible: !smartActive,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
                                     Expanded(
-                                      child: Center(
-                                        child: _timeCircle(
-                                          minutes: m,
-                                          size: size,
-                                          selected: !_customSelected &&
-                                              _selectedMinutes == m,
-                                          onTap: () {
-                                            final t = context
-                                                .read<SleepTimerController>();
-                                            setState(() {
-                                              _selectedMinutes = m;
-                                              _customSelected = false;
-                                            });
-                                            t.startCountdown(
-                                                Duration(minutes: m));
-                                          },
+                                      child: Text(
+                                        '选择时间',
+                                        style: text.titleMedium?.copyWith(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 18,
                                         ),
                                       ),
                                     ),
-                                ],
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 14),
-                          Divider(
-                            height: 1,
-                            color: scheme.outlineVariant.withValues(alpha: 0.5),
-                          ),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: _openCustomDialog,
-                            child: SizedBox(
-                              height: 50,
-                              child: Center(
-                                child: Text(
-                                  _customSelected
-                                      ? '自定义 · ${_selectedMinutes} 分钟'
-                                      : '自定义',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: _customSelected
-                                        ? scheme.primary
-                                        : scheme.onSurface,
+                                    Switch(
+                                      value: countdownOn,
+                                      onChanged: (on) {
+                                        final t = context
+                                            .read<SleepTimerController>();
+                                        if (on) {
+                                          t.startCountdown(Duration(
+                                              minutes: _selectedMinutes));
+                                        } else {
+                                          t.cancel();
+                                        }
+                                        setState(() {});
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                LayoutBuilder(
+                                  builder: (context, box) {
+                                    // 六等分轨道，圆心严格等距；圆径统一，选中只换填充色。
+                                    final cell = box.maxWidth / 6;
+                                    final size = (cell - 6).clamp(36.0, 46.0);
+                                    return Row(
+                                      children: [
+                                        for (final m in _presets)
+                                          Expanded(
+                                            child: Center(
+                                              child: _timeCircle(
+                                                minutes: m,
+                                                size: size,
+                                                selected: !_customSelected &&
+                                                    _selectedMinutes == m,
+                                                onTap: () {
+                                                  final t = context.read<
+                                                      SleepTimerController>();
+                                                  setState(() {
+                                                    _selectedMinutes = m;
+                                                    _customSelected = false;
+                                                  });
+                                                  t.startCountdown(
+                                                      Duration(minutes: m));
+                                                },
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                                const SizedBox(height: 14),
+                                Divider(
+                                  height: 1,
+                                  color: scheme.outlineVariant
+                                      .withValues(alpha: 0.5),
+                                ),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: _openCustomDialog,
+                                  child: SizedBox(
+                                    height: 50,
+                                    child: Center(
+                                      child: Text(
+                                        _customSelected
+                                            ? '自定义 · ${_selectedMinutes} 分钟'
+                                            : '自定义',
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: _customSelected
+                                              ? scheme.primary
+                                              : scheme.onSurface,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  countdownOn
+                                      ? '剩余 ${_fmt(timer.remaining)} 后自动暂停播放'
+                                      : afterCurrent
+                                          ? '当前歌曲播完后自动暂停播放'
+                                          : '选择时长立即开始计时，到点自动暂停',
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: countdownOn || afterCurrent
+                                        ? scheme.primary
+                                        : scheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            countdownOn
-                                ? '剩余 ${_fmt(timer.remaining)} 后自动暂停播放'
-                                : afterCurrent
-                                    ? '当前歌曲播完后自动暂停播放'
-                                    : '选择时长立即开始计时，到点自动暂停',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: countdownOn || afterCurrent
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w500,
-                            ),
+                        ),
+                        Visibility(
+                          key: const ValueKey('sleep-guide-card'),
+                          visible: smartActive,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 20, 18, 22),
+                            child: _smartGuideContent(scheme),
                           ),
-                          const SizedBox(height: 10),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
+                  ),
                   const SizedBox(height: 12),
 
                   // —— 卡片 2：智能关闭 ——
+                  // 状态合并到副标题一行；不再因开启而临时插入状态行/滑杆，
+                  // 保证卡片与下方选项的间距在开关前后完全一致。
                   _card(
                     scheme,
+                    key: const ValueKey('sleep-smart-card'),
                     padding: const EdgeInsets.fromLTRB(18, 12, 12, 10),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Row(
                           children: [
@@ -244,14 +278,28 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                     ),
                                   ),
                                   const SizedBox(height: 4),
-                                  Text(
-                                    sleepSoundMode
-                                        ? '根据睡眠状况动态调整定时'
-                                        : '根据无操作状态动态调整定时',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      color: scheme.onSurfaceVariant,
-                                      height: 1.35,
+                                  SizedBox(
+                                    height: 17,
+                                    child: Text(
+                                      timer.autoSleepEnabled
+                                          ? (sleepSoundMode
+                                              ? timer.smartStatusText
+                                              : '无操作 ${_idleMinutes.round()} 分钟后自动暂停')
+                                          : (sleepSoundMode
+                                              ? '根据睡眠状况动态调整定时'
+                                              : '根据无操作状态动态调整定时'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        height: 1.35,
+                                        fontWeight: timer.autoSleepEnabled
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                        color: timer.autoSleepEnabled
+                                            ? scheme.primary
+                                            : scheme.onSurfaceVariant,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -280,57 +328,40 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                             ),
                           ],
                         ),
-                        if (smartActive) ...[
-                          const SizedBox(height: 2),
-                          Row(
-                            children: [
-                              Icon(Icons.graphic_eq_rounded,
-                                  size: 16, color: scheme.primary),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  timer.smartStatusText,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.primary,
-                                  ),
-                                ),
+                        if (!sleepSoundMode) ...[
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            height: 24,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 3,
+                                thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 6),
+                                overlayShape: const RoundSliderOverlayShape(
+                                    overlayRadius: 12),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                        ] else if (timer.autoSleepEnabled) ...[
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Text(
-                                '无操作 ${_idleMinutes.round()} 分钟后暂停',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: scheme.primary,
-                                ),
+                              child: Slider(
+                                value: _idleMinutes,
+                                min: 10,
+                                max: 60,
+                                divisions: 10,
+                                onChanged: timer.autoSleepEnabled
+                                    ? (v) => setState(
+                                        () => _idleMinutes = v.roundToDouble())
+                                    : null,
+                                onChangeEnd: timer.autoSleepEnabled
+                                    ? (v) => context
+                                        .read<SleepTimerController>()
+                                        .setAutoSleep(
+                                          true,
+                                          threshold:
+                                              Duration(minutes: v.round()),
+                                        )
+                                    : null,
                               ),
-                            ],
+                            ),
                           ),
-                          Slider(
-                            value: _idleMinutes,
-                            min: 10,
-                            max: 60,
-                            divisions: 10,
-                            label: '${_idleMinutes.round()} 分钟',
-                            onChanged: (v) => setState(
-                                () => _idleMinutes = v.roundToDouble()),
-                            onChangeEnd: (v) => context
-                                .read<SleepTimerController>()
-                                .setAutoSleep(
-                                  true,
-                                  threshold: Duration(minutes: v.round()),
-                                ),
-                          ),
-                        ] else
-                          const SizedBox(height: 4),
+                        ],
                       ],
                     ),
                   ),
@@ -338,6 +369,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
 
                   // —— 底部：播完整首歌再停止 ——
                   InkWell(
+                    key: const ValueKey('sleep-after-current'),
                     borderRadius: BorderRadius.circular(14),
                     onTap: () {
                       final t = context.read<SleepTimerController>();
@@ -392,17 +424,22 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                       ),
                     ),
                   ),
-                  if (timer.lastAction != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      timer.lastAction!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant,
+                  const SizedBox(height: 2),
+                  SizedBox(
+                    height: 16,
+                    child: Center(
+                      child: Text(
+                        timer.lastAction ?? '',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
@@ -412,40 +449,38 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
     );
   }
 
-  Widget _smartGuideCard(ColorScheme scheme) {
-    return _card(
-      scheme,
-      padding: const EdgeInsets.fromLTRB(18, 20, 18, 22),
-      child: Column(
-        children: [
-          SizedBox(
-            width: 214,
-            height: 146,
-            child: CustomPaint(
-              painter: _SmartSleepPainter(color: scheme.primary),
-            ),
+  Widget _smartGuideContent(ColorScheme scheme) {
+    return Column(
+      children: [
+        SizedBox(
+          width: 214,
+          height: 146,
+          child: CustomPaint(
+            painter: _SmartSleepPainter(color: scheme.primary),
           ),
-          const SizedBox(height: 14),
-          Text(
-            '将手机放置在枕头旁',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurface,
-            ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          '将手机放置在枕头旁',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: scheme.onSurface,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
   Widget _card(
     ColorScheme scheme, {
+    Key? key,
     required Widget child,
     EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(18, 14, 18, 10),
   }) {
     return Container(
+      key: key,
       padding: padding,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh,

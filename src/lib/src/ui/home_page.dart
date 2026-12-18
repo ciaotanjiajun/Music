@@ -11,11 +11,13 @@ import '../services/profile_store.dart';
 import '../services/app_settings.dart';
 import '../services/update_service.dart';
 import '../state/auth_controller.dart';
+import '../state/player_controller.dart';
 import '../state/sleep_timer_controller.dart';
 import 'account_page.dart';
 import 'local_library_page.dart';
 import 'login_page.dart';
 import 'mini_player.dart';
+import 'page_chrome.dart';
 import 'plugin_page.dart';
 import 'settings_page.dart';
 import 'sleep_timer_sheet.dart';
@@ -161,9 +163,33 @@ class _HomePageState extends State<HomePage> {
         // 顶部安全区交给 SafeArea，状态栏区域由 Scaffold 的 surface 底色充当
         // scrim，页面标题与操作按钮一律落在状态栏下方；底部用悬浮胶囊
         // NavigationBar（对齐简音 / Apple Music / YouTube Music 的移动端布局）。
+        //
+        // 迷你播放条对齐网易云：绝对定位悬浮在页面内容之上，内容从它下面滚过；
+        // 底部 NavigationBar 仍由 Scaffold.bottomNavigationBar 独立占位，不被遮挡。
+        // 播放条出现时通过 HomeFloatingMiniInset 给各根页面列表补底部滚动留白。
         body: SafeArea(
           bottom: false,
-          child: _content(navItems, plugins),
+          child: Consumer<PlayerController>(
+            builder: (context, player, _) {
+              final hasSong = player.current != null;
+              return HomeFloatingMiniInset(
+                bottom: hasSong ? kHomeFloatingMiniReserve : 0,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _content(navItems, plugins, showMiniPlayer: false),
+                    if (hasSong)
+                      const Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: MiniPlayer(),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
         bottomNavigationBar: _bottomNav(context, navItems),
       );
@@ -183,8 +209,9 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 内容区：顶栏 + 页面 + 迷你播放条；页面受 maxWidth 约束居中留白。
-  Widget _content(List<_NavItemData> navItems, List<PluginEntry> plugins) {
+  /// 内容区：顶栏 + 页面（+ 非紧凑布局里的迷你播放条）；页面受 maxWidth 约束居中留白。
+  Widget _content(List<_NavItemData> navItems, List<PluginEntry> plugins,
+      {bool showMiniPlayer = true}) {
     final selected = navItems.indexWhere((n) => n.key == _tabKey);
     final index = selected < 0 ? 0 : selected;
     return Column(
@@ -228,7 +255,7 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         ),
-        const MiniPlayer(),
+        if (showMiniPlayer) const MiniPlayer(),
       ],
     );
   }
