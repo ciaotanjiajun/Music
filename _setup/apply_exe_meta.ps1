@@ -52,8 +52,8 @@ foreach ($exe in $Target) {
     --set-product-version $prodVer `
     --set-version-string "ProductName" "音乐" `
     --set-version-string "FileDescription" "音乐" `
-    --set-version-string "CompanyName" "Music" `
-    --set-version-string "LegalCopyright" "Copyright (C) 2026 Music" `
+    --set-version-string "CompanyName" "Rinagi" `
+    --set-version-string "LegalCopyright" "Copyright (C) 2026 Rinagi" `
     --set-version-string "OriginalFilename" "music.exe"
 
   if ($LASTEXITCODE -ne 0) { throw "rcedit 失败：$exe" }

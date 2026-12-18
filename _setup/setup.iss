@@ -13,7 +13,7 @@
 AppId={{8B5CF6C1-2026-1206-PLAYER-A1B2C3D4E5F6}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=Music
+AppPublisher=Rinagi
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
@@ -35,9 +35,9 @@ WizardStyle=modern
 VersionInfoVersion={#AppVer4}
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#AppVer4}
-VersionInfoCompany=Music
+VersionInfoCompany=Rinagi
 VersionInfoDescription={#AppName} 安装程序
-VersionInfoCopyright=Copyright (C) 2026 Music
+VersionInfoCopyright=Copyright (C) 2026 Rinagi
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"

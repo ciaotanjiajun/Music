@@ -62,8 +62,8 @@ jobs:
             --set-product-version '2026.12.18' `
             --set-version-string 'ProductName' '音乐' `
             --set-version-string 'FileDescription' '音乐' `
-            --set-version-string 'CompanyName' 'Music' `
-            --set-version-string 'LegalCopyright' 'Copyright (C) 2026 Music' `
+            --set-version-string 'CompanyName' 'Rinagi' `
+            --set-version-string 'LegalCopyright' 'Copyright (C) 2026 Rinagi' `
             --set-version-string 'OriginalFilename' 'music.exe'
           if ($LASTEXITCODE -ne 0) { throw "rcedit failed: $LASTEXITCODE" }
           (Get-Item $exe).VersionInfo | Format-List FileVersion, ProductVersion, ProductName
