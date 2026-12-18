@@ -5,7 +5,7 @@
 // 所以现在只允许单层实现；任何「加一层描边/阴影」的改动都该在这里被看出来。
 //
 // 验三件事：
-// 1. 未激活行 17px / w500，激活行 25px / w800；
+// 1. 未激活行 17px / w400，激活行 20px / w600；
 // 2. 只有激活行带 ShaderMask（未激活行是纯 Text）；
 // 3. golden：暗色主题下「未唱 / 唱到 35% / 唱完」三态同屏。
 //
@@ -74,10 +74,10 @@ void main() {
         .toList();
     expect(styles.length, 3);
     expect(styles[0].style.fontSize, 17);
-    expect(styles[0].style.fontWeight, FontWeight.w500);
-    expect(styles[1].style.fontSize, 25);
-    expect(styles[1].style.fontWeight, FontWeight.w800);
-    expect(styles[2].style.fontSize, 25);
+    expect(styles[0].style.fontWeight, FontWeight.w400);
+    expect(styles[1].style.fontSize, 20);
+    expect(styles[1].style.fontWeight, FontWeight.w600);
+    expect(styles[2].style.fontSize, 20);
 
     // 只有两行激活歌词走 ShaderMask。
     expect(find.byType(ShaderMask), findsNWidgets(2));

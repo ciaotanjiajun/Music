@@ -39,9 +39,8 @@ void showSongActions(BuildContext context, Song song,
   final lyric = context.read<LyricController>();
   final player = context.read<PlayerController>();
   final cur = lyric.current;
-  final isCurrentSong = cur != null &&
-      cur.id == song.id &&
-      cur.filePath == song.filePath;
+  final isCurrentSong =
+      cur != null && cur.id == song.id && cur.filePath == song.filePath;
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -50,125 +49,125 @@ void showSongActions(BuildContext context, Song song,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-          ListTile(
-            leading: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: sourceImage(song.coverUrl,
-                  width: 48,
-                  height: 48,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                        width: 48,
-                        height: 48,
-                        color: scheme.surfaceContainerHighest,
-                        child: const Icon(Icons.music_note, size: 24),
-                      )),
-            ),
-            title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle:
-                Text(song.artistText, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-          const Divider(height: 1),
-          if (includeAddToPlaylist)
             ListTile(
-              leading: const Icon(Icons.playlist_add_rounded),
-              title: const Text('添加到歌单'),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                showAddToPlaylist(context, song);
-              },
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: sourceImage(song.coverUrl,
+                    width: 48,
+                    height: 48,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(
+                          width: 48,
+                          height: 48,
+                          color: scheme.surfaceContainerHighest,
+                          child: const Icon(Icons.music_note, size: 24),
+                        )),
+              ),
+              title:
+                  Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(song.artistText,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
-          if (song.filePath == null)
-            ListTile(
-              leading: const Icon(Icons.download_rounded),
-              title: const Text('下载'),
-              subtitle: Text('保存到 ${DownloadManager.instance.dir}',
+            const Divider(height: 1),
+            if (includeAddToPlaylist)
+              ListTile(
+                leading: const Icon(Icons.playlist_add_rounded),
+                title: const Text('添加到歌单'),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  showAddToPlaylist(context, song);
+                },
+              ),
+            if (song.filePath == null)
+              ListTile(
+                leading: const Icon(Icons.download_rounded),
+                title: const Text('下载'),
+                subtitle: Text('保存到 ${DownloadManager.instance.dir}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 11, color: scheme.onSurfaceVariant)),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  final api = context.read<MusicSource>();
+                  DownloadManager.instance.enqueue(song, api);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('已加入下载队列：${song.name}')));
+                },
+              ),
+            if (isCurrentSong)
+              ListTile(
+                leading: const Icon(Icons.repeat_one_rounded),
+                title: const Text('A-B 循环'),
+                subtitle: Text(abSummary(player.abStartMs, player.abEndMs),
+                    style: TextStyle(
+                        fontSize: 11, color: scheme.onSurfaceVariant)),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  showAbRepeatSheet(context, player);
+                },
+              ),
+            if (isCurrentSong)
+              ListTile(
+                leading: const Icon(Icons.lyrics_outlined),
+                title: const Text('歌词偏移'),
+                subtitle: Text(lyricOffsetDescription(lyric.offsetMs),
+                    style: TextStyle(
+                        fontSize: 11, color: scheme.onSurfaceVariant)),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  showLyricOffsetSheet(context, lyric);
+                },
+              ),
+            if (song.filePath != null && song.filePath!.trim().isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.lyrics_outlined),
+                title: const Text('歌词文件…'),
+                subtitle: Text(
+                  lyric.lyricFileFor(song).isEmpty
+                      ? '为本地歌曲指定外部 .lrc / .txt'
+                      : '已关联：${lyricFileName(lyric.lyricFileFor(song))}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: scheme.onSurfaceVariant)),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                final api = context.read<MusicSource>();
-                DownloadManager.instance.enqueue(song, api);
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text('已加入下载队列：${song.name}')));
-              },
-            ),
-          if (isCurrentSong)
-            ListTile(
-              leading: const Icon(Icons.repeat_one_rounded),
-              title: const Text('A-B 循环'),
-              subtitle: Text(abSummary(player.abStartMs, player.abEndMs),
-                  style: TextStyle(
-                      fontSize: 11, color: scheme.onSurfaceVariant)),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                showAbRepeatSheet(context, player);
-              },
-            ),
-          if (isCurrentSong)
-            ListTile(
-              leading: const Icon(Icons.lyrics_outlined),
-              title: const Text('歌词偏移'),
-              subtitle: Text(lyricOffsetDescription(lyric.offsetMs),
-                  style: TextStyle(
-                      fontSize: 11, color: scheme.onSurfaceVariant)),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                showLyricOffsetSheet(context, lyric);
-              },
-            ),
-          if (song.filePath != null && song.filePath!.trim().isNotEmpty)
-            ListTile(
-              leading: const Icon(Icons.lyrics_outlined),
-              title: const Text('歌词文件…'),
-              subtitle: Text(
-                lyric.lyricFileFor(song).isEmpty
-                    ? '为本地歌曲指定外部 .lrc / .txt'
-                    : '已关联：${lyricFileName(lyric.lyricFileFor(song))}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: 11, color: scheme.onSurfaceVariant),
+                  style:
+                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  showLyricFileSheet(context, song);
+                },
               ),
+            ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: const Text('歌曲百科'),
               onTap: () {
                 Navigator.of(sheetCtx).pop();
-                showLyricFileSheet(context, song);
+                showSongInfo(context, song);
               },
             ),
-          ListTile(
-            leading: const Icon(Icons.info_outline_rounded),
-            title: const Text('歌曲百科'),
-            onTap: () {
-              Navigator.of(sheetCtx).pop();
-              showSongInfo(context, song);
-            },
-          ),
-          if (ownPlaylist && playlistId != null)
-            ListTile(
-              leading: Icon(Icons.remove_circle_outline_rounded,
-                  color: scheme.error),
-              title: Text('从歌单移除', style: TextStyle(color: scheme.error)),
-              onTap: () async {
-                Navigator.of(sheetCtx).pop();
-                final api = context.read<MusicSource>();
-                try {
-                  await api.playlistTracks(playlistId, [song.id], add: false);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已从歌单移除')));
+            if (ownPlaylist && playlistId != null)
+              ListTile(
+                leading: Icon(Icons.remove_circle_outline_rounded,
+                    color: scheme.error),
+                title: Text('从歌单移除', style: TextStyle(color: scheme.error)),
+                onTap: () async {
+                  Navigator.of(sheetCtx).pop();
+                  final api = context.read<MusicSource>();
+                  try {
+                    await api.playlistTracks(playlistId, [song.id], add: false);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('已从歌单移除')));
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text('移除失败：$e')));
+                    }
                   }
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('移除失败：$e')));
-                  }
-                }
-              },
-            ),
-          const SizedBox(height: 8),
+                },
+              ),
+            const SizedBox(height: 8),
           ],
         ),
       ),
@@ -265,7 +264,8 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
     void goLocalAlbum() {
       final nav = Navigator.of(context, rootNavigator: true);
       nav.pop();
-      nav.push(MaterialPageRoute(builder: (_) => LocalAlbumPage(album: album!)));
+      nav.push(
+          MaterialPageRoute(builder: (_) => LocalAlbumPage(album: album!)));
     }
 
     void goLocalArtist() {
@@ -317,10 +317,12 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
           children: [
             Row(
               children: [
-                Icon(Icons.auto_stories_outlined, size: 20, color: scheme.primary),
+                Icon(Icons.auto_stories_outlined,
+                    size: 20, color: scheme.primary),
                 const SizedBox(width: 8),
                 Text('歌曲百科',
-                    style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                    style: text.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w800)),
               ],
             ),
             const SizedBox(height: 4),
@@ -340,125 +342,90 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
               ),
             ],
             if (hasWiki) ...[
-              const SizedBox(height: 14),
-              for (final sec in wiki.sections) ...[
-                _wikiSection(context, sec),
-                const SizedBox(height: 10),
-              ],
+              const SizedBox(height: 8),
+              // 与基本信息同一套 label/value 行：不再给每个栏目和值套卡片/胶囊，
+              // 视觉只保留「标题 + 内容」一种层级。
+              for (final sec in wiki.sections)
+                _infoRow(context, sec.title, sec.values.join(' / ')),
             ] else if (!_wikiLoading && (_wikiFailed || _wiki != null)) ...[
               const SizedBox(height: 12),
               Text('该歌曲暂无百科资料',
-                  style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                  style:
+                      text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
             ],
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text('基本信息',
                 style: text.labelLarge?.copyWith(
                     color: scheme.primary, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
+            const SizedBox(height: 2),
             _infoRow(context, '歌曲名', song.name),
-            _infoRow(context, '歌手', song.artistText),
-            _infoRow(context, '专辑', song.album.isEmpty ? '—' : song.album),
+            _infoRow(context, '歌手', song.artistText,
+                onTap: artistId == 0 ? null : goArtist),
+            _infoRow(context, '专辑', song.album.isEmpty ? '—' : song.album,
+                onTap: albumId == 0 || song.album.isEmpty ? null : goAlbum),
             _infoRow(context, '时长', _fmt(song.duration)),
             _infoRow(context, '歌曲 ID', '${song.id}'),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: artistId == 0 ? null : goArtist,
-                    icon: const Icon(Icons.person_outline_rounded, size: 18),
-                    label: const Text('查看歌手'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: albumId == 0 ? null : goAlbum,
-                    icon: const Icon(Icons.album_outlined, size: 18),
-                    label: const Text('查看专辑'),
-                  ),
-                ),
-              ],
-            ),
-            if (artistId == 0 && albumId == 0)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Text('本地 / 未联网歌曲暂不支持跳转',
-                      style: text.bodySmall
-                          ?.copyWith(color: scheme.onSurfaceVariant)),
-                ),
-              ),
           ],
         ),
       ),
     );
   }
 
-  Widget _wikiSection(BuildContext context, SourceSongWikiSection sec) {
+  Widget _infoRow(BuildContext context, String label, String value,
+      {VoidCallback? onTap}) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(sec.title,
-              style: text.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final v in sec.values)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(v,
-                      style: text.bodySmall?.copyWith(
-                          color: scheme.onSurface,
-                          fontWeight: FontWeight.w600)),
-                ),
-            ],
-          ),
-        ],
+    final isLink = onTap != null;
+    final valueText = Text(
+      value,
+      textAlign: TextAlign.right,
+      style: text.bodyMedium?.copyWith(
+        color: isLink ? scheme.primary : null,
+        fontWeight: isLink ? FontWeight.w600 : null,
       ),
     );
-  }
-
-  Widget _infoRow(BuildContext context, String label, String value) {
-    final text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           SizedBox(
             width: 80,
             child: Text(label,
-                style: text.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                style:
+                    text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
           ),
           Expanded(
-            child:
-                Text(value, style: text.bodyMedium, textAlign: TextAlign.right),
+            child: isLink
+                ? Align(
+                    alignment: Alignment.centerRight,
+                    child: InkWell(
+                      onTap: onTap,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Flexible(child: valueText),
+                            const SizedBox(width: 1),
+                            Icon(Icons.chevron_right_rounded,
+                                size: 17, color: scheme.primary),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                : valueText,
           ),
         ],
       ),
     );
   }
 }
+
 /// 添加到歌单面板：列出我的歌单（指定哪个加哪个），顶部可新建歌单。
 void showAddToPlaylist(BuildContext context, Song song) =>
     showAddToPlaylistSongs(context, [song]);
@@ -500,8 +467,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     try {
       final raw = await api.userPlaylists(uid);
       _playlists = raw
-          .where((p) =>
-              !p.subscribed && !_isLikedPlaylist(p.name)) // 只能加进自己创建的歌单
+          .where(
+              (p) => !p.subscribed && !_isLikedPlaylist(p.name)) // 只能加进自己创建的歌单
           .toList();
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
@@ -511,13 +478,12 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     final api = context.read<MusicSource>();
     final nav = Navigator.of(context);
     try {
-      await api.playlistTracks(
-          p.id, widget.songs.map((s) => s.id).toList(),
+      await api.playlistTracks(p.id, widget.songs.map((s) => s.id).toList(),
           add: true);
       nav.pop();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已添加 ${widget.songs.length} 首到「${p.name}」')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('已添加 ${widget.songs.length} 首到「${p.name}」')));
       }
     } catch (e) {
       if (mounted) {
@@ -543,8 +509,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
               onPressed: () => Navigator.of(dialogCtx).pop(),
               child: const Text('取消')),
           FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogCtx).pop(ctrl.text.trim()),
+              onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text.trim()),
               child: const Text('创建')),
         ],
       ),
@@ -554,14 +519,13 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     try {
       final id = await api.playlistCreate(name);
       if (id != 0) {
-        await api.playlistTracks(
-            id, widget.songs.map((s) => s.id).toList(),
+        await api.playlistTracks(id, widget.songs.map((s) => s.id).toList(),
             add: true);
       }
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已新建「$name」并添加')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('已新建「$name」并添加')));
       }
     } catch (e) {
       if (mounted) {
@@ -581,7 +545,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
           child: Row(
             children: [
               Text('添加到歌单',
-                  style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  style:
+                      text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
               const Spacer(),
               TextButton.icon(
                 onPressed: _createAndAdd,
@@ -611,7 +576,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                                     color: Theme.of(context)
                                         .colorScheme
                                         .surfaceContainerHighest,
-                                    child: const Icon(Icons.queue_music, size: 22),
+                                    child:
+                                        const Icon(Icons.queue_music, size: 22),
                                   )),
                         ),
                         title: Text(p.name,

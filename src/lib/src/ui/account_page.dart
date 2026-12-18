@@ -104,9 +104,8 @@ class _AccountPageState extends State<AccountPage> {
                           profile?.avatarUrl ?? '',
                           size: 92,
                           iconSize: 46,
-                          iconColor: Theme.of(context)
-                              .colorScheme
-                              .onSurfaceVariant,
+                          iconColor:
+                              Theme.of(context).colorScheme.onSurfaceVariant,
                           backgroundColor: Theme.of(context)
                               .colorScheme
                               .surfaceContainerHighest,
@@ -132,9 +131,8 @@ class _AccountPageState extends State<AccountPage> {
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 12, vertical: 5),
                                     decoration: BoxDecoration(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .primary,
+                                      color:
+                                          Theme.of(context).colorScheme.primary,
                                       borderRadius: BorderRadius.circular(20),
                                     ),
                                     child: Text('Lv.${level.level}',
@@ -165,7 +163,9 @@ class _AccountPageState extends State<AccountPage> {
                                     child: ClipRRect(
                                       borderRadius: BorderRadius.circular(6),
                                       child: LinearProgressIndicator(
-                                        value: level.progress.clamp(0, 1).toDouble(),
+                                        value: level.progress
+                                            .clamp(0, 1)
+                                            .toDouble(),
                                         minHeight: 6,
                                       ),
                                     ),
@@ -200,8 +200,8 @@ class _AccountPageState extends State<AccountPage> {
                     ),
                     if (!wide) ...[
                       const SizedBox(height: 16),
-                      _statsRow(follows, followeds, eventCount,
-                          profile?.userId ?? 0,
+                      _statsRow(
+                          follows, followeds, eventCount, profile?.userId ?? 0,
                           fill: true),
                     ],
                     const SizedBox(height: 24),
@@ -262,8 +262,10 @@ class _AccountPageState extends State<AccountPage> {
                                                   Expanded(
                                                     child: (r * 3 + c) <
                                                             recent.length
-                                                        ? _songTile(recent[r * 3 + c])
-                                                        : const SizedBox.shrink(),
+                                                        ? _songTile(
+                                                            recent[r * 3 + c])
+                                                        : const SizedBox
+                                                            .shrink(),
                                                   ),
                                                 ],
                                               ],
@@ -353,8 +355,8 @@ class _AccountPageState extends State<AccountPage> {
       child: Column(
         children: [
           _infoTile(Icons.badge_outlined, '账号 UID', '$uid'),
-          _infoTile(Icons.cake_outlined, '生日',
-              _formatBirthday(detail.birthdayMs)),
+          _infoTile(
+              Icons.cake_outlined, '生日', _formatBirthday(detail.birthdayMs)),
           _infoTile(Icons.place_outlined, '地区',
               _region(detail.province, detail.city)),
         ],
@@ -460,20 +462,26 @@ class _AccountPageState extends State<AccountPage> {
         child: Column(
           children: [
             Text('$value',
-                style: const TextStyle(
-                    fontSize: 18, fontWeight: FontWeight.w800)),
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            // 「关注 >」的箭头不参与宽度居中：让两字标签与上方数字保持同一中轴，
+            // 箭头悬浮在标签右侧，避免整行被箭头挤得视觉偏左。
+            Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
               children: [
                 Text(label,
                     style: TextStyle(
                         fontSize: 12,
                         color: Theme.of(context).colorScheme.onSurfaceVariant)),
                 if (tappable)
-                  Icon(Icons.chevron_right_rounded,
-                      size: 14,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  Positioned(
+                    right: -15,
+                    child: Icon(Icons.chevron_right_rounded,
+                        size: 14,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
               ],
             ),
           ],

@@ -81,7 +81,8 @@ Future<(Color bg, Color fg)> _sample(WidgetTester tester, GlobalKey key) async {
       );
     }
 
-    final out = (at(32, 6), at(46, 25));
+    // 新单音符几何：左上圆角内取底色；符干中段（x≈549/1024, y≈450/1024）取前景色。
+    final out = (at(32, 6), at(34, 28));
     image.dispose();
     return out;
   });
@@ -140,7 +141,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('BrandMark 跟随主题 primaryContainer / onPrimaryContainer 取色', (tester) async {
+  testWidgets('BrandMark 跟随主题 primaryContainer / onPrimaryContainer 取色',
+      (tester) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(120, 120);
     addTearDown(tester.view.resetPhysicalSize);
@@ -179,8 +181,7 @@ void main() {
     expect(a.$1, isNot(b.$1));
   });
 
-  testWidgets('在线搜索页：共享空态 / 搜索框，输入时高度不跳，清除后回到初始态',
-      (tester) async {
+  testWidgets('在线搜索页：共享空态 / 搜索框，输入时高度不跳，清除后回到初始态', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final api = _FakeSource();

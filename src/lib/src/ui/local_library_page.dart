@@ -501,7 +501,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                       },
                     ),
             ),
-            _searchHintRow(scheme),
+            _searchHintRow(
+              scheme,
+              showSort:
+                  _folder == null && _tab == 0 && !searching && _lib.count > 0,
+            ),
             _searchHistoryBar(),
             ListenableBuilder(
               listenable: ResumeService.instance,
@@ -551,27 +555,30 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   // ------------------------------------------------------------ 头部
 
-  /// 搜索框下的轻量工具行：只保留「多选」；「搜索语法」收进搜索框右侧按钮。
-  Widget _searchHintRow(ColorScheme scheme) {
+  /// 搜索框下的轻量工具行：左侧放当前页签的排序下拉，右侧保留「多选」；
+  /// 「搜索语法」收进搜索框右侧按钮。
+  Widget _searchHintRow(ColorScheme scheme, {bool showSort = false}) {
     final showSelect =
         !_selection.active && _canSelect && _selectionPool().isNotEmpty;
-    if (!showSelect) return const SizedBox.shrink();
+    if (!showSort && !showSelect) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 12, 2),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          TextButton(
-            key: const ValueKey('local-selection-enter'),
-            onPressed: _enterSelection,
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              minimumSize: const Size(0, 34),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.compact,
+          if (showSort) _sortButton(),
+          const Spacer(),
+          if (showSelect)
+            TextButton(
+              key: const ValueKey('local-selection-enter'),
+              onPressed: _enterSelection,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 34),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('多选', style: TextStyle(fontSize: 13)),
             ),
-            child: const Text('多选', style: TextStyle(fontSize: 13)),
-          ),
         ],
       ),
     );
@@ -743,25 +750,14 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   // ------------------------------------------------------------ 内容
 
   /// 页签行：位置与在线插件页一致（页头下方、搜索框上方）。
+  /// 排序不再挤在页签同一行里，挪到搜索框下方的工具行左侧。
   Widget _tabsRow() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(kPageGutter, 2, 12, 10),
-      child: Row(
-        children: [
-          // 6 个页签在 360dp 竖屏放不下：PageTabs 内部横向滚动；
-          // 轻量胶囊无外框，与内容区连成一体。
-          Expanded(
-            child: PageTabs(
-              labels: const ['歌曲', '专辑', '艺术家', '文件夹', '歌单', '最近'],
-              selected: _tab,
-              onSelected: _selectTab,
-            ),
-          ),
-          if (_tab == 0 && _query.trim().isEmpty) ...[
-            const SizedBox(width: 4),
-            _sortButton(),
-          ],
-        ],
+      padding: const EdgeInsets.fromLTRB(kPageGutter, 2, kPageGutter, 10),
+      child: PageTabs(
+        labels: const ['歌曲', '专辑', '艺术家', '文件夹', '歌单', '最近'],
+        selected: _tab,
+        onSelected: _selectTab,
       ),
     );
   }
@@ -783,10 +779,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       _animatingToTab = i;
       _page
           .animateToPage(
-            i,
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
-          )
+        i,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      )
           .whenComplete(() {
         if (_animatingToTab == i) _animatingToTab = null;
       });
@@ -1077,7 +1073,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                         ),
                       )
                     : ListView.builder(
-                        padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
+                        padding: EdgeInsets.fromLTRB(
+                            8, 0, 8, homeScrollBottom(context, 24)),
                         itemCount: list.length,
                         itemBuilder: (context, i) {
                           final t = list[i];
@@ -1247,7 +1244,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                   ],
                 )
               : ListView.builder(
-                  padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
+                  padding: EdgeInsets.fromLTRB(
+                      8, 0, 8, homeScrollBottom(context, 24)),
                   itemCount: lists.length,
                   itemBuilder: (context, i) {
                     final p = lists[i];
@@ -1577,9 +1575,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    nativeDir
-                        ? '选择存放音乐的文件夹。'
-                        : '输入存放音乐的文件夹路径。',
+                    nativeDir ? '选择存放音乐的文件夹。' : '输入存放音乐的文件夹路径。',
                     style:
                         TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
                   ),
@@ -1694,10 +1690,11 @@ class _AlbumCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          Text(album.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          Text(
+            album.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 3),
           Text(

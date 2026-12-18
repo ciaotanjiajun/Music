@@ -160,8 +160,7 @@ void main() {
     liked.dispose();
   });
 
-  testWidgets('播放页「添加到歌单」只有一个入口（在线工具行 / 本地更多面板）',
-      (tester) async {
+  testWidgets('播放页「添加到歌单」只有一个入口（在线工具行 / 本地更多面板）', (tester) async {
     final api = _FakeSource();
     final player = PlayerController(api);
     final lyric = LyricController(api, player);
@@ -176,7 +175,8 @@ void main() {
             ChangeNotifierProvider<SleepTimerController>.value(value: timer),
             ChangeNotifierProvider<AuthController>.value(value: auth),
             ChangeNotifierProvider<LikedController>.value(value: liked),
-            ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+            ChangeNotifierProvider<AppSettings>.value(
+                value: AppSettings.instance),
           ],
           child: const MaterialApp(home: PlayerPage()),
         );
@@ -234,7 +234,7 @@ void main() {
     liked.dispose();
   });
 
-  testWidgets('播放页：空白处点击进入完整歌词页，定时胶囊不抬高控件', (tester) async {
+  testWidgets('播放页：空白处原地切歌词视图，定时胶囊不抬高也不遮挡播控', (tester) async {
     final api = _FakeSource();
     final player = PlayerController(api);
     final lyric = LyricController(api, player);
@@ -249,7 +249,8 @@ void main() {
             ChangeNotifierProvider<SleepTimerController>.value(value: timer),
             ChangeNotifierProvider<AuthController>.value(value: auth),
             ChangeNotifierProvider<LikedController>.value(value: liked),
-            ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+            ChangeNotifierProvider<AppSettings>.value(
+                value: AppSettings.instance),
           ],
           child: const MaterialApp(home: PlayerPage()),
         );
@@ -277,20 +278,32 @@ void main() {
     // 工具行不再有独立「歌词」入口。
     expect(find.text('歌词'), findsNothing);
 
-    // 激活定时后三键播控位置保持不变（提示悬浮，不占布局）。
+    // 激活定时后三键播控位置保持不变，且顶部状态胶囊不压住播控。
     final nextBefore = tester.getCenter(find.byTooltip('下一首')).dy;
     timer.startCountdown(const Duration(minutes: 10));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.textContaining('后自动暂停'), findsOneWidget);
     final nextAfter = tester.getCenter(find.byTooltip('下一首')).dy;
     expect(nextAfter, closeTo(nextBefore, 0.01));
+    final capsule = tester.getRect(find.textContaining('后自动暂停'));
+    final nextRect = tester.getRect(find.byTooltip('下一首'));
+    expect(capsule.bottom, lessThan(nextRect.top));
+    expect(tester.takeException(), isNull);
     timer.cancel();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // 点击空白处（左侧留白）推入完整歌词页。
-    await tester.tapAt(const Offset(8, 260));
+    // 点击空白处原地切成完整歌词视图（不 push 新路由，仍只有一个 Scaffold）。
+    await tester.tapAt(const Offset(20, 260));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('返回'), findsOneWidget);
+    expect(find.byTooltip('返回播放页'), findsOneWidget);
+    expect(find.byTooltip('歌词设置'), findsOneWidget);
+    expect(find.byTooltip('下一首'), findsNothing);
+    expect(find.byType(Scaffold), findsOneWidget);
+
+    // 点顶部收起键原地切回播控。
+    await tester.tap(find.byTooltip('返回播放页'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('下一首'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 4));

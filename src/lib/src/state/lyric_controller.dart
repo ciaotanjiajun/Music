@@ -194,8 +194,8 @@ class LyricController extends ChangeNotifier {
   Song? get current => player.current;
 
   /// 当前行的演唱进度 0~1（逐行进度填充用，已叠加当前歌曲的歌词偏移）。
-  double lineProgress(Duration pos) => LrcParser.lineProgress(
-      lines, index, shiftedLyricPosition(pos, offsetMs));
+  double lineProgress(Duration pos) =>
+      LrcParser.lineProgress(lines, index, shiftedLyricPosition(pos, offsetMs));
 
   void _onPlayerChanged() {
     _syncFloatTicker();
@@ -266,11 +266,12 @@ class LyricController extends ChangeNotifier {
     _tickAnchorPos = pos;
     _tickAnchorWall = DateTime.now();
     _syncFloatTicker();
-    final idx =
-        LrcParser.indexAt(lines, shiftedLyricPosition(pos, offsetMs));
+    final idx = LrcParser.indexAt(lines, shiftedLyricPosition(pos, offsetMs));
     if (idx != index) {
       index = idx;
-      notifyListeners();
+      // 当前行变化只供内部悬浮歌词推送使用；播放页/歌词页的高亮与进度
+      // 已由 positionStream 自己计算，这里不再 notify，避免每换一句歌词
+      // 就整页重建（包括全屏模糊背景）造成播放页周期性掉帧。
       _pushFloat(pos);
       _lastPush = DateTime.now();
       return;
@@ -308,11 +309,10 @@ class LyricController extends ChangeNotifier {
       elapsed = const Duration(milliseconds: 450);
     }
     final est = _tickAnchorPos + elapsed;
-    final idx =
-        LrcParser.indexAt(lines, shiftedLyricPosition(est, offsetMs));
+    final idx = LrcParser.indexAt(lines, shiftedLyricPosition(est, offsetMs));
     if (idx != index && idx >= 0 && idx < lines.length) {
       index = idx;
-      notifyListeners();
+      // 同上：UI 自行按播放位置计算当前行，不必为换行通知整页重建。
     }
     _pushFloat(est);
   }

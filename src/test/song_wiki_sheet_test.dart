@@ -21,7 +21,7 @@ class _FakeWikiSource implements MusicSource {
 }
 
 void main() {
-  testWidgets('歌曲百科面板：展示分栏目胶囊与基本信息', (tester) async {
+  testWidgets('歌曲百科面板：统一信息行展示，歌手/专辑改为可点软链接', (tester) async {
     tester.view.physicalSize = const Size(392, 873);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -31,7 +31,9 @@ void main() {
       id: 1330348068,
       name: '晴天',
       artists: ['周杰伦'],
+      artistIds: [6452],
       album: '叶惠美',
+      albumId: 18905,
       coverUrl: '',
       durationMs: 269000,
     );
@@ -60,9 +62,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('歌曲百科'), findsOneWidget);
     expect(find.text('曲风'), findsOneWidget);
-    expect(find.text('流行'), findsOneWidget);
+    expect(find.text('流行 / 摇滚'), findsOneWidget);
+    expect(find.text('语种'), findsOneWidget);
     expect(find.text('日语'), findsOneWidget);
     expect(find.text('基本信息'), findsOneWidget);
+    // 歌手 / 专辑改为行内软链接，不再有底部大按钮。
+    expect(find.text('查看歌手'), findsNothing);
+    expect(find.text('查看专辑'), findsNothing);
+    expect(find.byIcon(Icons.chevron_right_rounded), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 

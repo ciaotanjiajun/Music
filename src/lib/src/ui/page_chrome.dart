@@ -322,7 +322,7 @@ class _KeepAlivePageState extends State<KeepAlivePage>
 ///
 /// 2026-12-19：去掉 SegmentedButton 的外框与竖分割线，改成无边框胶囊页签，
 /// 选中只铺一层柔和底色，避免把页面「切开」。窄屏横向滚动，不做省略号。
-class PageTabs extends StatelessWidget {
+class PageTabs extends StatefulWidget {
   const PageTabs({
     super.key,
     required this.labels,
@@ -335,21 +335,80 @@ class PageTabs extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   @override
+  State<PageTabs> createState() => _PageTabsState();
+}
+
+class _PageTabsState extends State<PageTabs> {
+  final ScrollController _scroll = ScrollController();
+  List<GlobalKey> _keys = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncKeys();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(false));
+  }
+
+  @override
+  void didUpdateWidget(covariant PageTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncKeys();
+    if (oldWidget.selected != widget.selected ||
+        oldWidget.labels.length != widget.labels.length) {
+      _reveal(true);
+    }
+  }
+
+  void _syncKeys() {
+    if (_keys.length == widget.labels.length) return;
+    _keys = List.generate(widget.labels.length, (_) => GlobalKey());
+  }
+
+  /// 切页签后把选中胶囊完整滚进视口（居中靠边时自动夹在 0 / max），
+  /// 避免横向滚动偏移残留导致选中胶囊在左右视口边缘被硬切出直角。
+  void _reveal(bool animate) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.labels.isEmpty) return;
+      final ctx =
+          _keys[widget.selected.clamp(0, _keys.length - 1)].currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.5,
+        duration: animate ? const Duration(milliseconds: 220) : Duration.zero,
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final labels = widget.labels;
     if (labels.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
-    final index = selected.clamp(0, labels.length - 1);
+    final index = widget.selected.clamp(0, labels.length - 1);
     return SingleChildScrollView(
+      controller: _scroll,
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           for (var i = 0; i < labels.length; i++)
             Padding(
+              key: _keys[i],
               padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 4),
               child: _SoftTab(
                 label: labels[i],
                 selected: i == index,
-                onTap: () => onSelected(i),
+                onTap: () {
+                  widget.onSelected(i);
+                  _reveal(true);
+                },
                 background: scheme.secondaryContainer,
                 foreground: scheme.onSecondaryContainer,
                 idleForeground: scheme.onSurfaceVariant,
@@ -362,7 +421,7 @@ class PageTabs extends StatelessWidget {
 }
 
 /// 页面内二级分段（歌单页的四组、播客页的播客/听书）与设置页小切换共用。
-class PageSubTabs extends StatelessWidget {
+class PageSubTabs extends StatefulWidget {
   const PageSubTabs({
     super.key,
     required this.labels,
@@ -375,19 +434,76 @@ class PageSubTabs extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   @override
+  State<PageSubTabs> createState() => _PageSubTabsState();
+}
+
+class _PageSubTabsState extends State<PageSubTabs> {
+  final ScrollController _scroll = ScrollController();
+  List<GlobalKey> _keys = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncKeys();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(false));
+  }
+
+  @override
+  void didUpdateWidget(covariant PageSubTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncKeys();
+    if (oldWidget.selected != widget.selected ||
+        oldWidget.labels.length != widget.labels.length) {
+      _reveal(true);
+    }
+  }
+
+  void _syncKeys() {
+    if (_keys.length == widget.labels.length) return;
+    _keys = List.generate(widget.labels.length, (_) => GlobalKey());
+  }
+
+  void _reveal(bool animate) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.labels.isEmpty) return;
+      final ctx =
+          _keys[widget.selected.clamp(0, _keys.length - 1)].currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.5,
+        duration: animate ? const Duration(milliseconds: 200) : Duration.zero,
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final labels = widget.labels;
     final scheme = Theme.of(context).colorScheme;
     return SingleChildScrollView(
+      controller: _scroll,
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           for (var i = 0; i < labels.length; i++)
             Padding(
+              key: _keys[i],
               padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 6),
               child: _SoftTab(
                 label: labels[i],
-                selected: i == selected,
-                onTap: () => onSelected(i),
+                selected: i == widget.selected,
+                onTap: () {
+                  widget.onSelected(i);
+                  _reveal(true);
+                },
                 background: scheme.secondaryContainer,
                 foreground: scheme.onSecondaryContainer,
                 idleForeground: scheme.onSurfaceVariant,
