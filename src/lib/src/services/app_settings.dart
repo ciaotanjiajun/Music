@@ -35,6 +35,7 @@ class AppSettings extends ChangeNotifier {
   static const _kCoverSpin = 'app_cover_spin';
   static const _kCloseToTray = 'app_close_to_tray';
   static const _kLocalSearchHistory = 'app_local_search_history';
+  static const _kMixAudio = 'app_mix_audio';
 
   int _qualityBr = 320000;
   bool _smartFade = true;
@@ -56,6 +57,7 @@ class AppSettings extends ChangeNotifier {
   bool _coverSpin = true;
   bool _closeToTray = true;
   List<String> _localSearchHistory = const <String>[];
+  bool _mixAudio = false;
 
   /// 播放音质（码率上限，无损 = 999000）。
   int get qualityBr => _qualityBr;
@@ -116,6 +118,12 @@ class AppSettings extends ChangeNotifier {
   List<String> get localSearchHistory =>
       List<String>.unmodifiable(_localSearchHistory);
 
+  /// 允许与其他应用同时播放（Android 音频焦点）。
+  ///
+  /// 开启后本机播放不再独占系统音频焦点：视频、游戏、短视频可以继续出声，
+  /// 双方混在一起；关闭时按系统默认抢占焦点（对方暂停）。
+  bool get simultaneousPlayback => _mixAudio;
+
   Future<void> load() async {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
@@ -139,6 +147,7 @@ class AppSettings extends ChangeNotifier {
     _coverStyle = p.getString(_kCoverStyle) ?? 'square';
     _coverSpin = p.getBool(_kCoverSpin) ?? true;
     _closeToTray = p.getBool(_kCloseToTray) ?? true;
+    _mixAudio = p.getBool(_kMixAudio) ?? false;
     _localSearchHistory = search_history
         .decodeLocalSearchHistory(p.getString(_kLocalSearchHistory));
   }
@@ -254,6 +263,13 @@ class AppSettings extends ChangeNotifier {
   Future<void> setCloseToTray(bool v) async {
     _closeToTray = v;
     await ProfileStore.instance.setBool(_kCloseToTray, v);
+    notifyListeners();
+  }
+
+  Future<void> setSimultaneousPlayback(bool v) async {
+    if (_mixAudio == v) return;
+    _mixAudio = v;
+    await ProfileStore.instance.setBool(_kMixAudio, v);
     notifyListeners();
   }
 

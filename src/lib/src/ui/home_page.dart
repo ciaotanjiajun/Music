@@ -182,12 +182,14 @@ class _HomePageState extends State<HomePage> {
     final index = selected < 0 ? 0 : selected;
     return Column(
       children: [
-        // MD3 large top app bar 的 action 行：位于状态栏下方 48dp 热区，
-        // 右侧对齐；不再和状态栏的电池 / 信号图标抢同一块位置。
+        // 统一的顶栏：无侧栏时左侧给品牌标、右侧账号与定时入口。
+        // 以前左侧全空、只有一颗「定时」压在右边，整条横栏重心偏右，
+        // 和下面左对齐的大标题对不上。
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+          padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
           child: Row(
             children: [
+              if (MediaQuery.sizeOf(context).width < 840) const _TopBrand(),
               const Spacer(),
               // 移动/无侧栏（<840）时顶部补账号入口；宽屏侧边栏已有用户卡片。
               // 账号属于在线插件能力，只在当前页签本身是在线插件时显示；
@@ -482,6 +484,35 @@ class _SideUser extends StatelessWidget {
       case AuthAction.none:
         break;
     }
+  }
+}
+
+/// 顶栏品牌标（无侧栏时才有）：把横栏左端锚住，页面大标题在同一左基线上。
+class _TopBrand extends StatelessWidget {
+  const _TopBrand();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 44,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.graphic_eq_rounded, size: 22, color: scheme.primary),
+          const SizedBox(width: 8),
+          Text(
+            '音乐',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+              color: scheme.onSurface,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

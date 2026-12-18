@@ -5,6 +5,7 @@ import 'source_image.dart';
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
+import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 
 /// 播客 / 听书页：
@@ -31,13 +32,16 @@ class _PodcastsPageState extends State<PodcastsPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // 二级分段与歌单页同一套 chips：比插件页顶部的一级分段小一号。
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: TabBar(
-            controller: _tab,
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            tabs: const [Tab(text: '播客'), Tab(text: '听书')],
+          padding: const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 8),
+          child: AnimatedBuilder(
+            animation: _tab,
+            builder: (context, _) => PageSubTabs(
+              labels: const ['播客', '听书'],
+              selected: _tab.index,
+              onSelected: (i) => _tab.animateTo(i),
+            ),
           ),
         ),
         Expanded(

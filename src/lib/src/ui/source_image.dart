@@ -29,6 +29,23 @@ class SourceImageProvider extends ImageProvider<SourceImageProvider> {
   final String url;
   const SourceImageProvider(this.url);
 
+  /// 原始字节缓存：解决「解码缓存被挤掉 → 又重新下载」的反复刷新。
+  ///
+  /// Flutter 的 ImageCache 只存解码后的图（默认 100MB），封面一多就被挤掉；
+  /// 被挤掉后同一张封面再出现又要走一次网络。这里按 URL 留最近 48 张原图字节
+  /// （歌单封面一般 50–150KB），命中就直接解码，不再发请求。
+  static const int _bytesCacheLimit = 48;
+  static final Map<String, Uint8List> _bytesCache = <String, Uint8List>{};
+
+  static Uint8List? _cachedBytes(String url) => _bytesCache[url];
+
+  static void _rememberBytes(String url, Uint8List bytes) {
+    if (_bytesCache.length >= _bytesCacheLimit) {
+      _bytesCache.remove(_bytesCache.keys.first);
+    }
+    _bytesCache[url] = bytes;
+  }
+
   @override
   Future<SourceImageProvider> obtainKey(ImageConfiguration configuration) =>
       SynchronousFuture<SourceImageProvider>(this);
@@ -40,25 +57,31 @@ class SourceImageProvider extends ImageProvider<SourceImageProvider> {
   }
 
   Future<ImageInfo> _fetchAndDecode(ImageDecoderCallback decode) async {
-    Object? lastErr;
     final normalized = sourceImgUrl(url);
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        final resp = await http
-            .get(Uri.parse(normalized), headers: sourceImgHeaders)
-            .timeout(const Duration(seconds: 12));
-        if (resp.statusCode != 200) {
-          throw Exception('image http ${resp.statusCode}');
+    var bytes = _cachedBytes(normalized);
+    if (bytes == null) {
+      Object? lastErr;
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final resp = await http
+              .get(Uri.parse(normalized), headers: sourceImgHeaders)
+              .timeout(const Duration(seconds: 12));
+          if (resp.statusCode != 200) {
+            throw Exception('image http ${resp.statusCode}');
+          }
+          bytes = resp.bodyBytes;
+          _rememberBytes(normalized, bytes);
+          break;
+        } catch (e) {
+          lastErr = e;
         }
-        final codec =
-            await decode(await ui.ImmutableBuffer.fromUint8List(resp.bodyBytes));
-        final frame = await codec.getNextFrame();
-        return ImageInfo(image: frame.image);
-      } catch (e) {
-        lastErr = e;
       }
+      if (bytes == null) throw lastErr ?? Exception('image load failed');
     }
-    throw lastErr ?? Exception('image load failed');
+    final codec =
+        await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    final frame = await codec.getNextFrame();
+    return ImageInfo(image: frame.image);
   }
 
   @override
@@ -94,6 +117,10 @@ bool isLocalImagePath(String u) {
 }
 
 /// 封面：网络地址走统一图片通道，本地文件直接读盘（同一个入口）。
+///
+/// [maxDecodeWidth] 是「没有显式宽高、但也不需要原图」的场景（模糊背景这类）
+/// 的解码上限：按 1080 宽解码，既够铺满高分屏，又不会把整张 3000px 封面塞进
+/// 解码缓存。
 Widget sourceImage(
   String url, {
   double? width,
@@ -101,6 +128,7 @@ Widget sourceImage(
   BoxFit? fit,
   Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
   Widget placeholder = const Icon(Icons.music_note_rounded),
+  double? maxDecodeWidth,
 }) {
   Widget err(BuildContext c, Object e, StackTrace? s) =>
       errorBuilder?.call(c, e, s) ?? placeholder;
@@ -114,21 +142,40 @@ Widget sourceImage(
           : placeholder,
     );
   }
+  // 解码尺寸：给了显示宽高就按 2.5× 取（覆盖 3x 屏），否则用调用方给的上限。
+  final decodeFrom = width ?? maxDecodeWidth;
+  final decodeWidth = decodeFrom == null ? null : (decodeFrom * 2.5).round();
   if (isLocalImagePath(u)) {
     return Image.file(
       io.File(u),
       width: width,
       height: height,
       fit: fit,
-      cacheWidth: width == null ? null : (width * 2.5).round(),
+      cacheWidth: decodeWidth,
+      gaplessPlayback: true,
       errorBuilder: err,
     );
   }
+  // 网络封面：按显示尺寸缩放解码。
+  //
+  // 以前不管显示多大都按原图解码（列表里 44dp 的小封面也解一张 1000px 的图），
+  // 十几张就把 100MB 解码缓存挤爆；挤掉之后滚动回来又得重新下载、重新解码，
+  // 看起来就是「封面反复刷新」。缩放解码 + 字节缓存把这两件事一起干掉。
+  ImageProvider<Object> provider = SourceImageProvider(url);
+  if (decodeWidth != null && decodeWidth > 0) {
+    provider = ResizeImage(
+      provider,
+      width: decodeWidth,
+      allowUpscaling: false,
+      policy: ResizeImagePolicy.fit,
+    );
+  }
   return Image(
-    image: SourceImageProvider(url),
+    image: provider,
     width: width,
     height: height,
     fit: fit,
+    gaplessPlayback: true,
     errorBuilder: err,
   );
 }

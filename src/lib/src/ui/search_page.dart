@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../state/player_controller.dart';
+import 'page_chrome.dart';
 import 'song_sheets.dart';
 
 /// “搜索”页：搜索歌曲并直接播放。
@@ -51,7 +52,7 @@ class _SearchPageState extends State<SearchPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          padding: const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 8),
           child: TextField(
             controller: _controller,
             textInputAction: TextInputAction.search,
@@ -80,12 +81,13 @@ class _SearchPageState extends State<SearchPage> {
         else
           Expanded(
             child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 24),
               itemCount: _results.length,
               itemBuilder: (context, i) {
                 final song = _results[i];
                 return ListTile(
-                  contentPadding: EdgeInsets.zero,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12),
                   leading: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
                     child: sourceImage(song.coverUrl,

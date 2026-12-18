@@ -9,6 +9,7 @@ import '../state/liked_controller.dart';
 import '../state/player_controller.dart';
 import 'login_page.dart';
 import 'like_button.dart';
+import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 
 /// 「我喜欢的音乐」特殊歌单判定。
@@ -42,18 +43,22 @@ class _PlaylistsPageState extends State<PlaylistsPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // 页面内二级分段：与插件页顶部的 PageTabs 同一族但小一号，
+        // 不抢一级分段的视觉重量。
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: TabBar(
-            controller: _tab,
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            tabs: const [
-              Tab(text: '我喜欢的'),
-              Tab(text: '创建的歌单'),
-              Tab(text: '收藏的歌单'),
-              Tab(text: '收藏的歌手/专辑'),
-            ],
+          padding: const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 8),
+          child: AnimatedBuilder(
+            animation: _tab,
+            builder: (context, _) => PageSubTabs(
+              labels: const [
+                '我喜欢的',
+                '创建的歌单',
+                '收藏的歌单',
+                '收藏的歌手/专辑',
+              ],
+              selected: _tab.index,
+              onSelected: (i) => _tab.animateTo(i),
+            ),
           ),
         ),
         Expanded(

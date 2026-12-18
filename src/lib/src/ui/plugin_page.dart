@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../framework/source/music_source.dart';
 import 'discovery_page.dart';
+import 'page_chrome.dart';
 import 'playlists_page.dart';
 import 'podcasts_page.dart';
 import 'search_page.dart';
@@ -12,6 +13,9 @@ import 'search_page.dart';
 /// 主导航只给每个已启用插件一个入口；插件内部再按自己声明的能力组织
 /// 发现 / 歌单 / 播客 / 搜索等子页。页面内的 `MusicSource` 通过 Provider
 /// 覆盖成该插件自己的实例，避免多插件并存时串源。
+///
+/// 页面骨骼与本地曲库、设置页一致：`PageHeader`（插件名 + 能力说明）
+/// → `PageTabs`（能力分段）→ 内容。切页签时标题、字号、边距都不跳。
 class PluginPage extends StatefulWidget {
   const PluginPage({super.key, required this.source});
 
@@ -27,11 +31,12 @@ class _PluginTab {
   final WidgetBuilder builder;
 }
 
-class _PluginPageState extends State<PluginPage>
-    with SingleTickerProviderStateMixin {
+class _PluginPageState extends State<PluginPage> {
   late final List<_PluginTab> _tabs = _buildTabs(widget.source);
-  late final TabController _tab =
-      TabController(length: _tabs.isEmpty ? 1 : _tabs.length, vsync: this);
+  int _index = 0;
+
+  /// 已访问过的分段。IndexedStack 会构建全部子页，全建一遍等于开页就把
+  /// 发现 / 歌单 / 播客 / 搜索的请求全部发出去；没进去过的先放空盒。
   final Set<int> _visited = <int>{0};
 
   List<_PluginTab> _buildTabs(MusicSource source) {
@@ -51,56 +56,44 @@ class _PluginPageState extends State<PluginPage>
     return out;
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _tab.addListener(_onTabChanged);
-  }
-
-  @override
-  void dispose() {
-    _tab.removeListener(_onTabChanged);
-    _tab.dispose();
-    super.dispose();
-  }
-
-  void _onTabChanged() {
-    if (_tab.indexIsChanging) return;
-    if (_visited.add(_tab.index)) setState(() {});
+  void _select(int i) {
+    if (i == _index) return;
+    setState(() {
+      _index = i;
+      _visited.add(i);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final body = _tabs.isEmpty
-        ? Center(
-            child: Text(
-              '「${widget.source.displayName}」没有可显示的页面',
-              style: TextStyle(color: scheme.onSurfaceVariant),
+    final labels = [for (final t in _tabs) t.label];
+    final subtitle = _tabs.isEmpty
+        ? '在线流媒体'
+        : '在线流媒体 · ${labels.join(' / ')}';
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        PageHeader(title: widget.source.displayName, subtitle: subtitle),
+        if (_tabs.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kPageGutter, 0, kPageGutter, 8),
+            child: PageTabs(
+              labels: labels,
+              selected: _index,
+              onSelected: _select,
             ),
-          )
-        : Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: TabBar(
-                    controller: _tab,
-                    isScrollable: true,
-                    tabAlignment: TabAlignment.start,
-                    dividerColor: Colors.transparent,
-                    labelPadding: const EdgeInsets.symmetric(horizontal: 14),
-                    tabs: [for (final t in _tabs) Tab(text: t.label)],
-                    onTap: (i) {
-                      if (_visited.add(i)) setState(() {});
-                    },
+          ),
+        Expanded(
+          child: _tabs.isEmpty
+              ? Center(
+                  child: Text(
+                    '「${widget.source.displayName}」没有可显示的页面',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
-                ),
-              ),
-              Expanded(
-                child: IndexedStack(
-                  index: _tab.index,
+                )
+              : IndexedStack(
+                  index: _index,
                   children: [
                     for (var i = 0; i < _tabs.length; i++)
                       if (_visited.contains(i))
@@ -112,9 +105,9 @@ class _PluginPageState extends State<PluginPage>
                         const SizedBox.shrink(),
                   ],
                 ),
-              ),
-            ],
-          );
+        ),
+      ],
+    );
     return Provider<MusicSource>.value(value: widget.source, child: body);
   }
 }
