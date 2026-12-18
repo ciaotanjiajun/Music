@@ -108,7 +108,7 @@ class _DjTabState extends State<_DjTab> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
         itemCount: _items.length,
         separatorBuilder: (_, __) => const SizedBox(height: 6),
         itemBuilder: (context, i) {
@@ -287,7 +287,7 @@ class _AudiobookTabState extends State<_AudiobookTab> {
                   : RefreshIndicator(
                       onRefresh: _search,
                       child: ListView(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                        padding: EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
                         children: [
                           if (_playlists.isNotEmpty) ...[
                             const _SectionTitle('有声书 / 歌单'),

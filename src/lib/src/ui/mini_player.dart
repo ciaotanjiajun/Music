@@ -17,10 +17,11 @@ class MiniPlayer extends StatelessWidget {
         final song = player.current;
         if (song == null) return const SizedBox.shrink();
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
           child: Material(
             color: scheme.surfaceContainerHigh,
-            elevation: 0,
+            elevation: 3,
+            shadowColor: Colors.black54,
             borderRadius: BorderRadius.circular(28),
             clipBehavior: Clip.antiAlias,
             child: InkWell(

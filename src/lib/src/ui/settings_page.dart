@@ -211,7 +211,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const PageHeader(title: '设置'),
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 32),
+            padding: EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, homeScrollBottom(context, 32)),
             children: [
               if (online) ...[
                 SettingsSectionCard(

@@ -921,7 +921,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+      padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
       itemCount: tracks.length,
       itemBuilder: (context, i) {
         final t = tracks[i];
@@ -1070,7 +1070,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                         ),
                       )
                     : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+                        padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
                         itemCount: list.length,
                         itemBuilder: (context, i) {
                           final t = list[i];
@@ -1169,7 +1169,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       );
     }
     return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, homeScrollBottom(context, 24)),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 176,
         mainAxisExtent: 214,
@@ -1199,7 +1199,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+      padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
       itemCount: artists.length,
       itemBuilder: (context, i) {
         final a = artists[i];
@@ -1240,7 +1240,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                   ],
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+                  padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
                   itemCount: lists.length,
                   itemBuilder: (context, i) {
                     final p = lists[i];
@@ -1479,7 +1479,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   Widget _folderList(BuildContext context, ColorScheme scheme) {
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+      padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
       itemCount: _lib.folders.length,
       itemBuilder: (context, i) {
         final f = _lib.folders[i];

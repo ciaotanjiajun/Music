@@ -189,7 +189,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
           child: RefreshIndicator(
             onRefresh: _load,
             child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              padding: EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
               itemCount: _playlists.length,
               separatorBuilder: (_, __) => const SizedBox(height: 4),
               itemBuilder: (context, i) {
@@ -439,7 +439,7 @@ class _LikedTabState extends State<_LikedTab> {
         ),
         Expanded(
           child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            padding: EdgeInsets.fromLTRB(16, 4, 16, homeScrollBottom(context, 24)),
             itemCount: songs.length,
             itemBuilder: (context, i) {
               final s = songs[i];
@@ -528,7 +528,7 @@ class _SubsTabState extends State<_SubsTab> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
         children: [
           Text('收藏的歌手（${_artists.length}）',
               style:
