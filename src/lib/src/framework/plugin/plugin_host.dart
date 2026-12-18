@@ -57,10 +57,10 @@ class PluginHost {
   static const String _pluginsDirName = 'plugins';
   static const int maxScriptBytes = 2 * 1024 * 1024;
 
-  /// 官方网易云音乐插件（独立仓库 music-plugins）的发布资产地址。
+  /// 官方网易云音乐插件（独立仓库 music-plugin-netease）的发布资产地址。
   static const String officialPluginId = 'netease';
   static const String officialPluginUrl =
-      'https://github.com/ciaotanjiajun/music-plugins/releases/latest/download/netease.js';
+      'https://github.com/ciaotanjiajun/music-plugin-netease/releases/latest/download/netease.js';
 
   final Map<String, PluginEntry> _entries = {};
   final StreamController<List<PluginEntry>> _changes =
