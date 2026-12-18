@@ -1,4 +1,4 @@
-package com.example.cloud_player
+package com.rinagi.music
 
 import android.content.Context
 import android.graphics.Canvas

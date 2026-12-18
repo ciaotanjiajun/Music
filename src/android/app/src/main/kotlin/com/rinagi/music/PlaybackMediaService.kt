@@ -1,4 +1,4 @@
-package com.example.cloud_player
+package com.rinagi.music
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -33,15 +33,15 @@ import kotlin.math.min
  */
 class PlaybackMediaService : Service() {
     companion object {
-        const val ACTION_UPDATE = "com.example.cloud_player.action.MEDIA_UPDATE"
-        const val ACTION_POSITION = "com.example.cloud_player.action.MEDIA_POSITION"
-        const val ACTION_TOGGLE = "com.example.cloud_player.action.MEDIA_TOGGLE"
-        const val ACTION_PLAY = "com.example.cloud_player.action.MEDIA_PLAY"
-        const val ACTION_PAUSE = "com.example.cloud_player.action.MEDIA_PAUSE"
-        const val ACTION_NEXT = "com.example.cloud_player.action.MEDIA_NEXT"
-        const val ACTION_PREV = "com.example.cloud_player.action.MEDIA_PREV"
-        const val ACTION_STOP = "com.example.cloud_player.action.MEDIA_STOP"
-        const val ACTION_DISMISS = "com.example.cloud_player.action.MEDIA_DISMISS"
+        const val ACTION_UPDATE = "com.rinagi.music.action.MEDIA_UPDATE"
+        const val ACTION_POSITION = "com.rinagi.music.action.MEDIA_POSITION"
+        const val ACTION_TOGGLE = "com.rinagi.music.action.MEDIA_TOGGLE"
+        const val ACTION_PLAY = "com.rinagi.music.action.MEDIA_PLAY"
+        const val ACTION_PAUSE = "com.rinagi.music.action.MEDIA_PAUSE"
+        const val ACTION_NEXT = "com.rinagi.music.action.MEDIA_NEXT"
+        const val ACTION_PREV = "com.rinagi.music.action.MEDIA_PREV"
+        const val ACTION_STOP = "com.rinagi.music.action.MEDIA_STOP"
+        const val ACTION_DISMISS = "com.rinagi.music.action.MEDIA_DISMISS"
 
         private const val CHANNEL_ID = "music_playback"
         private const val NOTIFICATION_ID = 4201
