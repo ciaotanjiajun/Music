@@ -81,14 +81,19 @@ class _LoginPageState extends State<LoginPage> {
                             clipBehavior: Clip.antiAlias,
                             shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(32)),
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 320),
-                              switchInCurve: AppCurve.decelerate,
-                              child: switch (_tab) {
-                                0 => const QrLoginTab(key: ValueKey('qr')),
-                                1 => const SmsLoginTab(key: ValueKey('sms')),
-                                _ => const CookieLoginTab(key: ValueKey('ck')),
-                              },
+                            child: SizedBox(
+                              width: double.infinity,
+                              // 用 IndexedStack 保留三套登录组件的状态：切换立即完成，
+                              // 扫码不会因为切走再切回而重新拉取二维码。
+                              child: IndexedStack(
+                                index: _tab,
+                                alignment: Alignment.topCenter,
+                                children: const [
+                                  QrLoginTab(key: ValueKey('qr')),
+                                  SmsLoginTab(key: ValueKey('sms')),
+                                  CookieLoginTab(key: ValueKey('ck')),
+                                ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 16),
@@ -117,16 +122,18 @@ class _LoginPageState extends State<LoginPage> {
   Widget _segTab(String label, int index, ColorScheme scheme) {
     final selected = _tab == index;
     return Expanded(
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 260),
-        curve: AppCurve.decelerate,
+      child: Container(
         decoration: BoxDecoration(
           color: selected ? scheme.primaryContainer : Colors.transparent,
           borderRadius: BorderRadius.circular(999),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
-          onTap: () => setState(() => _tab = index),
+          onTap: () {
+            if (_tab == index) return;
+            FocusManager.instance.primaryFocus?.unfocus();
+            setState(() => _tab = index);
+          },
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Text(
@@ -135,8 +142,9 @@ class _LoginPageState extends State<LoginPage> {
               style: TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 13,
-                color:
-                    selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+                color: selected
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
               ),
             ),
           ),
@@ -155,10 +163,19 @@ class AppCurve {
 Future<void> _openExternal(String url) async {
   try {
     final cmd = Platform.isWindows
-        ? ['cmd', ['/c', 'start', '', url]]
+        ? [
+            'cmd',
+            ['/c', 'start', '', url]
+          ]
         : Platform.isMacOS
-            ? ['open', [url]]
-            : ['xdg-open', [url]];
+            ? [
+                'open',
+                [url]
+              ]
+            : [
+                'xdg-open',
+                [url]
+              ];
     await Process.start(cmd[0] as String, cmd[1] as List<String>,
         mode: ProcessStartMode.detached);
   } catch (_) {}
@@ -538,8 +555,8 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
     final ok = await auth.loginWithCookie(raw);
     if (!mounted) return;
     if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(auth.error ?? 'Cookie 无效或已过期')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(auth.error ?? 'Cookie 无效或已过期')));
     } else if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
