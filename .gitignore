@@ -53,5 +53,6 @@ Thumbs.db
 *.exe
 *.zip
 
-# 本地协作记录，不进 GitHub
+# 本地协作记录与拆解报告，不进 GitHub
 交接文档.md
+简音对照拆解.md
