@@ -1321,8 +1321,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ),
             ),
-            // 只在顶部留一处弹性空白：多出来的高度全部给封面上方，
-            // 工具行与控制区之间不再被第二个 Spacer 撑开。
+            // 封面已用 Expanded 吃掉全部剩余高度，这里只留 6dp
+            // 把工具行与下方控制区分开，避免贴死。
             const SizedBox(height: 6),
           ],
         );
