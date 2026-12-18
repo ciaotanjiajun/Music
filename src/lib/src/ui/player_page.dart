@@ -23,6 +23,7 @@ import '../state/sleep_timer_controller.dart';
 import '../utils/lrc_parser.dart';
 import '../utils/quality_labels.dart';
 import 'comments_sheet.dart';
+import 'artist_page.dart';
 import 'ab_repeat_sheet.dart';
 import 'lyric_text.dart';
 import 'like_button.dart';
@@ -46,6 +47,18 @@ String _coverOf(Song song) {
     return CoverResolver.instance.coverFor(song.id) ?? '';
   }
   return song.coverUrl;
+}
+
+/// 打开当前歌曲的首位歌手页；本地曲目或未返回歌手 id 时什么也不做。
+void _openArtistFor(BuildContext context, Song song) {
+  final id = song.artistIds.isNotEmpty ? song.artistIds.first : 0;
+  if (id == 0) return;
+  Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => ArtistPage(
+      artistId: id,
+      artistName: song.artists.isNotEmpty ? song.artists.first : '',
+    ),
+  ));
 }
 
 /// 全屏播放页：横屏布局（左封面右歌词），Material 3 Expressive 风格。
@@ -523,13 +536,21 @@ class _PlayerPageState extends State<PlayerPage> {
                                                         .onSurfaceVariant),
                                                 const SizedBox(width: 5),
                                                 Flexible(
-                                                  child: Text(song.artistText,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                          color: scheme
-                                                              .onSurfaceVariant)),
+                                                  child: GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onTap: () =>
+                                                        _openArtistFor(
+                                                            context, song),
+                                                    child: Text(
+                                                        song.artistText,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                            color: scheme
+                                                                .onSurfaceVariant)),
+                                                  ),
                                                 ),
                                               ],
                                             ),
@@ -768,8 +789,20 @@ class _PlayerPageState extends State<PlayerPage> {
                                 );
                               }
                               // 窄屏：手机竖版 / 手机横屏（多平台互通，PC 缩窄窗口即可预览）。
+                              // 点击空白处（封面周围、信息区空白等非交互区域）进入完整歌词页。
+                              Widget tapToLyrics(Widget child) => GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: () =>
+                                        Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => _LyricsPage(
+                                            player: player, lyric: lyric),
+                                      ),
+                                    ),
+                                    child: child,
+                                  );
                               if (landscapeCompact) {
-                                return _mobileLandscapeBody(
+                                return tapToLyrics(_mobileLandscapeBody(
                                     player,
                                     lyric,
                                     scheme,
@@ -778,11 +811,11 @@ class _PlayerPageState extends State<PlayerPage> {
                                     coverSpin,
                                     lyricSize,
                                     timer,
-                                    settings);
+                                    settings));
                               }
-                              return _mobileBody(player, lyric, scheme, lines,
-                                  coverRound, coverSpin, lyricSize, settings,
-                                  timer);
+                              return tapToLyrics(_mobileBody(player, lyric,
+                                  scheme, lines, coverRound, coverSpin, lyricSize,
+                                  settings, timer));
                             },
                           ),
                         ),
@@ -867,27 +900,8 @@ class _PlayerPageState extends State<PlayerPage> {
                               );
                             },
                           ),
-                          if (timer.active)
-                            Container(
-                              margin: const EdgeInsets.only(top: 4),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: scheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                timer.mode == SleepMode.countdown
-                                    ? '${formatDuration(timer.remaining)} 后自动暂停'
-                                    : timer.mode == SleepMode.afterCurrent
-                                        ? '播完当前歌曲后自动暂停'
-                                        : timer.smartStatusText,
-                                style: TextStyle(
-                                    color: scheme.onPrimaryContainer,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600),
-                              ),
-                            ),
+                          // 定时提示改为 Stack 顶部悬浮胶囊（见下方 Positioned），
+                          // 不再作为 Column 子项挤压封面/控件导致整体上移。
                           if (player.error != null)
                             Padding(
                               padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
@@ -903,6 +917,52 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ),
             ),
+            // 定时关闭状态胶囊：悬浮层，不参与 Column 布局；竖屏/宽屏仍悬浮在
+            // 底部原位置（避免顶到控件、也不压住顶栏），横屏悬浮在右栏下方。
+            if (timer.active)
+              Positioned(
+                top: landscapeCompact
+                    ? MediaQuery.paddingOf(context).top + 48
+                    : null,
+                bottom: landscapeCompact
+                    ? null
+                    : MediaQuery.paddingOf(context).bottom +
+                        (compact ? 10 : 18),
+                left: 16,
+                right: 16,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(999),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.18),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        timer.mode == SleepMode.countdown
+                            ? '${formatDuration(timer.remaining)} 后自动暂停'
+                            : timer.mode == SleepMode.afterCurrent
+                                ? '播完当前歌曲后自动暂停'
+                                : timer.smartStatusText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: scheme.onPrimaryContainer,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -915,32 +975,41 @@ class _PlayerPageState extends State<PlayerPage> {
     final local = song.filePath != null;
     final label = local ? '本地' : qualityLabel(settings.qualityBr);
     final color = scheme.onSurface.withValues(alpha: 0.58);
-    final content = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            color: color,
-            fontSize: 10.5,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.4,
-          ),
-        ),
-        if (!local) ...[
-          const SizedBox(width: 1),
-          Icon(Icons.expand_more_rounded, size: 13, color: color),
-        ],
-      ],
-    );
-    if (local) return content;
-    return InkResponse(
-      onTap: () => _showQualitySheet(settings),
-      radius: 18,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        child: content,
-      ),
+    return KeyedSubtree(
+      key: const ValueKey('player-quality-center'),
+      child: Builder(builder: (_) {
+        final content = Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.2,
+                height: 1.0,
+              ),
+            ),
+            if (!local) ...[
+              const SizedBox(width: 2),
+              Icon(Icons.expand_more_rounded, size: 14, color: color),
+            ],
+          ],
+        );
+        return local
+            ? content
+            : InkResponse(
+                onTap: () => _showQualitySheet(settings),
+                radius: 18,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 6, vertical: 2),
+                  child: content,
+                ),
+              );
+      }),
     );
   }
 
@@ -1257,16 +1326,24 @@ class _PlayerPageState extends State<PlayerPage> {
         sliderTheme,
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Row(
-            children: [
-              Text(formatDuration(pos), style: labelStyle),
-              Expanded(
-                child: Center(
-                  child: center ?? const SizedBox.shrink(),
+          // 用三栏 Stack 钉住左/中/右：音质居中项不被两侧时长文本宽度带偏，
+          // 竖向与时长同字号、同垂直中心。
+          child: SizedBox(
+            height: 20,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(formatDuration(pos), style: labelStyle),
                 ),
-              ),
-              Text(formatDuration(total), style: labelStyle),
-            ],
+                if (center != null) Center(child: center),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(formatDuration(total), style: labelStyle),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -1322,23 +1399,24 @@ class _PlayerPageState extends State<PlayerPage> {
     );
     if (coverRound) {
       if (coverSpin) {
-        img = _SpinningCover(playing: playing, child: img);
+        // 旋转动画关在独立重绘层里：每帧只更新 Transform，外层的大模糊投影
+        // 与 ClipOval 不跟着重绘，避免播放时 60fps 反复栅格化阴影导致掉帧。
+        img = RepaintBoundary(
+          child: _SpinningCover(playing: playing, child: img),
+        );
       }
       return Container(
         width: cover,
         height: cover,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
+          // 只保留一层轻投影；彩色光晕由背后独立 RepaintBoundary 的
+          // _CoverAuraPainter 提供，不再叠加第二层 blur=46 的大阴影。
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 28,
-              offset: const Offset(0, 10),
-            ),
-            BoxShadow(
-              color: scheme.primary.withValues(alpha: 0.26),
-              blurRadius: 46,
-              spreadRadius: 2,
+              blurRadius: 24,
+              offset: const Offset(0, 8),
             ),
           ],
         ),
@@ -1378,9 +1456,6 @@ class _PlayerPageState extends State<PlayerPage> {
     final song = player.current;
     if (song == null) return const SizedBox.shrink();
     final coverUrl = _coverOf(song);
-    final subtitle = song.album.isEmpty
-        ? song.artistText
-        : '${song.artistText} · ${song.album}';
     void openLyrics() => Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => _LyricsPage(player: player, lyric: lyric),
         ));
@@ -1432,14 +1507,39 @@ class _PlayerPageState extends State<PlayerPage> {
                           ),
                         ),
                         const SizedBox(height: 3),
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: scheme.onSurface.withValues(alpha: 0.66),
-                            fontSize: 12.5,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _openArtistFor(context, song),
+                                child: Text(
+                                  song.artistText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: scheme.onSurface
+                                        .withValues(alpha: 0.72),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (song.album.isNotEmpty)
+                              Flexible(
+                                child: Text(
+                                  ' · ${song.album}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: scheme.onSurface
+                                        .withValues(alpha: 0.58),
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
                     ),
@@ -1478,7 +1578,7 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             ),
             SizedBox(height: short ? 2 : 4),
-            _mobileUtilityRow(player, lyric, timer, scheme),
+            _mobileUtilityRow(player, timer, scheme),
             const SizedBox(height: 4),
           ],
         );
@@ -1486,8 +1586,9 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  /// 手机竖屏的低干扰工具行：播放模式 / 完整歌词 / 倍速 / 定时关闭。
-  Widget _mobileUtilityRow(PlayerController player, LyricController lyric,
+  /// 手机竖屏的低干扰工具行：播放模式 / 倍速 / 定时关闭。
+  /// 完整歌词入口已移除，改为点击播放页空白区域进入。
+  Widget _mobileUtilityRow(PlayerController player,
       SleepTimerController timer, ColorScheme scheme) {
     Widget item({
       required IconData icon,
@@ -1535,18 +1636,9 @@ class _PlayerPageState extends State<PlayerPage> {
           children: [
             item(
               icon: _playModeIcon(player.playMode),
+              label: _playModeLabel(player.playMode),
               tooltip: _playModeLabel(player.playMode),
               onTap: player.cyclePlayMode,
-            ),
-            const SizedBox(width: 4),
-            item(
-              icon: Icons.lyrics_outlined,
-              label: '歌词',
-              tooltip: '完整歌词',
-              onTap: () =>
-                  Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => _LyricsPage(player: player, lyric: lyric),
-              )),
             ),
             const SizedBox(width: 4),
             item(
@@ -1614,11 +1706,17 @@ class _PlayerPageState extends State<PlayerPage> {
                           fontWeight: FontWeight.w800,
                           color: scheme.onSurface)),
                   const SizedBox(height: 2),
-                  Text(song.artistText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _openArtistFor(context, song),
+                    child: Text(song.artistText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface.withValues(alpha: 0.72))),
+                  ),
                   const SizedBox(height: 6),
                   _mobileLyricStrip(player, lyric, lines, scheme, compactLyric),
                   const SizedBox(height: 6),
@@ -1753,8 +1851,7 @@ class _CoverAuraPainter extends CustomPainter {
       final paint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = i == 0 ? 1.6 : 1.0
-        ..color = ringColor.withValues(alpha: alpha)
-        ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, 0.8);
+        ..color = ringColor.withValues(alpha: alpha);
       canvas.drawCircle(center, radius * factor, paint);
     }
   }

@@ -79,7 +79,7 @@ void main() {
         return '已打开所在文件夹';
       },
     )));
-    expect(find.text('歌曲信息'), findsOneWidget);
+    expect(find.text('歌曲百科'), findsOneWidget);
     expect(find.text('夜航'), findsWidgets);
     expect(find.text('林火 / 未知歌手'), findsNothing);
     expect(find.textContaining('林火 · 本地文件'), findsOneWidget);

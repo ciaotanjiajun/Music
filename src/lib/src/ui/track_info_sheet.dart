@@ -142,7 +142,7 @@ class _TrackInfoPanelState extends State<TrackInfoPanel> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('歌曲信息',
+                        Text('歌曲百科',
                             style: text.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w700)),
                         const SizedBox(height: 4),

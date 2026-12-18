@@ -41,45 +41,47 @@ class BrandMark extends StatelessWidget {
 }
 
 /// 1024 基准下的音符几何。所有端（Flutter / PowerShell / Android）共用同一套坐标。
+///
+/// 音符取「水平横梁 + 垂直双符干 + 水平双符头」的端正站姿，不再用斜梁/斜椭圆，
+/// 包围盒严格落在画布中心 (512,512)，桌面图标不会看起来向上/向左歪。
 Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
   final k = s / 1024.0;
   Offset p(double x, double y) => Offset((x + dx) * k, (y + dy) * k);
 
+  // 全部坐标已整体平移 (+6,-6)，让外接矩形 x=224..800 / y=244..780
+  // 的中心正好是 (512,512)。
   final stemLeft = Path()
     ..addPolygon([
-      p(382, 275),
-      p(458, 275),
-      p(458, 690),
-      p(382, 690),
+      p(388, 244),
+      p(464, 244),
+      p(464, 684),
+      p(388, 684),
     ], true);
   final stemRight = Path()
     ..addPolygon([
-      p(710, 205),
-      p(786, 205),
-      p(786, 606),
-      p(710, 606),
+      p(716, 244),
+      p(792, 244),
+      p(792, 684),
+      p(716, 684),
     ], true);
   final beam = Path()
     ..addPolygon([
-      p(382, 262),
-      p(786, 178),
-      p(786, 264),
-      p(382, 348),
+      p(388, 244),
+      p(792, 244),
+      p(792, 330),
+      p(388, 330),
     ], true);
 
   Path head(double cx, double cy) {
-    final oval = Path()
+    return Path()
       ..addOval(Rect.fromCenter(
-          center: Offset.zero, width: 248 * k, height: 192 * k));
-    final m = Matrix4.translationValues(cx * k, cy * k, 0)
-      ..multiply(Matrix4.rotationZ(-18 * math.pi / 180));
-    return oval.transform(m.storage);
+          center: p(cx, cy), width: 248 * k, height: 192 * k));
   }
 
   var out = Path.combine(PathOperation.union, stemLeft, stemRight);
   out = Path.combine(PathOperation.union, out, beam);
-  out = Path.combine(PathOperation.union, out, head(342, 690));
-  out = Path.combine(PathOperation.union, out, head(670, 606));
+  out = Path.combine(PathOperation.union, out, head(348, 684));
+  out = Path.combine(PathOperation.union, out, head(676, 684));
   return out;
 }
 

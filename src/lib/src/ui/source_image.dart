@@ -123,6 +123,52 @@ class SourceImageProvider extends ImageProvider<SourceImageProvider> {
 ImageProvider<Object> sourceImageProvider(String url) =>
     SourceImageProvider(url);
 
+/// 头像地址归一化：网易云头像原图动辄 100KB+，移动网络下缩小到 200×200
+/// （服务端裁切，约 10KB），失败率更低、加载也更快。
+String avatarImgUrl(String url) {
+  final u = sourceImgUrl(url);
+  if (u.isEmpty) return '';
+  if (u.contains('music.126.net') && !u.contains('param=')) {
+    return '$u?param=200y200';
+  }
+  return u;
+}
+
+/// 圆形头像：走统一图片通道 + `errorBuilder`，加载失败时显示人物图标，
+/// 不再留一个空荡荡的主题纯色圆。`CircleAvatar.backgroundImage` 无法接管
+/// 错误态，之前失败时整块是 primaryContainer 棕色，看起来像「头像没了」。
+Widget avatarImage(
+  String url, {
+  required double size,
+  double? iconSize,
+  Color? iconColor,
+  Color? backgroundColor,
+}) {
+  final normalized = avatarImgUrl(url);
+  final fallback = ColoredBox(
+    color: backgroundColor ?? Colors.transparent,
+    child: Center(
+      child: Icon(Icons.person,
+          size: iconSize ?? size * 0.56, color: iconColor),
+    ),
+  );
+  return ClipOval(
+    child: SizedBox(
+      width: size,
+      height: size,
+      child: normalized.isEmpty
+          ? fallback
+          : sourceImage(
+              normalized,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => fallback,
+            ),
+    ),
+  );
+}
+
 /// 这个地址是不是**磁盘上的图片文件**（而不是网络地址）。
 ///
 /// 本地曲目的内嵌封面会落地到 `library\covers\`，`Song.coverUrl` 里放的就是

@@ -525,6 +525,13 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                       ),
                     ),
                   ),
+                  if (overlay == null)
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: TopFadeScrim(),
+                    ),
                   if (overlay != null)
                     Positioned.fill(
                       child: ColoredBox(

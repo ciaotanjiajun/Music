@@ -92,7 +92,7 @@ Future<void> showLocalTrackMenu(
             if (tracks.length == 1)
               ListTile(
                 leading: const Icon(Icons.info_outline_rounded),
-                title: const Text('歌曲信息'),
+                title: const Text('歌曲百科'),
                 subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
                 onTap: () => Navigator.of(sheetCtx).pop('info'),
               ),

@@ -130,6 +130,9 @@ class HostMusicSource implements MusicSource {
       _require().artistDetail(id);
 
   @override
+  Future<SourceSongWiki> songWiki(int id) => _require().songWiki(id);
+
+  @override
   Future<SourcePage<Song>> artistSongs(int id,
           {int offset = 0, int limit = 100}) =>
       _require().artistSongs(id, offset: offset, limit: limit);

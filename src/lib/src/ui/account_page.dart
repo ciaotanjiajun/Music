@@ -100,14 +100,16 @@ class _AccountPageState extends State<AccountPage> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        CircleAvatar(
-                          radius: 46,
-                          backgroundImage: (profile?.avatarUrl.isNotEmpty ?? false)
-                              ? sourceImageProvider(profile!.avatarUrl)
-                              : null,
-                          child: profile?.avatarUrl.isNotEmpty ?? false
-                              ? null
-                              : const Icon(Icons.person, size: 46),
+                        avatarImage(
+                          profile?.avatarUrl ?? '',
+                          size: 92,
+                          iconSize: 46,
+                          iconColor: Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant,
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
                         ),
                         const SizedBox(width: 24),
                         Expanded(
@@ -368,7 +370,7 @@ class _AccountPageState extends State<AccountPage> {
         for (int r = 0; r < rows; r++) ...[
           if (r > 0) const SizedBox(height: 12),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (int c = 0; c < columns; c++) ...[
                 if (c > 0) const SizedBox(width: 12),

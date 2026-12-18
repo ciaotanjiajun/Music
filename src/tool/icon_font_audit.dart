@@ -173,7 +173,7 @@ List<String> audit({
 String _defaultFlutterRoot() {
   final env = Platform.environment['FLUTTER_ROOT'];
   if (env != null && env.isNotEmpty) return env;
-  return r'C:\Users\Admin\Downloads\dev_tools\flutter';
+  return r'C:\Users\Admin\Downloads\flutter';
 }
 
 void main(List<String> args) {

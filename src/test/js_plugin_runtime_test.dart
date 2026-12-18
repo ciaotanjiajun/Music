@@ -171,6 +171,17 @@ module.exports = {
     expect(streamUrl!.startsWith('https://'), isTrue,
         reason: '播放地址应升级为 HTTPS，避免 Android 明文拦截：$streamUrl');
 
+    // 歌曲百科：weapi 加密请求真实接口并映射为分栏结构。
+    final wiki = await process.call(
+      'track.wiki',
+      {'id': 1330348068},
+      const Duration(seconds: 30),
+    ) as Map;
+    expect(wiki['title'], '音乐百科');
+    expect(wiki['sections'], isA<List>());
+    expect((wiki['sections'] as List), isNotEmpty,
+        reason: 'track.wiki 应返回百科栏目，日志: $logs');
+
     await process.stop();
     expect(process.isRunning, isFalse);
   },

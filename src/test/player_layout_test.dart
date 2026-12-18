@@ -233,4 +233,71 @@ void main() {
     auth.dispose();
     liked.dispose();
   });
+
+  testWidgets('播放页：空白处点击进入完整歌词页，定时胶囊不抬高控件', (tester) async {
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    final timer = SleepTimerController(player);
+    final auth = AuthController(api);
+    final liked = LikedController(api);
+
+    Widget app() => MultiProvider(
+          providers: [
+            ChangeNotifierProvider<PlayerController>.value(value: player),
+            ChangeNotifierProvider<LyricController>.value(value: lyric),
+            ChangeNotifierProvider<SleepTimerController>.value(value: timer),
+            ChangeNotifierProvider<AuthController>.value(value: auth),
+            ChangeNotifierProvider<LikedController>.value(value: liked),
+            ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+          ],
+          child: const MaterialApp(home: PlayerPage()),
+        );
+
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    player.queue = const [
+      Song(
+        id: 21,
+        name: '空白点击测试',
+        artists: ['测试歌手'],
+        album: '测试专辑',
+        coverUrl: '',
+        durationMs: 180000,
+        filePath: r'C:\Music\test.mp3',
+      ),
+    ];
+    player.index = 0;
+    await tester.pumpWidget(app());
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 工具行不再有独立「歌词」入口。
+    expect(find.text('歌词'), findsNothing);
+
+    // 激活定时后三键播控位置保持不变（提示悬浮，不占布局）。
+    final nextBefore = tester.getCenter(find.byTooltip('下一首')).dy;
+    timer.startCountdown(const Duration(minutes: 10));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('后自动暂停'), findsOneWidget);
+    final nextAfter = tester.getCenter(find.byTooltip('下一首')).dy;
+    expect(nextAfter, closeTo(nextBefore, 0.01));
+    timer.cancel();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 点击空白处（左侧留白）推入完整歌词页。
+    await tester.tapAt(const Offset(8, 260));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('返回'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 4));
+    player.dispose();
+    lyric.dispose();
+    timer.dispose();
+    auth.dispose();
+    liked.dispose();
+  });
 }
