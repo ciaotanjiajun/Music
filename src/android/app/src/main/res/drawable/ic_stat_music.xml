@@ -1,3 +1,5 @@
+<!-- 通知栏小图标：与启动器/应用内品牌块同一枚「黑胶」（续95 统一视觉）。
+     24dp 单色矢量化简：外盘实心 + 一圈纹路镂空 + 唱片芯 + 中心孔，evenOdd 一次成形。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -5,5 +7,6 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z"/>
+        android:fillType="evenOdd"
+        android:pathData="M12,2 A10,10 0 1,0 12,22 A10,10 0 1,0 12,2 Z M12,5 A7,7 0 1,0 12,19 A7,7 0 1,0 12,5 Z M12,8.8 A3.2,3.2 0 1,0 12,15.2 A3.2,3.2 0 1,0 12,8.8 Z M12,10.8 A1.2,1.2 0 1,0 12,13.2 A1.2,1.2 0 1,0 12,10.8 Z" />
 </vector>

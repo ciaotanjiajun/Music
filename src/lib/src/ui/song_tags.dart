@@ -1,0 +1,115 @@
+import 'package:flutter/material.dart';
+
+import '../models/models.dart';
+
+/// 曲目标签（原曲 / VIP / SQ / Hi-Res）——参考网易云在歌名旁挂的小标。
+///
+/// 协议侧只传机器可读的 key（`original` / `vip` / `sq` / `hires` / `exclusive`），
+/// 文案与配色都在这一层决定，插件不需要关心中文与主题色。
+class SongTags extends StatelessWidget {
+  const SongTags({super.key, required this.song, this.max = 3});
+
+  final Song song;
+  final int max;
+
+  static const Map<String, String> _labels = <String, String>{
+    'original': '原曲',
+    'vip': 'VIP',
+    'sq': 'SQ',
+    'hires': 'Hi-Res',
+    'exclusive': '独家',
+    'paid': '付费',
+    'cover': '翻唱',
+  };
+
+  /// 标签 → 语义色（都走 MD3 tonal 容器，跟莫奈取色联动）。
+  Color _bg(ColorScheme scheme, String key) => switch (key) {
+        'vip' || 'paid' => scheme.secondaryContainer,
+        'original' => scheme.tertiaryContainer,
+        'exclusive' => scheme.primaryContainer,
+        _ => scheme.surfaceContainerHighest,
+      };
+
+  Color _fg(ColorScheme scheme, String key) => switch (key) {
+        'vip' || 'paid' => scheme.onSecondaryContainer,
+        'original' => scheme.onTertiaryContainer,
+        'exclusive' => scheme.onPrimaryContainer,
+        _ => scheme.onSurfaceVariant,
+      };
+
+  bool get isEmpty => song.tags.isEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    if (song.tags.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final items = song.tags.take(max).toList(growable: false);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final key in items)
+          if (_labels[key] != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: _bg(scheme, key),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  _labels[key]!,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    height: 1.15,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                    color: _fg(scheme, key),
+                  ),
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+/// 歌名 + 标签的一行式标题：列表、播放页共用，避免每处再拼一遍。
+///
+/// 标签排在歌名**后面**并跟随基线；歌名过长时先省略歌名，标签始终可读。
+class SongTitle extends StatelessWidget {
+  const SongTitle({
+    super.key,
+    required this.song,
+    this.style,
+    this.maxLines = 1,
+    this.textAlign = TextAlign.start,
+  });
+
+  final Song song;
+  final TextStyle? style;
+  final int maxLines;
+  final TextAlign textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = Text(
+      song.name,
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+      textAlign: textAlign,
+      style: style,
+    );
+    if (song.tags.isEmpty) return name;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Flexible(child: name),
+        SongTags(song: song),
+      ],
+    );
+  }
+}

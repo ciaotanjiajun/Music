@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../app_version.dart';
 import '../framework/plugin/plugin_host.dart';
+import 'brand_mark.dart';
 import '../services/profile_store.dart';
 import '../services/update_service.dart';
 import '../state/auth_controller.dart';
@@ -260,7 +261,6 @@ class _HomePageState extends State<HomePage> {
 
   // —— Medium：NavigationRail（本地 + 每个插件一个入口 + 设置）——
   Widget _rail(BuildContext context, List<_NavItemData> navItems) {
-    final scheme = Theme.of(context).colorScheme;
     final selected = navItems.indexWhere((n) => n.key == _tabKey);
     return NavigationRail(
       selectedIndex: selected < 0 ? 0 : selected,
@@ -268,7 +268,7 @@ class _HomePageState extends State<HomePage> {
       extended: false,
       leading: Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Icon(Icons.graphic_eq_rounded, size: 30, color: scheme.primary),
+        child: const BrandMark(size: 30),
       ),
       destinations: [
         for (final item in navItems)
@@ -304,7 +304,7 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
             child: Row(
               children: [
-                Icon(Icons.graphic_eq_rounded, size: 28, color: scheme.primary),
+                const BrandMark(size: 28),
                 const SizedBox(width: 10),
                 Text('音乐',
                     style: Theme.of(context)
@@ -499,7 +499,7 @@ class _TopBrand extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.graphic_eq_rounded, size: 22, color: scheme.primary),
+          const BrandMark(size: 24),
           const SizedBox(width: 8),
           Text(
             '音乐',
