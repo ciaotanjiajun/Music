@@ -57,9 +57,10 @@ class PluginHost {
   static const String _pluginsDirName = 'plugins';
   static const int maxScriptBytes = 2 * 1024 * 1024;
 
-  /// 官方网易云插件脚本地址（与主程序 Release 同仓库、跨平台同一份 `.js`）。
+  /// 官方网易云音乐插件（独立仓库 music-plugins）的发布资产地址。
+  static const String officialPluginId = 'netease';
   static const String officialPluginUrl =
-      'https://github.com/ciaotanjiajun/music/releases/latest/download/netease.js';
+      'https://github.com/ciaotanjiajun/music-plugins/releases/latest/download/netease.js';
 
   final Map<String, PluginEntry> _entries = {};
   final StreamController<List<PluginEntry>> _changes =
@@ -77,6 +78,14 @@ class PluginHost {
 
   /// 当前激活的在线源（第一个 ready 的插件）；没有就是 null，界面走"未安装插件"分支。
   PluginMusicSource? get active => ready.isEmpty ? null : ready.first.source;
+
+  /// 按插件 id 取正在运行的源；用于多插件并存时路由曲目取流与歌词请求。
+  PluginMusicSource? sourceById(String id) {
+    for (final e in _order) {
+      if (e.id == id && e.state == PluginState.ready) return e.source;
+    }
+    return null;
+  }
 
   String get pluginsDir =>
       '${ProfileStore.instance.rootPath}${Platform.pathSeparator}$_pluginsDirName';
@@ -532,7 +541,11 @@ class PluginHost {
     final m = entry.manifest;
     if (!m.canUpdate) return null;
     if (m.isScript) {
-      final url = (m.updateUrl ?? '').trim();
+      // 官方插件始终以宿主内的独立插件仓库地址为准：旧版插件脚本里的
+      // updateUrl 可能还指向主程序仓库，避免更新通道跟着旧清单走死。
+      final url = m.id == officialPluginId
+          ? officialPluginUrl
+          : (m.updateUrl ?? '').trim();
       if (url.isEmpty) return null;
       try {
         final text = await _fetchScriptText(url);

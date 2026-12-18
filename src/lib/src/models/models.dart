@@ -27,6 +27,10 @@ class Song {
   /// 本地文件路径（本地曲库用，非空表示直接播本地文件）。
   final String? filePath;
 
+  /// 在线曲目所属插件 id（本地曲目为空）；用于多插件并存时把取流请求
+  /// 路由回真正产出这首歌的插件。
+  final String sourceId;
+
   const Song({
     required this.id,
     required this.name,
@@ -37,7 +41,21 @@ class Song {
     this.artistIds = const [],
     this.albumId = 0,
     this.filePath,
+    this.sourceId = '',
   });
+
+  Song withSource(String sourceId) => Song(
+        id: id,
+        name: name,
+        artists: artists,
+        album: album,
+        coverUrl: coverUrl,
+        durationMs: durationMs,
+        artistIds: artistIds,
+        albumId: albumId,
+        filePath: filePath,
+        sourceId: sourceId,
+      );
 
   String get artistText =>
       artists.isEmpty ? '未知歌手' : artists.join(' / ');

@@ -65,6 +65,10 @@ void _log(String m) {
 /// 播放队列与播放控制。
 class PlayerController extends ChangeNotifier {
   final MusicSource api;
+
+  /// 多插件并存时按歌曲的 [Song.sourceId] 找到真正产出它的源；缺省一直用
+  /// 全局在线源门面（单插件 / 测试场景）。
+  final MusicSource Function(String sourceId)? _sourceResolver;
   AudioPlayer _player = AudioPlayer();
   AudioPlayer _preload = AudioPlayer(); // 预载下一首，供无缝接续（gapless）
   final _rand = Random();
@@ -79,7 +83,8 @@ class PlayerController extends ChangeNotifier {
   StreamSubscription<ProcessingState>? _procSub;
   StreamSubscription<Duration>? _fadeSub;
 
-  PlayerController(this.api) {
+  PlayerController(this.api, {MusicSource Function(String sourceId)? sourceFor})
+      : _sourceResolver = sourceFor {
     PlatformShell.instance.mediaInit(); // 注册 Windows SMTC 媒体会话（识别为媒体软件）
     _wireActive();
     _restorePlayMode();
@@ -87,6 +92,15 @@ class PlayerController extends ChangeNotifier {
     _restoreVolume();
     _restoreEqualizer();
   }
+
+  MusicSource _apiFor(Song song) {
+    final id = song.sourceId;
+    if (id.isEmpty) return api;
+    return _sourceResolver?.call(id) ?? api;
+  }
+
+  String _streamCacheKey(Song song) =>
+      song.sourceId.isEmpty ? '${song.id}' : '${song.sourceId}:${song.id}';
 
   // ------------------------------------------------------------ 均衡器
   static const String _kEqualizer = 'app_equalizer';
@@ -828,6 +842,7 @@ class PlayerController extends ChangeNotifier {
     queue = List.of(songs);
     index = start.clamp(0, songs.length - 1);
     error = null;
+    _skipCount = 0;
     _forcedNextKey = null;
     _history.reset(index);
     notifyListeners();
@@ -840,6 +855,7 @@ class PlayerController extends ChangeNotifier {
     if (i < 0 || i >= queue.length) return;
     index = i;
     error = null;
+    _skipCount = 0;
     _forcedNextKey = null;
     if (record) _history.record(i);
     notifyListeners();
@@ -1054,8 +1070,28 @@ class PlayerController extends ChangeNotifier {
 
   int _skipCount = 0;
 
-  /// 已预取的播放流（切歌秒开）。
-  final _urlCache = <int, SourceStream>{};
+  /// 已预取的播放流（切歌秒开）。key 带 sourceId，避免不同插件的同 id 曲目撞车。
+  final _urlCache = <String, SourceStream>{};
+
+  /// 按优先级依次尝试清晰度：用户选的音质拿不到地址时（例如无损需要会员），
+  /// 自动降到标准/较高/极高，而不是直接把歌判成不可播。
+  Future<SourceStream?> _resolveStreamOnline(
+      Song song, MusicSource source, int epoch) async {
+    final cached = _urlCache.remove(_streamCacheKey(song));
+    if (cached != null && cached.url.isNotEmpty) return cached;
+    final preferred = AppSettings.instance.qualityBr;
+    final qualities = <int>[preferred];
+    for (final q in const [128000, 192000, 320000, 999000]) {
+      if (!qualities.contains(q)) qualities.add(q);
+    }
+    for (final br in qualities) {
+      final urls = await source.songUrls([song.id], br: br);
+      if (epoch != _playEpoch) return null;
+      final s = urls[song.id];
+      if (s != null && s.url.isNotEmpty) return s;
+    }
+    return null;
+  }
 
   Future<void> _playCurrent() async {
     final song = current;
@@ -1105,20 +1141,11 @@ class PlayerController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      // 优先用预取流；再按需取新流。部分 CDN 节点不可达：
-      // 取到地址先快速探测，拉不到就换一个地址重试。
-      SourceStream? stream = _urlCache.remove(song.id);
-      if (stream != null && !await api.probeStream(stream.url)) stream = null;
-      for (var attempt = 0; attempt < 8 && stream == null; attempt++) {
-        final urls =
-            await api.songUrls([song.id], br: AppSettings.instance.qualityBr);
-        if (epoch != _playEpoch) return;
-        final s = urls[song.id];
-        if (s == null) break; // 无版权/需要会员：重取也没用
-        if (await api.probeStream(s.url)) {
-          stream = s;
-        }
-      }
+      final source = _apiFor(song);
+      // 有地址就直接交给播放器装载：不再先用 Dart HTTP 预探测。
+      // 预探测既多一轮网络往返，1500ms 超时在移动网络下还会把完全可播的歌误判成坏链。
+      // 地址真失效时 setUrl 会抛错，由下面的重试逻辑换新地址。
+      final stream = await _resolveStreamOnline(song, source, epoch);
       if (epoch != _playEpoch) return;
       if (stream == null) {
         _log('play: no playable url, skip/error');
@@ -1135,11 +1162,11 @@ class PlayerController extends ChangeNotifier {
         }
         var loggedIn = false;
         try {
-          loggedIn = (await api.account()).loggedIn;
+          loggedIn = (await source.account()).loggedIn;
         } catch (_) {}
         // 在线曲目放不出来时，先分清「没登录」和「离线」：cookie 还在却告诉用户
         // 「未登录」，会把人赶去重扫码（本地播放其实完好无损）。
-        final hasSession = api.hasSession;
+        final hasSession = source.hasSession;
         error = loggedIn
             ? '《${song.name}》暂时无法播放（无版权或需要会员）'
             : hasSession
@@ -1190,13 +1217,14 @@ class PlayerController extends ChangeNotifier {
     if (queue.length < 2) return;
     final next = queue[(index + 1) % queue.length];
     if (next.filePath != null) return; // 本地曲目不需要解析在线地址
-    final nextId = next.id;
-    if (_urlCache.containsKey(nextId)) return;
-    api.songUrls([nextId], br: AppSettings.instance.qualityBr).then(
-        (urls) async {
-      final s = urls[nextId];
-      if (s != null && await api.probeStream(s.url)) {
-        _urlCache[nextId] = s;
+    final cacheKey = _streamCacheKey(next);
+    if (_urlCache.containsKey(cacheKey)) return;
+    _apiFor(next)
+        .songUrls([next.id], br: AppSettings.instance.qualityBr)
+        .then((urls) {
+      final s = urls[next.id];
+      if (s != null && s.url.isNotEmpty) {
+        _urlCache[cacheKey] = s;
         while (_urlCache.length > 4) {
           _urlCache.remove(_urlCache.keys.first);
         }
@@ -1481,24 +1509,15 @@ class PlayerController extends ChangeNotifier {
       if (song.filePath != null) {
         await target.setUrl(Uri.file(song.filePath!).toString(), headers: {});
       } else {
-        SourceStream? stream = _urlCache[song.id];
-        if (stream != null && !await api.probeStream(stream.url)) stream = null;
-        if (stream == null) {
-          for (var attempt = 0; attempt < 3 && stream == null; attempt++) {
-            final urls = await api
-                .songUrls([song.id], br: AppSettings.instance.qualityBr);
-            final s = urls[song.id];
-            if (s == null) break;
-            if (await api.probeStream(s.url)) stream = s;
-          }
-        }
+        final source = _apiFor(song);
+        final stream = await _resolveStreamOnline(song, source, _playEpoch);
+        if (gen != _loadGen) return;
         if (stream == null) {
           _preloadReady = false;
           _preloadForIndex = -2;
           _preloadForId = -2;
           return; // 无版权/需会员：不预载，交回常规切歌处理
         }
-        if (gen != _loadGen) return;
         await target.setUrl(stream.url, headers: stream.headers);
       }
       if (gen != _loadGen) return;

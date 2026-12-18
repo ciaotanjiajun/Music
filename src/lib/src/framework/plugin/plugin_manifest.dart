@@ -14,11 +14,11 @@ import '../ipc/json_rpc.dart';
 /// /**
 ///  * @id netease
 ///  * @name 网易云音乐
-///  * @version 2026.12.18.6
+///  * @version 2026.12.18.7
 ///  * @description 网易云音乐在线源
 ///  * @author ciaotanjiajun
 ///  * @homepage https://github.com/ciaotanjiajun/music
-///  * @updateUrl https://github.com/ciaotanjiajun/music/releases/latest/download/netease.js
+///  * @updateUrl https://github.com/ciaotanjiajun/music-plugins/releases/latest/download/netease.js
 ///  * @capabilities search,track,stream,lyric,playlist,recommend,podcast,auth
 ///  */
 /// module.exports = { dispatch };

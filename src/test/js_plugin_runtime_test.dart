@@ -4,37 +4,111 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music/src/framework/plugin/js_plugin_process.dart';
 import 'package:music/src/framework/plugin/plugin_manifest.dart';
 
+/// 独立插件仓库（与主程序仓库分开）的本地检出路径；可用环境变量覆盖。
+File? _locateNeteasePlugin() {
+  final fromEnv = Platform.environment['MUSIC_NETEASE_PLUGIN_PATH'] ?? '';
+  final candidates = <String>[
+    if (fromEnv.trim().isNotEmpty) fromEnv.trim(),
+    '../../music-plugins/plugins/netease/plugin.js',
+    '../plugins/netease/plugin.js',
+  ];
+  for (final p in candidates) {
+    final f = File(p);
+    if (f.existsSync()) return f;
+  }
+  return null;
+}
+
+Future<JsPluginProcess> _startFixture(String script, String id) async {
+  final tmp = Directory.systemTemp.createTempSync('music_js_plugin_test_');
+  addTearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+  final pluginDir = Directory(
+      '${tmp.path}${Platform.pathSeparator}plugins${Platform.pathSeparator}$id');
+  pluginDir.createSync(recursive: true);
+  final scriptFile = File('${pluginDir.path}${Platform.pathSeparator}plugin.js');
+  scriptFile.writeAsStringSync(script);
+  final meta = PluginManifest.parseScript(script, fileName: 'plugin.js')!;
+  final manifest = PluginManifest(
+    id: meta.id,
+    name: meta.name,
+    version: meta.version,
+    entry: 'plugin.js',
+    kind: 'js',
+    capabilities: meta.capabilities,
+    description: meta.description,
+    dir: pluginDir,
+  );
+  final logs = <String>[];
+  final process = JsPluginProcess(manifest, onLog: logs.add);
+  addTearDown(() async {
+    await process.stop();
+  });
+  final hello = await process.start(
+    dataDir: tmp.path,
+    timeout: const Duration(seconds: 25),
+  );
+  expect(hello['protocol'], 1, reason: '日志: $logs');
+  return process;
+}
+
 void main() {
   final testDll = Platform.environment['LIBQUICKJSC_TEST_PATH'] ?? '';
   final runtimeReady = testDll.isNotEmpty && File(testDll).existsSync();
+  final skipReason = runtimeReady
+      ? false
+      : '未设置 LIBQUICKJSC_TEST_PATH（需先构建 Windows quickjs_c_bridge_plugin.dll）';
 
-  test('plugins/netease/plugin.js 可在 QuickJS 运行时加载并完成真实搜索与取流', () async {
-    final scriptFile = File('../plugins/netease/plugin.js');
-    expect(scriptFile.existsSync(), isTrue,
-        reason: '仓库根目录下应按源分文件夹存放 plugins/netease/plugin.js');
+  test('QuickJS 运行时能加载协议 v1 插件并完成 dispatch', () async {
+    const script = '''
+/**
+ * @id fixture
+ * @name 测试占位
+ * @version 2026.12.18.1
+ * @capabilities search
+ */
+module.exports = {
+  dispatch: function(method, params) {
+    if (method === 'handshake') return { protocol: 1, name: '测试占位' };
+    if (method === 'ping') return { pong: true, echo: params && params.v || '' };
+    throw new Error('unknown ' + method);
+  }
+};
+''';
+    final process = await _startFixture(script, 'fixture');
+    final r = await process.call('ping', {'v': 'ok'}) as Map;
+    expect(r['pong'], isTrue);
+    expect(r['echo'], 'ok');
+    await process.stop();
+    expect(process.isRunning, isFalse);
+  },
+      timeout: const Timeout(Duration(minutes: 1)), skip: skipReason);
 
-    final tmp = Directory.systemTemp.createTempSync('music_js_plugin_test_');
-    addTearDown(() {
-      try {
-        tmp.deleteSync(recursive: true);
-      } catch (_) {}
-    });
-
-    final pluginDir = Directory(
-        '${tmp.path}${Platform.pathSeparator}plugins${Platform.pathSeparator}netease');
-    pluginDir.createSync(recursive: true);
-    final scriptPath = '${pluginDir.path}${Platform.pathSeparator}plugin.js';
-    scriptFile.copySync(scriptPath);
-
-    final meta = PluginManifest.parseScript(
-      scriptFile.readAsStringSync(),
-      fileName: 'plugin.js',
-    );
+  test('独立插件仓库的网易云脚本可在 QuickJS 加载并完成真实搜索与取流', () async {
+    final scriptFile = _locateNeteasePlugin();
+    expect(scriptFile, isNotNull,
+        reason: '未找到独立插件仓库脚本；可设置 MUSIC_NETEASE_PLUGIN_PATH 或检出到 ../../music-plugins');
+    final script = scriptFile!.readAsStringSync();
+    final meta = PluginManifest.parseScript(script, fileName: 'plugin.js');
     expect(meta, isNotNull);
     expect(meta!.id, 'netease');
     expect(meta.isScript, isTrue);
     expect(meta.capabilities, contains('search'));
 
+    final tmp = Directory.systemTemp.createTempSync('music_js_netease_test_');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final pluginDir = Directory(
+        '${tmp.path}${Platform.pathSeparator}plugins${Platform.pathSeparator}netease');
+    pluginDir.createSync(recursive: true);
+    final scriptPath = '${pluginDir.path}${Platform.pathSeparator}plugin.js';
+    scriptFile.copySync(scriptPath);
     final manifest = PluginManifest(
       id: meta.id,
       name: meta.name,
@@ -50,7 +124,6 @@ void main() {
     addTearDown(() async {
       await process.stop();
     });
-
     final hello = await process.start(
       dataDir: tmp.path,
       timeout: const Duration(seconds: 25),
@@ -102,14 +175,16 @@ void main() {
     expect(process.isRunning, isFalse);
   },
       timeout: const Timeout(Duration(minutes: 2)),
-      skip: runtimeReady
-          ? false
-          : '未设置 LIBQUICKJSC_TEST_PATH（需先构建 Windows quickjs_c_bridge_plugin.dll）');
+      skip: skipReason != false
+          ? skipReason
+          : (_locateNeteasePlugin() == null
+              ? '未检出独立插件仓库（music-plugins）'
+              : false));
 
   test('PluginManifest.parseScript 拒绝普通脚本和 HTML 错误页', () {
     expect(PluginManifest.parseScript('<html><body>404</body></html>'), isNull);
     expect(PluginManifest.parseScript('console.log("hello");'), isNull);
-    final missingVersion = '''
+    const missingVersion = '''
 /**
  * @name 测试
  */

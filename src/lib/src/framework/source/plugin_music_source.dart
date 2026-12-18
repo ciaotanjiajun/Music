@@ -19,11 +19,11 @@ List<Map<String, dynamic>> _asMapList(Object? v) {
   ];
 }
 
-List<Song> _songs(Object? raw) {
+List<Song> _songs(Object? raw, {String sourceId = ''}) {
   final out = <Song>[];
   for (final m in _asMapList(raw)) {
     final s = Song.fromJson(m);
-    if (s.id != 0) out.add(s);
+    if (s.id != 0) out.add(sourceId.isEmpty ? s : s.withSource(sourceId));
   }
   return out;
 }
@@ -103,7 +103,7 @@ class PluginMusicSource implements MusicSource {
     final r = _asMap(await _call(
         'search.tracks', {'q': keyword, 'limit': limit, 'offset': offset}));
     return SourcePage<Song>(
-      items: _songs(r['items']),
+      items: _songs(r['items'], sourceId: manifestId),
       total: (r['total'] as num?)?.toInt() ?? 0,
       hasMore: r['hasMore'] == true,
     );
@@ -111,15 +111,15 @@ class PluginMusicSource implements MusicSource {
 
   @override
   Future<List<Song>> dailySongs() async =>
-      _songs(await _call('recommend.daily'));
+      _songs(await _call('recommend.daily'), sourceId: manifestId);
 
   @override
   Future<List<Song>> personalFm() async =>
-      _songs(await _call('recommend.fm'));
+      _songs(await _call('recommend.fm'), sourceId: manifestId);
 
   @override
   Future<List<Song>> songsDetail(List<int> ids) async =>
-      _songs(await _call('track.detail', {'ids': ids}));
+      _songs(await _call('track.detail', {'ids': ids}), sourceId: manifestId);
 
   @override
   Future<Map<int, SourceStream>> songUrls(List<int> ids,
@@ -180,7 +180,7 @@ class PluginMusicSource implements MusicSource {
     final r = _asMap(await _call('playlist.get', {'id': id}));
     return SourcePlaylistDetail(
       info: Playlist.fromJson(_asMap(r['info'])),
-      tracks: _songs(r['tracks']),
+      tracks: _songs(r['tracks'], sourceId: manifestId),
     );
   }
 
@@ -278,7 +278,7 @@ class PluginMusicSource implements MusicSource {
     final r = _asMap(
         await _call('artist.songs', {'id': id, 'offset': offset, 'limit': limit}));
     return SourcePage<Song>(
-      items: _songs(r['items']),
+      items: _songs(r['items'], sourceId: manifestId),
       total: (r['total'] as num?)?.toInt() ?? 0,
       hasMore: r['hasMore'] == true,
     );

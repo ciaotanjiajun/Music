@@ -5,19 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_version.dart';
+import '../framework/plugin/plugin_host.dart';
 import '../services/profile_store.dart';
-import '../services/source_hub.dart';
 import '../services/update_service.dart';
 import '../state/auth_controller.dart';
 import '../state/sleep_timer_controller.dart';
 import 'account_page.dart';
-import 'discovery_page.dart';
 import 'local_library_page.dart';
 import 'login_page.dart';
 import 'mini_player.dart';
-import 'playlists_page.dart';
-import 'podcasts_page.dart';
-import 'search_page.dart';
+import 'plugin_page.dart';
 import 'settings_page.dart';
 import 'sleep_timer_sheet.dart';
 
@@ -26,7 +23,9 @@ import 'sleep_timer_sheet.dart';
 /// - Compact（<600dp）：单栏 + 底部 NavigationBar。
 /// - Medium（600–840dp）：左侧 NavigationRail + 内容区。
 /// - Expanded（>840dp）：左侧常驻侧边栏（本地曲库 / 流媒体分组）+ 内容区。
-/// 内容区统一 maxWidth 约束并居中留白，禁止随窗口无限拉宽。
+///
+/// 导航结构固定为「本地 + 每个就绪插件各一个入口 + 设置」；插件内部再承载
+/// 自己的发现 / 歌单 / 播客 / 搜索子页（见 [PluginPage]）。
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -34,49 +33,64 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+class _NavItemData {
+  const _NavItemData(this.key, this.icon, this.activeIcon, this.label);
+  final String key;
+  final IconData icon;
+  final IconData activeIcon;
+  final String label;
+}
+
 class _HomePageState extends State<HomePage> {
-  int _tab = 0;
+  static const _localKey = 'local';
+  static const _settingsKey = 'settings';
+  static const _pluginPrefix = 'plugin:';
 
-  // 导航项顺序须与下方 IndexedStack 页面顺序一致。
-  // 布局理念：主体是本地曲库；在线分组由插件提供（当前装了哪个源就显示哪个源）。
-  static const _items = <(IconData, IconData, String)>[
-    (Icons.folder_copy_outlined, Icons.folder_copy_rounded, '本地曲库'),
-    (Icons.explore_outlined, Icons.explore_rounded, '发现'),
-    (Icons.queue_music_outlined, Icons.queue_music_rounded, '我的歌单'),
-    (Icons.podcasts_outlined, Icons.podcasts_rounded, '播客 · 听书'),
-    (Icons.search_outlined, Icons.search_rounded, '搜索'),
-    (Icons.settings_outlined, Icons.settings_rounded, '设置'),
-  ];
+  String _tabKey = _localKey;
 
-  // 底部栏（Compact）短标签，避免窄屏溢出。
-  static const _shortLabels = [
-    '本地',
-    '发现',
-    '歌单',
-    '播客',
-    '搜索',
-    '设置',
-  ];
+  /// 已访问过的页签 key。`IndexedStack` 会构建全部子页，导致启动瞬间所有插件
+  /// 页面一起发请求；改成懒构建：没进去过的槽先放空盒。
+  final Set<String> _visited = <String>{_localKey};
 
-  void _select(int i) => setState(() {
-        _tab = i;
-        _visited.add(i);
+  StreamSubscription<List<PluginEntry>>? _pluginSub;
+
+  void _select(String key) => setState(() {
+        _tabKey = key;
+        _visited.add(key);
       });
 
-  /// 已访问过的页签。`IndexedStack` 会构建全部子页，导致启动瞬间四个在线页
-  /// 一起发请求（无插件时必然全部失败）。改成懒构建：没进去过的槽先放空盒。
-  final Set<int> _visited = <int>{0};
+  static String _pluginKey(PluginEntry e) => '$_pluginPrefix${e.id}';
 
-  Widget _pageAt(int i) {
-    if (!_visited.contains(i)) return const SizedBox.shrink();
-    return switch (i) {
-      0 => const LocalLibraryPage(),
-      1 => const DiscoveryPage(),
-      2 => const PlaylistsPage(),
-      3 => const PodcastsPage(),
-      4 => const SearchPage(),
-      _ => const SettingsPage(),
-    };
+  List<_NavItemData> _buildNavItems(List<PluginEntry> plugins) => [
+        const _NavItemData('local', Icons.folder_copy_outlined,
+            Icons.folder_copy_rounded, '本地曲库'),
+        for (final e in plugins)
+          _NavItemData(_pluginKey(e), Icons.queue_music_outlined,
+              Icons.queue_music_rounded, e.manifest.name),
+        const _NavItemData('settings', Icons.settings_outlined,
+            Icons.settings_rounded, '设置'),
+      ];
+
+  String _shortLabel(_NavItemData item) => switch (item.key) {
+        _localKey => '本地',
+        _settingsKey => '设置',
+        _ => item.label,
+      };
+
+  Widget _pageFor(_NavItemData item, List<PluginEntry> plugins) {
+    if (!_visited.contains(item.key)) return const SizedBox.shrink();
+    if (item.key == _localKey) return const LocalLibraryPage();
+    if (item.key == _settingsKey) return const SettingsPage();
+    final id = item.key.substring(_pluginPrefix.length);
+    for (final e in plugins) {
+      final source = e.source;
+      if (e.id != id || source == null) continue;
+      return PluginPage(
+        key: ValueKey('page:${e.id}:${e.manifest.version}:${identityHashCode(source)}'),
+        source: source,
+      );
+    }
+    return const SizedBox.shrink();
   }
 
   Timer? _updateTimer;
@@ -86,33 +100,25 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     // 启动后延迟静默检查一次；失败不打扰用户。
     _updateTimer = Timer(const Duration(seconds: 10), _silentUpdateCheck);
-    // 在线分组是否成立由插件决定：插件被卸载时立刻收回导航项并回落本地曲库。
-    SourceHub.instance.onlineVersion.addListener(_onOnlineChanged);
+    // 插件启停/安装/卸载时立即重算主导航；每个插件一个入口。
+    _pluginSub = PluginHost.instance.changes.listen((_) {
+      if (!mounted) return;
+      final valid = <String>{
+        _localKey,
+        _settingsKey,
+        for (final e in PluginHost.instance.ready) _pluginKey(e),
+      };
+      setState(() {
+        if (!valid.contains(_tabKey)) _tabKey = _localKey;
+      });
+    });
   }
 
   @override
   void dispose() {
-    SourceHub.instance.onlineVersion.removeListener(_onOnlineChanged);
+    _pluginSub?.cancel();
     _updateTimer?.cancel();
     super.dispose();
-  }
-
-  void _onOnlineChanged() {
-    if (!mounted) return;
-    final online = SourceHub.instance.hasOnlineSource;
-    setState(() {
-      if (!online && _tab >= 1 && _tab <= 4) _tab = 0;
-    });
-  }
-
-  /// 当前可见页签：在线源不存在时，1–4（发现/歌单/播客/搜索）整体不出现。
-  List<int> get _visibleTabs {
-    final online = SourceHub.instance.hasOnlineSource;
-    return <int>[
-      0,
-      if (online) ...[1, 2, 3, 4],
-      5
-    ];
   }
 
   Future<void> _silentUpdateCheck() async {
@@ -129,10 +135,7 @@ class _HomePageState extends State<HomePage> {
         duration: const Duration(seconds: 8),
         action: SnackBarAction(
           label: '查看',
-          onPressed: () => setState(() {
-            _tab = 5;
-            _visited.add(5);
-          }),
+          onPressed: () => _select(_settingsKey),
         ),
       ));
     } catch (_) {
@@ -145,6 +148,8 @@ class _HomePageState extends State<HomePage> {
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 600;
     final medium = width >= 600 && width < 840;
+    final plugins = PluginHost.instance.ready;
+    final navItems = _buildNavItems(plugins);
 
     if (compact) {
       return Scaffold(
@@ -154,17 +159,17 @@ class _HomePageState extends State<HomePage> {
         // NavigationBar（对齐简音 / Apple Music / YouTube Music 的移动端布局）。
         body: SafeArea(
           bottom: false,
-          child: _content(),
+          child: _content(navItems, plugins),
         ),
-        bottomNavigationBar: _bottomNav(context),
+        bottomNavigationBar: _bottomNav(context, navItems),
       );
     }
     return Scaffold(
       body: SafeArea(
         child: Row(
           children: [
-            if (medium) _rail(context) else _sidebar(context),
-            Expanded(child: _content()),
+            if (medium) _rail(context, navItems) else _sidebar(context, navItems, plugins),
+            Expanded(child: _content(navItems, plugins)),
           ],
         ),
       ),
@@ -172,7 +177,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 内容区：顶栏 + 页面 + 迷你播放条；页面受 maxWidth 约束居中留白。
-  Widget _content() {
+  Widget _content(List<_NavItemData> navItems, List<PluginEntry> plugins) {
+    final selected = navItems.indexWhere((n) => n.key == _tabKey);
+    final index = selected < 0 ? 0 : selected;
     return Column(
       children: [
         // MD3 large top app bar 的 action 行：位于状态栏下方 48dp 热区，
@@ -184,7 +191,7 @@ class _HomePageState extends State<HomePage> {
               const Spacer(),
               // 移动/无侧栏（<840）时顶部补账号入口；宽屏侧边栏已有用户卡片。
               // 账号属于在线插件能力：没有在线源插件时不渲染。
-              if (SourceHub.instance.hasOnlineSource &&
+              if (plugins.isNotEmpty &&
                   MediaQuery.sizeOf(context).width < 840) ...[
                 const _TopAccount(),
                 const SizedBox(width: 2),
@@ -199,8 +206,14 @@ class _HomePageState extends State<HomePage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1080),
               child: IndexedStack(
-                index: _tab,
-                children: [for (var i = 0; i < _items.length; i++) _pageAt(i)],
+                index: index,
+                children: [
+                  for (final item in navItems)
+                    KeyedSubtree(
+                      key: ValueKey('slot:${item.key}'),
+                      child: _pageFor(item, plugins),
+                    ),
+                ],
               ),
             ),
           ),
@@ -210,10 +223,10 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // —— Compact：悬浮胶囊底部导航（仅渲染可见页签）——
-  Widget _bottomNav(BuildContext context) {
+  // —— Compact：悬浮胶囊底部导航（本地 + 每个插件一个入口 + 设置）——
+  Widget _bottomNav(BuildContext context, List<_NavItemData> navItems) {
     final scheme = Theme.of(context).colorScheme;
-    final tabs = _visibleTabs;
+    final selected = navItems.indexWhere((n) => n.key == _tabKey);
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -227,14 +240,14 @@ class _HomePageState extends State<HomePage> {
           elevation: 0,
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
-          selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
-          onDestinationSelected: (i) => _select(tabs[i]),
+          selectedIndex: selected < 0 ? 0 : selected,
+          onDestinationSelected: (i) => _select(navItems[i].key),
           destinations: [
-            for (final i in tabs)
+            for (final item in navItems)
               NavigationDestination(
-                icon: Icon(_items[i].$1),
-                selectedIcon: Icon(_items[i].$2),
-                label: _shortLabels[i],
+                icon: Icon(item.icon),
+                selectedIcon: Icon(item.activeIcon),
+                label: _shortLabel(item),
               ),
           ],
         ),
@@ -242,32 +255,39 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // —— Medium：NavigationRail（仅渲染可见页签）——
-  Widget _rail(BuildContext context) {
+  // —— Medium：NavigationRail（本地 + 每个插件一个入口 + 设置）——
+  Widget _rail(BuildContext context, List<_NavItemData> navItems) {
     final scheme = Theme.of(context).colorScheme;
-    final tabs = _visibleTabs;
+    final selected = navItems.indexWhere((n) => n.key == _tabKey);
     return NavigationRail(
-      selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
-      onDestinationSelected: (i) => _select(tabs[i]),
+      selectedIndex: selected < 0 ? 0 : selected,
+      onDestinationSelected: (i) => _select(navItems[i].key),
       extended: false,
       leading: Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Icon(Icons.graphic_eq_rounded, size: 30, color: scheme.primary),
       ),
       destinations: [
-        for (final i in tabs)
+        for (final item in navItems)
           NavigationRailDestination(
-            icon: Icon(_items[i].$1),
-            selectedIcon: Icon(_items[i].$2),
-            label: Text(_items[i].$3),
+            icon: Icon(item.icon),
+            selectedIcon: Icon(item.activeIcon),
+            label: Text(item.label),
           ),
       ],
     );
   }
 
   // —— Expanded：常驻侧边栏（本地曲库 / 流媒体分组）——
-  Widget _sidebar(BuildContext context) {
+  Widget _sidebar(BuildContext context, List<_NavItemData> navItems,
+      List<PluginEntry> plugins) {
     final scheme = Theme.of(context).colorScheme;
+    final local = navItems.first;
+    final settings = navItems.last;
+    final pluginItems = [
+      for (final item in navItems)
+        if (item.key.startsWith(_pluginPrefix)) item,
+    ];
     return Container(
       width: 216,
       decoration: BoxDecoration(
@@ -292,18 +312,17 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           // —— 本地 ——
-          _navItem(0, _items[0].$1, _items[0].$2, _items[0].$3),
-          // —— 在线：由插件提供，插件不存在时整组不渲染（设置 → 插件）——
-          if (SourceHub.instance.hasOnlineSource) ...[
+          _navItem(local),
+          // —— 在线：每个就绪插件独占一个入口，插件缺席时整组不渲染 ——
+          if (pluginItems.isNotEmpty) ...[
             const _SectionLabel('流媒体'),
-            for (var i = 1; i <= 4; i++)
-              _navItem(i, _items[i].$1, _items[i].$2, _items[i].$3),
+            for (final item in pluginItems) _navItem(item),
           ],
           const Spacer(),
           // —— 设置：常驻，不随在线源消失 ——
-          _navItem(5, _items[5].$1, _items[5].$2, _items[5].$3),
+          _navItem(settings),
           const SizedBox(height: 6),
-          if (SourceHub.instance.hasOnlineSource)
+          if (plugins.isNotEmpty)
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: _SideUser(),
@@ -313,14 +332,14 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _navItem(int i, IconData icon, IconData active, String label) {
-    final selected = _tab == i;
+  Widget _navItem(_NavItemData item) {
+    final selected = _tabKey == item.key;
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => _select(i),
+        onTap: () => _select(item.key),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -330,14 +349,14 @@ class _HomePageState extends State<HomePage> {
           ),
           child: Row(
             children: [
-              Icon(selected ? active : icon,
+              Icon(selected ? item.activeIcon : item.icon,
                   size: 22,
                   color: selected
                       ? scheme.onPrimaryContainer
                       : scheme.onSurfaceVariant),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(label,
+                child: Text(item.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
