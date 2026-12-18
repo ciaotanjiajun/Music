@@ -96,13 +96,13 @@
 
 ## 更新日志与版本通道
 
-各版本的详细更新说明见 GitHub [Releases](https://github.com/ciaotanjiajun/music/releases)，tag 即版本号。发布按稳定版 / 测试版分开存放：**稳定版进 Releases，测试版只打 Tags**。
+各版本的详细更新说明见 GitHub [Releases](https://github.com/ciaotanjiajun/music/releases)，tag 即版本号。发布按稳定版 / 测试版分开：**正式版发普通 Release（Latest），测试版发 Pre-release**。
 
-- **正式版（稳定版）**：版本号只有日期 `YYYY.MM.DD`（tag `vYYYY.MM.DD`），发布为 GitHub Release 并附安装包等资产；应用内更新只认这种。
-- **测试版（debug）**：版本号在日期后加 `.1`（`YYYY.MM.DD.1`，tag `vYYYY.MM.DD.1`），**只打 Git Tag，不创建 GitHub Release**，因此不会出现在 Releases 列表，只在仓库 Tags 页可见。
+- **正式版（稳定版）**：版本号只有日期 `YYYY.MM.DD`（tag `vYYYY.MM.DD`），发布为普通 GitHub Release（非 prerelease，附安装包等资产，作为 Latest）；应用内正式版更新只认这种。
+- **测试版（debug）**：版本号在日期后加 `.1`（`YYYY.MM.DD.1`，tag `vYYYY.MM.DD.1`），发布为 **Pre-release**（`prerelease=true`，同样附构建资产，Releases 页带 Pre-release 标记，不影响 Latest）。
 - 关于页副标题直接标明当前通道，例如「版本 2026.12.18（正式版）」。
 - Android versionCode = `YYYYMMDD × 10 + (debug ? 1 : 0)`：正式版 `202612180`，同日测试版 `202612181`，保证升级序号单调。
-- 更新检查只读取 GitHub Releases 里的正式版 `vYYYY.MM.DD`；测试版 tag 与旧的四段序号 tag（`vYYYY.MM.DD.N`）只作为 Tags 留档，不进入在线更新通道。
+- 更新检查只读取 GitHub Releases：正式版客户端只认非 prerelease 的 `vYYYY.MM.DD`；debug 客户端额外认 `.1` 的 Pre-release；旧的四段序号 tag（`vYYYY.MM.DD.N`）只作为历史 Tags 留档，不视为可更新版本。
 - 升版使用 `_setup\set_version.ps1 -Channel release|debug [-Date yyyy.MM.dd]`，一条命令同步六处版本源（`pubspec.yaml`、`app_version.dart`、`setup.iss`、`apply_exe_meta.ps1`、`do_aot.bat`、`build-windows.yml`）。
 
 ## 编译与开发
