@@ -22,7 +22,10 @@ Flutter/flutter_export_environment.sh
 
 # 证书与私钥：绝不入库
 /_setup/codesign/*.pfx
+/_setup/codesign/*.jks
+/_setup/codesign/*.keystore
 /_setup/codesign/PASSWORD.txt
+/_setup/codesign/PASSWORD_ANDROID.txt
 
 # 大体积桩库副本（由 _setup/make_stub_libs.ps1 从 crates 缓存重建）
 /src/rust/vendor/msvc_stub_libs/*.lib

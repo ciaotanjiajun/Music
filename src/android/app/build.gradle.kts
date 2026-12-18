@@ -1,8 +1,23 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// 正式签名：读取 android/key.properties（不入库；模板 android/key.properties.example）。
+// 缺失时直接失败，绝不回退 debug 签名——否则打出来的「正式版」会被 debug 证书签名。
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (!keystorePropertiesFile.exists()) {
+    throw GradleException(
+        "缺少 android/key.properties：Android 正式签名配置不存在。" +
+            "参考 android/key.properties.example 补全（密钥库路径见 _setup\\codesign\\PASSWORD_ANDROID.txt）。"
+    )
+}
+keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 
 android {
     namespace = "com.example.cloud_player"
@@ -35,11 +50,19 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties["keyAlias"] as String
+            keyPassword = keystoreProperties["keyPassword"] as String
+            storeFile = file(keystoreProperties["storeFile"] as String)
+            storePassword = keystoreProperties["storePassword"] as String
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // 正式签名（release keystore，_setup/codesign/music-release.jks），不再用 debug 签名兜底。
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }

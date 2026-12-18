@@ -388,7 +388,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     style:
                         TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                 subtitle: Text(
-                    '版本 ${AppVersion.display}（build ${AppVersion.buildDate}.${AppVersion.buildNo}）\n'
+                    '版本 ${AppVersion.full}（${AppVersion.isDebug ? 'debug 版' : '正式版'}）\n'
                     '本地优先的音乐管理器 · 可自扩展流媒体源',
                     style: TextStyle(
                         fontSize: 12,
