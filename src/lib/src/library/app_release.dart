@@ -69,9 +69,9 @@ List<int> _appVersionSegments(String v) {
 ///
 /// - 跳过非 Map、`draft=true`、tag 不是「正式版 `vYYYY.MM.DD`」或「debug 版
 ///   `vYYYY.MM.DD.1`」的条目（插件 tag、旧序号 tag `v2026.12.18.9` 都被排除）；
-/// - [includeDebug] 为 false（正式版通道）：只认非 prerelease 的正式版 tag；
-/// - [includeDebug] 为 true（debug 版通道）：正式版与 debug 版都认（debug 版发布
-///   在 GitHub 上标 prerelease，但 debug 版客户端要能收到它）；
+/// - [includeDebug] 为 false（稳定版渠道）：只认非 prerelease 的正式版 tag；
+/// - [includeDebug] 为 true（测试版渠道）：正式版与预发布 tag 都认（预发布在
+///   GitHub 上标 prerelease，测试版客户端要能收到它）；
 /// - 不信任列表顺序，逐条比较版本号取最大；版本号相同的保留靠前那条；
 /// - 没有合格条目返回 null。
 Map<String, dynamic>? pickLatestAppRelease(

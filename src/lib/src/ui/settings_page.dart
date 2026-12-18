@@ -82,7 +82,8 @@ class _SettingsPageState extends State<SettingsPage> {
       _updateError = null;
     });
     try {
-      final info = await UpdateService.instance.fetchLatest();
+      final channel = context.read<AppSettings>().updateChannel;
+      final info = await UpdateService.instance.fetchLatest(channel: channel);
       if (!mounted) return;
       setState(() {
         _latest = (info != null &&
@@ -210,8 +211,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const PageHeader(title: '设置'),
         Expanded(
           child: ListView(
-            padding:
-                const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 32),
+            padding: const EdgeInsets.fromLTRB(kPageGutter, 4, kPageGutter, 32),
             children: [
               if (online) ...[
                 SettingsSectionCard(
@@ -383,6 +383,12 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                     ),
                     SettingsNavRow(
+                      icon: Icons.swap_vert_rounded,
+                      title: '更新渠道',
+                      value: api.isBetaUpdateChannel ? '测试版' : '稳定版',
+                      onTap: () => _showUpdateChannelSheet(context, api),
+                    ),
+                    SettingsNavRow(
                       icon: Icons.system_update_alt_rounded,
                       title: _updateTitle,
                       value: _updateValue,
@@ -409,8 +415,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         child: Align(
                           alignment: Alignment.centerLeft,
                           child: Text(_updateNotice!,
-                              style: TextStyle(
-                                  fontSize: 13, color: scheme.error)),
+                              style:
+                                  TextStyle(fontSize: 13, color: scheme.error)),
                         ),
                       ),
                     SettingsNavRow(
@@ -428,6 +434,79 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
       ],
+    );
+  }
+
+  void _showUpdateChannelSheet(BuildContext context, AppSettings api) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final scheme = Theme.of(sheetContext).colorScheme;
+        Widget option({
+          required String value,
+          required String title,
+          required String desc,
+        }) {
+          final selected = api.updateChannel == value;
+          return ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            selected: selected,
+            selectedTileColor: scheme.secondaryContainer.withValues(alpha: 0.5),
+            leading: Icon(
+              selected
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            title: Text(title,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text(desc,
+                style:
+                    TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+            onTap: () async {
+              Navigator.of(sheetContext).pop();
+              await api.setUpdateChannel(value);
+              if (mounted) {
+                setState(() {
+                  _latest = null;
+                  _updateError = null;
+                });
+              }
+            },
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('更新渠道',
+                    style: Theme.of(sheetContext)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                option(
+                  value: AppSettings.updateChannelStable,
+                  title: '稳定版',
+                  desc: '只接收正式版更新',
+                ),
+                option(
+                  value: AppSettings.updateChannelBeta,
+                  title: '测试版',
+                  desc: '提前接收预发布（Pre-release）更新',
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

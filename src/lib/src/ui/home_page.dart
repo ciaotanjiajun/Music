@@ -8,6 +8,7 @@ import '../app_version.dart';
 import '../framework/plugin/plugin_host.dart';
 import 'brand_mark.dart';
 import '../services/profile_store.dart';
+import '../services/app_settings.dart';
 import '../services/update_service.dart';
 import '../state/auth_controller.dart';
 import '../state/sleep_timer_controller.dart';
@@ -68,8 +69,8 @@ class _HomePageState extends State<HomePage> {
         for (final e in plugins)
           _NavItemData(_pluginKey(e), Icons.queue_music_outlined,
               Icons.queue_music_rounded, e.manifest.name),
-        const _NavItemData('settings', Icons.settings_outlined,
-            Icons.settings_rounded, '设置'),
+        const _NavItemData(
+            'settings', Icons.settings_outlined, Icons.settings_rounded, '设置'),
       ];
 
   String _shortLabel(_NavItemData item) => switch (item.key) {
@@ -87,7 +88,8 @@ class _HomePageState extends State<HomePage> {
       final source = e.source;
       if (e.id != id || source == null) continue;
       return PluginPage(
-        key: ValueKey('page:${e.id}:${e.manifest.version}:${identityHashCode(source)}'),
+        key: ValueKey(
+            'page:${e.id}:${e.manifest.version}:${identityHashCode(source)}'),
         source: source,
       );
     }
@@ -124,7 +126,8 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _silentUpdateCheck() async {
     try {
-      final info = await UpdateService.instance.fetchLatest();
+      final info = await UpdateService.instance
+          .fetchLatest(channel: AppSettings.instance.updateChannel);
       if (!mounted || info == null) return;
       if (!UpdateService.isNewer(info.version, AppVersion.full)) return;
       // 同一版本只提示一次，避免每次启动都弹。
@@ -169,7 +172,10 @@ class _HomePageState extends State<HomePage> {
       body: SafeArea(
         child: Row(
           children: [
-            if (medium) _rail(context, navItems) else _sidebar(context, navItems, plugins),
+            if (medium)
+              _rail(context, navItems)
+            else
+              _sidebar(context, navItems, plugins),
             Expanded(child: _content(navItems, plugins)),
           ],
         ),
@@ -600,8 +606,9 @@ class SleepTimerButton extends StatelessWidget {
           label: Text(label),
           style: compact
               ? TextButton.styleFrom(
-                  backgroundColor:
-                      active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+                  backgroundColor: active
+                      ? scheme.primaryContainer
+                      : scheme.surfaceContainerHigh,
                   foregroundColor:
                       active ? scheme.onPrimaryContainer : scheme.onSurface,
                   minimumSize: const Size(0, 44),
