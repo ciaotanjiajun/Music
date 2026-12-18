@@ -146,7 +146,8 @@ class UpdateService {
       // **续81**：不取第一条，扫描全部并按版本号取最大——GitHub 列表在两位数
       // 构建号（.10 vs .9）下不按版本排序，取第一条会漏掉真正最新版。
       // **续96**：双通道口径——正式版只认 `vYYYY.MM.DD`（非 prerelease）；
-      // debug 版本地额外认 `vYYYY.MM.DD.1`（GitHub 上标 prerelease）。
+      // debug 版本地额外认 `vYYYY.MM.DD.1`（续101 起测试版只打 Tag、不发 Release，
+      // 在线更新实际只命中正式版 Release；此处保留过滤以兼容旧列表数据）。
       final map = app_release.pickLatestAppRelease(
         compatible,
         includeDebug: AppVersion.isDebug,

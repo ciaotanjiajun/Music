@@ -1,15 +1,19 @@
-# 发布 GitHub Release（续67，续96 重写上传段）：建 release（已存在则复用）+ 逐个上传资产（同名旧资产先删）。
+# 发布脚本（续101）：GitHub 上稳定版与测试版分开存放——稳定版走 Releases，测试版只打 Tags。
 #
 # 用法（pwsh 7，必须在 pwsh 进程内用 & 调用，-File 方式传数组会摊成位置参数报错）：
+# 正式版（发 Release + 上传资产 + 标记 Latest）：
 #   & _setup\publish_release.ps1 -Tag v2026.12.18 -Title "音乐 2026.12.18" `
 #       -NotesFile 发布\release\notes-2026.12.18.md `
 #       -Assets @('发布\release\music-setup-2026.12.18.exe','发布\release\music-win64-2026.12.18.zip')
+# 测试版（只打 Tag，不发 Release，不传 -Assets）：
+#   & _setup\publish_release.ps1 -Tag v2026.12.18.1
 #
-# tag 约定（续96 双通道；更新通道靠它分流，别乱改）：
-#   主程序正式版  v<日期>           如 v2026.12.18     （非 prerelease）→ 正式版更新只认这种
-#   主程序 debug  v<日期>.1         如 v2026.12.18.1   （prerelease）  → debug 版更新才认
-#   插件          <id>-v<version>        如 netease-v2026.12.18.10       → 插件 checkUpdate 只认自己 id 的前缀
-#   旧的四段序号 tag（v2026.12.18.9 / .10）已弃用，程序会忽略。
+# tag 约定（双通道；更新通道靠它分流，别乱改）：
+#   主程序正式版  v<日期>    如 v2026.12.18   → GitHub Release（附构建资产，应用内更新只认这种）
+#   主程序测试版  v<日期>.1  如 v2026.12.18.1 → 只打 Git Tag（不发 Release，只在 Tags 页）
+#   插件正式版    <id>-v<日期>       如 netease-v2026.12.18
+#   插件测试版    <id>-v<日期>.1     如 netease-v2026.12.18.1 → 只打 Git Tag
+#   旧的四段序号 tag（v2026.12.18.9 / .10）已弃用，仅作为历史 tag 留档，程序会忽略。
 #
 # 为什么不是一条 Invoke-WebRequest 到底（续96 实测）：
 # - 当前网络到 api.github.com / uploads.github.com 会随机「远程主机强迫关闭连接」，所有 API 调用都要能重试；
@@ -20,10 +24,11 @@
 # 凭据：优先 $env:GITHUB_TOKEN；没有就用 git credential fill 从 Windows 凭据管理器取。
 param(
   [Parameter(Mandatory = $true)][string]$Tag,
-  [Parameter(Mandatory = $true)][string]$Title,
+  [string]$Title = '',
   [string]$Notes = '',
   [string]$NotesFile = '',
-  [Parameter(Mandatory = $true)][string[]]$Assets,
+  [string[]]$Assets = @(),
+  [string]$TargetCommitish = 'main',
   [string]$RateLimit = '150k',
   [int]$MaxTry = 12
 )
@@ -49,6 +54,12 @@ $h = @{
 }
 if ($NotesFile) {
   $Notes = [IO.File]::ReadAllText((Join-Path $root $NotesFile), [Text.Encoding]::UTF8)
+}
+
+$isTestTag = $Tag -match '^v\d{4}\.\d{1,2}\.\d{1,2}\.1$'
+$isStableTag = $Tag -match '^v\d{4}\.\d{1,2}\.\d{1,2}$'
+if (-not ($isTestTag -or $isStableTag)) {
+  throw "非法 tag '$Tag'：正式版应为 vYYYY.MM.DD，测试版应为 vYYYY.MM.DD.1（旧的四段序号已弃用）"
 }
 
 # 带重试的 GitHub API 调用（只把预期内的状态码当结果返回，其余状态码与网络异常都重试）
@@ -77,7 +88,30 @@ function Get-Assets {
   return @($resp.Content | ConvertFrom-Json)
 }
 
-# 1) 找 / 建 release
+# 0) 测试版（v<日期>.1）：只打 Git Tag，不创建 GitHub Release；只出现在仓库 Tags 页
+if ($isTestTag) {
+  $tr = Invoke-GhApi -Uri "https://api.github.com/repos/$repo/git/ref/tags/$Tag"
+  if ($tr.StatusCode -eq 200) {
+    Write-Host "TEST tag already exists tag=$Tag (no Release)"
+    return
+  }
+  if ($tr.StatusCode -ne 404) { throw "查询 tag 失败 HTTP $($tr.StatusCode): $($tr.Content)" }
+  $head = Invoke-GhApi -Uri "https://api.github.com/repos/$repo/commits/$TargetCommitish" -Accept @(200)
+  $sha = ($head.Content | ConvertFrom-Json).sha
+  $body = @{ ref = "refs/tags/$Tag"; sha = $sha } | ConvertTo-Json -Depth 5
+  $c = Invoke-GhApi -Method Post -Uri "https://api.github.com/repos/$repo/git/refs" -JsonBody $body -Accept @(200, 201, 422)
+  if ($c.StatusCode -eq 422) {
+    Write-Host "TEST tag already exists tag=$Tag (no Release)"
+  } else {
+    Write-Host "CREATED test tag $Tag -> $sha (no Release)"
+  }
+  return
+}
+
+if (-not $Title) { $Title = '音乐 ' + ($Tag -replace '^v', '') }
+if (-not $Assets -or $Assets.Count -eq 0) { throw '正式版发布必须提供 -Assets（测试版只打 Tag，不需要资产）' }
+
+# 1) 找 / 建 release（仅正式版）
 $r = Invoke-GhApi -Uri "https://api.github.com/repos/$repo/releases/tags/$Tag"
 if ($r.StatusCode -eq 200) {
   $rel = $r.Content | ConvertFrom-Json
