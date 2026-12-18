@@ -215,10 +215,10 @@ class _PlayerPageState extends State<PlayerPage> {
                         AppBar(
                           backgroundColor: Colors.transparent,
                           toolbarHeight: compact ? 44 : kToolbarHeight,
-                          centerTitle: compact,
+                          centerTitle: false,
                           automaticallyImplyLeading: false,
                           leadingWidth: 44,
-                          titleSpacing: compact ? 0 : 8,
+                          titleSpacing: compact ? 4 : 8,
                           leading: IconButton(
                             icon: Icon(compact
                                 ? Icons.expand_more_rounded
@@ -247,6 +247,8 @@ class _PlayerPageState extends State<PlayerPage> {
                                       FloatLyricService.instance.isOpen;
                                   return IconButton(
                                     tooltip: '悬浮歌词',
+                                    visualDensity:
+                                        compact ? VisualDensity.compact : null,
                                     icon: Icon(
                                       floating
                                           ? Icons.picture_in_picture_alt_rounded
@@ -271,7 +273,8 @@ class _PlayerPageState extends State<PlayerPage> {
                                 },
                               ),
                             ),
-                            // 红心 + 添加到歌单：宽屏(PC)放在 AppBar；窄屏(手机竖版)放在歌名行，避免出现两个。
+                            // 红心 + 添加到歌单：宽屏(PC)放在 AppBar；窄屏(手机竖版)放在歌名行。
+                            // 播放页只保留这一个「添加到歌单」入口，更多操作面板不再重复。
                             if (song.filePath == null && wide) ...[
                               LikeButton(songId: song.id, size: 26),
                               IconButton(
@@ -299,13 +302,23 @@ class _PlayerPageState extends State<PlayerPage> {
                             ],
                             IconButton(
                               tooltip: '播放列表',
+                              visualDensity:
+                                  compact ? VisualDensity.compact : null,
                               icon: const Icon(Icons.queue_music_rounded),
                               onPressed: () => showPlayQueue(context),
                             ),
                             IconButton(
                               tooltip: '更多操作',
+                              visualDensity:
+                                  compact ? VisualDensity.compact : null,
                               icon: const Icon(Icons.more_vert_rounded),
-                              onPressed: () => showSongActions(context, song),
+                              onPressed: () => showSongActions(
+                                context,
+                                song,
+                                // 在线曲目在歌名行已有独立入口；本地曲目工具行
+                                // 没有该按钮，保留更多面板这一处入口。
+                                includeAddToPlaylist: song.filePath != null,
+                              ),
                             ),
                           ],
                         ),

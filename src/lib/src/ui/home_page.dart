@@ -190,8 +190,9 @@ class _HomePageState extends State<HomePage> {
             children: [
               const Spacer(),
               // 移动/无侧栏（<840）时顶部补账号入口；宽屏侧边栏已有用户卡片。
-              // 账号属于在线插件能力：没有在线源插件时不渲染。
-              if (plugins.isNotEmpty &&
+              // 账号属于在线插件能力，只在当前页签本身是在线插件时显示；
+              // 本地曲库与设置页不展示登录头像。
+              if (_tabKey.startsWith(_pluginPrefix) &&
                   MediaQuery.sizeOf(context).width < 840) ...[
                 const _TopAccount(),
                 const SizedBox(width: 2),
@@ -314,15 +315,13 @@ class _HomePageState extends State<HomePage> {
           // —— 本地 ——
           _navItem(local),
           // —— 在线：每个就绪插件独占一个入口，插件缺席时整组不渲染 ——
-          if (pluginItems.isNotEmpty) ...[
-            const _SectionLabel('流媒体'),
-            for (final item in pluginItems) _navItem(item),
-          ],
+          for (final item in pluginItems) _navItem(item),
           const Spacer(),
           // —— 设置：常驻，不随在线源消失 ——
           _navItem(settings),
           const SizedBox(height: 6),
-          if (plugins.isNotEmpty)
+          // 账号卡片跟着当前在线插件页签走：本地/设置页不显示。
+          if (plugins.isNotEmpty && _tabKey.startsWith(_pluginPrefix))
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: _SideUser(),
@@ -369,28 +368,6 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// 侧边栏分组标题（如「流媒体」）。
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(26, 16, 16, 6),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.5,
-              color: scheme.onSurfaceVariant,
-            ),
       ),
     );
   }

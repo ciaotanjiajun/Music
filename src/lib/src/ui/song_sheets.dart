@@ -28,8 +28,13 @@ bool _isLikedPlaylist(String name) =>
     name.contains('喜欢的音乐') || name.endsWith('我喜欢');
 
 /// 歌曲「更多操作」面板：添加到歌单 / 歌曲信息 / 从歌单移除。
+///
+/// [includeAddToPlaylist] 供播放页关闭：播放页已有独立「添加到歌单」图标入口，
+/// 更多面板里不再重复出现同名入口。
 void showSongActions(BuildContext context, Song song,
-    {int? playlistId, bool ownPlaylist = false}) {
+    {int? playlistId,
+    bool ownPlaylist = false,
+    bool includeAddToPlaylist = true}) {
   final scheme = Theme.of(context).colorScheme;
   final lyric = context.read<LyricController>();
   final player = context.read<PlayerController>();
@@ -64,14 +69,15 @@ void showSongActions(BuildContext context, Song song,
                 Text(song.artistText, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
           const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.playlist_add_rounded),
-            title: const Text('添加到歌单'),
-            onTap: () {
-              Navigator.of(sheetCtx).pop();
-              showAddToPlaylist(context, song);
-            },
-          ),
+          if (includeAddToPlaylist)
+            ListTile(
+              leading: const Icon(Icons.playlist_add_rounded),
+              title: const Text('添加到歌单'),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                showAddToPlaylist(context, song);
+              },
+            ),
           if (song.filePath == null)
             ListTile(
               leading: const Icon(Icons.download_rounded),
