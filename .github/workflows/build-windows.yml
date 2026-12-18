@@ -58,8 +58,8 @@ jobs:
           $exe = 'src/build/windows/x64/runner/Release/music.exe'
           & $rcedit $exe `
             --set-icon '_setup/app_icon.ico' `
-            --set-file-version '2026.12.18' `
-            --set-product-version '2026.12.18' `
+            --set-file-version '2026.12.19' `
+            --set-product-version '2026.12.19' `
             --set-version-string 'ProductName' '音乐' `
             --set-version-string 'FileDescription' '音乐' `
             --set-version-string 'CompanyName' 'Rinagi' `
@@ -81,7 +81,7 @@ jobs:
           $release = Resolve-Path 'src/build/windows/x64/runner/Release'
           $out = 'dist'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $zip = Join-Path $out 'music-win64-2026.12.18.zip'
+          $zip = Join-Path $out 'music-win64-2026.12.19.zip'
           if (Test-Path $zip) { Remove-Item $zip -Force }
           Compress-Archive -Path "$release\*" -DestinationPath $zip -CompressionLevel Optimal
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + '  ' + (Get-Item $zip).Length
@@ -89,6 +89,6 @@ jobs:
       - name: Upload portable zip
         uses: actions/upload-artifact@v4
         with:
-          name: music-win64-2026.12.18
-          path: dist/music-win64-2026.12.18.zip
+          name: music-win64-2026.12.19
+          path: dist/music-win64-2026.12.19.zip
           if-no-files-found: error
