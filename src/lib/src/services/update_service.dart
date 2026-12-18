@@ -19,7 +19,8 @@ class UpdateException implements Exception {
 
 /// GitHub Release 里的一个附件。
 class UpdateAsset {
-  const UpdateAsset({required this.name, required this.url, required this.size});
+  const UpdateAsset(
+      {required this.name, required this.url, required this.size});
   final String name;
   final String url;
   final int size;
@@ -27,7 +28,9 @@ class UpdateAsset {
   String get sizeText {
     if (size <= 0) return '';
     final mb = size / 1024 / 1024;
-    return mb >= 1 ? '${mb.toStringAsFixed(1)} MB' : '${(size / 1024).round()} KB';
+    return mb >= 1
+        ? '${mb.toStringAsFixed(1)} MB'
+        : '${(size / 1024).round()} KB';
   }
 }
 
@@ -99,8 +102,13 @@ class UpdateService {
 
   static const String _ua = 'Music-Desktop';
 
-  /// 拉取最新正式版。失败抛 [UpdateException]，调用方自行决定是否提示。
+  /// 拉取当前渠道最新的可用版本。
+  ///
+  /// [channel] 为 `stable` 时只接收正式 Release；为 `beta` 时同时接收
+  /// Pre-release（测试版 tag `vYYYY.MM.DD.1`）。默认稳定版。
+  /// 失败抛 [UpdateException]，调用方自行决定是否提示。
   Future<UpdateInfo?> fetchLatest({
+    String channel = 'stable',
     Duration timeout = const Duration(seconds: 8),
   }) async {
     final client = http.Client();
@@ -146,10 +154,10 @@ class UpdateService {
       // **续81**：不取第一条，扫描全部并按版本号取最大——GitHub 列表在两位数
       // 构建号（.10 vs .9）下不按版本排序，取第一条会漏掉真正最新版。
       // **续96**：双通道口径——正式版只认 `vYYYY.MM.DD`（非 prerelease）；
-      // debug 版本地额外认 `vYYYY.MM.DD.1`（GitHub 上标 prerelease 的 Pre-release 通道）。
+      // 测试版渠道额外认 `vYYYY.MM.DD.1`（GitHub 上标 prerelease 的预发布通道）。
       final map = app_release.pickLatestAppRelease(
         compatible,
-        includeDebug: AppVersion.isDebug,
+        includeDebug: channel == 'beta',
       );
       if (map == null) {
         // 仓库里有正式版，但还没有当前平台的安装包：不向用户虚报新版本。
@@ -198,8 +206,7 @@ class UpdateService {
   ///
   /// 与 `framework\plugin\plugin_release.dart` 的 `isAppReleaseTag` 同一条判据；
   /// 这里留一份是因为 `update_service.dart` 不依赖插件层。
-  static bool isAppReleaseTag(String tag) =>
-      app_release.isAppReleaseTag(tag);
+  static bool isAppReleaseTag(String tag) => app_release.isAppReleaseTag(tag);
 
   /// 四段 CalVer 逐段数字比较：>0 表示 [remote] 更新。
   static int compare(String remote, String local) =>
@@ -214,9 +221,11 @@ class UpdateService {
     void Function(int received, int total)? onProgress,
     Duration timeout = const Duration(minutes: 10),
   }) async {
-    final dirPath = _join(ProfileStore.instance.rootPath.isNotEmpty
-        ? ProfileStore.instance.rootPath
-        : Directory.systemTemp.path, 'update');
+    final dirPath = _join(
+        ProfileStore.instance.rootPath.isNotEmpty
+            ? ProfileStore.instance.rootPath
+            : Directory.systemTemp.path,
+        'update');
     final dir = Directory(dirPath);
     if (!dir.existsSync()) dir.createSync(recursive: true);
 
@@ -306,6 +315,7 @@ class UpdateService {
     return Process.start(setup.path, args, mode: mode);
   }
 
-  static String _join(String a, String b) =>
-      a.endsWith(r'\') || a.endsWith('/') ? '$a$b' : '$a${Platform.pathSeparator}$b';
+  static String _join(String a, String b) => a.endsWith(r'\') || a.endsWith('/')
+      ? '$a$b'
+      : '$a${Platform.pathSeparator}$b';
 }

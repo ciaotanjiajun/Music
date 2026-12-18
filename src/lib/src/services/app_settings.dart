@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../app_version.dart';
 import '../library/local_search_history.dart' as search_history;
 import '../library/lyric_font_size.dart';
 import 'profile_store.dart';
@@ -36,6 +37,11 @@ class AppSettings extends ChangeNotifier {
   static const _kCloseToTray = 'app_close_to_tray';
   static const _kLocalSearchHistory = 'app_local_search_history';
   static const _kMixAudio = 'app_mix_audio';
+  static const _kUpdateChannel = 'app_update_channel';
+
+  /// 更新渠道取值：稳定版只认正式 Release；测试版同时接收 Pre-release。
+  static const String updateChannelStable = 'stable';
+  static const String updateChannelBeta = 'beta';
 
   int _qualityBr = 320000;
   bool _smartFade = true;
@@ -58,6 +64,8 @@ class AppSettings extends ChangeNotifier {
   bool _closeToTray = true;
   List<String> _localSearchHistory = const <String>[];
   bool _mixAudio = false;
+  String _updateChannel =
+      AppVersion.isDebug ? updateChannelBeta : updateChannelStable;
 
   /// 播放音质（码率上限，无损 = 999000）。
   int get qualityBr => _qualityBr;
@@ -124,6 +132,13 @@ class AppSettings extends ChangeNotifier {
   /// 双方混在一起；关闭时按系统默认抢占焦点（对方暂停）。
   bool get simultaneousPlayback => _mixAudio;
 
+  /// 更新渠道：`stable` 稳定版（只认正式 Release）/ `beta` 测试版（含 Pre-release）。
+  String get updateChannel => _updateChannel == updateChannelBeta
+      ? updateChannelBeta
+      : updateChannelStable;
+
+  bool get isBetaUpdateChannel => updateChannel == updateChannelBeta;
+
   Future<void> load() async {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
@@ -148,6 +163,11 @@ class AppSettings extends ChangeNotifier {
     _coverSpin = p.getBool(_kCoverSpin) ?? true;
     _closeToTray = p.getBool(_kCloseToTray) ?? true;
     _mixAudio = p.getBool(_kMixAudio) ?? false;
+    final savedChannel = p.getString(_kUpdateChannel);
+    _updateChannel = savedChannel == updateChannelBeta ||
+            (savedChannel == null && AppVersion.isDebug)
+        ? updateChannelBeta
+        : updateChannelStable;
     _localSearchHistory = search_history
         .decodeLocalSearchHistory(p.getString(_kLocalSearchHistory));
   }
@@ -270,6 +290,15 @@ class AppSettings extends ChangeNotifier {
     if (_mixAudio == v) return;
     _mixAudio = v;
     await ProfileStore.instance.setBool(_kMixAudio, v);
+    notifyListeners();
+  }
+
+  Future<void> setUpdateChannel(String v) async {
+    final next =
+        v == updateChannelBeta ? updateChannelBeta : updateChannelStable;
+    if (_updateChannel == next) return;
+    _updateChannel = next;
+    await ProfileStore.instance.setString(_kUpdateChannel, next);
     notifyListeners();
   }
 
