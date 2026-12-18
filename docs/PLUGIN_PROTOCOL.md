@@ -72,5 +72,5 @@ await musicHost.request({ url, method, headers, body })
 ## 5. 运行与验证
 
 - 正式测试：`src/test/js_plugin_runtime_test.dart` 的内联夹具测试 QuickJS 协议装载（需设置 `LIBQUICKJSC_TEST_PATH` 指向 `quickjs_c_bridge_plugin.dll`，未设置时跳过）；真实网易云脚本的联网集成测试在检出独立插件仓库后运行（可用 `MUSIC_NETEASE_PLUGIN_PATH` 指定脚本）。
-- 官方插件仓库：[`ciaotanjiajun/music-plugins`](https://github.com/ciaotanjiajun/music-plugins)，源码 `plugins/netease/plugin.js`；推送 `main` 后自动发布 Release 资产 `netease.js`，主程序宿主的官方安装/更新地址指向该仓库。
+- 官方插件仓库：[`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)，源码 `plugins/netease/plugin.js`；推送 `main` 后自动发布 Release 资产 `netease.js`，主程序宿主的官方安装/更新地址指向该仓库。
 - Android 播放地址优先使用 HTTPS（网易云 CDN 支持），并保留 `android:usesCleartextTraffic="true"` 兼容其它源的 HTTP 流。

@@ -178,7 +178,7 @@ module.exports = {
       skip: skipReason != false
           ? skipReason
           : (_locateNeteasePlugin() == null
-              ? '未检出独立插件仓库（music-plugins）'
+              ? '未检出独立插件仓库（music-plugin-netease）'
               : false));
 
   test('PluginManifest.parseScript 拒绝普通脚本和 HTML 错误页', () {
