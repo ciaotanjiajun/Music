@@ -137,27 +137,31 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                         const SizedBox(height: 6),
                         LayoutBuilder(
                           builder: (context, box) {
-                            const gap = 8.0;
-                            final size = ((box.maxWidth - gap * 5) / 6)
-                                .clamp(38.0, 50.0);
+                            // 六等分轨道，圆心严格等距；圆径统一，选中只换填充色。
+                            final cell = box.maxWidth / 6;
+                            final size = (cell - 6).clamp(36.0, 46.0);
                             return Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 for (final m in _presets)
-                                  _timeCircle(
-                                    minutes: m,
-                                    size: size,
-                                    selected: !_customSelected &&
-                                        _selectedMinutes == m,
-                                    onTap: () {
-                                      final t =
-                                          context.read<SleepTimerController>();
-                                      setState(() {
-                                        _selectedMinutes = m;
-                                        _customSelected = false;
-                                      });
-                                      t.startCountdown(Duration(minutes: m));
-                                    },
+                                  Expanded(
+                                    child: Center(
+                                      child: _timeCircle(
+                                        minutes: m,
+                                        size: size,
+                                        selected: !_customSelected &&
+                                            _selectedMinutes == m,
+                                        onTap: () {
+                                          final t = context
+                                              .read<SleepTimerController>();
+                                          setState(() {
+                                            _selectedMinutes = m;
+                                            _customSelected = false;
+                                          });
+                                          t.startCountdown(
+                                              Duration(minutes: m));
+                                        },
+                                      ),
+                                    ),
                                   ),
                               ],
                             );
@@ -409,16 +413,12 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
             color: selected
                 ? scheme.primaryContainer
                 : scheme.surfaceContainerHighest,
-            border: Border.all(
-              color: selected ? scheme.primary : Colors.transparent,
-              width: 1.6,
-            ),
           ),
           child: Text(
             '$minutes',
             style: TextStyle(
               fontSize: 14,
-              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+              fontWeight: FontWeight.w700,
               color: selected
                   ? scheme.onPrimaryContainer
                   : scheme.onSurfaceVariant,
