@@ -22,7 +22,7 @@ class PluginsPage extends StatefulWidget {
   State<PluginsPage> createState() => _PluginsPageState();
 }
 
-enum _InstallOrigin { local, url, official }
+enum _InstallOrigin { local, url }
 
 class _PluginsPageState extends State<PluginsPage> {
   List<PluginEntry> _entries = const [];
@@ -366,9 +366,6 @@ class _PluginsPageState extends State<PluginsPage> {
                 case _InstallOrigin.url:
                   _importUrl();
                   break;
-                case _InstallOrigin.official:
-                  _installOfficial();
-                  break;
               }
             },
             itemBuilder: (ctx) => const [
@@ -389,16 +386,6 @@ class _PluginsPageState extends State<PluginsPage> {
                     Icon(Icons.link_rounded, size: 20),
                     SizedBox(width: 12),
                     Text('从地址导入 .js'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: _InstallOrigin.official,
-                child: Row(
-                  children: [
-                    Icon(Icons.verified_rounded, size: 20),
-                    SizedBox(width: 12),
-                    Text('安装官方网易云插件'),
                   ],
                 ),
               ),

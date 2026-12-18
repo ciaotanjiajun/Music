@@ -1,4 +1,4 @@
-package com.example.cloud_player
+package com.rinagi.music
 
 import android.Manifest
 import android.app.Activity
