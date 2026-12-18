@@ -1,14 +1,11 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 /// 品牌标识（Brand Mark）＝**应用图标本体**，任何尺寸都由同一段几何绘制。
 ///
-/// 2026-12-19 视觉焕新：极光音符。
-/// - 深夜靛紫圆角底（#2B2064 → #191234 → #0B091B）+ 左上紫光 / 右下青光；
-/// - 紫 → 粉 → 青渐变的双符干音符，带柔和投影与光晕；
-/// - 几何与 `_setup\make_icon.ps1` / Android 自适应前景（同一张 1024 母版导出）对齐。
+/// 2026-12-19 简约版：纯色圆角底 + 单色双符干音符，无渐变、无光晕、无投影。
+/// 几何与 `_setup\make_icon.ps1` / Android 自适应前景（同一张 1024 母版导出）对齐。
 ///
 /// 用 CustomPainter 而不是贴图：应用内任意 dp 都矢量清晰，也不会出现
 /// 「桌面一套、安卓一套、应用内又是另一套」的漂移。
@@ -20,6 +17,9 @@ class BrandMark extends StatelessWidget {
 
   /// true = 圆角方形品牌块（默认，跟启动器图标一致）；false = 只画音符本体（透明底）。
   final bool square;
+
+  /// 品牌主色：Material 3 基准紫。
+  static const Color brandColor = Color(0xFF6750A4);
 
   @override
   Widget build(BuildContext context) {
@@ -86,86 +86,10 @@ class _BrandPainter extends CustomPainter {
 
     if (square) {
       final bg = RRect.fromRectAndRadius(rect, Radius.circular(s * 0.2265));
-      final shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          Color(0xFF2B2064),
-          Color(0xFF191234),
-          Color(0xFF0B091B),
-        ],
-        stops: [0.0, 0.52, 1.0],
-      ).createShader(rect);
-      canvas.drawRRect(bg, Paint()..shader = shader);
-
-      canvas.save();
-      canvas.clipRRect(bg);
-      // 左上紫色柔光
-      final g1 = Rect.fromCircle(
-          center: Offset(s * 0.28, s * 0.24), radius: s * 0.58);
-      canvas.drawCircle(
-        g1.center,
-        g1.width / 2,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [
-              const Color(0xFF8B5CF6).withValues(alpha: 0.42),
-              const Color(0xFF8B5CF6).withValues(alpha: 0.0),
-            ],
-            stops: const [0.0, 1.0],
-          ).createShader(g1),
-      );
-      // 右下青色柔光
-      final g2 = Rect.fromCircle(
-          center: Offset(s * 0.78, s * 0.82), radius: s * 0.50);
-      canvas.drawCircle(
-        g2.center,
-        g2.width / 2,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [
-              const Color(0xFF22D3EE).withValues(alpha: 0.28),
-              const Color(0xFF22D3EE).withValues(alpha: 0.0),
-            ],
-            stops: const [0.0, 1.0],
-          ).createShader(g2),
-      );
-      canvas.restore();
+      canvas.drawRRect(bg, Paint()..color = BrandMark.brandColor);
     }
 
-    final note = brandNotePath(s);
-    // 柔光
-    canvas.drawPath(
-      note,
-      Paint()
-        ..color = const Color(0xFFA78BFA).withValues(alpha: 0.38)
-        ..maskFilter = ui.MaskFilter.blur(BlurStyle.normal, s * 0.045),
-    );
-    // 投影
-    canvas.save();
-    canvas.translate(0, s * 0.022);
-    canvas.drawPath(
-      note,
-      Paint()
-        ..color = const Color(0xFF060412).withValues(alpha: 0.42)
-        ..maskFilter = ui.MaskFilter.blur(BlurStyle.normal, s * 0.022),
-    );
-    canvas.restore();
-
-    // 渐变本体
-    final noteRect = Rect.fromLTRB(
-        s * 0.215, s * 0.168, s * 0.780, s * 0.797);
-    final noteShader = const LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [
-        Color(0xFFD8B4FE),
-        Color(0xFFF472B6),
-        Color(0xFF38BDF8),
-      ],
-      stops: [0.0, 0.48, 1.0],
-    ).createShader(noteRect);
-    canvas.drawPath(note, Paint()..shader = noteShader);
+    canvas.drawPath(brandNotePath(s), Paint()..color = Colors.white);
   }
 
   @override

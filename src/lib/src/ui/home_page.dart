@@ -318,19 +318,17 @@ class _HomePageState extends State<HomePage> {
           // —— 在线：每个就绪插件独占一个入口，插件缺席时整组不渲染 ——
           for (final item in pluginItems) _navItem(item),
           const Spacer(),
-          // —— 设置：常驻，不随在线源/账号卡出现与否而上下跳 ——
-          _navItem(settings),
-          const SizedBox(height: 8),
-          // 账号卡只在在线插件页出现；高度固定占位，保证「设置」永远在同一条线上。
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: SizedBox(
-              height: 54,
-              child: plugins.isNotEmpty && _tabKey.startsWith(_pluginPrefix)
-                  ? const _SideUser()
-                  : null,
+          // —— 账号卡：只属于在线播放源，只在插件页出现，且位于设置上方 ——
+          if (plugins.isNotEmpty && _tabKey.startsWith(_pluginPrefix)) ...[
+            const SizedBox(height: 8),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: SizedBox(height: 54, child: _SideUser()),
             ),
-          ),
+          ],
+          // —— 设置：常驻最底部，账号卡出现与否都不改变它的位置 ——
+          _navItem(settings),
+          const SizedBox(height: 16),
         ],
       ),
     );
