@@ -14,7 +14,7 @@ import '../ipc/json_rpc.dart';
 /// /**
 ///  * @id netease
 ///  * @name 网易云音乐
-///  * @version 2026.12.18.5
+///  * @version 2026.12.18.6
 ///  * @description 网易云音乐在线源
 ///  * @author ciaotanjiajun
 ///  * @homepage https://github.com/ciaotanjiajun/music
@@ -117,11 +117,12 @@ class PluginManifest {
         if (description.isNotEmpty) 'description': description,
         if (author != null && author!.isNotEmpty) 'author': author,
         if (homepage != null && homepage!.isNotEmpty) 'homepage': homepage,
-        if (updateKind != null) 'update': {
-          'kind': updateKind,
-          'repo': updateRepo,
-          'asset': updateAsset,
-        },
+        if (updateKind != null)
+          'update': {
+            'kind': updateKind,
+            'repo': updateRepo,
+            'asset': updateAsset,
+          },
         if (updateUrl != null && updateUrl!.isNotEmpty) 'updateUrl': updateUrl,
         if (minAppVersion != null && minAppVersion!.isNotEmpty)
           'minAppVersion': minAppVersion,

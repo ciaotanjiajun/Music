@@ -64,8 +64,8 @@ class _PluginsPageState extends State<PluginsPage> {
       final entry =
           await PluginHost.instance.installScript(script, fileName: name);
       if (!mounted) return;
-      setState(() => _notice =
-          '已安装 ${entry.manifest.name} ${entry.manifest.version}');
+      setState(() =>
+          _notice = '已安装 ${entry.manifest.name} ${entry.manifest.version}');
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice = '安装失败：$e');
@@ -84,8 +84,8 @@ class _PluginsPageState extends State<PluginsPage> {
     try {
       final entry = await PluginHost.instance.installScriptUrl(trimmed);
       if (!mounted) return;
-      setState(() => _notice =
-          '已安装 ${entry.manifest.name} ${entry.manifest.version}');
+      setState(() =>
+          _notice = '已安装 ${entry.manifest.name} ${entry.manifest.version}');
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice = '在线导入失败：$e');
@@ -102,12 +102,11 @@ class _PluginsPageState extends State<PluginsPage> {
     try {
       final entry = await PluginHost.instance.installOfficialPlugin();
       if (!mounted) return;
-      setState(() => _notice =
-          '已安装 ${entry.manifest.name} ${entry.manifest.version}');
+      setState(() =>
+          _notice = '已安装 ${entry.manifest.name} ${entry.manifest.version}');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _notice =
-          '官方插件安装失败：$e\n可改用「＋ → 从地址导入」或「从文件导入」安装 .js 脚本');
+      setState(() => _notice = '官方插件安装失败：$e\n可改用「＋ → 从地址导入」或「从文件导入」安装 .js 脚本');
     } finally {
       await _reload();
     }
@@ -132,8 +131,9 @@ class _PluginsPageState extends State<PluginsPage> {
     try {
       final v = await PluginHost.instance.checkUpdate(e);
       if (!mounted) return;
-      setState(() => _notice =
-          v == null ? '${e.manifest.name} 已是最新（${e.manifest.version}）' : '发现 ${e.manifest.name} $v');
+      setState(() => _notice = v == null
+          ? '${e.manifest.name} 已是最新（${e.manifest.version}）'
+          : '发现 ${e.manifest.name} $v');
     } catch (err) {
       if (mounted) setState(() => _notice = '检查失败：$err');
     } finally {
@@ -188,7 +188,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 title: const Text('同时删除插件数据', style: TextStyle(fontSize: 13)),
                 subtitle: Text(
                   purge ? '登录态与缓存将被清除，重装后需重新登录' : '保留登录态与缓存，重装后仍是登录状态',
-                  style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                  style:
+                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                 ),
               ),
             ],
@@ -420,9 +421,11 @@ class _PluginsPageState extends State<PluginsPage> {
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: [
           Text(
-            '插件是可独立分发的 JavaScript 脚本（.js），由 QuickJS 引擎在 Windows 与 Android 上动态加载，'
-            '主程序不打包任何在线音源。导入后会自动生成插件目录与清单，可随时开关、更新、卸载。',
-            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.6),
+            '插件是跨平台的 JavaScript 脚本（.js），由 QuickJS 在 Windows 与 Android 上动态加载，'
+            '主程序不打包任何在线音源。每个源装在自己的独立文件夹 plugins/<id>/ 里'
+            '（plugin.js、manifest.json、state.json），两端目录结构一致；可随时开关、更新、卸载。',
+            style: text.bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant, height: 1.6),
           ),
           if (_busy) ...[
             const SizedBox(height: 12),
@@ -521,7 +524,8 @@ class _PluginsPageState extends State<PluginsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('还没有安装任何插件',
-                        style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                        style: text.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700)),
                     const SizedBox(height: 8),
                     Text(
                       '在线音乐能力由插件提供。装一个在线源插件，侧边栏才会出现'
@@ -609,7 +613,7 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            'v${m.version} · JavaScript 插件 · ${m.id}',
+            'v${m.version} · JavaScript 插件 · 文件夹 plugins/${m.id}/',
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
           if (m.description.isNotEmpty) ...[
@@ -641,8 +645,7 @@ class _PluginsPageState extends State<PluginsPage> {
           ],
           if (e.error != null) ...[
             const SizedBox(height: 8),
-            Text(e.error!,
-                style: TextStyle(fontSize: 12, color: scheme.error)),
+            Text(e.error!, style: TextStyle(fontSize: 12, color: scheme.error)),
           ],
           const SizedBox(height: 6),
           Row(
@@ -651,8 +654,7 @@ class _PluginsPageState extends State<PluginsPage> {
                 TextButton.icon(
                   onPressed: _busy ? null : () => _checkUpdate(e),
                   icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-                  label: const Text('检查更新',
-                      style: TextStyle(fontSize: 12)),
+                  label: const Text('检查更新', style: TextStyle(fontSize: 12)),
                 ),
               if (e.availableUpdate != null)
                 Padding(

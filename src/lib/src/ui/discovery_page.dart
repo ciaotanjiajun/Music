@@ -38,9 +38,10 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     });
     final api = context.read<MusicSource>();
     final loggedIn = context.read<AuthController>().isLoggedIn;
+    const requestTimeout = Duration(seconds: 15);
     if (loggedIn) {
       try {
-        _daily = await api.dailySongs();
+        _daily = await api.dailySongs().timeout(requestTimeout);
       } catch (e) {
         _error = '每日推荐加载失败：$e';
       }
@@ -50,8 +51,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     }
     try {
       _recommend = loggedIn
-          ? await api.recommendPlaylists()
-          : await api.hotPlaylists();
+          ? await api.recommendPlaylists().timeout(requestTimeout)
+          : await api.hotPlaylists().timeout(requestTimeout);
     } catch (_) {
       // 推荐歌单失败不阻塞整体页面。
     }
@@ -307,10 +308,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(12),
                         child: sourceImage(song.coverUrl,
-                            width: 48, height: 48, fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(
-                                Icons.music_note_rounded,
-                                size: 32)),
+                            width: 48,
+                            height: 48,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) =>
+                                const Icon(Icons.music_note_rounded, size: 32)),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -323,7 +325,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontSize: 12, color: scheme.onSurfaceVariant)),
+                                    fontSize: 12,
+                                    color: scheme.onSurfaceVariant)),
                           ],
                         ),
                       ),
@@ -334,7 +337,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  fontSize: 12, color: scheme.onSurfaceVariant)),
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant)),
                         ),
                       SizedBox(
                         width: 64,
@@ -408,4 +412,3 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     );
   }
 }
-

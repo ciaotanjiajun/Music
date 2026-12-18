@@ -1,5 +1,5 @@
 /// 本地曲目的「更多」菜单：下一首播放 / 添加到播放队列 / 添加到歌单 /
-/// 新建歌单并添加 / 歌词文件 / 歌曲信息。
+/// 歌词文件 / 歌曲信息。添加到歌单统一入口：一个面板里列出歌单，右上角新建。
 ///
 /// 为什么不直接做右键 ContextMenu：Flutter 桌面右键要自己拦 secondary tap，
 /// 而曲目行本身是可点播放的；用行尾「⋯」按钮 + 底部弹层更稳、也更好让用户发现。
@@ -34,72 +34,69 @@ Future<void> showLocalTrackMenu(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    tracks.length == 1 ? tracks.first.title : '${tracks.length} 首曲目',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tracks.length == 1
+                          ? tracks.first.title
+                          : '${tracks.length} 首曲目',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                ),
-                if (tracks.length > 1)
-                  Text('${tracks.length} 首',
-                      style: TextStyle(
-                          fontSize: 12, color: scheme.onSurfaceVariant)),
-              ],
+                  if (tracks.length > 1)
+                    Text('${tracks.length} 首',
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant)),
+                ],
+              ),
             ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.playlist_play_rounded),
-            title: const Text('下一首播放'),
-            subtitle: Text(
-              tracks.length == 1
-                  ? '排到当前曲之后，不打断正在播的'
-                  : '${tracks.length} 首按顺序排到当前曲之后',
-            ),
-            onTap: () => Navigator.of(sheetCtx).pop('next'),
-          ),
-          ListTile(
-            key: const ValueKey('local-menu-add-queue'),
-            leading: const Icon(Icons.queue_music_rounded),
-            title: const Text('添加到播放队列'),
-            subtitle: Text(
-              tracks.length == 1
-                  ? '加到队列末尾，不打断正在播的'
-                  : '${tracks.length} 首按顺序加到队列末尾',
-            ),
-            onTap: () => Navigator.of(sheetCtx).pop('queue'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.playlist_add_rounded),
-            title: const Text('添加到歌单…'),
-            subtitle: const Text('已存在会自动跳过'),
-            onTap: () => Navigator.of(sheetCtx).pop('add'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.playlist_add_circle_outlined),
-            title: const Text('新建歌单并添加'),
-            onTap: () => Navigator.of(sheetCtx).pop('new'),
-          ),
-          if (tracks.length == 1)
             ListTile(
-              leading: const Icon(Icons.lyrics_outlined),
-              title: const Text('歌词文件…'),
-              subtitle: const Text('为这首歌指定外部 .lrc / .txt 歌词'),
-              onTap: () => Navigator.of(sheetCtx).pop('lyric'),
+              leading: const Icon(Icons.playlist_play_rounded),
+              title: const Text('下一首播放'),
+              subtitle: Text(
+                tracks.length == 1
+                    ? '排到当前曲之后，不打断正在播的'
+                    : '${tracks.length} 首按顺序排到当前曲之后',
+              ),
+              onTap: () => Navigator.of(sheetCtx).pop('next'),
             ),
-          if (tracks.length == 1)
             ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: const Text('歌曲信息'),
-              subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
-              onTap: () => Navigator.of(sheetCtx).pop('info'),
+              key: const ValueKey('local-menu-add-queue'),
+              leading: const Icon(Icons.queue_music_rounded),
+              title: const Text('添加到播放队列'),
+              subtitle: Text(
+                tracks.length == 1
+                    ? '加到队列末尾，不打断正在播的'
+                    : '${tracks.length} 首按顺序加到队列末尾',
+              ),
+              onTap: () => Navigator.of(sheetCtx).pop('queue'),
             ),
-          const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.playlist_add_rounded),
+              title: const Text('添加到歌单…'),
+              subtitle: const Text('已存在会自动跳过'),
+              onTap: () => Navigator.of(sheetCtx).pop('add'),
+            ),
+            if (tracks.length == 1)
+              ListTile(
+                leading: const Icon(Icons.lyrics_outlined),
+                title: const Text('歌词文件…'),
+                subtitle: const Text('为这首歌指定外部 .lrc / .txt 歌词'),
+                onTap: () => Navigator.of(sheetCtx).pop('lyric'),
+              ),
+            if (tracks.length == 1)
+              ListTile(
+                leading: const Icon(Icons.info_outline_rounded),
+                title: const Text('歌曲信息'),
+                subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
+                onTap: () => Navigator.of(sheetCtx).pop('info'),
+              ),
+            const SizedBox(height: 8),
           ],
         ),
       ),
@@ -146,75 +143,24 @@ Future<void> showLocalTrackMenu(
     return;
   }
 
-  if (action != 'add' && action != 'new') return;
+  if (action != 'add') return;
   final svc = LocalPlaylistService.instance;
   await svc.ensureLoaded();
   if (!context.mounted) return;
-  if (action == 'new') {
-    await _createPlaylistAndAdd(context, svc, tracks);
-  } else {
-    await _addToExistingPlaylist(context, svc, tracks);
-  }
+  await _addToPlaylistFlow(context, svc, tracks);
 }
 
-/// 多选等入口直接打开「加入歌单」选择：添加到已有歌单 / 新建歌单并添加。
+/// 多选等入口直接打开统一的「添加到歌单」面板：已有歌单列表 + 右上角新建歌单。
 /// 返回值表示是否真的执行了一个动作（用于曲库页退出多选）；取消返回 false。
 Future<bool> showLocalTracksToPlaylistSheet(
   BuildContext context,
   List<LocalTrack> tracks,
 ) async {
   if (tracks.isEmpty) return false;
-  final scheme = Theme.of(context).colorScheme;
-  final action = await showModalBottomSheet<String>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheetCtx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    tracks.length == 1 ? '加入歌单' : '将 ${tracks.length} 首加入歌单',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text('${tracks.length} 首',
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-              ],
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.playlist_add_rounded),
-            title: const Text('添加到已有歌单…'),
-            subtitle: const Text('已存在会自动跳过'),
-            onTap: () => Navigator.of(sheetCtx).pop('add'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.playlist_add_circle_outlined),
-            title: const Text('新建歌单并添加'),
-            onTap: () => Navigator.of(sheetCtx).pop('new'),
-          ),
-          const SizedBox(height: 8),
-        ],
-      ),
-    ),
-  );
-  if (action == null || !context.mounted) return false;
   final svc = LocalPlaylistService.instance;
   await svc.ensureLoaded();
   if (!context.mounted) return false;
-  if (action == 'new') {
-    return _createPlaylistAndAdd(context, svc, tracks);
-  }
-  if (action == 'add') {
-    return _addToExistingPlaylist(context, svc, tracks);
-  }
-  return false;
+  return _addToPlaylistFlow(context, svc, tracks);
 }
 
 Future<bool> _createPlaylistAndAdd(
@@ -240,14 +186,20 @@ Future<bool> _createPlaylistAndAdd(
   return true;
 }
 
-Future<bool> _addToExistingPlaylist(
+enum _PlaylistPick { create }
+
+Future<bool> _addToPlaylistFlow(
   BuildContext context,
   LocalPlaylistService svc,
   List<LocalTrack> tracks,
 ) async {
   final paths = [for (final t in tracks) t.path];
-  final target = await _pickPlaylist(context, svc.playlists, paths);
-  if (target == null || !context.mounted) return false;
+  final picked = await _pickPlaylistSheet(context, svc.playlists, paths);
+  if (picked == null || !context.mounted) return false;
+  if (picked == _PlaylistPick.create) {
+    return _createPlaylistAndAdd(context, svc, tracks);
+  }
+  final target = picked as LocalPlaylist;
   // 续64：加进已有歌单也能撤销——拿回真的加进去的那几条，点「撤销」按路径移出。
   final added = await svc.addTracksDetailed(target.id, paths);
   if (!context.mounted) return true;
@@ -258,7 +210,8 @@ Future<bool> _addToExistingPlaylist(
     ..showSnackBar(playlistUndoSnackBar(
       addTracksNoticeFor(added.length, target.name,
           skipped: paths.length - added.length),
-      onUndo: added.isEmpty ? null : () => _undoAdd(messenger, target.id, added),
+      onUndo:
+          added.isEmpty ? null : () => _undoAdd(messenger, target.id, added),
     ));
   return true;
 }
@@ -320,7 +273,8 @@ Future<String?> _askName(BuildContext context) async {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(), child: const Text('取消')),
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('取消')),
         FilledButton(
           onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
           child: const Text('创建'),
@@ -333,54 +287,79 @@ Future<String?> _askName(BuildContext context) async {
   return n.isEmpty ? null : n;
 }
 
-/// 选一个已有歌单；已含全部目标曲目的歌单会标「已收录」，但仍可选（点进去是 0 新增）。
-Future<LocalPlaylist?> _pickPlaylist(
+/// 选一个已有歌单，或在右上角直接新建；单页完成，不再多套一层「已有/新建」二选一。
+/// 已含全部目标曲目的歌单会标「已收录」，但仍可选（点进去是 0 新增）。
+Future<Object?> _pickPlaylistSheet(
   BuildContext context,
   List<LocalPlaylist> all,
   List<String> paths,
 ) async {
   final scheme = Theme.of(context).colorScheme;
-  return showDialog<LocalPlaylist>(
+  final text = Theme.of(context).textTheme;
+  return showModalBottomSheet<Object>(
     context: context,
-    builder: (dialogCtx) => AlertDialog(
-      title: const Text('添加到歌单'),
-      content: SizedBox(
-        width: 400,
-        child: all.isEmpty
-            ? Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  '还没有歌单。\n用「新建歌单并添加」建一个，歌单会存到本地曲库目录。',
-                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheetCtx) => FractionallySizedBox(
+      heightFactor: 0.72,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+            child: Row(
+              children: [
+                Text('添加到歌单',
+                    style: text.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: () =>
+                      Navigator.of(sheetCtx).pop(_PlaylistPick.create),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('新建歌单'),
                 ),
-              )
-            : ListView.builder(
-                shrinkWrap: true,
-                itemCount: all.length,
-                itemBuilder: (_, i) {
-                  final p = all[i];
-                  final has = paths.isNotEmpty && paths.every(p.contains);
-                  return ListTile(
-                    dense: true,
-                    leading: Icon(Icons.queue_music_rounded,
-                        color: has ? scheme.onSurfaceVariant : scheme.primary),
-                    title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text('${p.count} 首',
-                        style: const TextStyle(fontSize: 11)),
-                    trailing: has
-                        ? Text('已收录',
-                            style: TextStyle(
-                                fontSize: 11, color: scheme.onSurfaceVariant))
-                        : null,
-                    onTap: () => Navigator.of(dialogCtx).pop(p),
-                  );
-                },
-              ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: all.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        '还没有可添加的歌单，点右上角「新建歌单」',
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                    itemCount: all.length,
+                    itemBuilder: (_, i) {
+                      final p = all[i];
+                      final has = paths.isNotEmpty && paths.every(p.contains);
+                      return ListTile(
+                        leading: Icon(Icons.queue_music_rounded,
+                            color:
+                                has ? scheme.onSurfaceVariant : scheme.primary),
+                        title: Text(p.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text('${p.count} 首',
+                            style: const TextStyle(fontSize: 11)),
+                        trailing: has
+                            ? Text('已收录',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: scheme.onSurfaceVariant))
+                            : null,
+                        onTap: () => Navigator.of(sheetCtx).pop(p),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(), child: const Text('取消')),
-      ],
     ),
   );
 }

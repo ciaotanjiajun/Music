@@ -40,14 +40,15 @@ class PluginEntry {
 
 /// 插件宿主：发现、安装、启停、更新。
 ///
-/// 目录约定（全部位于用户数据根下，见 ProfileStore）：
+/// 目录约定（全部位于用户数据根下，Windows / Android 同构，一个源一个独立文件夹）：
 /// ```text
 /// <数据根>/plugins/<id>/plugin.js        JavaScript 插件脚本（跨平台同一份）
 /// <数据根>/plugins/<id>/manifest.json    由脚本头部元数据自动生成的清单
+/// <数据根>/plugins/<id>/state.json       插件私有状态（登录态等）
 /// <数据根>/plugins/.tmp_<ms>/            安装中的临时目录（成功后删除）
-/// <数据根>/<id>/state.json               插件私有状态（登录态等，清理数据时删除）
 /// <数据根>/logs/plugins.log              插件运行日志
 /// ```
+/// 旧版把状态放在 `<数据根>/<id>/state.json`，扫描/安装时会自动迁移到插件文件夹内。
 /// 禁用不搬目录：只写 `plugin.<id>.enabled=false` 并停止运行时。
 class PluginHost {
   PluginHost._();
@@ -69,12 +70,13 @@ class PluginHost {
 
   List<PluginEntry> get entries => List.unmodifiable(_order);
 
-  List<PluginEntry> get ready =>
-      [for (final e in _order) if (e.state == PluginState.ready) e];
+  List<PluginEntry> get ready => [
+        for (final e in _order)
+          if (e.state == PluginState.ready) e
+      ];
 
   /// 当前激活的在线源（第一个 ready 的插件）；没有就是 null，界面走"未安装插件"分支。
-  PluginMusicSource? get active =>
-      ready.isEmpty ? null : ready.first.source;
+  PluginMusicSource? get active => ready.isEmpty ? null : ready.first.source;
 
   String get pluginsDir =>
       '${ProfileStore.instance.rootPath}${Platform.pathSeparator}$_pluginsDirName';
@@ -89,7 +91,8 @@ class PluginHost {
   void _log(String line) {
     try {
       final ts = DateTime.now().toIso8601String();
-      _logFile.writeAsStringSync('$ts\t$line\n', mode: FileMode.append, flush: false);
+      _logFile.writeAsStringSync('$ts\t$line\n',
+          mode: FileMode.append, flush: false);
     } catch (_) {
       // 日志失败不影响主流程。
     }
@@ -127,6 +130,11 @@ class PluginHost {
             !File(manifest.copyWith(dir: sub).entryPath).existsSync()) {
           _log('脚本入口不存在：$base/${manifest.entry}');
           continue;
+        }
+        try {
+          _migrateLegacyState(manifest.id, sub);
+        } catch (e) {
+          _log('迁移状态失败 ${manifest.id}: $e');
         }
         final old = previous[manifest.id];
         final PluginEntry entry;
@@ -246,7 +254,18 @@ class PluginHost {
     final installDir = entry.manifest.dir ??
         Directory('$pluginsDir${Platform.pathSeparator}$id');
     // 只删插件目录之内的内容：清单里的 id 异常时也不会误删用户其它文件。
+    // 默认卸载只删插件文件，保留状态；重装后仍在同一个源文件夹里恢复。
+    final preservedState = purgeData ? null : _captureState(installDir, id);
     await _deleteInside(installDir, pluginsDir);
+    if (preservedState != null) {
+      try {
+        if (!installDir.existsSync()) installDir.createSync(recursive: true);
+        _stateIn(installDir).writeAsStringSync(preservedState, flush: true);
+        _dropLegacyStateFile(id);
+      } catch (e) {
+        _log('保留状态失败 $id: $e');
+      }
+    }
 
     if (purgeData && id.trim().isNotEmpty) {
       await _deleteInside(Directory('$root${Platform.pathSeparator}$id'), root);
@@ -258,6 +277,59 @@ class PluginHost {
     await ProfileStore.instance.remove('plugin.$id.enabled');
     _log('uninstall $id purgeData=$purgeData');
     _emit();
+  }
+
+  File _stateIn(Directory pluginDir) =>
+      File('${pluginDir.path}${Platform.pathSeparator}state.json');
+
+  /// 旧布局的状态文件：`<数据根>/<id>/state.json`。
+  File _legacyStateFile(String id) =>
+      File('${ProfileStore.instance.rootPath}${Platform.pathSeparator}$id'
+          '${Platform.pathSeparator}state.json');
+
+  /// 把旧布局的状态文件并入 `plugins/<id>/state.json`，并清理空的旧目录。
+  /// 旧目录里若还有其它文件（例如历史 exe 插件留下的文件）保持不动。
+  void _migrateLegacyState(String id, Directory pluginDir) {
+    final legacy = _legacyStateFile(id);
+    if (!legacy.existsSync()) return;
+    final target = _stateIn(pluginDir);
+    if (!target.existsSync()) {
+      legacy.copySync(target.path);
+      _log('迁移状态 $id -> plugins/$id/state.json');
+    }
+    try {
+      legacy.deleteSync();
+      final legacyDir = legacy.parent;
+      if (legacyDir.existsSync() && legacyDir.listSync().isEmpty) {
+        legacyDir.deleteSync();
+      }
+    } catch (_) {}
+  }
+
+  /// 停运行时保留状态：卸载或重装时从插件文件夹（或旧路径）读回 state.json。
+  String? _captureState(Directory pluginDir, String id) {
+    final current = _stateIn(pluginDir);
+    final legacy = _legacyStateFile(id);
+    final source =
+        current.existsSync() ? current : (legacy.existsSync() ? legacy : null);
+    if (source == null) return null;
+    try {
+      return source.readAsStringSync();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _dropLegacyStateFile(String id) {
+    final legacy = _legacyStateFile(id);
+    if (!legacy.existsSync()) return;
+    try {
+      legacy.deleteSync();
+      final legacyDir = legacy.parent;
+      if (legacyDir.existsSync() && legacyDir.listSync().isEmpty) {
+        legacyDir.deleteSync();
+      }
+    } catch (_) {}
   }
 
   /// 按可执行文件名强杀残留进程（仅历史 exe 插件兜底）。
@@ -306,19 +378,20 @@ class PluginHost {
     if (script.length > maxScriptBytes) {
       throw StateError('脚本超过 ${maxScriptBytes ~/ 1024}KB 限制');
     }
-    final meta = PluginManifest.parseScript(script, fileName: fileName ?? 'plugin.js');
+    final meta =
+        PluginManifest.parseScript(script, fileName: fileName ?? 'plugin.js');
     if (meta == null) {
       throw StateError(
           '不是有效的 JavaScript 插件：需要头部 @name/@version 元数据并导出 module.exports = { dispatch }');
     }
     if (expectVersion != null &&
         comparePluginVersions(meta.version, expectVersion) != 0) {
-      throw StateError(
-          '插件脚本版本不符：期望 $expectVersion，脚本声明 ${meta.version}');
+      throw StateError('插件脚本版本不符：期望 $expectVersion，脚本声明 ${meta.version}');
     }
 
     final id = meta.id;
     final target = Directory('$pluginsDir${Platform.pathSeparator}$id');
+    final preservedState = _captureState(target, id);
     final old = _entries[id];
     if (old != null) await stop(old);
     if (target.existsSync()) target.deleteSync(recursive: true);
@@ -330,6 +403,10 @@ class PluginHost {
     try {
       File('${tmp.path}${Platform.pathSeparator}plugin.js')
           .writeAsStringSync(script, flush: true);
+      if (preservedState != null) {
+        File('${tmp.path}${Platform.pathSeparator}state.json')
+            .writeAsStringSync(preservedState, flush: true);
+      }
 
       final fallbackUpdate = (sourceUrl ?? '').trim();
       final installed = PluginManifest(
@@ -350,8 +427,10 @@ class PluginHost {
         dir: target,
       );
       File('${tmp.path}${Platform.pathSeparator}manifest.json')
-          .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(installed.toJson()));
+          .writeAsStringSync(
+              const JsonEncoder.withIndent('  ').convert(installed.toJson()));
       tmp.renameSync(target.path);
+      _dropLegacyStateFile(id);
 
       final entry = PluginEntry(installed);
       _entries[id] = entry;
@@ -359,7 +438,8 @@ class PluginHost {
         ..removeWhere((e) => e.id == id)
         ..add(entry);
       _order.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
-      _log('install script $id@${installed.version} from ${sourceUrl ?? fileName ?? 'local'}');
+      _log(
+          'install script $id@${installed.version} from ${sourceUrl ?? fileName ?? 'local'}');
       if (entry.enabled) await start(entry);
       _emit();
       return entry;
@@ -374,13 +454,16 @@ class PluginHost {
 
   /// 从本地 `.js` 文件安装。
   Future<PluginEntry> installScriptFile(File file) async {
-    final name = file.uri.pathSegments.isEmpty ? 'plugin.js' : file.uri.pathSegments.last;
+    final name = file.uri.pathSegments.isEmpty
+        ? 'plugin.js'
+        : file.uri.pathSegments.last;
     final text = await file.readAsString();
     return installScript(text, fileName: name);
   }
 
   /// 从网络地址安装 `.js` 插件（MusicFree / 落雪音乐的「在线导入」同款交互）。
-  Future<PluginEntry> installScriptUrl(String url, {String? expectVersion}) async {
+  Future<PluginEntry> installScriptUrl(String url,
+      {String? expectVersion}) async {
     final trimmed = url.trim();
     final uri = Uri.tryParse(trimmed);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
@@ -389,8 +472,10 @@ class PluginHost {
     final text = await _fetchScriptText(trimmed);
     final segs = uri.pathSegments;
     final rawName = segs.isEmpty ? '' : segs.last;
-    final fileName = rawName.toLowerCase().endsWith('.js') ? rawName : 'plugin.js';
-    return installScript(text, fileName: fileName, sourceUrl: trimmed, expectVersion: expectVersion);
+    final fileName =
+        rawName.toLowerCase().endsWith('.js') ? rawName : 'plugin.js';
+    return installScript(text,
+        fileName: fileName, sourceUrl: trimmed, expectVersion: expectVersion);
   }
 
   Future<String> _fetchScriptText(String url) async {
@@ -413,7 +498,8 @@ class PluginHost {
   }
 
   /// 一键安装官方插件（网易云音乐 `.js`）。
-  Future<PluginEntry> installOfficialPlugin() => installScriptUrl(officialPluginUrl);
+  Future<PluginEntry> installOfficialPlugin() =>
+      installScriptUrl(officialPluginUrl);
 
   /// 拉取仓库最近 50 条 Release（历史 exe 插件更新用）。
   Future<List<dynamic>?> _fetchReleases(String repo) async {
@@ -515,8 +601,8 @@ class PluginHost {
 
     final tmpDir = Directory('${pluginsDir}${Platform.pathSeparator}update');
     tmpDir.createSync(recursive: true);
-    final file =
-        File('${tmpDir.path}${Platform.pathSeparator}${m.id}_${rel.version}.zip');
+    final file = File(
+        '${tmpDir.path}${Platform.pathSeparator}${m.id}_${rel.version}.zip');
     final client = http.Client();
     try {
       final req = http.Request('GET', Uri.parse(rel.assetUrl));
@@ -568,8 +654,7 @@ class PluginHost {
         throw StateError('JavaScript 插件请直接导入 .js 脚本，不再使用 zip 包装');
       }
       if (expectVersion != null && manifest.version != expectVersion) {
-        throw StateError(
-            '插件包版本不符：发布写 $expectVersion，清单写 ${manifest.version}');
+        throw StateError('插件包版本不符：发布写 $expectVersion，清单写 ${manifest.version}');
       }
 
       final target =

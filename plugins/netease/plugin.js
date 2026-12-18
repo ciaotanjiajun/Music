@@ -1,7 +1,7 @@
 /**
  * @id netease
  * @name 网易云音乐
- * @version 2026.12.18.5
+ * @version 2026.12.18.6
  * @description 网易云音乐在线源 · 纯 JavaScript 插件（统一协议 v1），Windows / Android 共用同一份脚本
  * @author ciaotanjiajun
  * @capabilities search,track,stream,lyric,playlist,recommend,podcast,auth,comment,artist,album,chart,user
@@ -841,7 +841,7 @@ async function dispatch(method, p) {
     case 'handshake':
       return {
         protocol: 1,
-        plugin: { id: 'netease', name: '网易云音乐', version: '2026.12.18.5' },
+        plugin: { id: 'netease', name: '网易云音乐', version: '2026.12.18.6' },
         capabilities: CAPABILITIES,
       };
     case 'shutdown':
@@ -922,8 +922,10 @@ async function dispatch(method, p) {
       const urls = await ncm.songUrls(ints('ids'), i('br', 320000));
       const out = {};
       for (const id of Object.keys(urls)) {
+        // 网易云 CDN 同时支持 https；优先 https，避免 Android 9+ 明文流量策略拦截播放。
+        const url = String(urls[id]).replace(/^http:\/\//i, 'https://');
         out[id] = {
-          url: urls[id],
+          url,
           headers: { 'User-Agent': UA, 'Referer': NCM_HOST + '/' },
         };
       }

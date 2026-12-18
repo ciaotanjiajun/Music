@@ -11,7 +11,7 @@
 /**
  * @id netease
  * @name 网易云音乐
- * @version 2026.12.18.5
+ * @version 2026.12.18.6
  * @author ...
  * @description ...
  * @capabilities search,playlist,stream,lyric,podcast,auth
@@ -26,18 +26,21 @@ module.exports = {
 - 入口固定导出 `module.exports.dispatch(method, params)`，异步结果直接 return / await。
 - 插件间互相隔离：每个已启用插件拥有独立 QuickJS 实例与 64 MB 内存上限。
 
-## 2. 安装与数据布局
+## 2. 安装与数据布局（一个源一个文件夹，Windows / Android 同构）
 
 ```text
-<数据根>/plugins/<id>/plugin.js     由宿主自动写入
-<数据根>/plugins/<id>/manifest.json 由脚本头部元数据生成
-<数据根>/<id>/state.json            插件私有状态（登录态 / cookie 等）
-<数据根>/logs/plugins.log           插件日志
+仓库源码：plugins/<id>/plugin.js          一个源一个文件夹
+<数据根>/plugins/<id>/plugin.js           由宿主自动写入
+<数据根>/plugins/<id>/manifest.json       由脚本头部元数据生成
+<数据根>/plugins/<id>/state.json          插件私有状态（登录态 / cookie 等）
+<数据根>/logs/plugins.log                 插件日志
 ```
 
-- 安装入口：插件页右上角「+」→ 从文件导入（`.js`）或从地址导入（http/https）。
+- 所有按源隔离的内容（脚本、清单、登录态）都在同一个 `<数据根>/plugins/<id>/` 文件夹里；两端目录结构一致。
+- 旧布局的 `<数据根>/<id>/state.json` 会在扫描/安装时自动迁移进插件文件夹；卸载默认保留 `state.json`，勾选清理数据才连文件夹一起删。
+- 安装入口：插件页右上角「+」→ 从文件导入（`.js`）或从地址导入（http/https），单文件脚本导入后仍会自动落到自己的 `plugins/<id>/` 文件夹。
 - 禁用：写入 `plugin.<id>.enabled=false` 并停止运行时；重新启用立即启动。
-- 卸载：删除插件目录；可选同时清理 `<数据根>/<id>/` 会话数据。
+- 卸载：删除插件目录内的脚本与清单；可选同时清理 `state.json` 会话数据。
 - `@updateUrl`：宿主拉取该 URL 的脚本文本，比较 `@version` 后热替换，无需发版主程序。
 
 ## 3. 宿主 API（QuickJS 内可用）
@@ -69,4 +72,5 @@ await musicHost.request({ url, method, headers, body })
 ## 5. 运行与验证
 
 - 正式测试：`src/test/js_plugin_runtime_test.dart`（需设置 `LIBQUICKJSC_TEST_PATH` 指向 `quickjs_c_bridge_plugin.dll`，未设置时跳过）。
-- 官方插件源码：`plugins/netease.js`；发布时作为 Release 资产 `netease.js` 单独分发。
+- 官方插件源码：`plugins/netease/plugin.js`；发布时作为 Release 资产 `netease.js` 单独分发。
+- Android 播放地址优先使用 HTTPS（网易云 CDN 支持），并保留 `android:usesCleartextTraffic="true"` 兼容其它源的 HTTP 流。
