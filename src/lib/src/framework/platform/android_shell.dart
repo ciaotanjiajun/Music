@@ -27,6 +27,7 @@ class AndroidShell extends PlatformShell {
   int _seekMs = 0;
 
   bool _floatAlive = false;
+  double? _sleepLevel;
   Timer? _floatThrottle;
   int _lastFloatSendMs = 0;
   String _pendingMain = '';
@@ -44,6 +45,12 @@ class AndroidShell extends PlatformShell {
       } else if (args is num) {
         final a = args.toInt();
         if (a != 0) _actions.add(a);
+      }
+    } else if (call.method == 'sleepSoundLevel') {
+      final args = call.arguments;
+      final raw = args is Map ? args['level'] : args;
+      if (raw is num) {
+        _sleepLevel = raw.toDouble().clamp(0.0, 1.0);
       }
     }
     return null;
@@ -111,6 +118,24 @@ class AndroidShell extends PlatformShell {
 
   @override
   bool get hasSystemIdle => false;
+
+  @override
+  bool get hasSleepSound => true;
+
+  @override
+  Future<bool> startSleepSound() async {
+    _sleepLevel = null;
+    return await _invoke<bool>('sleepMicStart') ?? false;
+  }
+
+  @override
+  Future<void> stopSleepSound() async {
+    _sleepLevel = null;
+    await _invoke<Object?>('sleepMicStop');
+  }
+
+  @override
+  double? takeSleepSoundLevel() => _sleepLevel;
 
   // ---------------------------------------------------------------- 进程与窗口
 

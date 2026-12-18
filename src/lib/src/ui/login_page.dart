@@ -547,16 +547,16 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
   Future<void> _submit() async {
     final raw = _cookie.text.trim();
     if (raw.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('请粘贴 Cookie 或凭据串')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('请粘贴 Cookie 中的 MUSIC_U 值')));
       return;
     }
     final auth = context.read<AuthController>();
     final ok = await auth.loginWithCookie(raw);
     if (!mounted) return;
     if (!ok) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(auth.error ?? 'Cookie 无效或已过期')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(auth.error ?? 'MUSIC_U 无效或已过期')));
     } else if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
@@ -564,24 +564,50 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: scheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded,
+                    size: 18, color: scheme.onSecondaryContainer),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '填写 Cookie 中的 MUSIC_U 值即可（也可以粘贴整串 Cookie）',
+                    style: TextStyle(
+                        color: scheme.onSecondaryContainer,
+                        fontSize: 13,
+                        height: 1.4,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           Text(
-            '获取方法：登录对应音乐网站后，从浏览器开发者工具 Application → Cookies\n'
-            '→ 复制凭据串（或整串 Cookie）粘贴到下方',
-            style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 13),
+            '获取方法：浏览器登录网易云音乐 → 开发者工具 Application → Cookies → '
+            '复制 MUSIC_U 字段的值。',
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
           ),
           const SizedBox(height: 16),
           TextField(
             controller: _cookie,
             maxLines: 4,
             decoration: const InputDecoration(
-              labelText: 'Cookie / 凭据',
+              labelText: 'MUSIC_U 值 / 整串 Cookie',
+              hintText: '粘贴 Cookie 中的 MUSIC_U 值',
               alignLabelWithHint: true,
               border: OutlineInputBorder(),
             ),

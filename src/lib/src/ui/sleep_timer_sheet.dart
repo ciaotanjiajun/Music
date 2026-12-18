@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../framework/platform/platform_shell.dart';
 import '../state/sleep_timer_controller.dart';
 
-/// 定时关闭面板（参考网易云音乐播放页的定时关闭布局）：
+/// 定时关闭面板（参考网易云音乐）：
 /// - 顶部主卡片：「选择时间」总开关 + 6 个圆形时长 + 「自定义」；
-/// - 中部卡片：「智能关闭」独立开关，按无操作 / 睡眠空闲时长自动暂停；
+/// - 开启「智能关闭」后，主卡片切换为「将手机放置在枕头旁」引导图；
+/// - 中部卡片：「智能关闭」开关，Android 按睡眠声音动态调整定时；
 /// - 底部：「播完整首歌再停止播放」圆形勾选。
 ///
 /// 与旧版列表的区别：入口一眼可见、触控目标 ≥ 44dp，圆形时长一行排完不换行。
@@ -15,6 +17,7 @@ class SleepTimerSheet extends StatefulWidget {
   static Future<void> show(BuildContext context) => showModalBottomSheet(
         context: context,
         isScrollControlled: true,
+        showDragHandle: false,
         backgroundColor: Colors.transparent,
         barrierColor: Colors.black54,
         builder: (_) => const SleepTimerSheet(),
@@ -62,6 +65,8 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
 
     final countdownOn = timer.mode == SleepMode.countdown;
     final afterCurrent = timer.mode == SleepMode.afterCurrent;
+    final sleepSoundMode = PlatformShell.instance.hasSleepSound;
+    final smartActive = timer.autoSleepEnabled && sleepSoundMode;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -102,123 +107,127 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                   ),
                   const SizedBox(height: 12),
 
-                  // —— 卡片 1：选择时间 ——
-                  _card(
-                    scheme,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '选择时间',
-                                style: text.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 18,
+                  // —— 卡片 1：智能关闭时切换为「枕头旁」引导图，否则选择时间 ——
+                  if (smartActive)
+                    _smartGuideCard(scheme)
+                  else
+                    _card(
+                      scheme,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '选择时间',
+                                  style: text.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 18,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Switch(
-                              value: countdownOn,
-                              onChanged: (on) {
-                                final t = context.read<SleepTimerController>();
-                                if (on) {
-                                  t.startCountdown(
-                                      Duration(minutes: _selectedMinutes));
-                                } else {
-                                  t.cancel();
-                                }
-                                setState(() {});
-                              },
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        LayoutBuilder(
-                          builder: (context, box) {
-                            // 六等分轨道，圆心严格等距；圆径统一，选中只换填充色。
-                            final cell = box.maxWidth / 6;
-                            final size = (cell - 6).clamp(36.0, 46.0);
-                            return Row(
-                              children: [
-                                for (final m in _presets)
-                                  Expanded(
-                                    child: Center(
-                                      child: _timeCircle(
-                                        minutes: m,
-                                        size: size,
-                                        selected: !_customSelected &&
-                                            _selectedMinutes == m,
-                                        onTap: () {
-                                          final t = context
-                                              .read<SleepTimerController>();
-                                          setState(() {
-                                            _selectedMinutes = m;
-                                            _customSelected = false;
-                                          });
-                                          t.startCountdown(
-                                              Duration(minutes: m));
-                                        },
+                              Switch(
+                                value: countdownOn,
+                                onChanged: (on) {
+                                  final t =
+                                      context.read<SleepTimerController>();
+                                  if (on) {
+                                    t.startCountdown(
+                                        Duration(minutes: _selectedMinutes));
+                                  } else {
+                                    t.cancel();
+                                  }
+                                  setState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          LayoutBuilder(
+                            builder: (context, box) {
+                              // 六等分轨道，圆心严格等距；圆径统一，选中只换填充色。
+                              final cell = box.maxWidth / 6;
+                              final size = (cell - 6).clamp(36.0, 46.0);
+                              return Row(
+                                children: [
+                                  for (final m in _presets)
+                                    Expanded(
+                                      child: Center(
+                                        child: _timeCircle(
+                                          minutes: m,
+                                          size: size,
+                                          selected: !_customSelected &&
+                                              _selectedMinutes == m,
+                                          onTap: () {
+                                            final t = context
+                                                .read<SleepTimerController>();
+                                            setState(() {
+                                              _selectedMinutes = m;
+                                              _customSelected = false;
+                                            });
+                                            t.startCountdown(
+                                                Duration(minutes: m));
+                                          },
+                                        ),
                                       ),
                                     ),
+                                ],
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 14),
+                          Divider(
+                            height: 1,
+                            color: scheme.outlineVariant.withValues(alpha: 0.5),
+                          ),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: _openCustomDialog,
+                            child: SizedBox(
+                              height: 50,
+                              child: Center(
+                                child: Text(
+                                  _customSelected
+                                      ? '自定义 · ${_selectedMinutes} 分钟'
+                                      : '自定义',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: _customSelected
+                                        ? scheme.primary
+                                        : scheme.onSurface,
                                   ),
-                              ],
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 14),
-                        Divider(
-                          height: 1,
-                          color: scheme.outlineVariant.withValues(alpha: 0.5),
-                        ),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: _openCustomDialog,
-                          child: SizedBox(
-                            height: 50,
-                            child: Center(
-                              child: Text(
-                                _customSelected
-                                    ? '自定义 · ${_selectedMinutes} 分钟'
-                                    : '自定义',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: _customSelected
-                                      ? scheme.primary
-                                      : scheme.onSurface,
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          countdownOn
-                              ? '剩余 ${_fmt(timer.remaining)} 后自动暂停播放'
-                              : afterCurrent
-                                  ? '当前歌曲播完后自动暂停播放'
-                                  : '选择时长立即开始计时，到点自动暂停',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: countdownOn || afterCurrent
-                                ? scheme.primary
-                                : scheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w500,
+                          const SizedBox(height: 2),
+                          Text(
+                            countdownOn
+                                ? '剩余 ${_fmt(timer.remaining)} 后自动暂停播放'
+                                : afterCurrent
+                                    ? '当前歌曲播完后自动暂停播放'
+                                    : '选择时长立即开始计时，到点自动暂停',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: countdownOn || afterCurrent
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
+                          const SizedBox(height: 10),
+                        ],
+                      ),
                     ),
-                  ),
                   const SizedBox(height: 12),
 
-                  // —— 卡片 2：智能关闭（无操作 / 睡眠自动暂停） ——
+                  // —— 卡片 2：智能关闭 ——
                   _card(
                     scheme,
-                    padding: const EdgeInsets.fromLTRB(18, 12, 12, 8),
+                    padding: const EdgeInsets.fromLTRB(18, 12, 12, 10),
                     child: Column(
                       children: [
                         Row(
@@ -236,7 +245,9 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    '根据无操作 / 睡眠状态动态暂停播放',
+                                    sleepSoundMode
+                                        ? '根据睡眠状况动态调整定时'
+                                        : '根据无操作状态动态调整定时',
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       color: scheme.onSurfaceVariant,
@@ -248,18 +259,48 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                             ),
                             Switch(
                               value: timer.autoSleepEnabled,
-                              onChanged: (on) {
-                                context
-                                    .read<SleepTimerController>()
-                                    .setAutoSleep(on,
-                                        threshold: Duration(
-                                            minutes: _idleMinutes.round()));
+                              onChanged: (on) async {
+                                final t = context.read<SleepTimerController>();
+                                final ok = await t.setAutoSleep(
+                                  on,
+                                  threshold:
+                                      Duration(minutes: _idleMinutes.round()),
+                                );
+                                if (!mounted) return;
+                                if (on && !ok) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                          t.lastAction ?? '需要麦克风权限才能使用智能关闭'),
+                                    ),
+                                  );
+                                }
                                 setState(() {});
                               },
                             ),
                           ],
                         ),
-                        if (timer.autoSleepEnabled) ...[
+                        if (smartActive) ...[
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Icon(Icons.graphic_eq_rounded,
+                                  size: 16, color: scheme.primary),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  timer.smartStatusText,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                        ] else if (timer.autoSleepEnabled) ...[
                           const SizedBox(height: 4),
                           Row(
                             children: [
@@ -367,6 +408,34 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _smartGuideCard(ColorScheme scheme) {
+    return _card(
+      scheme,
+      padding: const EdgeInsets.fromLTRB(18, 20, 18, 22),
+      child: Column(
+        children: [
+          SizedBox(
+            width: 214,
+            height: 146,
+            child: CustomPaint(
+              painter: _SmartSleepPainter(color: scheme.primary),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            '将手机放置在枕头旁',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -504,4 +573,75 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
     final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
   }
+}
+
+/// 智能关闭引导图：横放的手机 + 枕头，使用当前莫奈主题色描边。
+class _SmartSleepPainter extends CustomPainter {
+  const _SmartSleepPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final fill = Paint()..color = color.withValues(alpha: 0.13);
+
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+
+    final pillow = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: const Offset(0, 42), width: 190, height: 44),
+      const Radius.circular(18),
+    );
+    canvas.drawRRect(pillow, fill);
+    canvas.drawRRect(pillow, stroke);
+
+    // 手机微微倾斜地靠在枕头上。
+    canvas.save();
+    canvas.translate(-8, -10);
+    canvas.rotate(-0.12);
+    final phone = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset.zero, width: 138, height: 68),
+      const Radius.circular(13),
+    );
+    canvas.drawRRect(phone, fill);
+    canvas.drawRRect(phone, stroke);
+
+    final screen = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: const Offset(-10, 0), width: 94, height: 42),
+      const Radius.circular(7),
+    );
+    canvas.drawRRect(
+      screen,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round,
+    );
+    final speaker = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: const Offset(50, 0), width: 11, height: 26),
+      const Radius.circular(5.5),
+    );
+    canvas.drawRRect(
+      speaker,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.restore();
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _SmartSleepPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

@@ -7,6 +7,7 @@ import '../framework/platform/platform_facts.dart';
 import '../framework/platform/platform_shell.dart';
 import '../framework/plugin/plugin_host.dart';
 import '../framework/plugin/plugin_manifest.dart';
+import '../services/app_settings.dart';
 import 'path_prompt.dart';
 
 /// 插件管理。
@@ -124,9 +125,10 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _checkUpdate(PluginEntry e) async {
+    final channel = AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
     setState(() {
       _busy = true;
-      _notice = '正在检查 ${e.manifest.name} 的更新…';
+      _notice = '正在按$channel渠道检查 ${e.manifest.name} 的更新…';
     });
     try {
       final v = await PluginHost.instance.checkUpdate(e);
@@ -173,7 +175,8 @@ class _PluginsPageState extends State<PluginsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('删除插件及其在线音乐能力。',
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               const SizedBox(height: 8),
               CheckboxListTile(
                 value: purge,
@@ -587,8 +590,7 @@ class _PluginsPageState extends State<PluginsPage> {
           ],
           if (e.error != null) ...[
             const SizedBox(height: 8),
-            Text(e.error!,
-                style: TextStyle(fontSize: 13, color: scheme.error)),
+            Text(e.error!, style: TextStyle(fontSize: 13, color: scheme.error)),
           ],
           const SizedBox(height: 4),
           Row(
@@ -650,8 +652,8 @@ class _PluginsPageState extends State<PluginsPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
             child: Text(title,
-                style: const TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w700)),
+                style:
+                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
           ),
           ...children,
         ],

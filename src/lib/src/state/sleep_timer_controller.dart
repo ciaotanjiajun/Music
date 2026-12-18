@@ -1,17 +1,20 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../framework/platform/platform_shell.dart';
 import '../services/idle_detector.dart';
 import 'player_controller.dart';
 
 enum SleepMode { off, countdown, afterCurrent }
 
-/// 定时关闭 + 睡眠自动暂停。
+/// 定时关闭 + 智能关闭。
 ///
 /// - 倒计时关闭：到点自动暂停（定时关闭）；
 /// - 播完当前歌曲：曲目结束后暂停，不再切歌；
-/// - 睡眠自动暂停：长时间无鼠标/键盘操作（判断已入睡）自动暂停。
+/// - 智能关闭：Android 用麦克风监听睡眠声音，桌面端退回系统空闲检测，
+///   根据睡眠/活动状态动态调整关闭时间。
 class SleepTimerController extends ChangeNotifier {
   final PlayerController player;
 
@@ -34,7 +37,28 @@ class SleepTimerController extends ChangeNotifier {
   Timer? _idleChecker;
   bool _idleTriggered = false;
 
-  bool get active => mode != SleepMode.off;
+  // 智能关闭（睡眠声音）状态。
+  static const Duration _smartInitial = Duration(minutes: 30);
+  static const Duration _smartMax = Duration(minutes: 60);
+  bool _micMonitorActive = false;
+  Duration _smartRemaining = _smartInitial;
+  int _smartCalmSeconds = 0;
+  double _noiseBaseline = 0;
+
+  bool get active => mode != SleepMode.off || autoSleepEnabled;
+
+  bool get usesSleepSound => PlatformShell.instance.hasSleepSound;
+
+  /// 智能关闭面板/状态行文案（仅开启时有意义）。
+  String get smartStatusText {
+    if (!autoSleepEnabled) return '';
+    if (!usesSleepSound) return '无操作 ${idleThreshold.inMinutes} 分钟后自动暂停';
+    if (!_micMonitorActive) return '正在准备睡眠监测…';
+    if (!player.playing) return '播放时自动检测睡眠状态';
+    if (_smartCalmSeconds >= 480) return '已进入安稳睡眠，即将暂停播放';
+    if (_smartCalmSeconds >= 180) return '检测到已入睡，正在动态缩短定时';
+    return '正在监测睡眠声音…';
+  }
 
   // ------------------------------------------------------------ 定时关闭
 
@@ -62,17 +86,20 @@ class SleepTimerController extends ChangeNotifier {
   }
 
   void _tick() {
-    if (mode != SleepMode.countdown) return;
-    remaining = countdownTotal == Duration.zero
-        ? Duration.zero
-        : remaining - const Duration(seconds: 1);
-    if (remaining <= Duration.zero) {
-      mode = SleepMode.off;
-      remaining = Duration.zero;
-      player.hardPause();
-      lastAction = '定时关闭：时间到，已暂停播放';
+    if (mode == SleepMode.countdown) {
+      remaining = countdownTotal == Duration.zero
+          ? Duration.zero
+          : remaining - const Duration(seconds: 1);
+      if (remaining <= Duration.zero) {
+        mode = SleepMode.off;
+        remaining = Duration.zero;
+        player.hardPause();
+        lastAction = '定时关闭：时间到，已暂停播放';
+      }
+      notifyListeners();
+      return;
     }
-    notifyListeners();
+    if (autoSleepEnabled && _micMonitorActive) _tickSmartSleep();
   }
 
   /// 曲目播完时：若开启“播完当前歌曲后停止”，则暂停播放。
@@ -88,20 +115,108 @@ class SleepTimerController extends ChangeNotifier {
     return true;
   }
 
+  // -------------------------------------------------------- 智能关闭（麦克风）
+
+  void _tickSmartSleep() {
+    if (!autoSleepEnabled || !_micMonitorActive) return;
+    if (!player.playing) {
+      _noiseBaseline = 0;
+      return;
+    }
+    final level = PlatformShell.instance.takeSleepSoundLevel();
+    if (level == null) return;
+
+    final phaseBefore = _smartPhase;
+    if (_noiseBaseline <= 0) {
+      _noiseBaseline = math.max(level, 0.012);
+    }
+    // 用户翻身/说话/床品摩擦会明显高于当前音乐底噪；否则视为安稳入睡。
+    final spike = level > _noiseBaseline * 2.4 + 0.035;
+    _noiseBaseline = _noiseBaseline * 0.985 + level * 0.015;
+
+    if (spike) {
+      _smartCalmSeconds = 0;
+      _smartRemaining += const Duration(seconds: 60);
+      if (_smartRemaining > _smartMax) _smartRemaining = _smartMax;
+    } else {
+      _smartCalmSeconds += 1;
+      var step = 1;
+      if (_smartCalmSeconds >= 180) step += 1;
+      if (_smartCalmSeconds >= 480) step += 1;
+      _smartRemaining -= Duration(seconds: step);
+    }
+
+    if (_smartRemaining <= Duration.zero) {
+      autoSleepEnabled = false;
+      _micMonitorActive = false;
+      _smartRemaining = Duration.zero;
+      unawaited(PlatformShell.instance.stopSleepSound());
+      player.hardPause();
+      lastAction = '智能关闭：检测到已入睡，已暂停播放';
+      notifyListeners();
+      return;
+    }
+    if (_smartPhase != phaseBefore) notifyListeners();
+  }
+
+  int get _smartPhase {
+    if (_smartCalmSeconds >= 480) return 2;
+    if (_smartCalmSeconds >= 180) return 1;
+    return 0;
+  }
+
   // -------------------------------------------------------- 睡眠自动暂停
 
-  void setAutoSleep(bool enabled, {Duration? threshold}) {
-    autoSleepEnabled = enabled;
+  /// 开启/关闭智能关闭。Android 走睡眠声音监测（需要麦克风权限），
+  /// 桌面端保留无操作时长判定。返回是否成功进入开启状态。
+  Future<bool> setAutoSleep(bool enabled, {Duration? threshold}) async {
     if (threshold != null) idleThreshold = threshold;
+    if (!enabled) {
+      autoSleepEnabled = false;
+      _micMonitorActive = false;
+      _smartRemaining = Duration.zero;
+      _smartCalmSeconds = 0;
+      if (usesSleepSound) unawaited(PlatformShell.instance.stopSleepSound());
+      lastAction = '智能关闭已关闭';
+      notifyListeners();
+      return true;
+    }
+
+    if (usesSleepSound) {
+      // 智能关闭接管定时：不再同时跑固定倒计时。
+      if (mode == SleepMode.countdown) {
+        mode = SleepMode.off;
+        remaining = Duration.zero;
+      }
+      final ok = await PlatformShell.instance.startSleepSound();
+      if (!ok) {
+        autoSleepEnabled = false;
+        _micMonitorActive = false;
+        lastAction = '需要麦克风权限才能使用智能关闭';
+        notifyListeners();
+        return false;
+      }
+      autoSleepEnabled = true;
+      _micMonitorActive = true;
+      _smartRemaining = _smartInitial;
+      _smartCalmSeconds = 0;
+      _noiseBaseline = 0;
+      _idleTriggered = false;
+      lastAction = '智能关闭已开启，请将手机放置在枕头旁';
+      notifyListeners();
+      return true;
+    }
+
+    autoSleepEnabled = true;
     _idleTriggered = false;
-    lastAction = enabled
-        ? '睡眠自动暂停已开启：${idleThreshold.inMinutes} 分钟无操作将自动暂停'
-        : '睡眠自动暂停已关闭';
+    lastAction =
+        '智能关闭已开启：${idleThreshold.inMinutes} 分钟无操作将自动暂停';
     notifyListeners();
+    return true;
   }
 
   void _checkIdle() {
-    if (!autoSleepEnabled || !player.playing) return;
+    if (!autoSleepEnabled || usesSleepSound || !player.playing) return;
     final idle = IdleDetector.idle;
     if (idle == null) return;
     if (idle >= idleThreshold) {
@@ -109,7 +224,7 @@ class SleepTimerController extends ChangeNotifier {
       _idleTriggered = true;
       player.hardPause();
       lastAction =
-          '睡眠自动暂停：检测到已 ${idle.inMinutes} 分钟无操作，已自动暂停播放';
+          '智能关闭：检测到已 ${idle.inMinutes} 分钟无操作，已自动暂停播放';
       notifyListeners();
     } else {
       _idleTriggered = false;
@@ -120,6 +235,7 @@ class SleepTimerController extends ChangeNotifier {
   void dispose() {
     _ticker?.cancel();
     _idleChecker?.cancel();
+    if (_micMonitorActive) unawaited(PlatformShell.instance.stopSleepSound());
     player.interceptTrackEnd = null;
     player.willInterceptTrackEnd = null;
     super.dispose();

@@ -86,6 +86,20 @@ abstract class PlatformShell {
   /// 一个本平台没有的库。
   bool get hasSystemIdle;
 
+  /// 是否支持通过麦克风监听睡眠声音（智能关闭用）。
+  ///
+  /// 目前只有 Android 原生壳提供；桌面端退回系统空闲时长判定。
+  bool get hasSleepSound => false;
+
+  /// 申请麦克风权限并开始睡眠声音监测。权限被拒或启动失败返回 false。
+  Future<bool> startSleepSound() async => false;
+
+  /// 停止睡眠声音监测并释放麦克风。
+  Future<void> stopSleepSound() async {}
+
+  /// 取最近一次声音响度（0..1）；还没有采样时返回 null。
+  double? takeSleepSoundLevel() => null;
+
   // ---------------------------------------------------------------- 进程与窗口
 
   /// 单实例判定。返回 true 表示「我是唯一实例，继续启动」；

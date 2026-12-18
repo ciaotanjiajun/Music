@@ -1,5 +1,5 @@
 name: music
-description: 音乐 - Flutter 网易云音乐第三方播放器（登录 / 歌单 / 每日推荐 / 定时关闭 / 睡眠自动暂停）
+description: 音乐 - 跨平台在线音乐播放器（Android / Windows，插件化在线音源，含本地曲库与完整播放能力）
 publish_to: 'none'
 version: 2026.12.19+202612190
 environment:

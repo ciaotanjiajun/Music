@@ -60,18 +60,21 @@ class PluginRelease {
 
 /// 把 `/releases` 返回的 JSON 列表筛成该插件自己的候选版本。
 ///
-/// 跳过：draft / prerelease、tag 不是 `<id>-v<ver>` 的（含主程序发布）、
+/// 跳过：draft、tag 不是 `<id>-v<ver>` 的（含主程序发布）、
 /// 以及资产列表里找不到 `assetTemplate`（`{version}` 已替换）的 release。
+/// [includePrerelease] 为 true（测试版渠道）时一并接收 `prerelease=true` 的发布。
 List<PluginRelease> pluginReleasesFromJson(
   String id,
   String assetTemplate,
-  Object? decoded,
-) {
+  Object? decoded, {
+  bool includePrerelease = false,
+}) {
   final out = <PluginRelease>[];
   if (decoded is! List) return out;
   for (final raw in decoded) {
     if (raw is! Map) continue;
-    if (raw['draft'] == true || raw['prerelease'] == true) continue;
+    if (raw['draft'] == true) continue;
+    if (raw['prerelease'] == true && !includePrerelease) continue;
     final tag = (raw['tag_name'] as String? ?? '').trim();
     final version = pluginVersionFromTag(id, tag);
     if (version == null) continue;
@@ -167,4 +170,5 @@ bool pluginArchiveOk(
 }
 
 /// 把字节数组算成小写 hex（与 GitHub 摘要同口径）。
-String sha256HexOf(List<int> bytes) => sha256.convert(bytes).toString().toLowerCase();
+String sha256HexOf(List<int> bytes) =>
+    sha256.convert(bytes).toString().toLowerCase();

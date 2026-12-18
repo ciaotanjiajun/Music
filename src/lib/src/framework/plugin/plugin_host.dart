@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../../app_version.dart';
+import '../../services/app_settings.dart';
 import '../../services/profile_store.dart';
 import '../ipc/json_rpc.dart';
 import '../platform/platform_facts.dart';
@@ -59,8 +60,22 @@ class PluginHost {
 
   /// 官方网易云音乐插件（独立仓库 music-plugin-netease）的发布资产地址。
   static const String officialPluginId = 'netease';
+  static const String officialPluginRepo = 'ciaotanjiajun/music-plugin-netease';
   static const String officialPluginUrl =
-      'https://github.com/ciaotanjiajun/music-plugin-netease/releases/latest/download/netease.js';
+      'https://github.com/$officialPluginRepo/releases/latest/download/netease.js';
+
+  /// 测试版渠道下取官方插件最新发布（含 Pre-release）；没有或拉取失败返回 null。
+  Future<PluginRelease?> _latestOfficialRelease() async {
+    final list = await _fetchReleases(officialPluginRepo);
+    if (list == null) return null;
+    final releases = pluginReleasesFromJson(
+      officialPluginId,
+      'netease.js',
+      list,
+      includePrerelease: true,
+    );
+    return pickPluginUpdate(releases, '0');
+  }
 
   final Map<String, PluginEntry> _entries = {};
   final StreamController<List<PluginEntry>> _changes =
@@ -507,8 +522,15 @@ class PluginHost {
   }
 
   /// 一键安装官方插件（网易云音乐 `.js`）。
-  Future<PluginEntry> installOfficialPlugin() =>
-      installScriptUrl(officialPluginUrl);
+  /// 测试版渠道优先安装带 Pre-release 的最新发布，稳定版只装正式版。
+  Future<PluginEntry> installOfficialPlugin() async {
+    var url = officialPluginUrl;
+    if (AppSettings.instance.isBetaUpdateChannel) {
+      final latest = await _latestOfficialRelease();
+      if (latest != null) url = latest.assetUrl;
+    }
+    return installScriptUrl(url);
+  }
 
   /// 拉取仓库最近 50 条 Release（历史 exe 插件更新用）。
   Future<List<dynamic>?> _fetchReleases(String repo) async {
@@ -543,9 +565,15 @@ class PluginHost {
     if (m.isScript) {
       // 官方插件始终以宿主内的独立插件仓库地址为准：旧版插件脚本里的
       // updateUrl 可能还指向主程序仓库，避免更新通道跟着旧清单走死。
-      final url = m.id == officialPluginId
+      // 测试版渠道按 Release 列表挑（含 Pre-release）；稳定版仍走 latest 正式版。
+      var url = m.id == officialPluginId
           ? officialPluginUrl
           : (m.updateUrl ?? '').trim();
+      if (m.id == officialPluginId &&
+          AppSettings.instance.isBetaUpdateChannel) {
+        final latest = await _latestOfficialRelease();
+        if (latest != null) url = latest.assetUrl;
+      }
       if (url.isEmpty) return null;
       try {
         final text = await _fetchScriptText(url);
@@ -570,7 +598,12 @@ class PluginHost {
     }
     final list = await _fetchReleases(m.updateRepo!);
     if (list == null) return null;
-    final releases = pluginReleasesFromJson(m.id, m.updateAsset!, list);
+    final releases = pluginReleasesFromJson(
+      m.id,
+      m.updateAsset!,
+      list,
+      includePrerelease: AppSettings.instance.isBetaUpdateChannel,
+    );
     final pick = pickPluginUpdate(releases, m.version);
     entry.availableRelease = pick;
     entry.availableUpdate = pick?.version;

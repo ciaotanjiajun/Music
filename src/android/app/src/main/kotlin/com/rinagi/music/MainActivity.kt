@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
     private var pendingOverlayResult: MethodChannel.Result? = null
     private var pendingDirectoryResult: MethodChannel.Result? = null
     private var pendingPluginFileResult: MethodChannel.Result? = null
+    private var pendingSleepMicResult: MethodChannel.Result? = null
     private var pendingInstallPath: String? = null
     private var channel: MethodChannel? = null
 
@@ -60,6 +61,9 @@ class MainActivity : FlutterActivity() {
         pendingDirectoryResult = null
         pendingPluginFileResult?.success(null)
         pendingPluginFileResult = null
+        pendingSleepMicResult?.success(false)
+        pendingSleepMicResult = null
+        SleepSoundMonitor.stop()
         pendingInstallPath = null
         super.onDestroy()
     }
@@ -72,6 +76,14 @@ class MainActivity : FlutterActivity() {
             "pickPluginFile" -> pickPluginFile(result)
             "openUrl" -> openUrl(call.argument<String>("url") ?: "", result)
             "installApk" -> installApk(call.argument<String>("path") ?: "", result)
+
+            // ---- 智能关闭：睡眠声音监测 ----
+            "sleepMicStart" -> startSleepMic(result)
+            "sleepMicStop" -> {
+                SleepSoundMonitor.stop()
+                PlaybackMediaService.deactivateMicrophone()
+                result.success(null)
+            }
 
             // ---- 媒体会话 ----
             "mediaInit" -> {
@@ -190,6 +202,31 @@ class MainActivity : FlutterActivity() {
         perms.add(audio)
         if (notifNeeded) perms.add(Manifest.permission.POST_NOTIFICATIONS)
         requestPermissions(perms.toTypedArray(), REQUEST_AUDIO_PERMISSION)
+    }
+
+    // ------------------------------------------------------------ 智能关闭麦克风
+
+    private fun startSleepMic(result: MethodChannel.Result) {
+        val already = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (already) {
+            result.success(startSleepMicNow())
+            return
+        }
+        pendingSleepMicResult?.success(false)
+        pendingSleepMicResult = result
+        requestPermissions(
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            REQUEST_SLEEP_MIC_PERMISSION
+        )
+    }
+
+    private fun startSleepMicNow(): Boolean {
+        val fg = PlaybackMediaService.activateMicrophone(applicationContext)
+        if (!fg) return false
+        val ok = SleepSoundMonitor.start(applicationContext)
+        if (!ok) PlaybackMediaService.deactivateMicrophone()
+        return ok
     }
 
     private fun ensureOverlayPermission(result: MethodChannel.Result) {
@@ -344,6 +381,14 @@ class MainActivity : FlutterActivity() {
                     PackageManager.PERMISSION_GRANTED
                 result.success(granted)
             }
+        } else if (requestCode == REQUEST_SLEEP_MIC_PERMISSION) {
+            val result = pendingSleepMicResult
+            pendingSleepMicResult = null
+            val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (result != null) {
+                result.success(if (granted) startSleepMicNow() else false)
+            }
         }
     }
 
@@ -445,5 +490,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_DIRECTORY = 9004
         private const val REQUEST_INSTALL_PERMISSION = 9005
         private const val REQUEST_PLUGIN_FILE = 9006
+        private const val REQUEST_SLEEP_MIC_PERMISSION = 9007
     }
 }

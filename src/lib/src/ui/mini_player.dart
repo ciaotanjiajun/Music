@@ -32,14 +32,17 @@ class MiniPlayer extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     child: Row(
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(16),
                           child: sourceImage(song.coverUrl,
-                              width: 44, height: 44, fit: BoxFit.cover,
+                              width: 44,
+                              height: 44,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: false,
                               errorBuilder: (_, __, ___) => const Icon(
                                   Icons.music_note_rounded,
                                   size: 28)),
@@ -96,8 +99,7 @@ class MiniPlayer extends StatelessWidget {
                     stream: player.positionStream,
                     builder: (context, snap) {
                       final pos = snap.data ?? Duration.zero;
-                      final total =
-                          player.player.duration ?? song.duration;
+                      final total = player.player.duration ?? song.duration;
                       final maxMs = total.inMilliseconds.toDouble();
                       final value = maxMs > 0
                           ? (pos.inMilliseconds / maxMs).clamp(0.0, 1.0)
@@ -120,4 +122,3 @@ class MiniPlayer extends StatelessWidget {
     );
   }
 }
-

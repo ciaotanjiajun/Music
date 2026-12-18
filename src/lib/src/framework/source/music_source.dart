@@ -112,7 +112,8 @@ class SourceUserLevel {
   final int listenSongs;
   final int nextPlayCount;
 
-  factory SourceUserLevel.fromJson(Map<String, dynamic> json) => SourceUserLevel(
+  factory SourceUserLevel.fromJson(Map<String, dynamic> json) =>
+      SourceUserLevel(
         level: (json['level'] as num?)?.toInt() ?? 0,
         progress: (json['progress'] as num?)?.toDouble() ?? 0,
         listenSongs: (json['listenSongs'] as num?)?.toInt() ?? 0,
@@ -164,8 +165,9 @@ class SourceArtistDetail {
       }
     }
     return SourceArtistDetail(
-      artist: SourceArtist.fromJson(
-          json['artist'] is Map ? Map<String, dynamic>.from(json['artist'] as Map) : const {}),
+      artist: SourceArtist.fromJson(json['artist'] is Map
+          ? Map<String, dynamic>.from(json['artist'] as Map)
+          : const {}),
       hotSongs: songs,
     );
   }
@@ -212,8 +214,9 @@ class SourceAlbumDetail {
       }
     }
     return SourceAlbumDetail(
-      album: SourceAlbum.fromJson(
-          json['album'] is Map ? Map<String, dynamic>.from(json['album'] as Map) : const {}),
+      album: SourceAlbum.fromJson(json['album'] is Map
+          ? Map<String, dynamic>.from(json['album'] as Map)
+          : const {}),
       tracks: songs,
     );
   }
@@ -249,10 +252,26 @@ class SourceComment {
         nickname: (json['nickname'] ?? '匿名用户').toString(),
         avatarUrl: (json['avatarUrl'] ?? '').toString(),
         content: (json['content'] ?? '').toString(),
-        ipLocation: (json['ipLocation'] ?? '').toString(),
+        ipLocation: _ipLocationText(json['ipLocation']),
         likedCount: (json['likedCount'] as num?)?.toInt() ?? 0,
         timeMs: (json['timeMs'] as num?)?.toInt() ?? 0,
       );
+}
+
+/// 网易云评论的 ipLocation 在不同版本里可能是字符串或
+/// `{ip, location}` 对象；插件用 String() 透传对象时会变成 `[object Object]`。
+String _ipLocationText(Object? raw) {
+  if (raw is String) {
+    final s = raw.trim();
+    return s == '[object Object]' ? '' : s;
+  }
+  if (raw is Map) {
+    for (final key in const ['location', 'name', 'text', 'city', 'province']) {
+      final v = raw[key];
+      if (v is String && v.trim().isNotEmpty) return v.trim();
+    }
+  }
+  return '';
 }
 
 class SourceCommentsPage {

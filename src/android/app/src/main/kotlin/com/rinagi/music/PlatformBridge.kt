@@ -24,4 +24,17 @@ object PlatformBridge {
             }
         }
     }
+
+    /// 把睡眠声音监测的归一化响度（0..1）推给 Dart 侧。
+    fun sendSleepLevel(level: Double) {
+        val ch = channel ?: return
+        val args = HashMap<String, Any>()
+        args["level"] = level
+        mainHandler.post {
+            try {
+                ch.invokeMethod("sleepSoundLevel", args)
+            } catch (_: Throwable) {
+            }
+        }
+    }
 }

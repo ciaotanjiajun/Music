@@ -52,8 +52,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
   void _onScroll() {
     if (_loadingMore ||
         !_scroll.hasClients ||
-        _scroll.position.pixels <
-            _scroll.position.maxScrollExtent - 300) {
+        _scroll.position.pixels < _scroll.position.maxScrollExtent - 300) {
       return;
     }
     if (_comments.length >= _total && _total > 0) return;
@@ -101,82 +100,76 @@ class _CommentsSheetState extends State<CommentsSheet> {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       height: MediaQuery.of(context).size.height * 0.82,
-      child: Column(
-        children: [
-          const SizedBox(height: 12),
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: scheme.outlineVariant,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _total > 0 ? '评论（$_total）' : '评论 · ${widget.title}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _total > 0 ? '评论（$_total）' : '评论 · ${widget.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.w800),
+                    ),
                   ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
+                  IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : ListView(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-                    children: [
-                      if (_hot.isNotEmpty) ...[
-                        Text('热门评论',
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView(
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+                      children: [
+                        if (_hot.isNotEmpty) ...[
+                          Text('热门评论',
+                              style: TextStyle(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 8),
+                          for (final c in _hot) _commentTile(c),
+                          const SizedBox(height: 20),
+                        ],
+                        Text('最新评论',
                             style: TextStyle(
                                 color: scheme.primary,
                                 fontWeight: FontWeight.w700)),
                         const SizedBox(height: 8),
-                        for (final c in _hot) _commentTile(c),
-                        const SizedBox(height: 20),
-                      ],
-                      Text('最新评论',
-                          style: TextStyle(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 8),
-                      if (_comments.isEmpty && _hot.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.all(32),
-                          child: Center(
-                            child: Text('还没有评论，来抢沙发～',
-                                style:
-                                    TextStyle(color: scheme.onSurfaceVariant)),
+                        if (_comments.isEmpty && _hot.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Center(
+                              child: Text('还没有评论，来抢沙发～',
+                                  style: TextStyle(
+                                      color: scheme.onSurfaceVariant)),
+                            ),
                           ),
-                        ),
-                      for (final c in _comments) _commentTile(c),
-                      if (_loadingMore)
-                        const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(
-                              child: SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2))),
-                        ),
-                    ],
-                  ),
-          ),
-        ],
+                        for (final c in _comments) _commentTile(c),
+                        if (_loadingMore)
+                          const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Center(
+                                child: SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -208,7 +201,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
               backgroundColor: scheme.surfaceContainerHighest,
               foregroundImage:
                   avatar.isNotEmpty ? sourceImageProvider(avatar) : null,
-              child: Icon(Icons.person, size: 20, color: scheme.onSurfaceVariant),
+              child:
+                  Icon(Icons.person, size: 20, color: scheme.onSurfaceVariant),
             ),
           ),
           const SizedBox(width: 12),
@@ -257,7 +251,9 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
 /// 打开某位用户的资料卡片（评论区点击头像/昵称时调用）。
 void showUserInfo(BuildContext context,
-    {required int userId, required String nickname, required String avatarUrl}) {
+    {required int userId,
+    required String nickname,
+    required String avatarUrl}) {
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -326,8 +322,10 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final p = _profile;
-    final nickname = p?.nickname.isNotEmpty == true ? p!.nickname : widget.nickname;
-    final avatar = p?.avatarUrl.isNotEmpty == true ? p!.avatarUrl : widget.avatarUrl;
+    final nickname =
+        p?.nickname.isNotEmpty == true ? p!.nickname : widget.nickname;
+    final avatar =
+        p?.avatarUrl.isNotEmpty == true ? p!.avatarUrl : widget.avatarUrl;
     final signature = p?.signature ?? '';
     final follows = p?.follows ?? 0;
     final followeds = p?.followeds ?? 0;
@@ -402,4 +400,3 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
     );
   }
 }
-

@@ -10,7 +10,29 @@ import 'package:music/src/state/auth_controller.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/state/sleep_timer_controller.dart';
 import 'package:music/src/ui/discovery_page.dart';
+import 'package:music/src/ui/login_page.dart';
 import 'package:music/src/ui/sleep_timer_sheet.dart';
+
+class _MicShell extends NoopShell {
+  bool started = false;
+
+  @override
+  bool get hasSleepSound => true;
+
+  @override
+  Future<bool> startSleepSound() async {
+    started = true;
+    return true;
+  }
+
+  @override
+  Future<void> stopSleepSound() async {
+    started = false;
+  }
+
+  @override
+  double? takeSleepSoundLevel() => 0.01;
+}
 
 class _FakeSource implements MusicSource {
   _FakeSource({this.playlists = const []});
@@ -121,6 +143,57 @@ void main() {
     expect(rightCard.left - leftCard.right, closeTo(16, 0.01));
     expect(secondRowLeft.left, closeTo(leftCard.left, 0.01));
     expect(secondRowLeft.top - leftCard.bottom, closeTo(16, 0.01));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Cookie 登录明确提示填写 MUSIC_U 值', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final auth = AuthController(_FakeSource());
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthController>.value(
+        value: auth,
+        child: const MaterialApp(
+          home: Scaffold(body: SingleChildScrollView(child: CookieLoginTab())),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('MUSIC_U'), findsNWidgets(4));
+    expect(find.text('MUSIC_U 值 / 整串 Cookie'), findsOneWidget);
+    expect(find.text('粘贴 Cookie 中的 MUSIC_U 值'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手机端智能关闭开启后显示枕头旁引导并隐藏选择时间', (tester) async {
+    final mic = _MicShell();
+    PlatformShell.debugOverride(mic);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final timer = SleepTimerController(player);
+    addTearDown(timer.dispose);
+    addTearDown(player.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SleepTimerController>.value(
+        value: timer,
+        child: const MaterialApp(home: Scaffold(body: SleepTimerSheet())),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('选择时间'), findsOneWidget);
+    expect(find.text('根据睡眠状况动态调整定时'), findsOneWidget);
+    await tester.tap(find.byType(Switch).last);
+    await tester.pumpAndSettle();
+
+    expect(timer.autoSleepEnabled, isTrue);
+    expect(mic.started, isTrue);
+    expect(find.text('将手机放置在枕头旁'), findsOneWidget);
+    expect(find.text('选择时间'), findsNothing);
+    expect(find.text('播放时自动检测睡眠状态'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -769,8 +769,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// 起播交叠的新曲并驱动等功率淡入淡出；结束后停掉并释放旧曲播放器。
-  Future<void> _runCrossfade(
-      Song? song, int epoch, double fadeMs, AudioPlayer outgoing, AudioPlayer incoming) async {
+  Future<void> _runCrossfade(Song? song, int epoch, double fadeMs,
+      AudioPlayer outgoing, AudioPlayer incoming) async {
     try {
       // 预载器在 pause() 后可能仍自己往前走，起播前必须先归零。
       final prePos = incoming.position;
@@ -835,7 +835,9 @@ class PlayerController extends ChangeNotifier {
   Future<void> _finishCrossfade(int epoch, AudioPlayer outgoing) async {
     try {
       // 先等此前排队的音量写入落完，再收 0 并停播（stop 会释放底层播放器）。
-      final zero = _preloadVolChain.then((_) => outgoing.setVolume(0.0)).catchError((Object e) {
+      final zero = _preloadVolChain
+          .then((_) => outgoing.setVolume(0.0))
+          .catchError((Object e) {
         _log('volume: preload failed $e');
       });
       _preloadVolChain = zero;
@@ -1002,8 +1004,7 @@ class PlayerController extends ChangeNotifier {
     }
     // 目标正在预载：界面立即切过去、旧音频先停，等这次预载完成再接棒；
     // 不在中途杀掉重新向插件取地址，避免白等一轮网络往返。
-    final inFlight =
-        _preloadBusy && _preloadMatches(i) ? _preloadFuture : null;
+    final inFlight = _preloadBusy && _preloadMatches(i) ? _preloadFuture : null;
     index = i;
     error = null;
     _skipCount = 0;
@@ -1018,7 +1019,10 @@ class PlayerController extends ChangeNotifier {
       await inFlight;
       // 等待期间又被新的切歌/播放命令顶掉：让后发的那次赢。
       if (index != i || epoch != _playEpoch) return;
-      if (!_handoffBusy && _preloadReady && !_preloadBusy && _preloadMatches(i)) {
+      if (!_handoffBusy &&
+          _preloadReady &&
+          !_preloadBusy &&
+          _preloadMatches(i)) {
         await _seamlessHandoff(i, recordHistory: false);
         return;
       }
@@ -1261,6 +1265,10 @@ class PlayerController extends ChangeNotifier {
   Future<void> _playCurrent() async {
     final song = current;
     if (song == null) return;
+    // 提前缓存后面两首的封面字节，切歌时封面立即跟上。
+    for (var i = 1; i <= 2 && index + i < queue.length; i++) {
+      SourceImageProvider.prefetch(queue[index + i].coverUrl);
+    }
     final epoch = ++_playEpoch;
     _loadingMedia = true;
     try {

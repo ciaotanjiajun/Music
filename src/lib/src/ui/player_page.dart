@@ -184,6 +184,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   child: Transform.scale(
                     scale: 1.15,
                     child: sourceImage(coverUrl,
+                        gaplessPlayback: false,
                         fit: BoxFit.cover,
                         maxDecodeWidth: 1080,
                         errorBuilder: (_, __, ___) =>
@@ -216,7 +217,8 @@ class _PlayerPageState extends State<PlayerPage> {
                   constraints: BoxConstraints(maxWidth: wide ? 1200 : 880),
                   child: Padding(
                     padding: EdgeInsets.symmetric(
-                        horizontal: landscapeCompact ? 12 : (compact ? 16 : 24)),
+                        horizontal:
+                            landscapeCompact ? 12 : (compact ? 16 : 24)),
                     child: Column(
                       children: [
                         AppBar(
@@ -400,6 +402,8 @@ class _PlayerPageState extends State<PlayerPage> {
                                                                         28),
                                                             child: sourceImage(
                                                                 coverUrl,
+                                                                gaplessPlayback:
+                                                                    false,
                                                                 width: 300,
                                                                 height: 300,
                                                                 fit: BoxFit
@@ -458,8 +462,8 @@ class _PlayerPageState extends State<PlayerPage> {
                                                           settings)
                                                       : null,
                                                   child: ListenableBuilder(
-                                                    listenable: AppSettings
-                                                        .instance,
+                                                    listenable:
+                                                        AppSettings.instance,
                                                     builder: (_, __) =>
                                                         _infoTag(
                                                       scheme,
@@ -756,19 +760,19 @@ class _PlayerPageState extends State<PlayerPage> {
                               }
                               // 窄屏：手机竖版 / 手机横屏（多平台互通，PC 缩窄窗口即可预览）。
                               if (landscapeCompact) {
-                                return _mobileLandscapeBody(player, lyric,
-                                    scheme, lines, coverRound, coverSpin,
-                                    lyricSize, timer, settings);
+                                return _mobileLandscapeBody(
+                                    player,
+                                    lyric,
+                                    scheme,
+                                    lines,
+                                    coverRound,
+                                    coverSpin,
+                                    lyricSize,
+                                    timer,
+                                    settings);
                               }
-                              return _mobileBody(
-                                  player,
-                                  lyric,
-                                  scheme,
-                                  lines,
-                                  coverRound,
-                                  coverSpin,
-                                  lyricSize,
-                                  settings);
+                              return _mobileBody(player, lyric, scheme, lines,
+                                  coverRound, coverSpin, lyricSize, settings);
                             },
                           ),
                         ),
@@ -785,8 +789,8 @@ class _PlayerPageState extends State<PlayerPage> {
                                   constraints:
                                       const BoxConstraints(maxWidth: 880),
                                   child: Padding(
-                                    padding: EdgeInsets.fromLTRB(
-                                        0, compact ? 4 : 12, 0, compact ? 12 : 32),
+                                    padding: EdgeInsets.fromLTRB(0,
+                                        compact ? 4 : 12, 0, compact ? 12 : 32),
                                     child: Column(
                                       children: [
                                         _transportRow(player, timer, scheme,
@@ -814,7 +818,8 @@ class _PlayerPageState extends State<PlayerPage> {
                                                       : scheme
                                                           .secondaryContainer,
                                                   borderRadius:
-                                                      BorderRadius.circular(999),
+                                                      BorderRadius.circular(
+                                                          999),
                                                 ),
                                                 child: Text(
                                                   'A-B · ${abSummary(player.abStartMs, player.abEndMs)}',
@@ -850,7 +855,9 @@ class _PlayerPageState extends State<PlayerPage> {
                               child: Text(
                                 timer.mode == SleepMode.countdown
                                     ? '${formatDuration(timer.remaining)} 后自动暂停'
-                                    : '播完当前歌曲后自动暂停',
+                                    : timer.mode == SleepMode.afterCurrent
+                                        ? '播完当前歌曲后自动暂停'
+                                        : timer.smartStatusText,
                                 style: TextStyle(
                                     color: scheme.onPrimaryContainer,
                                     fontSize: 12,
@@ -1108,8 +1115,8 @@ class _PlayerPageState extends State<PlayerPage> {
   }) {
     final maxMs = total.inMilliseconds.toDouble();
     final posMs = pos.inMilliseconds.clamp(0, maxMs > 0 ? maxMs : 1);
-    final labelStyle = TextStyle(
-        fontSize: compact ? 11 : 12, color: scheme.onSurfaceVariant);
+    final labelStyle =
+        TextStyle(fontSize: compact ? 11 : 12, color: scheme.onSurfaceVariant);
     return Row(
       children: [
         SizedBox(
@@ -1120,14 +1127,13 @@ class _PlayerPageState extends State<PlayerPage> {
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: compact ? 3 : 4,
-              thumbShape: RoundSliderThumbShape(
-                  enabledThumbRadius: compact ? 6 : 8),
+              thumbShape:
+                  RoundSliderThumbShape(enabledThumbRadius: compact ? 6 : 8),
             ),
             child: Slider(
               value: posMs.toDouble(),
               max: maxMs > 0 ? maxMs : 1,
-              onChanged: (v) =>
-                  player.seek(Duration(milliseconds: v.round())),
+              onChanged: (v) => player.seek(Duration(milliseconds: v.round())),
             ),
           ),
         ),
@@ -1145,6 +1151,7 @@ class _PlayerPageState extends State<PlayerPage> {
       bool coverSpin, bool playing, ColorScheme scheme) {
     Widget img = sourceImage(
       coverUrl,
+      gaplessPlayback: false,
       width: cover,
       height: cover,
       fit: BoxFit.cover,
@@ -1247,13 +1254,12 @@ class _PlayerPageState extends State<PlayerPage> {
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    color: scheme.onSurfaceVariant, fontSize: 13.5)),
+                style:
+                    TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5)),
             SizedBox(height: short ? 6 : 10),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: _mobileLyricStrip(
-                  player, lyric, lines, scheme, lyricSize),
+              child: _mobileLyricStrip(player, lyric, lines, scheme, lyricSize),
             ),
             SizedBox(height: short ? 6 : 8),
             Center(
@@ -1262,61 +1268,63 @@ class _PlayerPageState extends State<PlayerPage> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                IconButton(
-                  tooltip: '完整歌词',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.lyrics_outlined, size: 22),
-                  onPressed: () =>
-                      Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => _LyricsPage(player: player, lyric: lyric),
-                  )),
-                ),
-                const SizedBox(width: 4),
-                GestureDetector(
-                  onTap: () => showPlaybackSpeedSheet(context, player),
-                  child: _infoTag(
-                    scheme,
-                    playbackSpeedLabel(player.playbackSpeed),
-                    trailing: Icons.expand_more_rounded,
-                    highlight: !isDefaultPlaybackSpeed(player.playbackSpeed),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: song.filePath == null
-                      ? () => _showQualitySheet(settings)
-                      : null,
-                  child: ListenableBuilder(
-                    listenable: AppSettings.instance,
-                    builder: (_, __) => _infoTag(
-                      scheme,
-                      song.filePath != null
-                          ? '本地文件'
-                          : qualityLabel(AppSettings.instance.qualityBr),
-                      trailing: song.filePath == null
-                          ? Icons.expand_more_rounded
-                          : null,
+                    IconButton(
+                      tooltip: '完整歌词',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.lyrics_outlined, size: 22),
+                      onPressed: () =>
+                          Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) =>
+                            _LyricsPage(player: player, lyric: lyric),
+                      )),
                     ),
-                  ),
-                ),
-                if (song.filePath == null) ...[
-                  const SizedBox(width: 6),
-                  LikeButton(songId: song.id, size: 22),
-                  IconButton(
-                    tooltip: '评论',
-                    visualDensity: VisualDensity.compact,
-                    icon:
-                        const Icon(Icons.chat_bubble_outline_rounded, size: 21),
-                    onPressed: () =>
-                        CommentsSheet.show(context, song.id, song.name),
-                  ),
-                  IconButton(
-                    tooltip: '添加到歌单',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.playlist_add_rounded, size: 22),
-                    onPressed: () => showAddToPlaylist(context, song),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    GestureDetector(
+                      onTap: () => showPlaybackSpeedSheet(context, player),
+                      child: _infoTag(
+                        scheme,
+                        playbackSpeedLabel(player.playbackSpeed),
+                        trailing: Icons.expand_more_rounded,
+                        highlight:
+                            !isDefaultPlaybackSpeed(player.playbackSpeed),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: song.filePath == null
+                          ? () => _showQualitySheet(settings)
+                          : null,
+                      child: ListenableBuilder(
+                        listenable: AppSettings.instance,
+                        builder: (_, __) => _infoTag(
+                          scheme,
+                          song.filePath != null
+                              ? '本地文件'
+                              : qualityLabel(AppSettings.instance.qualityBr),
+                          trailing: song.filePath == null
+                              ? Icons.expand_more_rounded
+                              : null,
+                        ),
+                      ),
+                    ),
+                    if (song.filePath == null) ...[
+                      const SizedBox(width: 6),
+                      LikeButton(songId: song.id, size: 22),
+                      IconButton(
+                        tooltip: '评论',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.chat_bubble_outline_rounded,
+                            size: 21),
+                        onPressed: () =>
+                            CommentsSheet.show(context, song.id, song.name),
+                      ),
+                      IconButton(
+                        tooltip: '添加到歌单',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.playlist_add_rounded, size: 22),
+                        onPressed: () => showAddToPlaylist(context, song),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1380,8 +1388,7 @@ class _PlayerPageState extends State<PlayerPage> {
                       style: TextStyle(
                           fontSize: 12.5, color: scheme.onSurfaceVariant)),
                   const SizedBox(height: 6),
-                  _mobileLyricStrip(
-                      player, lyric, lines, scheme, compactLyric),
+                  _mobileLyricStrip(player, lyric, lines, scheme, compactLyric),
                   const SizedBox(height: 6),
                   StreamBuilder<Duration>(
                     stream: player.positionStream,
@@ -1416,6 +1423,7 @@ class _PlayerPageState extends State<PlayerPage> {
       ),
       child: ClipOval(
         child: sourceImage(coverUrl,
+            gaplessPlayback: false,
             width: inner,
             height: inner,
             fit: BoxFit.cover,
@@ -1611,6 +1619,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                 child: Transform.scale(
                   scale: 1.15,
                   child: sourceImage(coverUrl,
+                      gaplessPlayback: false,
                       fit: BoxFit.cover,
                       maxDecodeWidth: 1080,
                       errorBuilder: (_, __, ___) =>
