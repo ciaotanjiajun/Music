@@ -38,7 +38,7 @@
 - **本地曲库为主体**：递归扫描音乐目录，读取 ID3 / FLAC / Vorbis 标签，提取内嵌封面，优先读取同目录 `.lrc`；按歌曲 / 专辑 / 艺人聚合浏览，支持缺失曲目检测与重新定位。
 - **本地搜索与批量操作**：高级搜索语法（字段限定）与搜索历史；曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
 - **歌单管理**：本地歌单的新建 / 重命名 / 删除 / 排序 / 加入其他歌单 / 移除 / 自定义封面，均支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
-- **在线源完全插件化**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Windows 与 Android 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 / 启用、卸载（可选清理数据）、热更新与检查更新；每个就绪插件在主导航中独占一个入口。宿主不内置任何在线源，官方插件独立维护在 [`ciaotanjiajun/music-plugins`](https://github.com/ciaotanjiajun/music-plugins)（在线源能力与数据来源声明见该仓库 README）。
+- **在线源完全插件化**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Windows 与 Android 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 / 启用、卸载（可选清理数据）、热更新与检查更新；每个就绪插件在主导航中独占一个入口。宿主不内置任何在线源，官方网易云插件独立维护在 [`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)（在线源能力与数据来源声明见该仓库 README）。
 - **播放体验**：播放队列、随机 / 单曲循环 / 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡（预加载下一首无缝切歌）与淡入淡出（两者互斥）、定时关闭（预设 / 自定义分钟 / 播完当前曲）、听歌打卡、下载管理与下载任务（`.part` 原子落盘）。
 - **曲目标签**：以小圆角 badge 展示 `原曲`、`VIP`、`SQ`、`Hi-Res`、`独家`、`付费`、`翻唱`（由插件在曲目元数据中输出），每行最多 3 个；接入播放页（手机 / PC 标题）、播放队列与歌单详情列表。
 - **Material 3 Expressive 与莫奈取色**：按封面生成 Material 3 主题色，亮 / 暗双主题；手机竖屏与桌面宽屏自适应播放页；统一的黑胶品牌标识（应用内 BrandMark、应用图标、Android 通知栏小图标三处同构）。
@@ -56,11 +56,11 @@
 - 导出 `module.exports = { dispatch(method, params) }`，覆盖握手 `handshake`、搜索 `search.tracks`、取流 `stream.resolve`、歌词 `lyric.get`、歌单 / 推荐 / 播客 / 评论 / 榜单 / 账号等协议方法；
 - 联网统一经宿主提供的 `musicHost.request`，不依赖 exe 子进程或 zip 包装，也没有原生扩展。
 
-完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README（官方插件见 [`ciaotanjiajun/music-plugins`](https://github.com/ciaotanjiajun/music-plugins)），宿主文档不做展开。
+完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README（官方插件见 [`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)），宿主文档不做展开。
 
 ### 安装与管理插件
 
-- 应用内插件页右上角「＋」：从 `.js` 文件导入（Android 走 SAF）、从网址安装；官方插件可在「官方插件」卡片一键安装 / 更新（源地址指向 `ciaotanjiajun/music-plugins` 的最新 Release）；
+- 应用内插件页右上角「＋」：从 `.js` 文件导入（Android 走 SAF）、从网址安装；官方插件可在「官方插件」卡片一键安装 / 更新（源地址指向 `ciaotanjiajun/music-plugin-netease` 的最新 Release）；
 - 插件页支持禁用 / 启用、卸载、热更新与检查更新；
 - 每个源独占 `<数据根>/plugins/<id>/` 文件夹（`plugin.js` / `manifest.json` / `state.json`），Windows 与 Android 完全同构；
 - 更新保留 `state.json`（登录态与插件数据）；卸载默认保留同目录状态，勾选清理数据才删除整个源目录；
@@ -83,7 +83,6 @@
 | `music-win64-<version>.zip` | Windows 便携版：解压即用 |
 | `music-android-<version>-arm64.apk` | Android arm64-v8a 安装包 |
 | `SHA256SUMS.txt` | 各资产 SHA-256 校验和，应用内自动更新用它验证完整性 |
-| `CloudPlayer.cer` | 2026-12-13 生成的早期自签证书文件（历史保留，未用于 exe 签名） |
 
 - Windows 安装包支持静默安装（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`）；应用内自动更新以 `/SILENT /CLOSEAPPLICATIONS` 覆盖安装。
 - 便携版与安装版可执行文件相同（`music.exe` + `music_core.dll` + QuickJS 插件 DLL + `data/`）。

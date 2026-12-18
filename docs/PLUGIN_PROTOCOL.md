@@ -11,11 +11,11 @@
 /**
  * @id netease
  * @name 网易云音乐
- * @version 2026.12.18.8
+ * @version 2026.12.18.11
  * @author ...
  * @description ...
  * @capabilities search,playlist,stream,lyric,podcast,auth
- * @updateUrl https://github.com/ciaotanjiajun/music-plugins/releases/latest/download/netease.js
+ * @updateUrl https://github.com/ciaotanjiajun/music-plugin-netease/releases/latest/download/netease.js
  */
 module.exports = {
   async dispatch(method, params) { /* 返回可 JSON 序列化的结果 */ }
@@ -29,7 +29,7 @@ module.exports = {
 ## 2. 安装与数据布局（一个源一个文件夹，Windows / Android 同构）
 
 ```text
-仓库源码：music-plugins 仓库内 plugins/<id>/plugin.js   一个源一个文件夹（与主程序仓库分离）
+仓库源码：独立插件仓库（music-plugin-netease）内 plugins/netease/plugin.js   每个在线源单独一个仓库（与主程序仓库分离）
 <数据根>/plugins/<id>/plugin.js           由宿主自动写入
 <数据根>/plugins/<id>/manifest.json       由脚本头部元数据生成
 <数据根>/plugins/<id>/state.json          插件私有状态（登录态 / cookie 等）
