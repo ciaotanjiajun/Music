@@ -14,7 +14,7 @@ class AppVersion {
   static const String channel = 'release';
 
   /// 版本日期：`YYYY.MM.DD`
-  static const String date = '2026.12.18';
+  static const String date = '2026.12.19';
 
   /// 是否 debug 版
   static const bool isDebug = channel == 'debug';
