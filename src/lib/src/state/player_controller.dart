@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
+import 'package:audio_session/audio_session.dart';
 import '../services/audio_effects.dart';
 import '../services/profile_store.dart';
 
@@ -481,12 +482,56 @@ class PlayerController extends ChangeNotifier {
       if (latency != null) {
         _log('first-sound in ${latency.inMilliseconds}ms id=${current?.id}');
       }
+      // 「允许与其他应用同时播放」：播放器起播时已经按系统默认抢了焦点，
+      // 这里立刻交还，别的 App 收到 AUDIOFOCUS_GAIN 会自动恢复出声。
+      if (playing) unawaited(_releaseAudioFocusWhenMixing());
       notifyListeners();
     });
     _procSub = _player.processingStateStream.listen((state) {
       if (state == ProcessingState.completed) _onCompleted();
     });
     _fadeSub = _player.positionStream.listen(_handleFade);
+  }
+
+  // ------------------------------------------------------------ 音频焦点（同时播放）
+
+  /// 系统是否允许「与其他应用同时播放」：只在 Android 上有意义
+  /// （Windows / macOS 走共享混音，本来就是混播）。
+  static bool get _canMixAudio => !kIsWeb && Platform.isAndroid;
+
+  /// 起播后把音频焦点交还系统。
+  ///
+  /// just_audio 起播时会按 `audio_session` 的默认策略申请 AUDIOFOCUS_GAIN，
+  /// 别的 App 收到焦点丢失就暂停了。这里在「真的出声」之后主动
+  /// `setActive(false)`：放弃焦点只是解除协调关系，**不会停掉本机音频**，
+  /// 对方收到 AUDIOFOCUS_GAIN 后自行恢复，两边就同时出声了。
+  Future<void> _releaseAudioFocusWhenMixing() async {
+    if (!_canMixAudio) return;
+    if (!AppSettings.instance.simultaneousPlayback) return;
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(false);
+    } catch (e) {
+      _log('mix audio: release focus failed: $e');
+    }
+  }
+
+  /// 设置页切换「允许与其他应用同时播放」后立即生效。
+  ///
+  /// 开启：马上交还已占用的焦点，正在播的别的 App 立刻恢复；
+  /// 关闭：正在出声时重新抢占焦点，回到系统默认的互斥行为。
+  Future<void> applySimultaneousPlayback() async {
+    if (!_canMixAudio) return;
+    try {
+      final session = await AudioSession.instance;
+      if (AppSettings.instance.simultaneousPlayback) {
+        await session.setActive(false);
+      } else if (_player.playing || _crossfading) {
+        await session.setActive(true);
+      }
+    } catch (e) {
+      _log('mix audio: apply failed: $e');
+    }
   }
 
   // 智能过渡（曲末交叠）与淡入淡出（新歌淡入 / 曲末渐弱）

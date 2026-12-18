@@ -21,6 +21,7 @@ import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
 import '../state/sleep_timer_controller.dart';
 import '../utils/lrc_parser.dart';
+import '../utils/quality_labels.dart';
 import 'comments_sheet.dart';
 import 'ab_repeat_sheet.dart';
 import 'lyric_text.dart';
@@ -173,15 +174,20 @@ class _PlayerPageState extends State<PlayerPage> {
           fit: StackFit.expand,
           children: [
             // 背景：歌曲封面高斯模糊铺满全屏。
+            // RepaintBoundary 把这张「大图 + 46px 模糊」单独缓存成一层：
+            // 歌词/进度变化触发的重建不必每帧重新栅格化，也就不会闪。
             Positioned.fill(
-              child: ImageFiltered(
-                imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46),
-                child: Transform.scale(
-                  scale: 1.15,
-                  child: sourceImage(coverUrl,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) =>
-                          Container(color: scheme.surfaceContainerLow)),
+              child: RepaintBoundary(
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46),
+                  child: Transform.scale(
+                    scale: 1.15,
+                    child: sourceImage(coverUrl,
+                        fit: BoxFit.cover,
+                        maxDecodeWidth: 1080,
+                        errorBuilder: (_, __, ___) =>
+                            Container(color: scheme.surfaceContainerLow)),
+                  ),
                 ),
               ),
             ),
@@ -448,24 +454,24 @@ class _PlayerPageState extends State<PlayerPage> {
                                                       ? () => _showQualitySheet(
                                                           settings)
                                                       : null,
-                                                  child: _infoTag(
-                                                    scheme,
-                                                    song.filePath != null
-                                                        ? '本地文件'
-                                                        : switch (settings
-                                                            .qualityBr) {
-                                                            128000 => '标准 128K',
-                                                            192000 => '较高 192K',
-                                                            320000 => '极高 320K',
-                                                            999000 =>
-                                                              'Lossless',
-                                                            _ => '标准',
-                                                          },
-                                                    trailing: song.filePath ==
-                                                            null
-                                                        ? Icons
-                                                            .expand_more_rounded
-                                                        : null,
+                                                  child: ListenableBuilder(
+                                                    listenable: AppSettings
+                                                        .instance,
+                                                    builder: (_, __) =>
+                                                        _infoTag(
+                                                      scheme,
+                                                      song.filePath != null
+                                                          ? '本地文件'
+                                                          : qualityLabel(
+                                                              AppSettings
+                                                                  .instance
+                                                                  .qualityBr),
+                                                      trailing: song.filePath ==
+                                                              null
+                                                          ? Icons
+                                                              .expand_more_rounded
+                                                          : null,
+                                                    ),
                                                   ),
                                                 ),
                                                 GestureDetector(
@@ -871,12 +877,6 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// 播放音质选择（底部弹出），切换后写入设置并刷新徽标。
   void _showQualitySheet(AppSettings api) {
-    const options = [
-      (128000, '标准 128K'),
-      (192000, '较高 192K'),
-      (320000, '极高 320K'),
-      (999000, '无损 FLAC'),
-    ];
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
@@ -896,9 +896,13 @@ class _PlayerPageState extends State<PlayerPage> {
                     fontSize: 11.5,
                     color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
             const SizedBox(height: 4),
-            for (final (br, label) in options)
+            for (final (br, label, desc) in kQualityTiers)
               ListTile(
                 title: Text(label),
+                subtitle: Text(desc,
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
                 trailing: api.qualityBr == br
                     ? Icon(Icons.check_rounded,
                         color: Theme.of(context).colorScheme.primary)
@@ -1185,17 +1189,6 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  String _qualityLabel(AppSettings settings, Song song) {
-    if (song.filePath != null) return '本地文件';
-    return switch (settings.qualityBr) {
-      128000 => '标准 128K',
-      192000 => '较高 192K',
-      320000 => '极高 320K',
-      999000 => 'Lossless',
-      _ => '标准',
-    };
-  }
-
   /// 手机竖版播放页主体（参考网易云最新播放页）：居中大圆封面 + 歌名/歌手 +
   /// 单行动态歌词 + 歌词/倍速/音质/收藏/评论入口。底部控制区由外层共用。
   Widget _mobileBody(
@@ -1214,8 +1207,9 @@ class _PlayerPageState extends State<PlayerPage> {
       builder: (context, constraints) {
         final availH =
             constraints.maxHeight.isFinite ? constraints.maxHeight : 800.0;
-        // 封面占可用高度约一半，矮屏自动收缩，保证歌词与入口不溢出。
-        final maxCover = (availH * 0.54).clamp(120.0, 316.0);
+        // 封面按可用高度的 58% 取（上限 340）：把竖向空间尽量吃满，
+        // 而不是留一大块空白再靠 Spacer 去分。
+        final maxCover = (availH * 0.58).clamp(120.0, 340.0);
         final cover = constraints.maxWidth.clamp(120.0, maxCover).toDouble();
         final short = availH < 430;
         return Column(
@@ -1229,7 +1223,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     player.playing, scheme),
               ),
             ),
-            SizedBox(height: short ? 10 : 18),
+            SizedBox(height: short ? 10 : 14),
             Text(song.name,
                 textAlign: TextAlign.center,
                 maxLines: 1,
@@ -1245,13 +1239,13 @@ class _PlayerPageState extends State<PlayerPage> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     color: scheme.onSurfaceVariant, fontSize: 13.5)),
-            SizedBox(height: short ? 6 : 12),
+            SizedBox(height: short ? 6 : 10),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: _mobileLyricStrip(
                   player, lyric, lines, scheme, lyricSize),
             ),
-            SizedBox(height: short ? 6 : 10),
+            SizedBox(height: short ? 6 : 8),
             Center(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
@@ -1282,12 +1276,17 @@ class _PlayerPageState extends State<PlayerPage> {
                   onTap: song.filePath == null
                       ? () => _showQualitySheet(settings)
                       : null,
-                  child: _infoTag(
-                    scheme,
-                    _qualityLabel(settings, song),
-                    trailing: song.filePath == null
-                        ? Icons.expand_more_rounded
-                        : null,
+                  child: ListenableBuilder(
+                    listenable: AppSettings.instance,
+                    builder: (_, __) => _infoTag(
+                      scheme,
+                      song.filePath != null
+                          ? '本地文件'
+                          : qualityLabel(AppSettings.instance.qualityBr),
+                      trailing: song.filePath == null
+                          ? Icons.expand_more_rounded
+                          : null,
+                    ),
                   ),
                 ),
                 if (song.filePath == null) ...[
@@ -1312,7 +1311,9 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ),
             ),
-            const Spacer(),
+            // 只在顶部留一处弹性空白：多出来的高度全部给封面上方，
+            // 工具行与控制区之间不再被第二个 Spacer 撑开。
+            const SizedBox(height: 6),
           ],
         );
       },
@@ -1592,16 +1593,19 @@ class _LyricsPageState extends State<_LyricsPage> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 背景与播放页一致：封面高斯模糊铺满全屏。
+          // 背景与播放页一致：封面高斯模糊铺满全屏（同一套解码上限与单独重绘层）。
           Positioned.fill(
-            child: ImageFiltered(
-              imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46),
-              child: Transform.scale(
-                scale: 1.15,
-                child: sourceImage(coverUrl,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) =>
-                        Container(color: scheme.surfaceContainerLow)),
+            child: RepaintBoundary(
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46),
+                child: Transform.scale(
+                  scale: 1.15,
+                  child: sourceImage(coverUrl,
+                      fit: BoxFit.cover,
+                      maxDecodeWidth: 1080,
+                      errorBuilder: (_, __, ___) =>
+                          Container(color: scheme.surfaceContainerLow)),
+                ),
               ),
             ),
           ),

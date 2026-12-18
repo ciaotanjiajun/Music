@@ -28,6 +28,7 @@ import 'local_search_history_bar.dart';
 import 'local_selection_bar.dart';
 import 'local_track_menu.dart';
 import 'local_widgets.dart';
+import 'page_chrome.dart';
 import 'path_prompt.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover_sheet.dart';
@@ -627,200 +628,78 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
             : '共 ${_lib.count} 首 · ${_lib.albums.length} 张专辑';
     final current = _folder?.tracks;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // 手机竖屏（< 520dp）：参考简音 / Apple Music / YouTube Music 的
-        // Large Title 布局 —— 大标题独占一行、右上/下方圆形 tonal 按钮，
-        // 主操作「全部播放」用 primaryContainer 胶囊突出层次，绝不和标题抢宽度。
-        final compact = constraints.maxWidth < 520;
-        final titleBlock = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: compact ? 30 : 20,
-                height: 1.12,
-                letterSpacing: compact ? -0.6 : 0,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            SizedBox(height: compact ? 4 : 2),
-            Text(
-              sub,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: compact ? 12.5 : 12,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        );
-
-        Widget tonalIcon({
-          required IconData icon,
-          required String tooltip,
-          required VoidCallback? onPressed,
-        }) {
-          return IconButton(
-            tooltip: tooltip,
-            onPressed: onPressed,
-            style: IconButton.styleFrom(
-              backgroundColor: scheme.surfaceContainerHigh,
-              foregroundColor: scheme.onSurface,
-              disabledBackgroundColor: scheme.surfaceContainerLow,
-              disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.38),
-              minimumSize: const Size(44, 44),
-              maximumSize: const Size(44, 44),
-              padding: EdgeInsets.zero,
-            ),
-            icon: Icon(icon, size: 22),
-          );
-        }
-
-        Widget playButton({
-          required String label,
-          required VoidCallback? onPressed,
-        }) {
-          return FilledButton.icon(
-            onPressed: onPressed,
-            style: FilledButton.styleFrom(
-              backgroundColor: scheme.primaryContainer,
-              foregroundColor: scheme.onPrimaryContainer,
-              disabledBackgroundColor: scheme.surfaceContainerHighest,
-              disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.38),
-              minimumSize: Size(0, compact ? 46 : 48),
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              textStyle:
-                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-              shape: const StadiumBorder(),
-            ),
-            icon: const Icon(Icons.play_arrow_rounded, size: 22),
-            label: Text(label),
-          );
-        }
-
-        final actions = <Widget>[];
-        void addAction(Widget widget) {
-          if (actions.isNotEmpty) actions.add(const SizedBox(width: 8));
-          actions.add(widget);
-        }
-
-        if (current != null) {
-          addAction(playButton(
-            label: '播放',
-            onPressed: () => _play(current, 0),
-          ));
-          addAction(tonalIcon(
-            tooltip: '随机播放',
-            onPressed: () => _shuffle(current),
-            icon: Icons.shuffle_rounded,
-          ));
-        } else {
-          addAction(playButton(
-            label: '全部播放',
-            onPressed: _lib.count == 0 ? null : () => _play(_lib.tracks, 0),
-          ));
-          addAction(tonalIcon(
-            tooltip: '随机播放',
-            onPressed: _lib.count == 0 ? null : () => _shuffle(_lib.tracks),
-            icon: Icons.shuffle_rounded,
-          ));
-          addAction(tonalIcon(
-            tooltip: '扫描目录',
-            onPressed: _lib.scanning ? null : _rootsDialog,
-            icon: Icons.create_new_folder_outlined,
-          ));
-          addAction(tonalIcon(
-            tooltip: '重新扫描',
-            onPressed: _lib.scanning ? null : _lib.scan,
-            icon: Icons.refresh_rounded,
-          ));
-        }
-        // 歌单页签的两个入口合成**一个菜单按钮**：新建 / 导入。
-        // 不要拆成两个 IconButton——实测这一排的尾部控件在 release 下只画得出
-        // 第一个，第二个直接不见（与「Row + Spacer 尾部按钮不渲染」同源）。
-        if (!drilled && _tab == 4) {
-          addAction(SizedBox(
-            width: 44,
-            height: 44,
-            child: Material(
-              color: scheme.surfaceContainerHigh,
-              shape: const CircleBorder(),
-              clipBehavior: Clip.antiAlias,
-              child: PopupMenuButton<String>(
-                tooltip: '歌单操作',
-                padding: EdgeInsets.zero,
-                icon: const Icon(Icons.playlist_add_rounded),
-                onSelected: (v) {
-                  if (v == 'new') _newPlaylist(context);
-                  if (v == 'import') _importM3u(context);
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'new', child: Text('新建歌单')),
-                  PopupMenuItem(value: 'import', child: Text('导入 M3U…')),
-                ],
-              ),
-            ),
-          ));
-        }
-
-        if (compact) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 12, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (drilled)
-                  Row(
-                    children: [
-                      tonalIcon(
-                        icon: Icons.arrow_back_rounded,
-                        tooltip: '返回',
-                        onPressed: _closeDrill,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(child: titleBlock),
-                    ],
-                  )
-                else
-                  titleBlock,
-                const SizedBox(height: 12),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: actions,
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Row(
-            children: [
-              if (drilled)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: tonalIcon(
-                    icon: Icons.arrow_back_rounded,
-                    tooltip: '返回',
-                    onPressed: _closeDrill,
-                  ),
-                ),
-              Flexible(child: titleBlock),
-              const SizedBox(width: 12),
-              ...actions,
+    final actions = <Widget>[];
+    if (current != null) {
+      actions.add(PagePrimaryAction(
+        label: '播放',
+        onPressed: () => _play(current, 0),
+      ));
+      actions.add(PageTonalAction(
+        tooltip: '随机播放',
+        onPressed: () => _shuffle(current),
+        icon: Icons.shuffle_rounded,
+      ));
+    } else {
+      actions.add(PagePrimaryAction(
+        label: '全部播放',
+        onPressed: _lib.count == 0 ? null : () => _play(_lib.tracks, 0),
+      ));
+      actions.add(PageTonalAction(
+        tooltip: '随机播放',
+        onPressed: _lib.count == 0 ? null : () => _shuffle(_lib.tracks),
+        icon: Icons.shuffle_rounded,
+      ));
+      actions.add(PageTonalAction(
+        tooltip: '扫描目录',
+        onPressed: _lib.scanning ? null : _rootsDialog,
+        icon: Icons.create_new_folder_outlined,
+      ));
+      actions.add(PageTonalAction(
+        tooltip: '重新扫描',
+        onPressed: _lib.scanning ? null : _lib.scan,
+        icon: Icons.refresh_rounded,
+      ));
+    }
+    // 歌单页签的两个入口合成**一个菜单按钮**：新建 / 导入。
+    // 不要拆成两个 IconButton——实测这一排的尾部控件在 release 下只画得出
+    // 第一个，第二个直接不见（与「Row + Spacer 尾部按钮不渲染」同源）。
+    if (!drilled && _tab == 4) {
+      actions.add(SizedBox(
+        width: 44,
+        height: 44,
+        child: Material(
+          color: scheme.surfaceContainerHigh,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: PopupMenuButton<String>(
+            tooltip: '歌单操作',
+            padding: EdgeInsets.zero,
+            iconSize: 22,
+            icon: const Icon(Icons.playlist_add_rounded),
+            onSelected: (v) {
+              if (v == 'new') _newPlaylist(context);
+              if (v == 'import') _importM3u(context);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'new', child: Text('新建歌单')),
+              PopupMenuItem(value: 'import', child: Text('导入 M3U…')),
             ],
           ),
-        );
-      },
+        ),
+      ));
+    }
+
+    return PageHeader(
+      title: title,
+      subtitle: sub,
+      leading: drilled
+          ? PageTonalAction(
+              icon: Icons.arrow_back_rounded,
+              tooltip: '返回',
+              onPressed: _closeDrill,
+            )
+          : null,
+      actions: actions,
     );
   }
 
@@ -880,26 +759,16 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Row(
             children: [
-              // 6 个分段在 360dp 竖屏放不下：放进横向滚动，保证每个 label 完整可读。
+              // 6 个分段在 360dp 竖屏放不下：PageTabs 内部横向滚动，
+              // 保证每个 label 完整可读，且与插件页 / 设置页同一套胶囊语汇。
               Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: 0, label: Text('歌曲')),
-                      ButtonSegment(value: 1, label: Text('专辑')),
-                      ButtonSegment(value: 2, label: Text('艺术家')),
-                      ButtonSegment(value: 3, label: Text('文件夹')),
-                      ButtonSegment(value: 4, label: Text('歌单')),
-                      ButtonSegment(value: 5, label: Text('最近')),
-                    ],
-                    selected: {_tab},
-                    onSelectionChanged: (s) => setState(() {
-                      _tab = s.first;
-                      _selection = LocalSelection.idle;
-                    }),
-                  ),
+                child: PageTabs(
+                  labels: const ['歌曲', '专辑', '艺术家', '文件夹', '歌单', '最近'],
+                  selected: _tab,
+                  onSelected: (i) => setState(() {
+                    _tab = i;
+                    _selection = LocalSelection.idle;
+                  }),
                 ),
               ),
               // 排序只对「歌曲」页签有意义。放在这一行尾部而不是上方按钮排里：

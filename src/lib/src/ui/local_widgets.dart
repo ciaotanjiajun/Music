@@ -57,6 +57,7 @@ class LocalCover extends StatelessWidget {
         height: size,
         fit: BoxFit.cover,
         cacheWidth: (size * 2.5).round(),
+        gaplessPlayback: true,
         errorBuilder: (_, __, ___) => fallback,
       ),
     );

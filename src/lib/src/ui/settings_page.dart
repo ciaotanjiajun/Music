@@ -13,11 +13,13 @@ import '../services/app_settings.dart';
 import '../services/download_manager.dart';
 import '../services/source_hub.dart';
 import '../services/update_service.dart';
+import '../utils/quality_labels.dart';
 import '../state/player_controller.dart';
 import 'brand_mark.dart';
 import 'equalizer_sheet.dart';
 import 'keyboard_shortcuts_sheet.dart';
 import 'media_diag_page.dart';
+import 'page_chrome.dart';
 import 'playback_speed_sheet.dart';
 import 'plugins_page.dart';
 import 'settings_subpages.dart';
@@ -33,19 +35,7 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  static const _qualities = <(int, String, String)>[
-    (128000, '标准 128K', '最省流量'),
-    (192000, '较高 192K', '日常够用'),
-    (320000, '极高 320K', '推荐之选'),
-    (999000, '无损 FLAC', '需要会员账号'),
-  ];
-
-  String _qualityLabel(int br) {
-    for (final q in _qualities) {
-      if (q.$1 == br) return q.$2;
-    }
-    return '极高 320K';
-  }
+  String _qualityLabel(int br) => qualityLabel(br);
 
   // ---- 更新检查状态 ----
   bool _checking = false;
@@ -207,28 +197,26 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final api = context.watch<AppSettings>();
     final player = context.watch<PlayerController>();
-    final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final android = PlatformShell.instance.id == 'android';
     final online = SourceHub.instance.hasOnlineSource;
-    final compact = MediaQuery.sizeOf(context).width < 520;
     final effectsSummary = api.smartFade
         ? '智能过渡'
         : (api.fadeInOut ? '淡入淡出 · ${api.fadeDurationSeconds}秒' : '关闭');
     final appearanceSummary =
         '${api.monet ? '莫奈' : '固定配色'} · ${api.coverStyle == 'round' ? '圆形封面' : '方形封面'}';
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-          compact ? 16 : 24, compact ? 8 : 16, compact ? 16 : 24, 32),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('设置',
-            style: (compact ? text.headlineSmall : text.headlineMedium)
-                ?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: compact ? -0.6 : null)),
-        SizedBox(height: compact ? 12 : 20),
-        if (online) ...[
+        // 与本地曲库 / 插件页同一套页头：同一字号、同一左基线、同一上下留白。
+        const PageHeader(title: '设置', subtitle: '播放 · 外观 · 插件 · 关于'),
+        Expanded(
+          child: ListView(
+            padding:
+                const EdgeInsets.fromLTRB(kPageGutter, 0, kPageGutter, 32),
+            children: [
+              if (online) ...[
           SettingsSectionCard(
             title: '流媒体',
             subtitle: '仅作用于在线流媒体插件；本地播放按歌曲文件本身的音质',
@@ -283,6 +271,26 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                     builder: (_) => const PlaybackEffectsPage())),
               ),
+              // 系统音频焦点：只在 Android 上有这条开关（桌面本来就是共享混音）。
+              if (android) ...[
+                const Divider(height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const SettingsIconBox(Icons.call_merge_rounded),
+                  value: api.simultaneousPlayback,
+                  title: const Text('允许与其他应用同时播放',
+                      style: TextStyle(fontSize: 15)),
+                  subtitle: Text(
+                      '开启后不独占系统音频焦点，可与视频、游戏等同时出声',
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant)),
+                  onChanged: (v) {
+                    api.setSimultaneousPlayback(v);
+                    player.applySimultaneousPlayback();
+                    setState(() {});
+                  },
+                ),
+              ],
             ],
           ),
         ),
@@ -427,6 +435,9 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -454,7 +465,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       color:
                           Theme.of(sheetContext).colorScheme.onSurfaceVariant)),
               const SizedBox(height: 8),
-              for (final (br, label, desc) in _qualities)
+              for (final (br, label, desc) in kQualityTiers)
                 RadioListTile<int>(
                   contentPadding: EdgeInsets.zero,
                   value: br,

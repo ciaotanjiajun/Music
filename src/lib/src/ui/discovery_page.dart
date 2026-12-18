@@ -8,6 +8,7 @@ import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import 'charts_page.dart';
 import 'login_page.dart';
+import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'song_sheets.dart';
 
@@ -146,7 +147,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
             margin: EdgeInsets.zero,
             color: Theme.of(context).colorScheme.primaryContainer,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(20),
             ),
             child: Padding(
               padding: const EdgeInsets.all(20),
@@ -366,7 +367,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
           ],
           const SizedBox(height: 16),
           if (_recommend.isNotEmpty) ...[
-            Text(loggedIn ? '推荐歌单' : '热门歌单', style: text.titleLarge),
+            PageSectionTitle(loggedIn ? '推荐歌单' : '热门歌单'),
             const SizedBox(height: 12),
             Wrap(
               spacing: 16,
