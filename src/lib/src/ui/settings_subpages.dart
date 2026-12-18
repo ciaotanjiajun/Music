@@ -182,7 +182,9 @@ class LyricsSettingsPage extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                   child: Text('首次开启悬浮歌词需授予「显示在其他应用上层」权限',
                       style: TextStyle(
-                          fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                          fontSize: 13,
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant)),
                 ),
             ],
           );
@@ -218,6 +220,9 @@ class _FloatStylePanel extends StatelessWidget {
         children: [
           const Text('悬浮歌词样式',
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text('悬浮字号独立于上方「歌词字号」，仅作用于悬浮歌词',
+              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
           const SizedBox(height: 10),
           PageSubTabs(
             labels: styles,
@@ -230,8 +235,9 @@ class _FloatStylePanel extends StatelessWidget {
           const SizedBox(height: 8),
           Row(
             children: [
-              Text('字号',
-                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+              Text('悬浮字号',
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatFontSize,
@@ -244,8 +250,8 @@ class _FloatStylePanel extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                width: 30,
-                child: Text('${api.floatFontSize.round()}',
+                width: 42,
+                child: Text('${api.floatFontSize.round()} px',
                     style: const TextStyle(fontSize: 13)),
               ),
             ],
@@ -253,7 +259,8 @@ class _FloatStylePanel extends StatelessWidget {
           Row(
             children: [
               Text('粗细',
-                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatWeight.toDouble(),
@@ -276,7 +283,8 @@ class _FloatStylePanel extends StatelessWidget {
           Row(
             children: [
               Text('透明度',
-                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               Expanded(
                 child: Slider(
                   value: api.floatOpacity,
@@ -308,6 +316,13 @@ class _FloatStylePanel extends StatelessWidget {
                 await api.setFloatOnTop(v);
                 await refresh();
               },
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+              child: Text('透明无底框，拖动松手自动吸附屏幕边缘与水平/垂直中线',
+                  style: TextStyle(
+                      fontSize: 12.5, color: scheme.onSurfaceVariant)),
             ),
         ],
       ),
@@ -354,7 +369,8 @@ class AppearanceSettingsPage extends StatelessWidget {
                       PageSubTabs(
                         labels: const ['方形', '圆形'],
                         selected: api.coverStyle == 'round' ? 1 : 0,
-                        onSelected: (i) => api.setCoverStyle(i == 1 ? 'round' : 'square'),
+                        onSelected: (i) =>
+                            api.setCoverStyle(i == 1 ? 'round' : 'square'),
                       ),
                     ],
                   ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' as io;
 import 'dart:ui' as ui;
 
@@ -7,8 +8,7 @@ import 'package:http/http.dart' as http;
 
 /// 通用图片请求头（不带任何具体音乐源的域名或 Referer）。
 const Map<String, String> sourceImgHeaders = {
-  'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
 };
 
@@ -36,14 +36,42 @@ class SourceImageProvider extends ImageProvider<SourceImageProvider> {
   /// （歌单封面一般 50–150KB），命中就直接解码，不再发请求。
   static const int _bytesCacheLimit = 48;
   static final Map<String, Uint8List> _bytesCache = <String, Uint8List>{};
+  static final Set<String> _prefetching = <String>{};
 
   static Uint8List? _cachedBytes(String url) => _bytesCache[url];
 
   static void _rememberBytes(String url, Uint8List bytes) {
+    if (_bytesCache.containsKey(url)) return;
     if (_bytesCache.length >= _bytesCacheLimit) {
       _bytesCache.remove(_bytesCache.keys.first);
     }
     _bytesCache[url] = bytes;
+  }
+
+  /// 后台预取图片字节：切歌前把下一首封面放进字节缓存，
+  /// 切过去时不用再等网络请求。
+  static void prefetch(String url) {
+    final normalized = sourceImgUrl(url);
+    if (normalized.isEmpty ||
+        isLocalImagePath(normalized) ||
+        _bytesCache.containsKey(normalized) ||
+        !_prefetching.add(normalized)) {
+      return;
+    }
+    unawaited(() async {
+      try {
+        final resp = await http
+            .get(Uri.parse(normalized), headers: sourceImgHeaders)
+            .timeout(const Duration(seconds: 12));
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+          _rememberBytes(normalized, resp.bodyBytes);
+        }
+      } catch (_) {
+        // 预取失败不影响正常加载，显示时还会按常规路径再试。
+      } finally {
+        _prefetching.remove(normalized);
+      }
+    }());
   }
 
   @override
@@ -78,8 +106,7 @@ class SourceImageProvider extends ImageProvider<SourceImageProvider> {
       }
       if (bytes == null) throw lastErr ?? Exception('image load failed');
     }
-    final codec =
-        await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    final codec = await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
     final frame = await codec.getNextFrame();
     return ImageInfo(image: frame.image);
   }
@@ -129,6 +156,7 @@ Widget sourceImage(
   Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
   Widget placeholder = const Icon(Icons.music_note_rounded),
   double? maxDecodeWidth,
+  bool gaplessPlayback = true,
 }) {
   Widget err(BuildContext c, Object e, StackTrace? s) =>
       errorBuilder?.call(c, e, s) ?? placeholder;
@@ -138,7 +166,8 @@ Widget sourceImage(
       width: width,
       height: height,
       child: errorBuilder != null
-          ? Builder(builder: (c) => errorBuilder(c, 'no-image', StackTrace.empty))
+          ? Builder(
+              builder: (c) => errorBuilder(c, 'no-image', StackTrace.empty))
           : placeholder,
     );
   }
@@ -152,7 +181,7 @@ Widget sourceImage(
       height: height,
       fit: fit,
       cacheWidth: decodeWidth,
-      gaplessPlayback: true,
+      gaplessPlayback: gaplessPlayback,
       errorBuilder: err,
     );
   }
@@ -175,7 +204,7 @@ Widget sourceImage(
     width: width,
     height: height,
     fit: fit,
-    gaplessPlayback: true,
+    gaplessPlayback: gaplessPlayback,
     errorBuilder: err,
   );
 }

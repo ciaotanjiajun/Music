@@ -56,6 +56,7 @@ class PlaybackMediaService : Service() {
         @Volatile var playing = false
         @Volatile var positionMs = 0L
         @Volatile var active = false
+        @Volatile var microphoneRequested = false
 
         @Volatile private var service: PlaybackMediaService? = null
         private val mainHandler = Handler(Looper.getMainLooper())
@@ -113,10 +114,33 @@ class PlaybackMediaService : Service() {
             startAction(ctx, ACTION_UPDATE)
         }
 
+        /// 智能关闭要边播边听睡眠声音：Android 10+ 在后台用麦克风必须由带
+        /// microphone 类型的前台服务承载。这里把已运行的前台服务升级成
+        /// mediaPlayback|microphone；服务尚未创建时等下一次媒体更新自然携带。
+        fun activateMicrophone(ctx: Context): Boolean {
+            microphoneRequested = true
+            val s = service
+            if (s != null) {
+                return try {
+                    s.ensureForeground()
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            if (initialized) startAction(ctx, ACTION_UPDATE)
+            return true
+        }
+
+        fun deactivateMicrophone() {
+            microphoneRequested = false
+        }
+
         fun shutdown(ctx: Context) {
             initialized = false
             active = false
             playing = false
+            microphoneRequested = false
             artwork = null
             title = ""
             artist = ""
@@ -168,6 +192,7 @@ class PlaybackMediaService : Service() {
 
     private lateinit var session: MediaSession
     private var foregroundStarted = false
+    private var microphoneTypeUsed = false
 
     override fun onCreate() {
         super.onCreate()
@@ -287,11 +312,12 @@ class PlaybackMediaService : Service() {
     private fun ensureForeground() {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            if (microphoneRequested || microphoneTypeUsed) {
+                microphoneTypeUsed = true
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            startForeground(NOTIFICATION_ID, notification, type)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }

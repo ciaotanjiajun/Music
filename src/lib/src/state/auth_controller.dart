@@ -175,7 +175,7 @@ class AuthController extends ChangeNotifier {
     try {
       await api.loginWithCookie(raw);
       final ok = await _afterLogin();
-      if (!ok) error = 'Cookie 无效或已过期，请重新填写 Cookie';
+      if (!ok) error = 'MUSIC_U 无效或已过期，请重新填写';
       return ok;
     } catch (e) {
       error = '登录失败：$e';

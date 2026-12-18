@@ -4,8 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.provider.Settings
 import android.text.TextPaint
@@ -14,6 +14,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -23,8 +24,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Android 系统悬浮歌词：用 TYPE_APPLICATION_OVERLAY 画一张可拖动的胶囊卡片，
- * 主行是卡拉 OK 双色进度（已唱高亮 / 未唱底色），副行显示译文或歌手。
+ * Android 系统悬浮歌词：TYPE_APPLICATION_OVERLAY 下的纯透明悬浮字幕，
+ * 与 Windows 桌面版保持同一套视觉：无底框、文字居中、逐字卡拉 OK 双色进度，
+ * 拖动时靠近左右/上下边缘或水平/垂直中线自动吸附。
  *
  * 不依赖任何第三方库；配置（字号/透明度/副行/样式/粗细/颜色）全部由 Flutter
  * 侧通过 music/platform 通道实时推过来。位置拖动后保存在本地 SharedPreferences。
@@ -71,13 +73,12 @@ object LyricOverlay {
         val density = dm.density
         val cardWidth = min(dm.widthPixels - dp(app, 24), dp(app, 460)).coerceAtLeast(dp(app, 220))
 
+        val bounds = workBounds(app, wm)
         val root = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(app, 18), dp(app, 11), dp(app, 18), dp(app, 11))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(app, 22).toFloat()
-                setColor(0xE6111114.toInt())
-            }
+            setPadding(dp(app, 12), dp(app, 6), dp(app, 12), dp(app, 6))
+            // 桌面版是无底框的纯文字悬浮字幕：这里同样不再绘制胶囊卡片背景。
+            setBackgroundColor(0x00000000)
         }
         val line = KaraokeLineView(app)
         root.addView(
@@ -91,6 +92,7 @@ object LyricOverlay {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
+            gravity = Gravity.CENTER_HORIZONTAL
         }
         root.addView(
             sub,
@@ -122,15 +124,15 @@ object LyricOverlay {
         var px = when {
             x >= 0 -> x
             savedX != Int.MIN_VALUE -> savedX
-            else -> (dm.widthPixels - cardWidth) / 2
+            else -> bounds.centerX() - cardWidth / 2
         }
         var py = when {
             y >= 0 -> y
             savedY != Int.MIN_VALUE -> savedY
-            else -> dp(app, 72)
+            else -> bounds.top + dp(app, 48)
         }
-        px = px.coerceIn(0, max(0, dm.widthPixels - cardWidth))
-        py = py.coerceIn(0, max(0, dm.heightPixels - dp(app, 96)))
+        px = px.coerceIn(bounds.left, max(bounds.left, bounds.right - cardWidth))
+        py = py.coerceIn(bounds.top, max(bounds.top, bounds.bottom - dp(app, 96)))
         lp.x = px
         lp.y = py
 
@@ -155,20 +157,40 @@ object LyricOverlay {
                         val dx = event.rawX - downRawX
                         val dy = event.rawY - downRawY
                         if (abs(dx) > dp(app, 3) || abs(dy) > dp(app, 3)) moved = true
-                        val metrics = app.resources.displayMetrics
-                        val maxX = max(0, metrics.widthPixels - lp.width)
                         val viewH = if (v.height > 0) v.height else dp(app, 72)
-                        val maxY = max(0, metrics.heightPixels - viewH)
-                        lp.x = (startX + dx).toInt().coerceIn(0, maxX)
-                        lp.y = (startY + dy).toInt().coerceIn(0, maxY)
-                        try {
-                            wm.updateViewLayout(root, lp)
-                        } catch (_: Throwable) {
+                        val nx = snapAxis(
+                            startX + dx.toInt(), lp.width, viewH,
+                            bounds.left, bounds.right, bounds.top, bounds.bottom, true
+                        )
+                        val ny = snapAxis(
+                            startY + dy.toInt(), lp.width, viewH,
+                            bounds.left, bounds.right, bounds.top, bounds.bottom, false
+                        )
+                        if (nx != lp.x || ny != lp.y) {
+                            lp.x = nx
+                            lp.y = ny
+                            try {
+                                wm.updateViewLayout(root, lp)
+                            } catch (_: Throwable) {
+                            }
                         }
                         return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         if (moved) {
+                            val viewH = if (v.height > 0) v.height else dp(app, 72)
+                            lp.x = snapAxis(
+                                lp.x, lp.width, viewH,
+                                bounds.left, bounds.right, bounds.top, bounds.bottom, true
+                            )
+                            lp.y = snapAxis(
+                                lp.y, lp.width, viewH,
+                                bounds.left, bounds.right, bounds.top, bounds.bottom, false
+                            )
+                            try {
+                                wm.updateViewLayout(root, lp)
+                            } catch (_: Throwable) {
+                            }
                             prefs.edit().putInt("x", lp.x).putInt("y", lp.y).apply()
                         }
                         return true
@@ -214,14 +236,83 @@ object LyricOverlay {
         val lp = params ?: return
         val wm = windowManager ?: return
         if (x < 0 && y < 0) return
-        val dm = app.resources.displayMetrics
+        val bounds = workBounds(app, wm)
         val viewH = if (card?.height ?: 0 > 0) card!!.height else dp(app, 72)
-        lp.x = x.coerceIn(0, max(0, dm.widthPixels - lp.width))
-        lp.y = y.coerceIn(0, max(0, dm.heightPixels - viewH))
+        lp.x = x.coerceIn(bounds.left, max(bounds.left, bounds.right - lp.width))
+        lp.y = y.coerceIn(bounds.top, max(bounds.top, bounds.bottom - viewH))
         try {
             card?.let { wm.updateViewLayout(it, lp) }
         } catch (_: Throwable) {
         }
+    }
+
+    /**
+     * 拖动吸附：靠近左右/上下边缘或水平/垂直中线时吸过去，与桌面版
+     * （SNAP_PX / CENTER_SNAP_PX）同一手感；屏幕旋转或字号变化后也会限制在可视区内。
+     */
+    private fun snapAxis(
+        raw: Int,
+        width: Int,
+        height: Int,
+        left: Int,
+        right: Int,
+        top: Int,
+        bottom: Int,
+        horizontal: Boolean
+    ): Int {
+        val app = appContext ?: return raw
+        val min = if (horizontal) left else top
+        val max = if (horizontal) max(left, right - width) else max(top, bottom - height)
+        var pos = raw.coerceIn(min, max)
+        val edgeSnap = dp(app, 16)
+        val centerSnap = dp(app, 20)
+        val center = (min + max) / 2
+        var best = pos
+        var bestDist = Int.MAX_VALUE
+        for (candidate in intArrayOf(min, max, center)) {
+            val dist = abs(pos - candidate)
+            val limit = if (candidate == center) centerSnap else edgeSnap
+            if (dist <= limit && dist < bestDist) {
+                best = candidate
+                bestDist = dist
+            }
+        }
+        pos = best
+        return pos
+    }
+
+    /** 悬浮窗可用的屏幕工作区（避开状态栏与导航栏），坐标与 WindowManager.LayoutParams 一致。 */
+    private fun workBounds(app: Context, wm: WindowManager): Rect {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val metrics = wm.currentWindowMetrics
+                val b = metrics.bounds
+                val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.statusBars() or
+                        WindowInsets.Type.navigationBars() or
+                        WindowInsets.Type.displayCutout()
+                )
+                return Rect(
+                    b.left + insets.left,
+                    b.top + insets.top,
+                    b.right - insets.right,
+                    b.bottom - insets.bottom
+                )
+            }
+        } catch (_: Throwable) {
+        }
+        val dm = app.resources.displayMetrics
+        var top = 0
+        var bottom = dm.heightPixels
+        try {
+            val res = app.resources
+            val topId = res.getIdentifier("status_bar_height", "dimen", "android")
+            if (topId > 0) top = res.getDimensionPixelSize(topId)
+            val navId = res.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (navId > 0) bottom -= res.getDimensionPixelSize(navId)
+        } catch (_: Throwable) {
+        }
+        return Rect(0, top, dm.widthPixels, max(top + 1, bottom))
     }
 
     fun setConfig(
@@ -254,9 +345,8 @@ object LyricOverlay {
         root.alpha = opacity / 100f
 
         val scale = when (style) {
-            2 -> 1.25f
-            0 -> 1.05f
-            else -> 1.0f
+            2 -> 1.30f
+            else -> 1.15f
         }
         val mainSp = fontSize * scale
         val bold = weight >= 2
@@ -381,13 +471,15 @@ class KaraokeLineView(context: Context) : View(context) {
         if (displayText.isEmpty()) return
         val fm = basePaint.fontMetrics
         val baseline = -fm.ascent
-        canvas.drawText(displayText, 0, displayText.length, 0f, baseline, basePaint)
+        val textW = basePaint.measureText(displayText, 0, displayText.length)
+        // 与桌面版一致：整行文字在悬浮窗内水平居中。
+        val startX = max(0f, (width - textW) / 2f)
+        canvas.drawText(displayText, 0, displayText.length, startX, baseline, basePaint)
         if (progress > 0f) {
-            val textW = basePaint.measureText(displayText, 0, displayText.length)
             val clipW = textW * progress
             canvas.save()
-            canvas.clipRect(0f, 0f, clipW, height.toFloat())
-            canvas.drawText(displayText, 0, displayText.length, 0f, baseline, hiPaint)
+            canvas.clipRect(startX, 0f, startX + clipW, height.toFloat())
+            canvas.drawText(displayText, 0, displayText.length, startX, baseline, hiPaint)
             canvas.restore()
         }
     }

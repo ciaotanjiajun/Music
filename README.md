@@ -1,8 +1,8 @@
 # 音乐 · Music
 
-**跨平台音乐播放器**：提供完整的播放、曲库与歌单能力，并通过可插拔的 JavaScript 插件扩展在线音乐源。
+**跨平台在线音乐播放器**：以插件化在线音源为核心体验，**Android 与 Windows 双端同等支持**，同时保留完整的本地曲库、歌单与播放能力。
 
-基于 **Flutter**（Dart 负责界面与业务逻辑）与 **Rust**（加密核心与系统集成）构建，两者以 FFI 直连；音频播放走 **media_kit / libmpv**，在线插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**（按封面生成主题色）。目标是把播放与曲库管理做扎实——扫描、播放、标签、封面、歌词、歌单、批量整理、托盘常驻、系统媒体卡——同时以插件机制提供可替换的在线扩展能力。支持 **Windows** 与 **Android（arm64）**。
+基于 **Flutter**（Dart 负责界面与业务逻辑）与 **Rust**（加密核心与系统集成）构建，两者以 FFI 直连；音频播放走 **media_kit / libmpv**，在线插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**（按封面生成主题色）。宿主本身零内置在线接口，通过可安装的 JavaScript 插件接入网易云等在线音乐服务——搜索、推荐、歌单、登录、评论、歌词、下载与播放一体的在线体验；本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词作为补充能力。支持 **Android（arm64）** 与 **Windows**，手机与桌面共用同一套业务与插件生态。
 
 > [!IMPORTANT]
 > ### 免责与分发来源声明
@@ -35,16 +35,17 @@
 
 ## 特性概览
 
-- **本地曲库**：递归扫描音乐目录，读取 ID3 / FLAC / Vorbis 标签，提取内嵌封面，优先读取同目录 `.lrc`；按歌曲 / 专辑 / 艺人聚合浏览，支持缺失曲目检测与重新定位。
-- **本地搜索与批量操作**：高级搜索语法（字段限定）与搜索历史；曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
-- **歌单管理**：本地歌单的新建 / 重命名 / 删除 / 排序 / 加入其他歌单 / 移除 / 自定义封面，均支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
-- **在线源完全插件化**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Windows 与 Android 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 / 启用、卸载（可选清理数据）、热更新与检查更新；每个就绪插件在主导航中独占一个入口。宿主不内置任何在线源，官方网易云插件独立维护在 [`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)（在线源能力与数据来源声明见该仓库 README）。
-- **播放体验**：播放队列、随机 / 单曲循环 / 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡（预加载下一首无缝切歌）与淡入淡出（两者互斥）、定时关闭（预设 / 自定义分钟 / 播完当前曲）、听歌打卡、下载管理与下载任务（`.part` 原子落盘）。
+- **插件化在线音乐（核心）**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Android 与 Windows 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 / 启用、卸载（可选清理数据）、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方网易云插件独立维护在 [`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)，提供搜索、取流、歌词、歌单、推荐、播客、评论、歌手 / 专辑 / 榜单与账号登录等完整在线能力（数据来源声明见该仓库 README）。
+- **登录与账号**：支持扫码、手机验证码、密码与 Cookie（填写 `MUSIC_U`，也可粘贴整串 Cookie）登录；账号态由插件持久化保存。
+- **歌单与收藏**：在线歌单查看 / 订阅 / 新建 / 编辑 / 排序 / 增删曲目，喜欢歌曲、收藏歌单与每日推荐；本地歌单同样支持新建 / 重命名 / 删除 / 排序 / 加入其他歌单 / 移除 / 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
+- **播放体验**：播放队列、随机 / 单曲循环 / 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡（预加载下一首无缝切歌）与淡入淡出（两者互斥）、定时关闭（预设 / 自定义分钟 / 播完当前曲 / 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定）、听歌打卡、下载管理与下载任务（`.part` 原子落盘）。
+- **多端一等公民**：Android 与 Windows 使用同一套适配手机的 Material 3 Expressive 界面与响应式布局；手机竖屏与桌面宽屏各有自适应的播放页、播放队列、评论面板、发现页歌单网格与底部导航（桌面为侧栏 / 导航 rail）。
+- **本地曲库（补充）**：递归扫描音乐目录，读取 ID3 / FLAC / Vorbis 标签，提取内嵌封面，优先读取同目录 `.lrc`；按歌曲 / 专辑 / 艺人聚合浏览，支持缺失曲目检测与重新定位；高级搜索语法（字段限定）与搜索历史，曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
 - **曲目标签**：以小圆角 badge 展示 `原曲`、`VIP`、`SQ`、`Hi-Res`、`独家`、`付费`、`翻唱`（由插件在曲目元数据中输出），每行最多 3 个；接入播放页（手机 / PC 标题）、播放队列与歌单详情列表。
-- **Material 3 Expressive 与莫奈取色**：按封面生成 Material 3 主题色，亮 / 暗双主题；手机竖屏与桌面宽屏自适应播放页；统一的黑胶品牌标识（应用内 BrandMark、应用图标、Android 通知栏小图标三处同构）。
-- **Windows 桌面集成**：系统媒体卡（SMTC）、全局媒体键、托盘常驻与关闭到托盘、单实例（第二次启动唤起窗口并转交音频文件）、桌面悬浮歌词（置顶、可拖动、悬停显示设置）、音频文件关联与默认播放器（`.mp3 .flac .wav .m4a .aac .ogg .opus .wma`）、键盘快捷键、媒体会话诊断页。
-- **Android 系统集成**：媒体会话 / 通知 / 前台服务、SAF 目录授权（`.js` 文件与音乐目录）、系统悬浮歌词（逐行卡拉 OK 高亮、可拖动）、「允许与其他应用同时播放」（音频焦点策略）。
-- **自动更新**：应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本，下载后按 `SHA256SUMS.txt` 校验再静默覆盖安装；启动 10 秒后静默检查一次，同一版本只提示一次。
+- **Material 3 Expressive 与莫奈取色**：按封面生成 Material 3 主题色，亮 / 暗双主题；统一的黑胶品牌标识（应用内 BrandMark、应用图标、Android 通知栏小图标三处同构）。
+- **Windows 系统集成**：系统媒体卡（SMTC）、全局媒体键、托盘常驻与关闭到托盘、单实例（第二次启动唤起窗口并转交音频文件）、桌面悬浮歌词（置顶、可拖动、悬停显示设置）、音频文件关联与默认播放器（`.mp3 .flac .wav .m4a .aac .ogg .opus .wma`）、键盘快捷键、媒体会话诊断页。
+- **Android 系统集成**：媒体会话 / 通知 / 前台服务、SAF 目录授权（`.js` 文件与音乐目录）、系统悬浮歌词（逐行卡拉 OK 高亮、可拖动）、「允许与其他应用同时播放」（音频焦点策略）、睡眠声音监测（智能关闭）。
+- **双通道更新（应用与插件共用）**：设置内可切换稳定版 / 测试版渠道；稳定版只接收正式 Release，测试版额外接收 Pre-release 预发布更新，应用与插件更新均遵循当前渠道。应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本，下载后按 `SHA256SUMS.txt` 校验再静默覆盖安装；启动 10 秒后静默检查一次，同一版本只提示一次。
 
 ## 插件系统
 
@@ -61,7 +62,7 @@
 ### 安装与管理插件
 
 - 应用内插件页右上角「＋」：从 `.js` 文件导入（Android 走 SAF）、从网址安装；官方插件可在「官方插件」卡片一键安装 / 更新（源地址指向 `ciaotanjiajun/music-plugin-netease` 的最新 Release）；
-- 插件页支持禁用 / 启用、卸载、热更新与检查更新；
+- 插件页支持禁用 / 启用、卸载、热更新与检查更新；插件更新同样遵守「设置 → 更新渠道」：稳定版只认正式 Release，测试版接收 Pre-release 预发布；
 - 每个源独占 `<数据根>/plugins/<id>/` 文件夹（`plugin.js` / `manifest.json` / `state.json`），Windows 与 Android 完全同构；
 - 更新保留 `state.json`（登录态与插件数据）；卸载默认保留同目录状态，勾选清理数据才删除整个源目录；
 - 每个就绪插件在主导航（底部导航栏 / 侧栏 / 导航 rail）中独占一个一级入口，内部按能力生成页签；无插件时只有本地曲库与设置。
@@ -98,11 +99,11 @@
 
 各版本的详细更新说明见 GitHub [Releases](https://github.com/ciaotanjiajun/music/releases)，tag 即版本号。发布按稳定版 / 测试版分开：**正式版发普通 Release（Latest），测试版发 Pre-release**。
 
-- **正式版（稳定版）**：版本号只有日期 `YYYY.MM.DD`（tag `vYYYY.MM.DD`），发布为普通 GitHub Release（非 prerelease，附安装包等资产，作为 Latest）；应用内正式版更新只认这种。
-- **测试版（debug）**：版本号在日期后加 `.1`（`YYYY.MM.DD.1`，tag `vYYYY.MM.DD.1`），发布为 **Pre-release**（`prerelease=true`，同样附构建资产，Releases 页带 Pre-release 标记，不影响 Latest）。
-- 关于页副标题直接标明当前通道，例如「版本 2026.12.18（正式版）」。
+- **正式版（稳定版渠道）**：版本号只有日期 `YYYY.MM.DD`（tag `vYYYY.MM.DD`），发布为普通 GitHub Release（非 prerelease，附安装包等资产，作为 Latest）；稳定版渠道的应用与插件更新只认正式 Release。
+- **测试版（debug）**：版本号在日期后加 `.1`（`YYYY.MM.DD.1`，tag `vYYYY.MM.DD.1`），发布为 **Pre-release**（`prerelease=true`，同样附构建资产，Releases 页带 Pre-release 标记，不影响 Latest）；测试版渠道的应用与插件更新会额外接收 Pre-release。
+- 关于页副标题直接标明当前通道，例如「版本 2026.12.18（正式版）」；「设置 → 更新渠道」可切换稳定版 / 测试版，应用与插件共用该设置。
 - Android versionCode = `YYYYMMDD × 10 + (debug ? 1 : 0)`：正式版 `202612180`，同日测试版 `202612181`，保证升级序号单调。
-- 更新检查只读取 GitHub Releases：正式版客户端只认非 prerelease 的 `vYYYY.MM.DD`；debug 客户端额外认 `.1` 的 Pre-release；旧的四段序号 tag（`vYYYY.MM.DD.N`）只作为历史 Tags 留档，不视为可更新版本。
+- 更新检查只读取 GitHub Releases：稳定版渠道只认非 prerelease 的正式版；测试版渠道额外接收 Pre-release；旧的四段序号 tag（`vYYYY.MM.DD.N`）只作为历史 Tags 留档，不视为可更新版本。
 - 升版使用 `_setup\set_version.ps1 -Channel release|debug [-Date yyyy.MM.dd]`，一条命令同步六处版本源（`pubspec.yaml`、`app_version.dart`、`setup.iss`、`apply_exe_meta.ps1`、`do_aot.bat`、`build-windows.yml`）。
 
 ## 编译与开发
@@ -147,7 +148,7 @@ flutter build apk --release --target-platform android-arm64 --no-pub
 flutter analyze --no-pub lib test
 flutter test --no-pub
 dart run tool/verify_update_order.dart
-flutter test --no-pub tool/verify_plugin_release.dart
+dart run tool/verify_plugin_release.dart
 ```
 
 - `.github\workflows\build-windows.yml` 提供 `workflow_dispatch` 的 Windows 构建（Rust DLL → Flutter Windows Release → rcedit → 冒烟 → 便携 zip artifact）。

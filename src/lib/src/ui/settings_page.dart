@@ -486,21 +486,28 @@ class _SettingsPageState extends State<SettingsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('更新渠道',
+                Text('更新渠道（应用与插件）',
                     style: Theme.of(sheetContext)
                         .textTheme
                         .titleMedium
                         ?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text('应用更新与插件更新共用此渠道设置。',
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        color: Theme.of(sheetContext)
+                            .colorScheme
+                            .onSurfaceVariant)),
                 const SizedBox(height: 10),
                 option(
                   value: AppSettings.updateChannelStable,
                   title: '稳定版',
-                  desc: '只接收正式版更新',
+                  desc: '应用与插件只接收正式版更新',
                 ),
                 option(
                   value: AppSettings.updateChannelBeta,
                   title: '测试版',
-                  desc: '提前接收预发布（Pre-release）更新',
+                  desc: '应用与插件提前接收预发布（Pre-release）更新',
                 ),
               ],
             ),
