@@ -438,6 +438,9 @@ abstract interface class MusicSource {
   Future<SourceCommentsPage> comments(int songId,
       {int limit = 20, int offset = 0});
 
+  /// 发布一条歌曲评论（需当前在线源已登录）。
+  Future<void> postComment(int songId, String content);
+
   // ------------------------------------------------------------ 播客
 
   Future<List<SourcePodcastEpisode>> recommendPodcasts({int limit = 20});

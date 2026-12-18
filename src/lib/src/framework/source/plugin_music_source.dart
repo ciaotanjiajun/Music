@@ -294,6 +294,11 @@ class PluginMusicSource implements MusicSource {
       SourceCommentsPage.fromJson(_asMap(await _call(
           'comments.get', {'id': songId, 'limit': limit, 'offset': offset})));
 
+  @override
+  Future<void> postComment(int songId, String content) async {
+    await _call('comments.add', {'id': songId, 'content': content});
+  }
+
   // ------------------------------------------------------------ 播客
 
   @override

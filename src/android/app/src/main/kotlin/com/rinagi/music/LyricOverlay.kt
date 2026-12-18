@@ -47,6 +47,7 @@ object LyricOverlay {
     private var showSub = true
     private var style = 1
     private var weight = 2
+    private var locked = false
 
     private var baseColor = 0xFFFFFFFF.toInt()
     private var hiColor = 0xFFD0BCFF.toInt()
@@ -69,11 +70,11 @@ object LyricOverlay {
             return true
         }
 
-        val dm = app.resources.displayMetrics
-        val density = dm.density
-        val cardWidth = min(dm.widthPixels - dp(app, 24), dp(app, 460)).coerceAtLeast(dp(app, 220))
-
         val bounds = workBounds(app, wm)
+        val cardWidth = min(
+            max(dp(app, 220), bounds.width() - dp(app, 24)),
+            dp(app, 460)
+        )
         val root = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(app, 12), dp(app, 6), dp(app, 12), dp(app, 6))
@@ -111,16 +112,21 @@ object LyricOverlay {
                 @Suppress("DEPRECATION")
                 WindowManager.LayoutParams.TYPE_PHONE
             }
-            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            flags = windowFlags()
             format = PixelFormat.TRANSLUCENT
             gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // 悬浮歌词是自由定位窗口：不让系统按状态栏/导航栏再做一次偏移，
+                // 坐标统一使用 workBounds() 的整屏坐标系。
+                fitInsetsTypes = 0
+            }
         }
 
         // 位置：优先用 Flutter 传来的保存坐标；没有则用本地拖动坐标；再没有就顶部居中。
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val savedX = prefs.getInt("x", Int.MIN_VALUE)
         val savedY = prefs.getInt("y", Int.MIN_VALUE)
+        val estH = estimateHeight(app)
         var px = when {
             x >= 0 -> x
             savedX != Int.MIN_VALUE -> savedX
@@ -132,7 +138,7 @@ object LyricOverlay {
             else -> bounds.top + dp(app, 48)
         }
         px = px.coerceIn(bounds.left, max(bounds.left, bounds.right - cardWidth))
-        py = py.coerceIn(bounds.top, max(bounds.top, bounds.bottom - dp(app, 96)))
+        py = py.coerceIn(bounds.top, max(bounds.top, bounds.bottom - estH))
         lp.x = px
         lp.y = py
 
@@ -157,7 +163,7 @@ object LyricOverlay {
                         val dx = event.rawX - downRawX
                         val dy = event.rawY - downRawY
                         if (abs(dx) > dp(app, 3) || abs(dy) > dp(app, 3)) moved = true
-                        val viewH = if (v.height > 0) v.height else dp(app, 72)
+                        val viewH = viewHeight(v, app)
                         val nx = snapAxis(
                             startX + dx.toInt(), lp.width, viewH,
                             bounds.left, bounds.right, bounds.top, bounds.bottom, true
@@ -178,7 +184,7 @@ object LyricOverlay {
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         if (moved) {
-                            val viewH = if (v.height > 0) v.height else dp(app, 72)
+                            val viewH = viewHeight(v, app)
                             lp.x = snapAxis(
                                 lp.x, lp.width, viewH,
                                 bounds.left, bounds.right, bounds.top, bounds.bottom, true
@@ -210,8 +216,10 @@ object LyricOverlay {
         subView = sub
         params = lp
         shown = true
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> clampWindow() }
         applyConfig()
         update(lastMain, lastSub, lastProgress)
+        root.post { clampWindow() }
         return true
     }
 
@@ -237,12 +245,72 @@ object LyricOverlay {
         val wm = windowManager ?: return
         if (x < 0 && y < 0) return
         val bounds = workBounds(app, wm)
-        val viewH = if (card?.height ?: 0 > 0) card!!.height else dp(app, 72)
+        val viewH = card?.let { viewHeight(it, app) } ?: estimateHeight(app)
         lp.x = x.coerceIn(bounds.left, max(bounds.left, bounds.right - lp.width))
         lp.y = y.coerceIn(bounds.top, max(bounds.top, bounds.bottom - viewH))
         try {
             card?.let { wm.updateViewLayout(it, lp) }
         } catch (_: Throwable) {
+        }
+    }
+
+    /** 悬浮窗基础 flags：整屏坐标系 + 不可抢焦点；锁定时额外加 NOT_TOUCHABLE 让触摸穿透。 */
+    private fun windowFlags(): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (locked) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        return flags
+    }
+
+    private fun applyLockFlags() {
+        val root = card ?: return
+        val lp = params ?: return
+        val wm = windowManager ?: return
+        val want = windowFlags()
+        if (lp.flags != want) {
+            lp.flags = want
+            try {
+                wm.updateViewLayout(root, lp)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun viewHeight(v: View, app: Context): Int =
+        if (v.height > 0) v.height else estimateHeight(app)
+
+    /** 估算悬浮窗高度（首帧尚未 measure 时用于边界约束；measure 完成后以实际高度为准）。 */
+    private fun estimateHeight(app: Context): Int {
+        val dm = app.resources.displayMetrics
+        val scale = if (style == 2) 1.30f else 1.15f
+        val mainSp = fontSize * scale
+        val mainH = ceil(mainSp * dm.scaledDensity * 1.35f).toInt() + dp(app, 4)
+        val subVisible = showSub && style != 0
+        val subSp = max(11f, fontSize * 0.62f)
+        val subH = if (subVisible) {
+            ceil(subSp * dm.scaledDensity * 1.35f).toInt() + dp(app, 8)
+        } else 0
+        return dp(app, 12) + mainH + subH
+    }
+
+    /** 把当前悬浮窗限制在可视工作区内（含字号/样式变化与屏幕旋转后的重新收敛）。 */
+    private fun clampWindow() {
+        val app = appContext ?: return
+        val root = card ?: return
+        val lp = params ?: return
+        val wm = windowManager ?: return
+        val bounds = workBounds(app, wm)
+        val viewW = if (lp.width > 0) lp.width else max(root.width, 1)
+        val viewH = viewHeight(root, app)
+        val nx = lp.x.coerceIn(bounds.left, max(bounds.left, bounds.right - viewW))
+        val ny = lp.y.coerceIn(bounds.top, max(bounds.top, bounds.bottom - viewH))
+        if (nx != lp.x || ny != lp.y) {
+            lp.x = nx
+            lp.y = ny
+            try {
+                wm.updateViewLayout(root, lp)
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -285,7 +353,7 @@ object LyricOverlay {
     private fun workBounds(app: Context, wm: WindowManager): Rect {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val metrics = wm.currentWindowMetrics
+                val metrics = wm.maximumWindowMetrics
                 val b = metrics.bounds
                 val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
                     WindowInsets.Type.statusBars() or
@@ -320,13 +388,15 @@ object LyricOverlay {
         opacity: Int,
         showSub: Boolean,
         style: Int,
-        weight: Int
+        weight: Int,
+        locked: Boolean = false
     ) {
         this.fontSize = fontSize.coerceIn(12, 72)
         this.opacity = opacity.coerceIn(10, 100)
         this.showSub = showSub
         this.style = style.coerceIn(0, 2)
         this.weight = weight.coerceIn(0, 4)
+        this.locked = locked
         applyConfig()
     }
 
@@ -343,6 +413,7 @@ object LyricOverlay {
         val line = lineView ?: return
         val sub = subView ?: return
         root.alpha = opacity / 100f
+        applyLockFlags()
 
         val scale = when (style) {
             2 -> 1.30f
@@ -361,6 +432,8 @@ object LyricOverlay {
             sub.setTextColor(subColor)
             sub.typeface = if (weight >= 3) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
+        // 字号 / 样式 / 副行变化会改变窗口高度，重新收敛到底部安全区内。
+        root.post { clampWindow() }
     }
 
     fun hide() {

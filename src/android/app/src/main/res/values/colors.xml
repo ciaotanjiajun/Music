@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Adaptive icon background: MD3 primaryContainer brand block (#ECDCFF). -->
-    <color name="ic_launcher_background">#ECDCFF</color>
+    <!-- Android 8–11 静态配色：品牌紫底 + 白色音符；
+         Android 12+ 由 values-v31 / values-night-v31 覆盖为系统莫奈取色。 -->
+    <color name="ic_launcher_background">#FF6750A4</color>
+    <color name="ic_launcher_foreground">#FFFFFFFF</color>
 </resources>

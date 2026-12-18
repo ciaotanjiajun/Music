@@ -33,11 +33,15 @@ class _PluginTab {
 
 class _PluginPageState extends State<PluginPage> {
   late final List<_PluginTab> _tabs = _buildTabs(widget.source);
+  final PageController _page = PageController();
   int _index = 0;
+  int? _animatingTo;
 
-  /// 已访问过的分段。IndexedStack 会构建全部子页，全建一遍等于开页就把
-  /// 发现 / 歌单 / 播客 / 搜索的请求全部发出去；没进去过的先放空盒。
-  final Set<int> _visited = <int>{0};
+  @override
+  void dispose() {
+    _page.dispose();
+    super.dispose();
+  }
 
   List<_PluginTab> _buildTabs(MusicSource source) {
     final out = <_PluginTab>[];
@@ -58,10 +62,26 @@ class _PluginPageState extends State<PluginPage> {
 
   void _select(int i) {
     if (i == _index) return;
-    setState(() {
-      _index = i;
-      _visited.add(i);
-    });
+    setState(() => _index = i);
+    if (_page.hasClients) {
+      _animatingTo = i;
+      _page
+          .animateToPage(
+            i,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (_animatingTo == i) _animatingTo = null;
+      });
+    }
+  }
+
+  void _onPageChanged(int i) {
+    // 点页签跨多页动画会途经中间页，不能让中间页回写 _index 造成高亮抖动。
+    if (_animatingTo != null) return;
+    if (i == _index) return;
+    setState(() => _index = i);
   }
 
   @override
@@ -89,18 +109,16 @@ class _PluginPageState extends State<PluginPage> {
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 )
-              : IndexedStack(
-                  index: _index,
-                  children: [
-                    for (var i = 0; i < _tabs.length; i++)
-                      if (_visited.contains(i))
-                        KeyedSubtree(
-                          key: ValueKey('${widget.source.id}-sub-$i'),
-                          child: Builder(builder: _tabs[i].builder),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                  ],
+              : PageView.builder(
+                  controller: _page,
+                  itemCount: _tabs.length,
+                  onPageChanged: _onPageChanged,
+                  itemBuilder: (context, i) => KeepAlivePage(
+                    child: KeyedSubtree(
+                      key: ValueKey('${widget.source.id}-sub-$i'),
+                      child: Builder(builder: _tabs[i].builder),
+                    ),
+                  ),
                 ),
         ),
       ],

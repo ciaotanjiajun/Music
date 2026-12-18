@@ -105,7 +105,7 @@ class UpdateService {
   /// 拉取当前渠道最新的可用版本。
   ///
   /// [channel] 为 `stable` 时只接收正式 Release；为 `beta` 时同时接收
-  /// Pre-release（测试版 tag `vYYYY.MM.DD.1`）。默认稳定版。
+  /// Pre-release（测试版 tag `vYYYY.MM.DD.N`，如 `.1` `.2`）。默认稳定版。
   /// 失败抛 [UpdateException]，调用方自行决定是否提示。
   Future<UpdateInfo?> fetchLatest({
     String channel = 'stable',
@@ -154,7 +154,7 @@ class UpdateService {
       // **续81**：不取第一条，扫描全部并按版本号取最大——GitHub 列表在两位数
       // 构建号（.10 vs .9）下不按版本排序，取第一条会漏掉真正最新版。
       // **续96**：双通道口径——正式版只认 `vYYYY.MM.DD`（非 prerelease）；
-      // 测试版渠道额外认 `vYYYY.MM.DD.1`（GitHub 上标 prerelease 的预发布通道）。
+      // 测试版渠道额外认 `vYYYY.MM.DD.N`（GitHub 上标 prerelease 的预发布通道，N = 当天第 N 版）。
       final map = app_release.pickLatestAppRelease(
         compatible,
         includeDebug: channel == 'beta',
@@ -202,7 +202,7 @@ class UpdateService {
   /// `v2026.12.13.3` → `2026.12.13.3`（实现见纯 Dart 的 [app_release]）。
   static String normalize(String raw) => app_release.normalizeAppTag(raw);
 
-  /// 主程序发布的 tag 形状：正式版 `vYYYY.MM.DD` 或 debug 版 `vYYYY.MM.DD.1`。
+  /// 主程序发布的 tag 形状：正式版 `vYYYY.MM.DD` 或 debug 版 `vYYYY.MM.DD.N`。
   ///
   /// 与 `framework\plugin\plugin_release.dart` 的 `isAppReleaseTag` 同一条判据；
   /// 这里留一份是因为 `update_service.dart` 不依赖插件层。

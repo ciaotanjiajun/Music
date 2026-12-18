@@ -566,20 +566,23 @@ class _TopAccount extends StatelessWidget {
                   break;
               }
             },
-            child: CircleAvatar(
-              radius: 15,
-              backgroundColor: scheme.surfaceContainerHighest,
-              backgroundImage:
-                  hasAvatar ? sourceImageProvider(profile!.avatarUrl) : null,
-              child: hasAvatar
-                  ? null
-                  : Icon(
-                      phase == AuthPhase.offline
-                          ? Icons.cloud_off_rounded
-                          : Icons.person,
-                      size: 18,
-                      color: scheme.onSurfaceVariant,
-                    ),
+            child: SizedBox.square(
+              dimension: 36,
+              child: CircleAvatar(
+                radius: 18,
+                backgroundColor: scheme.surfaceContainerHighest,
+                backgroundImage:
+                    hasAvatar ? sourceImageProvider(profile!.avatarUrl) : null,
+                child: hasAvatar
+                    ? null
+                    : Icon(
+                        phase == AuthPhase.offline
+                            ? Icons.cloud_off_rounded
+                            : Icons.person,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+              ),
             ),
           ),
         );
@@ -603,26 +606,27 @@ class SleepTimerButton extends StatelessWidget {
                 ? '智能'
                 : '定时';
         final scheme = Theme.of(context).colorScheme;
-        final compact = MediaQuery.sizeOf(context).width < 600;
-        return TextButton.icon(
-          onPressed: () => SleepTimerSheet.show(context),
-          icon: Icon(Icons.timer_outlined, size: compact ? 20 : 24),
-          label: Text(label),
-          style: compact
-              ? TextButton.styleFrom(
-                  backgroundColor: active
-                      ? scheme.primaryContainer
-                      : scheme.surfaceContainerHigh,
-                  foregroundColor:
-                      active ? scheme.onPrimaryContainer : scheme.onSurface,
-                  minimumSize: const Size(0, 44),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: const StadiumBorder(),
-                  textStyle: const TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600),
-                )
-              : null,
+        // 与顶栏头像保持同一视觉高度（36dp），图标与文字按比例收紧，避免胶囊比头像高一截。
+        return SizedBox(
+          height: 36,
+          child: TextButton.icon(
+            onPressed: () => SleepTimerSheet.show(context),
+            icon: const Icon(Icons.timer_outlined, size: 18),
+            label: Text(label),
+            style: TextButton.styleFrom(
+              backgroundColor: active
+                  ? scheme.primaryContainer
+                  : scheme.surfaceContainerHigh,
+              foregroundColor:
+                  active ? scheme.onPrimaryContainer : scheme.onSurface,
+              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
         );
       },
     );

@@ -155,7 +155,8 @@ class MainActivity : FlutterActivity() {
                     call.argument<Number>("opacity")?.toInt() ?: 100,
                     call.argument<Boolean>("showSub") ?: true,
                     call.argument<Number>("style")?.toInt() ?: 1,
-                    call.argument<Number>("weight")?.toInt() ?: 2
+                    call.argument<Number>("weight")?.toInt() ?: 2,
+                    call.argument<Boolean>("locked") ?: false
                 )
                 result.success(null)
             }

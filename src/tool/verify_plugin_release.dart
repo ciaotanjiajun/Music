@@ -253,12 +253,13 @@ Future<void> main() async {
   check('archive.noMetaPass',
       pluginArchiveOk(noMeta, bytes: 7, actualSha256: _hex(64)));
 
-  // ---------- 主程序 tag 判据（两处口径一致；续96 双通道：正式版日期 / debug 日期.1） ----------
+  // ---------- 主程序 tag 判据（两处口径一致；双通道：正式版日期 / 测试版日期.当天第N版） ----------
   check('appTag.stable', isAppReleaseTag('v2026.12.18'));
   check('appTag.withoutV', isAppReleaseTag('2026.12.18'));
   check('appTag.debug', isAppReleaseTag('v2026.12.18.1'));
   check('appTag.withoutV.debug', isAppReleaseTag('2026.12.18.1'));
-  check('appTag.reject.legacySeq', !isAppReleaseTag('v2026.12.14.32'));
+  check('appTag.debugStack', isAppReleaseTag('v2026.12.19.2'));
+  check('appTag.reject.zeroSeq', !isAppReleaseTag('v2026.12.18.0'));
   check('appTag.reject.plugin', !isAppReleaseTag('netease-v0.1.2'));
   check('appTag.reject.smallV', !isAppReleaseTag('v0.1.2'));
   check('appTag.reject.empty', !isAppReleaseTag(''));
@@ -267,12 +268,12 @@ Future<void> main() async {
     '2026.12.18',
     'v2026.12.18.1',
     '2026.12.18.1',
+    'v2026.12.19.2',
     'netease-v0.1.2',
     'v0.1.2',
     '',
     'v2026.13.40.99',
     'demo-v0.1.0',
-    'v2026.12.18.2',
   ];
   check(
       'appTag.consistentWithUpdateService',

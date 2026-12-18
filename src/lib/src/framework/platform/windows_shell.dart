@@ -116,6 +116,7 @@ class WindowsShell extends PlatformShell {
     bool onTop = true,
     int style = 1,
     int weight = 2,
+    bool locked = false,
   }) =>
       RustCore.floatLyricSetConfig(
         fontSize: fontSize,

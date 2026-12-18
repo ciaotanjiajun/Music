@@ -317,13 +317,23 @@ class _FloatStylePanel extends StatelessWidget {
                 await refresh();
               },
             )
-          else
+          else ...[
+            SettingsSwitchRow(
+              icon: Icons.lock_outline_rounded,
+              title: '锁定位置（触摸穿透）',
+              value: api.floatLocked,
+              onChanged: (v) async {
+                await api.setFloatLocked(v);
+                await refresh();
+              },
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-              child: Text('透明无底框，拖动松手自动吸附屏幕边缘与水平/垂直中线',
+              child: Text('透明无底框，拖动松手自动吸附边缘与中线；锁定后不拦截触摸，可穿透操作下方界面',
                   style: TextStyle(
                       fontSize: 12.5, color: scheme.onSurfaceVariant)),
             ),
+          ],
         ],
       ),
     );

@@ -5,16 +5,16 @@
 
 .DESCRIPTION
   版本口径（见 src\lib\src\app_version.dart）：
-    - 正式版（-Channel release）：版本号只有日期，如 2026.12.18
-    - debug 版（-Channel debug）：日期后加 .1，如 2026.12.18.1
+    - 正式版（-Channel release）：版本号只有日期，如 2026.12.19
+    - debug 版（-Channel debug）：日期后加 `.N`，表示当天第 N 版，如 2026.12.19.2
 
-  Android versionCode 规则：YYYYMMDD * 10 + (debug ? 1 : 0)
+  Android versionCode 规则：YYYYMMDD * 10 + (debug ? N : 0)
     pub_semver 只允许 x.y.z 三段，所以 pubspec 的 version: 写 `<日期>+<code>`；
-    debug 版的 versionName（2026.12.18.1）由构建时 `--build-name` 覆盖。
+    debug 版的 versionName（2026.12.19.2）由构建时 `--build-name` 覆盖。
 
   写入的六处：
     1. src\pubspec.yaml                version: <日期>+<code>
-    2. src\lib\src\app_version.dart    channel / date
+    2. src\lib\src\app_version.dart    channel / date / pre
     3. _setup\setup.iss                AppVersion / AppFull / AppVer4
     4. _setup\apply_exe_meta.ps1       $fileVer / $prodVer
     5. _setup\do_aot.bat               DartDefines 里 FLUTTER_BUILD_NAME / NUMBER 的 base64
@@ -22,13 +22,15 @@
 
 .EXAMPLE
   pwsh -File _setup\set_version.ps1
-  pwsh -File _setup\set_version.ps1 -Channel debug
+  pwsh -File _setup\set_version.ps1 -Channel debug -Pre 2
   pwsh -File _setup\set_version.ps1 -Channel release -Date 2026.12.19
 #>
 param(
   [ValidateSet('release', 'debug')]
   [string]$Channel = 'release',
-  [string]$Date = ''
+  [string]$Date = '',
+  [ValidateRange(1, 9)]
+  [int]$Pre = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,8 +45,9 @@ if ($Date -notmatch '^\d{4}\.\d{2}\.\d{2}$') {
 }
 
 $isDebug = $Channel -eq 'debug'
-$versionName = if ($isDebug) { "$Date.1" } else { $Date }
-$code = [long]($Date -replace '\.', '') * 10 + $(if ($isDebug) { 1 } else { 0 })
+$buildNo = if ($isDebug) { $Pre } else { 0 }
+$versionName = if ($isDebug) { "$Date.$Pre" } else { $Date }
+$code = [long]($Date -replace '\.', '') * 10 + $buildNo
 $ver4 = if ($isDebug) { $versionName } else { "$Date.0" }
 
 function Read-Src([string]$path) {
@@ -94,6 +97,8 @@ Set-Text -Path $av -Pattern "static const String channel = '[a-z]+';" `
   -Replacement "static const String channel = '$Channel';" -Label 'app_version.dart channel'
 Set-Text -Path $av -Pattern "static const String date = '[\d.]+';" `
   -Replacement "static const String date = '$Date';" -Label 'app_version.dart date'
+Set-Text -Path $av -Pattern "static const int pre = \d+;" `
+  -Replacement "static const int pre = $buildNo;" -Label 'app_version.dart pre'
 
 # 3) setup.iss
 $iss = Join-Path $proj '_setup\setup.iss'
