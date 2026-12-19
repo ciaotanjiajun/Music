@@ -1,3 +1,0 @@
-[target.x86_64-pc-windows-msvc]
-# 本机无 MSVC link.exe，使用 Rust 工具链自带的 lld-link（link.exe 兼容驱动）完成链接
-linker = "C:\\Users\\Admin\\Downloads\\rust\\1.100.1\\lib\\rustlib\\x86_64-pc-windows-msvc\\bin\\gcc-ld\\lld-link.exe"

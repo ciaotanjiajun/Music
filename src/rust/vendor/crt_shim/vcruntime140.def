@@ -1,4 +1,0 @@
-LIBRARY "vcruntime140.dll"
-EXPORTS
-_CxxThrowException
-__CxxFrameHandler3

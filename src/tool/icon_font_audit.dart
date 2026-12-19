@@ -183,17 +183,15 @@ List<String> audit({
   return missing;
 }
 
-String _defaultFlutterRoot() {
+String? _defaultFlutterRoot() {
   final env = Platform.environment['FLUTTER_ROOT'];
-  if (env != null && env.isNotEmpty) return env;
-  return r'C:\Users\Admin\Downloads\flutter\3.50.2';
+  return env == null || env.isEmpty ? null : env;
 }
 
 void main(List<String> args) {
   String? font;
+  String? iconsDart;
   var libDir = 'lib';
-  var iconsDart =
-      '${_defaultFlutterRoot()}\\packages\\flutter\\lib\\src\\material\\icons.dart';
 
   for (var i = 0; i < args.length; i++) {
     switch (args[i]) {
@@ -209,8 +207,16 @@ void main(List<String> args) {
     }
   }
 
+  final root = _defaultFlutterRoot();
+  if (root == null) {
+    stderr.writeln('请设置 FLUTTER_ROOT 环境变量后重试');
+    exit(2);
+  }
+  final sep = Platform.pathSeparator;
+  iconsDart ??=
+      '$root${sep}packages${sep}flutter${sep}lib${sep}src${sep}material${sep}icons.dart';
   font ??=
-      '..\\程序\\data\\flutter_assets\\fonts\\MaterialIcons-Regular.otf';
+      '$root${sep}bin${sep}cache${sep}artifacts${sep}material_fonts${sep}materialicons-regular.otf';
 
   final fontFile = File(font);
   if (!fontFile.existsSync()) {

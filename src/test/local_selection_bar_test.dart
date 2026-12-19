@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'font_paths.dart';
 import 'package:music/src/library/local_track.dart';
 import 'package:music/src/ui/local_selection_bar.dart';
 import 'package:music/src/ui/local_widgets.dart';
@@ -53,10 +55,7 @@ Widget _bar({
 void main() {
   setUpAll(() async {
     await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
-    await _loadFont(
-      'MaterialIcons',
-      r'D:\music\程序\data\flutter_assets\fonts\MaterialIcons-Regular.otf',
-    );
+    await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
   testWidgets('渲染已选数量与文案，并响应五个回调', (tester) async {

@@ -21,6 +21,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'font_paths.dart';
 import 'package:music/src/ui/playlist_tile.dart';
 
 /// 测试环境默认只有 Ahem 字体（中文变方块）；字体缺失直接报错，不静默退化。
@@ -56,10 +58,7 @@ Color? _missingColor(WidgetTester tester, String plain) {
 void main() {
   setUpAll(() async {
     await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
-    await _loadFont(
-      'MaterialIcons',
-      r'D:\music\程序\data\flutter_assets\fonts\MaterialIcons-Regular.otf',
-    );
+    await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
   testWidgets('缺曲提示只在真缺曲时出现，且用 error 色', (tester) async {
