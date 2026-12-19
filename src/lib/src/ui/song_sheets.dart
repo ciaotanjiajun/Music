@@ -319,7 +319,7 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
             Text(
               song.album.isEmpty
                   ? song.artistText
-                  : '${song.name} · ${song.artistText} · ${song.album}',
+                  : '${song.name} | ${song.artistText} | ${song.album}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),

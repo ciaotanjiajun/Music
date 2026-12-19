@@ -31,7 +31,7 @@ Future<void> showPlaybackSpeedSheet(
                       fontWeight: FontWeight.w700,
                       color: scheme.onSurface)),
               const SizedBox(height: 4),
-              Text('人声自动保持音高 · 重启后继续生效',
+              Text('人声自动保持音高 | 重启后继续生效',
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
               const SizedBox(height: 8),
               for (final speed in kPlaybackSpeedPresets)

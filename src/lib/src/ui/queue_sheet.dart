@@ -273,8 +273,8 @@ class QueueRow extends StatelessWidget {
                       Text(
                         isCurrent
                             ? (playing
-                                ? '正在播放 · ${song.artistText}'
-                                : '已暂停 · ${song.artistText}')
+                                ? '正在播放 | ${song.artistText}'
+                                : '已暂停 | ${song.artistText}')
                             : song.artistText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

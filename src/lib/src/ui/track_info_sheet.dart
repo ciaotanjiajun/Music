@@ -155,7 +155,7 @@ class _TrackInfoPanelState extends State<TrackInfoPanel> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${track.artists.isEmpty ? '未知歌手' : track.artists.join(' / ')} · 本地文件',
+                          '${track.artists.isEmpty ? '未知歌手' : track.artists.join(' / ')} | 本地文件',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: text.bodySmall

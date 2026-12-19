@@ -68,7 +68,7 @@ class _AccountPageState extends State<AccountPage> {
     final cName = kCityNames[c.substring(0, 4)] ?? '';
     if (pName.isEmpty && cName.isEmpty) return '-';
     if (cName.isEmpty || cName == '市辖区') return pName;
-    return '$pName · $cName';
+    return '$pName | $cName';
   }
 
   @override

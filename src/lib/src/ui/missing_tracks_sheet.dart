@@ -211,7 +211,7 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
   /// - `null`（用户在确认框里点了取消）：清单原样留着，**不关、不提示**，上一条
   ///   还挂着的提示也不动；
   /// - 空表（确认了但一条都没移掉）：「没有条目被移除」，4 秒收起，不动行；
-  /// - 非空：把移走的行删掉，顶部常驻「已清掉 N 首 · 撤销」。
+  /// - 非空：把移走的行删掉，顶部常驻「已清掉 N 首 | 撤销」。
   Future<void> _clean() async {
     final removed = await widget.onClean(List<String>.unmodifiable(_paths));
     if (!mounted) return;

@@ -156,6 +156,8 @@ class AudioCacheService extends ChangeNotifier {
           if (entity is! File) continue;
           final name = entity.uri.pathSegments.last;
           if (name == 'index.json') continue;
+          if (name.endsWith('.part')) continue;
+          if (_inflight.isNotEmpty || _active > 0) break;
           if (!referenced.contains(name)) {
             try {
               await entity.delete();

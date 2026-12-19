@@ -155,7 +155,7 @@ void _emitSamples(String dirPath) {
   final f = File('${dir.path}${Platform.pathSeparator}文件名歌手 - 文件名歌名.wav');
   f.writeAsBytesSync(wav, flush: true);
   stdout.writeln('EMIT  ${f.path}');
-  stdout.writeln('      ${f.lengthSync()} B · 期望：title=波表样本 artist=标签歌手 '
+  stdout.writeln('      ${f.lengthSync()} B | 期望：title=波表样本 artist=标签歌手 '
       'album=标签专辑 duration≈6000ms cover=${cover.length}B lyrics=3 行');
 }
 
@@ -250,7 +250,7 @@ void _emitSet(String dirPath) {
         channels: 1,
         track: i + 1,
         // 每首带两行内嵌歌词：曲库 → 播放 → 歌词的链路能直接用这套样本验。
-        lyrics: '[00:00.00]${a.titles[i]}\n[00:02.00]${a.album} · ${a.artist}',
+        lyrics: '[00:00.00]${a.titles[i]}\n[00:02.00]${a.album} | ${a.artist}',
       );
       final name = '${(i + 1).toString().padLeft(2, '0')} ${a.titles[i]}.wav';
       File('${dir.path}${Platform.pathSeparator}$name').writeAsBytesSync(wav, flush: true);

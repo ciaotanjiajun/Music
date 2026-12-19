@@ -193,5 +193,5 @@ String eqSummary(bool enabled, Object? gains) {
   for (var i = 1; i < kEqBandCount; i++) {
     if (g[i].abs() > g[best].abs()) best = i;
   }
-  return '自定义 · ${eqBandLabel(kEqFrequencies[best])} ${eqSignedGain(g[best])} dB';
+  return '自定义 | ${eqBandLabel(kEqFrequencies[best])} ${eqSignedGain(g[best])} dB';
 }

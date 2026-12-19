@@ -246,7 +246,7 @@ RelinkNotice undoReorderNoticeFor(bool restored) => restored
 /// 文案沿用原来那句「已删除「name」· 磁盘文件没动」——磁盘上的音频从来不归
 /// 歌单管，删歌单只是删掉这份路径清单；现在多给一个「撤销」（SnackBar 8 秒）。
 RelinkNotice deletePlaylistNoticeFor(String name) =>
-    RelinkNotice('已删除「$name」· 磁盘文件没动', canUndo: true);
+    RelinkNotice('已删除「$name」 | 磁盘文件没动', canUndo: true);
 
 /// 「撤销删除歌单」点完之后 → 提示规格（续62）。
 ///
@@ -299,7 +299,7 @@ RelinkNotice undoAddTracksNoticeFor(List<String> removed) => removed.isEmpty
 /// 曲目菜单原来那句），空歌单 →「已新建「name」」。可撤销（SnackBar 8 秒）——
 /// 「撤销」= 把刚建好的整张歌单删掉（前提是建完没再动过，见 [undoCreatedPlaylist]）。
 RelinkNotice createPlaylistNoticeFor(String name, int count) => RelinkNotice(
-    count > 0 ? '已新建「$name」· $count 首' : '已新建「$name」',
+    count > 0 ? '已新建「$name」 | $count 首' : '已新建「$name」',
     canUndo: true);
 
 /// 「撤销新建」点完之后 → SnackBar 提示规格（续65）。

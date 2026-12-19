@@ -718,8 +718,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                     PeriodicRebuild(
                                                       builder: (context) =>
                                                           Text(
-                                                        '听过 $myPlays 次 · 最近 ${relativePlayedAt(myLastAt)}'
-                                                        '${formatListenSummary(myListened).isEmpty ? '' : ' · ${formatListenSummary(myListened)}'}',
+                                                        '听过 $myPlays 次 | 最近 ${relativePlayedAt(myLastAt)}'
+                                                        '${formatListenSummary(myListened).isEmpty ? '' : ' | ${formatListenSummary(myListened)}'}',
                                                         style: TextStyle(
                                                             fontSize: 11,
                                                             color: scheme
@@ -1076,7 +1076,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                 .circular(999),
                                                       ),
                                                       child: Text(
-                                                        'A-B · ${abSummary(player.abStartMs, player.abEndMs)}',
+                                                        'A-B | ${abSummary(player.abStartMs, player.abEndMs)}',
                                                         style: TextStyle(
                                                           fontSize: 11.5,
                                                           fontWeight:
@@ -2000,7 +2000,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                           onTap: () =>
                                               _openAlbumForSong(context, song),
                                           child: Text(
-                                            ' · ${song.album}',
+                                            ' | ${song.album}',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
@@ -2012,7 +2012,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                         ),
                                       )
                                     : Text(
-                                        ' · ${song.album}',
+                                        ' | ${song.album}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -2164,7 +2164,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                 label: qualityShortLabel(
                     effectiveQualityBr(settings.qualityBr, isVip: isVip)),
                 tooltip:
-                    '播放音质 · ${qualityLabel(effectiveQualityBr(settings.qualityBr, isVip: isVip))}',
+                    '播放音质 | ${qualityLabel(effectiveQualityBr(settings.qualityBr, isVip: isVip))}',
                 trailingChevron: true,
                 onTap: () => _showQualitySheet(settings, isVip: isVip),
               ),

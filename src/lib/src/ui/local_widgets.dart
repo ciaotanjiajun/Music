@@ -113,13 +113,13 @@ class LocalTrackTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 列表行只保留最必要的「歌手 · 专辑 / 备注」；
+    // 列表行只保留最必要的「歌手 | 专辑 / 备注」；
     // 码率、格式、时长、播放次数这类小字不再堆在副标题里。
     final sub = [
       if (track.artistText.isNotEmpty) track.artistText,
       if (showAlbum && track.album.isNotEmpty) track.album,
       if (note != null && note!.isNotEmpty) note!,
-    ].join(' · ');
+    ].join(' | ');
     Widget? leading;
     if (checked != null) {
       leading = SizedBox(

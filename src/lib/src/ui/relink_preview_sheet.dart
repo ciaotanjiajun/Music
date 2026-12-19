@@ -79,7 +79,7 @@ class RelinkPreviewSheet extends StatelessWidget {
     final dur = snap == null ? '' : formatDuration(snap.durationMs);
     final recorded = snap == null
         ? ''
-        : '记录：${formatBytes(snap.sizeBytes)}${dur.isEmpty ? '' : ' · $dur'}';
+        : '记录：${formatBytes(snap.sizeBytes)}${dur.isEmpty ? '' : ' | $dur'}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -90,14 +90,14 @@ class RelinkPreviewSheet extends StatelessWidget {
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         Text(
-          '→ ${playlistParentDir(e.newPath)} · ${formatBytes(e.newSizeBytes)}',
+          '→ ${playlistParentDir(e.newPath)} | ${formatBytes(e.newSizeBytes)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
         ),
         if (recorded.isNotEmpty || warn)
           Text(
-            warn ? '$recorded · 与记录相差 $delta%，请确认' : recorded,
+            warn ? '$recorded | 与记录相差 $delta%，请确认' : recorded,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(

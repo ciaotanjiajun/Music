@@ -81,7 +81,7 @@ void main() {
     expect(find.text('歌曲百科'), findsOneWidget);
     expect(find.text('夜航'), findsWidgets);
     expect(find.text('林火 / 未知歌手'), findsNothing);
-    expect(find.textContaining('林火 · 本地文件'), findsOneWidget);
+    expect(find.textContaining('林火 | 本地文件'), findsOneWidget);
     expect(find.text('基本信息'), findsOneWidget);
     expect(find.text('音频与文件'), findsOneWidget);
     expect(find.text('FLAC'), findsOneWidget);
@@ -145,7 +145,7 @@ void main() {
         return '不该被调用';
       },
     )));
-    expect(find.text('未知歌手 · 本地文件'), findsOneWidget);
+    expect(find.text('未知歌手 | 本地文件'), findsOneWidget);
     await tester.tap(find.text('复制文件路径'));
     await tester.pump();
     expect(copied, 0);

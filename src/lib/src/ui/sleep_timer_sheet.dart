@@ -209,7 +209,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                       child: Center(
                                         child: Text(
                                           _customSelected
-                                              ? '自定义 · ${_selectedMinutes} 分钟'
+                                              ? '自定义 | ${_selectedMinutes} 分钟'
                                               : '自定义',
                                           style: TextStyle(
                                             fontSize: 15,

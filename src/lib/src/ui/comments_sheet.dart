@@ -307,7 +307,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
       await Clipboard.setData(ClipboardData(text: c.content));
       if (mounted) _showFeedback('已复制评论内容');
     } else if (action == 'share') {
-      final text = '「${widget.title}」 · ${c.nickname}：${c.content}';
+      final text = '「${widget.title}」 | ${c.nickname}：${c.content}';
       var shared = false;
       if (Platform.isAndroid) {
         try {
@@ -424,7 +424,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
                   children: [
                     Expanded(
                       child: Text(
-                        _total > 0 ? '评论（$_total）' : '评论 · ${widget.title}',
+                        _total > 0 ? '评论（$_total）' : '评论 | ${widget.title}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -723,7 +723,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
                         child: timeText.isEmpty
                             ? const SizedBox.shrink()
                             : Text(
-                                '$timeText${ipLoc.isNotEmpty ? ' · $ipLoc' : ''}',
+                                '$timeText${ipLoc.isNotEmpty ? ' | $ipLoc' : ''}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(

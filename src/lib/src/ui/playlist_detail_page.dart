@@ -283,7 +283,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
               children: [
                 Text(p.name, style: text.titleMedium, maxLines: 2),
                 const SizedBox(height: 6),
-                Text('${p.trackCount} 首 · ${p.creatorName}',
+                Text('${p.trackCount} 首 | ${p.creatorName}',
                     style: text.bodySmall),
                 const SizedBox(height: 12),
                 FilledButton.icon(

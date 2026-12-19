@@ -115,7 +115,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('单条重新定位成功：该行消失、数量递减，顶部出现「已重新定位 1 首 · 撤销」',
+  testWidgets('单条重新定位成功：该行消失、数量递减，顶部出现「已重新定位 1 首 | 撤销」',
       (tester) async {
     final asked = <String>[];
     await tester.pumpWidget(_harness(MissingTracksSheet(
@@ -459,7 +459,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('清理成功：行消失、数量递减，顶部「已清掉 2 首 · 撤销」；撤销按原位置回填',
+  testWidgets('清理成功：行消失、数量递减，顶部「已清掉 2 首 | 撤销」；撤销按原位置回填',
       (tester) async {
     List<RemovedTrack>? undoArg;
     await tester.pumpWidget(_harness(MissingTracksSheet(
@@ -586,7 +586,7 @@ void main() {
     );
   });
 
-  testWidgets('golden：重新定位成功后的提示条（已重新定位 1 首 · 撤销）', (tester) async {
+  testWidgets('golden：重新定位成功后的提示条（已重新定位 1 首 | 撤销）', (tester) async {
     await tester.binding.setSurfaceSize(const Size(720, 420));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(_harness(MissingTracksSheet(
@@ -604,7 +604,7 @@ void main() {
     );
   });
 
-  testWidgets('golden：清理成功后的提示条（已清掉 2 首 · 撤销）', (tester) async {
+  testWidgets('golden：清理成功后的提示条（已清掉 2 首 | 撤销）', (tester) async {
     await tester.binding.setSurfaceSize(const Size(720, 420));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(_harness(MissingTracksSheet(

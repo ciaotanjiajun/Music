@@ -106,11 +106,11 @@ void main() {
   check('summary.flat', eqSummary(true, const [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == '默认');
   check('summary.preset', eqSummary(true, kEqPresets[6].gains) == '低音增强');
   final c2 = List<int>.from(kEqPresets.first.gains)..[7] = -4;
-  check('summary.custom', eqSummary(true, c2) == '自定义 · 4k -4 dB');
+  check('summary.custom', eqSummary(true, c2) == '自定义 | 4k -4 dB');
   final c3 = List<int>.from(kEqPresets.first.gains)
     ..[2] = 2
     ..[8] = 2;
-  check('summary.customTieFirst', eqSummary(true, c3) == '自定义 · 125 +2 dB');
+  check('summary.customTieFirst', eqSummary(true, c3) == '自定义 | 125 +2 dB');
 
   stdout.writeln(_fail == 0
       ? '\nALL DONE  PASS=$_pass'

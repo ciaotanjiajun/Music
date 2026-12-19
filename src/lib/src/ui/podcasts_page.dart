@@ -181,7 +181,7 @@ class _DjTabState extends State<_DjTab> with AutomaticKeepAliveClientMixin {
                   Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text(
                 '${showName.isEmpty ? '播客' : showName}'
-                '${song.durationMs > 0 ? ' · ${_min(song.durationMs)} 分钟' : ''}',
+                '${song.durationMs > 0 ? ' | ${_min(song.durationMs)} 分钟' : ''}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -441,7 +441,7 @@ class _AudiobookTabState extends State<_AudiobookTab>
                   const Icon(Icons.menu_book_rounded, size: 32)),
         ),
         title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text('${p.trackCount} 首 · ${p.creatorName}',
+        subtitle: Text('${p.trackCount} 首 | ${p.creatorName}',
             maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => Navigator.push(

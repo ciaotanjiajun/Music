@@ -190,7 +190,7 @@ String localSearchFilterSummary(LocalSearchQuery query) {
     if (field == null) continue;
     parts.add('${t.exclude ? '-' : ''}${localSearchFieldLabel(field)}=${t.value}');
   }
-  return parts.join(' · ');
+  return parts.join(' | ');
 }
 
 // ------------------------------------------------------------------ 解析

@@ -16,6 +16,7 @@ import 'package:flutter/foundation.dart';
 
 import '../framework/platform/platform_facts.dart';
 import '../services/profile_store.dart';
+import 'encrypted_audio.dart';
 import 'library_index.dart';
 import 'local_search.dart';
 import 'local_track.dart';
@@ -43,11 +44,14 @@ class LibraryService extends ChangeNotifier {
 
   bool _loaded = false;
   bool _scanning = false;
+  bool _enriching = false;
+  bool _enrichQueued = false;
   int _done = 0;
   int _total = 0;
   int _errors = 0;
   String? _error;
   int _rev = 0;
+  Future<void> _indexSaveChain = Future<void>.value();
 
   bool get loaded => _loaded;
   bool get scanning => _scanning;
@@ -345,11 +349,7 @@ class LibraryService extends ChangeNotifier {
         ..addAll(next);
       _errors = (result['errors'] as num?)?.toInt() ?? 0;
       _rev++;
-      await LibraryIndex(dir).save(LibraryIndexData(
-        roots: roots,
-        tracks: _tracks,
-        lastScanMs: DateTime.now().millisecondsSinceEpoch,
-      ));
+      await _saveIndex();
       // 扫完顺手剪掉「这次扫过、但文件已经不在」的播放统计（S1.7）。
       // roots 传的是本次真实扫的根：外置盘没插时它不在列表里，统计不会被误删。
       unawaited(PlayStatsService.instance
@@ -362,6 +362,103 @@ class LibraryService extends ChangeNotifier {
       isolate?.kill(priority: Isolate.immediate);
       _scanning = false;
       notifyListeners();
+      // 扫描阶段只做 stat + 明文标签，遇到加密音频先按文件名落占位条目；
+      // 这里在扫描结束后另起 isolate 后台补齐加密音频标签，曲库立即显示不转圈。
+      _scheduleTagEnrichment();
+    }
+  }
+
+  // ------------------------------------------------------------ 索引 / 标签补齐
+
+  Future<void> _saveIndex() {
+    final task = _indexSaveChain.then((_) => LibraryIndex(dir).save(
+          LibraryIndexData(
+            roots: roots,
+            tracks: Map<String, LocalTrack>.from(_tracks),
+            lastScanMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ));
+    _indexSaveChain = task.catchError((Object _) {});
+    return task;
+  }
+
+  void _scheduleTagEnrichment() {
+    if (_enriching) {
+      _enrichQueued = true;
+      return;
+    }
+    if (!_tracks.values.any((t) => t.tagPending)) return;
+    unawaited(_enrichPendingTags());
+  }
+
+  Future<void> _enrichPendingTags() async {
+    if (_enriching) return;
+    final pending = _tracks.values.where((t) => t.tagPending).toList();
+    if (pending.isEmpty) return;
+    _enriching = true;
+    ReceivePort? port;
+    Isolate? isolate;
+    var applied = 0;
+    try {
+      port = ReceivePort();
+      final done = Completer<void>();
+      final sub = port.listen((msg) {
+        if (msg is! Map) return;
+        final type = msg['type'];
+        if (type == 'track') {
+          final t = LocalTrack.fromJson(msg['track']);
+          if (t != null) {
+            final cur = _tracks[t.key];
+            // 文件在后台补齐期间被改动/删除：丢弃这份过期结果，等下一轮扫描。
+            if (cur != null &&
+                cur.sizeBytes == t.sizeBytes &&
+                cur.modifiedMs == t.modifiedMs) {
+              _tracks[t.key] = t;
+              _rev++;
+              applied++;
+              if (applied % 8 == 0) notifyListeners();
+            }
+          }
+        } else if (type == 'failed') {
+          final key = msg['key']?.toString().toLowerCase() ?? '';
+          final cur = _tracks[key];
+          if (cur != null && cur.tagPending) {
+            _tracks[key] = cur.copyWith(tagPending: false);
+            _rev++;
+            applied++;
+          }
+        } else if (type == 'done' || type == 'error') {
+          if (!done.isCompleted) done.complete();
+        }
+      });
+      isolate = await Isolate.spawn(
+        _enrichWorker,
+        <String, Object?>{
+          'tracks': [for (final t in pending) t.toJson()],
+          'coverDir': coverDir,
+          'decodeDir': decodeCacheDir,
+          'kgmMaskPath': kgmMaskPath,
+          'reply': port.sendPort,
+        },
+        debugName: 'library-tag-enrich',
+      );
+      await done.future;
+      await sub.cancel();
+      if (applied > 0) {
+        _rev++;
+        notifyListeners();
+        await _saveIndex();
+      }
+    } catch (_) {
+      // 后台补齐失败不影响曲库展示；pending 标记仍在索引里，下次启动再试。
+    } finally {
+      port?.close();
+      isolate?.kill(priority: Isolate.immediate);
+      _enriching = false;
+      if (_enrichQueued) {
+        _enrichQueued = false;
+        _scheduleTagEnrichment();
+      }
     }
   }
 
@@ -565,7 +662,9 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
       if (track == null) {
         try {
           track = await _buildTrack(key, size, mtime, coverDir, usedCovers,
-              decodeDir: decodeDir, kgmMaskPath: kgmMaskPath);
+              decodeDir: decodeDir,
+              kgmMaskPath: kgmMaskPath,
+              decodeEncrypted: false);
         } catch (_) {
           errors++;
         }
@@ -594,6 +693,46 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
       'errors': errors,
       'total': total,
     });
+  } catch (e) {
+    reply.send({'type': 'error', 'message': '$e'});
+  }
+}
+
+/// 后台补齐加密音频标签的工作线程。
+///
+/// 只处理扫描阶段留下的 `tagPending` 占位条目：逐首解码到缓存读真实标签与封面，
+/// 每完成一首就回传一条，主线程增量更新曲库（不阻塞首页渲染）。
+Future<void> _enrichWorker(Map<String, Object?> msg) async {
+  final reply = msg['reply'] as SendPort;
+  try {
+    final rawTracks = (msg['tracks'] as List).whereType<Map>().toList();
+    final coverDir = msg['coverDir'] as String;
+    final decodeDir = msg['decodeDir'] as String? ?? '';
+    final kgmMaskPath = msg['kgmMaskPath'] as String? ?? '';
+    try {
+      Directory(coverDir).createSync(recursive: true);
+    } catch (_) {}
+    final usedCovers = <String>{};
+    for (final raw in rawTracks) {
+      final track = LocalTrack.fromJson(raw);
+      if (track == null) continue;
+      try {
+        final built = await _buildTrack(
+          track.path,
+          track.sizeBytes,
+          track.modifiedMs,
+          coverDir,
+          usedCovers,
+          decodeDir: decodeDir,
+          kgmMaskPath: kgmMaskPath,
+          decodeEncrypted: true,
+        );
+        reply.send({'type': 'track', 'track': built});
+      } catch (_) {
+        reply.send({'type': 'failed', 'key': track.key});
+      }
+    }
+    reply.send({'type': 'done'});
   } catch (e) {
     reply.send({'type': 'error', 'message': '$e'});
   }
@@ -628,12 +767,19 @@ Future<Map<String, Object?>> _buildTrack(
   Set<String> usedCovers, {
   String decodeDir = '',
   String kgmMaskPath = '',
+  bool decodeEncrypted = true,
 }) async {
   final tag = await AudioTagReader.read(
     path,
     decodeCacheDir: decodeDir.isEmpty ? null : decodeDir,
     kgmMaskPath: kgmMaskPath.isEmpty ? null : kgmMaskPath,
+    allowEncryptedDecode: decodeEncrypted,
   );
+  final encrypted = EncryptedAudio.isEncryptedExtension(path);
+  final tagPending = encrypted &&
+      !decodeEncrypted &&
+      tag.title.trim().isEmpty &&
+      tag.artists.isEmpty;
 
   var title = tag.title.trim();
   var artists = List<String>.from(tag.artists);
@@ -691,6 +837,7 @@ Future<Map<String, Object?>> _buildTrack(
     modifiedMs: mtime,
     coverPath: coverPath,
     hasLyrics: tag.lyrics.trim().isNotEmpty || _hasSidecarLrc(path),
+    tagPending: tagPending,
   );
   return track.toJson();
 }

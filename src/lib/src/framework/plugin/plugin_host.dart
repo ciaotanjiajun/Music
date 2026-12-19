@@ -757,7 +757,7 @@ class PluginHost {
   static Future<String> digestOf(File zip) async {
     final bytes = await zip.readAsBytes();
     final h = sha256.convert(bytes).toString().substring(0, 16);
-    return '$h · ${(bytes.length / 1024).toStringAsFixed(0)} KB';
+    return '$h | ${(bytes.length / 1024).toStringAsFixed(0)} KB';
   }
 
   void _emit() {

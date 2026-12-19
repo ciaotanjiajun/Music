@@ -66,7 +66,7 @@ class ResumePoint {
 
   /// 卡片上那句「第 3/8 首」；只有一首时返回空串。
   String get queueText =>
-      queuePaths.length <= 1 ? '' : ' · 第 ${queueIndex + 1}/${queuePaths.length} 首';
+      queuePaths.length <= 1 ? '' : ' | 第 ${queueIndex + 1}/${queuePaths.length} 首';
 
   /// 展示用（`03:12 / 04:05`）；时长未知时只显示位置。
   String get clock {
@@ -75,12 +75,12 @@ class ResumePoint {
     return '$pos / ${_mmss(durMs)}';
   }
 
-  /// 列表里的一行文字：`歌名 · 歌手`，缺歌手时只给歌名。
+  /// 列表里的一行文字：`歌名 | 歌手`，缺歌手时只给歌名。
   String get label {
     final t = title.trim();
     final a = artist.trim();
     if (t.isEmpty) return path.split(RegExp(r'[\\/]')).last;
-    return a.isEmpty ? t : '$t · $a';
+    return a.isEmpty ? t : '$t | $a';
   }
 
   static String _mmss(int ms) {

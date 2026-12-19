@@ -112,19 +112,21 @@ class AudioTagReader {
   ///
   /// 加密格式（NCM/QMC/KWM/KGM/VPR/XM/TM）：
   /// - NCM 优先只读文件头元数据 + 封面，不整首解码；
-  /// - 其余格式解码到 [decodeCacheDir] 后按普通音频读标签（解码缓存与播放共用）。
+  /// - 其余格式解码到 [decodeCacheDir] 后按普通音频读标签（解码缓存与播放共用）；
+  /// - [allowEncryptedDecode] 为 false 时不做整首解码（扫描阶段先落文件名占位条目，
+  ///   由曲库后台任务再补齐标签，避免首次扫描被成批解密卡在加载转圈）。
   static Future<AudioTag> read(
     String path, {
     String? decodeCacheDir,
     String? kgmMaskPath,
+    bool allowEncryptedDecode = true,
   }) async {
     final outerExt = _ext(path);
     if (EncryptedAudio.isEncryptedExtension(path)) {
       if (outerExt == '.ncm') {
         final meta = await EncryptedAudio.readNcmMeta(path);
-        if (meta != null &&
-            (meta.title.isNotEmpty || meta.artists.isNotEmpty)) {
-          return AudioTag(
+        if (meta != null) {
+          final tag = AudioTag(
             title: meta.title,
             artists: meta.artists,
             album: meta.album,
@@ -133,8 +135,13 @@ class AudioTagReader {
             cover: meta.cover,
             coverMime: meta.cover == null ? '' : _guessImageMime(meta.cover!),
           );
+          if (meta.title.isNotEmpty || meta.artists.isNotEmpty) return tag;
+          if (!allowEncryptedDecode) return tag;
+        } else if (!allowEncryptedDecode) {
+          return AudioTag.empty;
         }
       }
+      if (!allowEncryptedDecode) return AudioTag.empty;
       if (decodeCacheDir == null || decodeCacheDir.isEmpty) {
         return AudioTag.empty;
       }

@@ -47,7 +47,7 @@ class LocalAlbumPage extends StatelessWidget {
       if (album.year > 0) '${album.year} 年',
       '${album.tracks.length} 首',
       if (total.isNotEmpty) total,
-    ].join(' · ');
+    ].join(' | ');
 
     return Scaffold(
       appBar: AppBar(

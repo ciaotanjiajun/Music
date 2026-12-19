@@ -70,7 +70,7 @@ String formatAbTime(int ms) {
 /// - 已设 A/B → `A 0:12 → B 0:25（13.0 秒）`
 String abSummary(int? aMs, int? bMs) {
   if (aMs == null) return '未设置片段';
-  if (bMs == null) return 'A ${formatAbTime(aMs)} · 等待设置 B 点';
+  if (bMs == null) return 'A ${formatAbTime(aMs)} | 等待设置 B 点';
   final sec = ((bMs - aMs) / 1000).toStringAsFixed(1);
   return 'A ${formatAbTime(aMs)} → B ${formatAbTime(bMs)}（$sec 秒）';
 }

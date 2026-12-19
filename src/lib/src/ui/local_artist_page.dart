@@ -74,7 +74,7 @@ class LocalArtistPage extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 6),
-                    Text('${artist.albumCount} 张专辑 · ${artist.tracks.length} 首',
+                    Text('${artist.albumCount} 张专辑 | ${artist.tracks.length} 首',
                         style: text.bodySmall
                             ?.copyWith(color: scheme.onSurfaceVariant)),
                     const SizedBox(height: 14),
@@ -113,7 +113,7 @@ class LocalArtistPage extends StatelessWidget {
                   [
                     if (a.year > 0) '${a.year}',
                     '${a.tracks.length} 首',
-                  ].join(' · '),
+                  ].join(' | '),
                   style:
                       TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),

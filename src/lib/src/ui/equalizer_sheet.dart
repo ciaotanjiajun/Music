@@ -190,7 +190,7 @@ class EqualizerPanel extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '10 段均衡器 · -12…+12 dB · 仅影响本机播放输出，重启后保持',
+            '10 段均衡器 | -12…+12 dB | 仅影响本机播放输出，重启后保持',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
           ),

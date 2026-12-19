@@ -68,10 +68,10 @@ void main() {
     ]));
 
     expect(find.text('12 首'), findsOneWidget);
-    expect(find.text('7 首 · 2 首暂不可用'), findsOneWidget);
+    expect(find.text('7 首 | 2 首暂不可用'), findsOneWidget);
 
     final scheme = Theme.of(tester.element(find.byType(PlaylistTile).first)).colorScheme;
-    expect(_missingColor(tester, '7 首 · 2 首暂不可用'), scheme.error);
+    expect(_missingColor(tester, '7 首 | 2 首暂不可用'), scheme.error);
     expect(tester.takeException(), isNull);
   });
 

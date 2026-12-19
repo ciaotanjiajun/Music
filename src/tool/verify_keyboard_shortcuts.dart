@@ -186,10 +186,10 @@ void main() {
           positionMs: pos,
           durationMs: dur,
           playModeLabel: mode);
-  check('toast.forward5', toast(ShortcutAction.seekForward) == '快进 5 秒 · 01:05');
-  check('toast.backward5', toast(ShortcutAction.seekBackward) == '快退 5 秒 · 00:55');
-  check('toast.forward30', toast(ShortcutAction.seekForwardLong) == '快进 30 秒 · 01:30');
-  check('toast.back30Clamp', toast(ShortcutAction.seekBackwardLong, pos: 2000) == '快退 30 秒 · 00:00');
+  check('toast.forward5', toast(ShortcutAction.seekForward) == '快进 5 秒 | 01:05');
+  check('toast.backward5', toast(ShortcutAction.seekBackward) == '快退 5 秒 | 00:55');
+  check('toast.forward30', toast(ShortcutAction.seekForwardLong) == '快进 30 秒 | 01:30');
+  check('toast.back30Clamp', toast(ShortcutAction.seekBackwardLong, pos: 2000) == '快退 30 秒 | 00:00');
   check('toast.volUp', toast(ShortcutAction.volumeUp, volume: 0.65) == '音量 65%');
   check('toast.muteOn', toast(ShortcutAction.toggleMute, mutedAfter: true) == '已静音');
   check('toast.muteOff', toast(ShortcutAction.toggleMute, mutedAfter: false) == '已取消静音');

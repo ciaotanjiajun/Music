@@ -73,7 +73,7 @@ class PlaylistTile extends StatelessWidget {
             TextSpan(text: '$count 首'),
             if (missing > 0)
               TextSpan(
-                text: ' · $missing 首暂不可用',
+                text: ' | $missing 首暂不可用',
                 style: TextStyle(color: scheme.error),
               ),
           ],

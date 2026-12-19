@@ -141,7 +141,7 @@ Future<void> main(List<String> args) async {
     _openLog('plugins: active=${host.active?.id ?? '-'} online=$online');
   });
   await DownloadManager.instance.init(); // 下载目录设置。
-  await AudioCacheService.instance.init(); // 在线歌曲自动缓存索引。
+  // 在线歌曲自动缓存索引改到首帧后后台加载（见 runApp 之后），不阻塞进入首页。
   // 桌面壳层：托盘图标 + 关闭到托盘（关窗后音乐继续播，媒体会话不消失）。
   PlatformShell.instance.start(closeToTray: AppSettings.instance.closeToTray);
   // 把「系统当前字体」装进引擎字体族（kWinSysFontFamily）：全部文字（含歌词）
@@ -211,6 +211,8 @@ Future<void> main(List<String> args) async {
       child: const MusicApp(),
     ),
   );
+  // 首帧已提交后再加载在线歌曲缓存索引，避免缓存条目多时把进首页拖慢。
+  unawaited(AudioCacheService.instance.init());
   // 托盘菜单与系统媒体键：Rust 侧把动作写进单槽队列，这里定时取走执行。
   // 用轮询而不是原生回调，避免在 Win32 / COM 回调线程里碰 Dart isolate。
   Timer.periodic(const Duration(milliseconds: 250), (_) {
