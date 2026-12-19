@@ -282,19 +282,66 @@ class TopFadeScrim extends StatelessWidget {
   }
 }
 
-/// 给任意可滚动内容套一层顶部渐隐：内容铺满剩余区域，顶部 16dp 叠遮罩。
+/// 给任意可滚动内容套一层顶部渐隐：内容铺满剩余区域，仅当**竖向滚动
+/// 离开顶部之后**才在顶部 16dp 叠渐变遮罩。页面停在顶部时遮罩完全隐藏，
+/// 不会在首张卡片/胶囊上压出一条横向色带；横向 PageView 滑动开始时先收起，
+/// 避免从已滚动的旧页签带进新页签。
 Widget withTopFade(Widget child, {double height = 16}) {
-  return Stack(
-    children: [
-      Positioned.fill(child: child),
-      Positioned(
-        top: 0,
-        left: 0,
-        right: 0,
-        child: TopFadeScrim(height: height),
+  return _TopFadeHost(height: height, child: child);
+}
+
+class _TopFadeHost extends StatefulWidget {
+  const _TopFadeHost({required this.height, required this.child});
+
+  final double height;
+  final Widget child;
+
+  @override
+  State<_TopFadeHost> createState() => _TopFadeHostState();
+}
+
+class _TopFadeHostState extends State<_TopFadeHost> {
+  bool _visible = false;
+
+  void _setVisible(bool next) {
+    if (next == _visible || !mounted) return;
+    setState(() => _visible = next);
+  }
+
+  bool _onNotification(ScrollNotification n) {
+    if (n.metrics.axis == Axis.horizontal) {
+      // 页签翻页开始：先收遮罩，等新页的竖向滚动自己决定是否显示。
+      if (n is ScrollStartNotification) _setVisible(false);
+      return false;
+    }
+    _setVisible(n.metrics.pixels > 0.5);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onNotification,
+      child: Stack(
+        children: [
+          Positioned.fill(child: widget.child),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _visible ? 1 : 0,
+                duration: const Duration(milliseconds: 120),
+                curve: Curves.easeOut,
+                child: TopFadeScrim(height: widget.height),
+              ),
+            ),
+          ),
+        ],
       ),
-    ],
-  );
+    );
+  }
 }
 
 class KeepAlivePage extends StatefulWidget {

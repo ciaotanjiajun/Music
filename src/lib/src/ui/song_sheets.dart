@@ -15,6 +15,7 @@ import '../state/player_controller.dart';
 import 'ab_repeat_sheet.dart';
 import 'source_image.dart';
 import 'artist_page.dart';
+import 'song_artists_text.dart';
 import 'album_page.dart';
 import 'local_album_page.dart';
 import 'local_artist_page.dart';
@@ -285,18 +286,7 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
   Widget _onlinePanel(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final artistId = song.artistIds.isNotEmpty ? song.artistIds.first : 0;
-    final artistName = song.artists.isNotEmpty ? song.artists.first : '';
     final albumId = song.albumId;
-
-    void goArtist() {
-      if (artistId == 0) return;
-      final nav = Navigator.of(context, rootNavigator: true);
-      nav.pop();
-      nav.push(MaterialPageRoute(
-          builder: (_) =>
-              ArtistPage(artistId: artistId, artistName: artistName)));
-    }
 
     void goAlbum() {
       if (albumId == 0) return;
@@ -360,7 +350,20 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
             const SizedBox(height: 2),
             _infoRow(context, '歌曲名', song.name),
             _infoRow(context, '歌手', song.artistText,
-                onTap: artistId == 0 ? null : goArtist),
+                valueWidget: SongArtistsText(
+                  song,
+                  style: text.bodyMedium,
+                  linkStyle: text.bodyMedium?.copyWith(
+                      color: scheme.primary, fontWeight: FontWeight.w600),
+                  textAlign: TextAlign.right,
+                  onOpenArtist: (_, id, name) {
+                    final nav = Navigator.of(context, rootNavigator: true);
+                    nav.pop();
+                    nav.push(MaterialPageRoute<void>(
+                        builder: (_) =>
+                            ArtistPage(artistId: id, artistName: name)));
+                  },
+                )),
             _infoRow(context, '专辑', song.album.isEmpty ? '—' : song.album,
                 onTap: albumId == 0 || song.album.isEmpty ? null : goAlbum),
             _infoRow(context, '时长', _fmt(song.duration)),
@@ -372,7 +375,7 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
   }
 
   Widget _infoRow(BuildContext context, String label, String value,
-      {VoidCallback? onTap}) {
+      {VoidCallback? onTap, Widget? valueWidget}) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final isLink = onTap != null;
@@ -396,29 +399,34 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
                     text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
           ),
           Expanded(
-            child: isLink
+            child: valueWidget != null
                 ? Align(
                     alignment: Alignment.centerRight,
-                    child: InkWell(
-                      onTap: onTap,
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Flexible(child: valueText),
-                            const SizedBox(width: 1),
-                            Icon(Icons.chevron_right_rounded,
-                                size: 17, color: scheme.primary),
-                          ],
-                        ),
-                      ),
-                    ),
+                    child: valueWidget,
                   )
-                : valueText,
+                : isLink
+                    ? Align(
+                        alignment: Alignment.centerRight,
+                        child: InkWell(
+                          onTap: onTap,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 4, vertical: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Flexible(child: valueText),
+                                const SizedBox(width: 1),
+                                Icon(Icons.chevron_right_rounded,
+                                    size: 17, color: scheme.primary),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : valueText,
           ),
         ],
       ),

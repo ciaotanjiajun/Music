@@ -24,11 +24,28 @@ $rcedit = 'C:\Users\Admin\Downloads\rcedit\rcedit-x64.exe'
 $ico    = Join-Path $PSScriptRoot 'app_icon.ico'
 
 # 版本口径与 lib\src\app_version.dart、pubspec.yaml、setup.iss 保持一致
-$fileVer = '2026.12.19.6'
-$prodVer = '2026.12.19.6'
+$fileVer = '2026.12.19.7'
+$prodVer = '2026.12.19.7'
 
 if (-not (Test-Path -LiteralPath $rcedit)) { throw "缺少 rcedit：$rcedit" }
 if (-not (Test-Path -LiteralPath $ico))    { throw "缺少图标：$ico" }
+
+# 旧版 Flutter Windows runner（music.exe）的窗口标题字面量在构建时按 CP1252
+# 解码了 UTF-8 字节，变成了 "éŸ³ä¹"（UTF-16LE）。本机没有 MSVC 无法重编 runner，
+# 所以在此直接修补 PE 里的该宽字符串：12 字节乱码 + NUL(2B) → "音乐"(4B)+NUL+补零。
+# 只在命中完整 14 字节模式时改写，幂等；源码 main.cpp 已改用 \u97F3\u4E50 转义。
+function Repair-RunnerTitle([string]$exePath) {
+  $bytes = [IO.File]::ReadAllBytes($exePath)
+  $latin1 = [Text.Encoding]::Latin1
+  $bad = [byte[]](0xE9,0x00,0x78,0x01,0xB3,0x00,0xE4,0x00,0xB9,0x00,0x90,0x00,0x00,0x00)
+  $good = [byte[]](0xF3,0x97,0x50,0x4E,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00)
+  $text = $latin1.GetString($bytes)
+  $idx = $text.IndexOf($latin1.GetString($bad), [StringComparison]::Ordinal)
+  if ($idx -lt 0) { return }
+  [Array]::Copy($good, 0, $bytes, $idx, $good.Length)
+  [IO.File]::WriteAllBytes($exePath, $bytes)
+  Write-Host ("FIX  窗口标题乱码字面量 offset=0x{0:X}  {1}" -f $idx, $exePath)
+}
 
 if ($Target.Count -eq 0) {
   $Target = @(
@@ -57,6 +74,7 @@ foreach ($exe in $Target) {
     --set-version-string "OriginalFilename" "music.exe"
 
   if ($LASTEXITCODE -ne 0) { throw "rcedit 失败：$exe" }
+  Repair-RunnerTitle $exe
   $vi = (Get-Item -LiteralPath $exe).VersionInfo
   Write-Host ("OK  {0}  {1}  {2}" -f $vi.FileVersion, $vi.ProductName, $exe)
 }

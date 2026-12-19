@@ -13,6 +13,8 @@ import 'package:music/src/state/lyric_controller.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/state/sleep_timer_controller.dart';
 import 'package:music/src/ui/player_page.dart';
+import 'package:music/src/utils/lrc_parser.dart';
+import 'package:music/src/utils/quality_labels.dart';
 
 class _FakeSource implements MusicSource {
   @override
@@ -307,6 +309,81 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 4));
+    player.dispose();
+    lyric.dispose();
+    timer.dispose();
+    auth.dispose();
+    liked.dispose();
+  });
+
+  testWidgets('播放页：三键播控分开、音质移入工具行、歌词槽固定不推挤信息区', (tester) async {
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    final timer = SleepTimerController(player);
+    final auth = AuthController(api);
+    final liked = LikedController(api);
+
+    Widget app() => MultiProvider(
+          providers: [
+            ChangeNotifierProvider<PlayerController>.value(value: player),
+            ChangeNotifierProvider<LyricController>.value(value: lyric),
+            ChangeNotifierProvider<SleepTimerController>.value(value: timer),
+            ChangeNotifierProvider<AuthController>.value(value: auth),
+            ChangeNotifierProvider<LikedController>.value(value: liked),
+            ChangeNotifierProvider<AppSettings>.value(
+                value: AppSettings.instance),
+          ],
+          child: const MaterialApp(home: PlayerPage()),
+        );
+
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const song = Song(
+      id: 31,
+      name: '布局稳定测试',
+      artists: ['测试歌手'],
+      album: '测试专辑',
+      coverUrl: '',
+      durationMs: 180000,
+    );
+    player.queue = const [song];
+    player.index = 0;
+    await tester.pumpWidget(app());
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 音质不再是进度条下中间项，而是工具行第四项，且用短标签+下拉箭头。
+    expect(find.byKey(const ValueKey('player-quality-center')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('player-quality-utility')), findsOneWidget);
+    expect(qualityShortLabel(999000), '无损');
+    expect(qualityShortLabel(320000), '极高');
+
+    // 上一首与播放键中心距：旧版 8dp 间距约 62，现在至少 75（视觉明显分开）。
+    final prevCenter = tester.getCenter(find.byTooltip('上一首'));
+    final playCenter = tester.getCenter(find.byIcon(Icons.play_arrow_rounded));
+    expect((prevCenter.dx - playCenter.dx).abs(), greaterThanOrEqualTo(75));
+    final nextCenter = tester.getCenter(find.byTooltip('下一首'));
+    expect((nextCenter.dx - playCenter.dx).abs(), greaterThanOrEqualTo(75));
+
+    // 插入带译文的当前行，信息块（歌名）纵向位置必须保持不变。
+    final titleBefore = tester.getTopLeft(find.text(song.name).last).dy;
+    lyric.lines = const [
+      LyricLine(Duration.zero, '测试歌词第一行', '译文第一行'),
+      LyricLine(Duration(seconds: 4), '测试歌词第二行', '译文第二行'),
+    ];
+    // ignore: invalid_use_of_protected_member
+    lyric.notifyListeners();
+    await tester.pump(const Duration(milliseconds: 300));
+    final titleAfter = tester.getTopLeft(find.text(song.name).last).dy;
+    expect(titleAfter, closeTo(titleBefore, 0.01));
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
     player.dispose();
     lyric.dispose();
     timer.dispose();

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'package:music/src/framework/source/music_source.dart';
 import 'package:music/src/models/models.dart';
+import 'package:music/src/ui/song_artists_text.dart';
 import 'package:music/src/ui/song_sheets.dart';
 
 class _FakeWikiSource implements MusicSource {
@@ -69,7 +70,9 @@ void main() {
     // 歌手 / 专辑改为行内软链接，不再有底部大按钮。
     expect(find.text('查看歌手'), findsNothing);
     expect(find.text('查看专辑'), findsNothing);
-    expect(find.byIcon(Icons.chevron_right_rounded), findsNWidgets(2));
+    expect(find.byType(SongArtistsText), findsOneWidget);
+    // 歌手改为行内逐人软链接，不再整行挂箭头；只剩专辑行保留箭头。
+    expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

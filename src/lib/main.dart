@@ -110,6 +110,7 @@ Future<void> main(List<String> args) async {
   final player = PlayerController(
     source,
     sourceFor: (id) => host.sourceById(id) ?? source,
+    isVip: () => (auth.profile?.vipType ?? 0) != 0,
   );
   final timer = SleepTimerController(player);
   final lyric = LyricController(source, player);

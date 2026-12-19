@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 8–11 静态配色：品牌紫底 + 白色音符；
-         Android 12+ 由 values-v31 / values-night-v31 覆盖为系统莫奈取色。 -->
-    <color name="ic_launcher_background">#FF6750A4</color>
+    <!-- 全平台统一品牌配色（静态）：品牌紫底 + 白色音符，不随系统主题变色。 -->
+    <color name="ic_launcher_background">#FF7057E8</color>
     <color name="ic_launcher_foreground">#FFFFFFFF</color>
 </resources>

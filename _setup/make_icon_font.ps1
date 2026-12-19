@@ -32,8 +32,22 @@ $subset  = Join-Path $flutter 'bin\cache\artifacts\engine\windows-x64\font-subse
 $full    = Join-Path $flutter 'bin\cache\artifacts\material_fonts\materialicons-regular.otf'
 $iconsDart = Join-Path $flutter 'packages\flutter\lib\src\material\icons.dart'
 
-# 显式追加：当前还没用、但准备用的图标。加新图标只需要往这里塞名字。
-$extra = @('cloud_off_rounded', 'hourglass_top_rounded')
+# 显式追加：
+# 1) 当前还没用、但准备用的图标；
+# 2) Flutter Material 组件内部隐式引用的图标（AppBar 默认返回键、PopupMenuButton
+#    默认 more 图标、CloseButton/DrawerButton、DropdownButton、PopupMenuItem 勾选等）。
+#    这些不会以 `Icons.xxx` 出现在业务源码里，只扫 src\lib 会把它们树摇掉，表现为
+#    按钮还在、tooltip 还在，但图标位置是空的（2026-12-19 实测返回键 / 歌单操作菜单图标消失）。
+$extra = @(
+  'cloud_off_rounded', 'hourglass_top_rounded',
+  'arrow_back', 'arrow_back_ios_new_rounded', 'arrow_back_ios', 'arrow_back_rounded',
+  'arrow_forward', 'arrow_forward_ios', 'arrow_drop_down', 'arrow_drop_up',
+  'more_vert', 'more_horiz', 'more_vert_rounded', 'more_horiz_rounded',
+  'close', 'menu', 'done', 'check', 'cancel', 'clear', 'expand_more',
+  'chevron_left', 'chevron_right', 'drag_handle', 'edit', 'favorite',
+  'search', 'share', 'ios_share', 'add_circle', 'person', 'question_mark',
+  'support', 'keyboard_outlined', 'skip_next', 'skip_previous', 'delete', 'refresh'
+)
 
 foreach ($p in @($subset, $full, $iconsDart)) {
   if (-not (Test-Path -LiteralPath $p)) { throw "缺少依赖：$p" }

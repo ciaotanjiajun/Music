@@ -29,7 +29,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"音乐", origin, size)) {
+  // 用 Unicode 转义而不是直接写中文：旧版 runner 在本机用 CP1252 代码页编译，
+  // 直接写 "音乐" 会变成 UTF-8 字节按 CP1252 解码的乱码标题（éŸ³ä¹）。
+  // 转义只含 ASCII，任何编译器/代码页下都能得到正确的窗口标题。
+  if (!window.Create(L"\u97F3\u4E50", origin, size)) {
     return EXIT_FAILURE;
   }
   // Quit the app when the main window closes. The desktop lyric is drawn by the
