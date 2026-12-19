@@ -38,7 +38,7 @@ $repo = 'ciaotanjiajun/music'
 $root = Split-Path -Parent $PSScriptRoot
 
 if (-not $env:GITHUB_TOKEN) {
-  $git = 'C:\Users\Admin\Downloads\git\cmd\git.exe'
+  $git = 'C:\Users\Admin\Downloads\git\2.56.1.windows.2\cmd\git.exe'
   $out = "protocol=https`nhost=github.com`n`n" | & $git credential fill
   foreach ($line in $out) {
     if ($line -match '^password=(.+)$') { $env:GITHUB_TOKEN = $Matches[1] }

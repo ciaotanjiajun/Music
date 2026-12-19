@@ -1,7 +1,7 @@
 # 给 music.exe 写入图标与版本资源
 # 背景：本机没有 VS / Windows SDK，`flutter build windows` 与 CMake 均不可用，
 #      exe 无法重新链接；因此图标与版本信息在 exe 产物上直接改写资源段。
-# 工具：rcedit v2.0.0（C:\Users\Admin\Downloads\rcedit\rcedit-x64.exe）
+# 工具：rcedit v2.0.0（C:\Users\Admin\Downloads\rcedit\2.0.0\rcedit-x64.exe）
 # 用法：pwsh -File _setup\apply_exe_meta.ps1 [-Target <exe路径>] [-Backup]
 #   不带 -Target 时，一次性处理 4 个部署点。
 
@@ -20,12 +20,12 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 }
 
 $proj   = Split-Path -Parent $PSScriptRoot                 # …\music
-$rcedit = 'C:\Users\Admin\Downloads\rcedit\rcedit-x64.exe'
+$rcedit = 'C:\Users\Admin\Downloads\rcedit\2.0.0\rcedit-x64.exe'
 $ico    = Join-Path $PSScriptRoot 'app_icon.ico'
 
 # 版本口径与 lib\src\app_version.dart、pubspec.yaml、setup.iss 保持一致
-$fileVer = '2026.12.19.8'
-$prodVer = '2026.12.19.8'
+$fileVer = '2026.12.19.9'
+$prodVer = '2026.12.19.9'
 
 if (-not (Test-Path -LiteralPath $rcedit)) { throw "缺少 rcedit：$rcedit" }
 if (-not (Test-Path -LiteralPath $ico))    { throw "缺少图标：$ico" }

@@ -316,24 +316,25 @@ class _FloatStylePanel extends StatelessWidget {
                 await api.setFloatOnTop(v);
                 await refresh();
               },
-            )
-          else ...[
-            SettingsSwitchRow(
-              icon: Icons.lock_outline_rounded,
-              title: '锁定位置（触摸穿透）',
-              value: api.floatLocked,
-              onChanged: (v) async {
-                await api.setFloatLocked(v);
-                await refresh();
-              },
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-              child: Text('透明无底框，拖动松手自动吸附边缘与中线；锁定后不拦截触摸，可穿透操作下方界面',
-                  style: TextStyle(
-                      fontSize: 12.5, color: scheme.onSurfaceVariant)),
-            ),
-          ],
+          SettingsSwitchRow(
+            icon: Icons.lock_outline_rounded,
+            title: android ? '锁定位置（触摸穿透）' : '锁定位置（鼠标穿透）',
+            value: api.floatLocked,
+            onChanged: (v) async {
+              await api.setFloatLocked(v);
+              await refresh();
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+            child: Text(
+                android
+                    ? '透明无底框，拖动松手自动吸附边缘与中线；锁定后不拦截触摸，可穿透操作下方界面'
+                    : '透明无底框，拖动松手自动吸附边缘与中线；锁定后歌词主体鼠标穿透，可通过悬停工具条「解锁」或在此处关闭',
+                style:
+                    TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+          ),
         ],
       ),
     );
