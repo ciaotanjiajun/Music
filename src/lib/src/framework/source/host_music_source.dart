@@ -147,8 +147,12 @@ class HostMusicSource implements MusicSource {
       _require().comments(songId, limit: limit, offset: offset);
 
   @override
-  Future<void> postComment(int songId, String content) =>
+  Future<SourceComment?> postComment(int songId, String content) =>
       _require().postComment(songId, content);
+
+  @override
+  Future<void> deleteComment(int songId, String commentId) =>
+      _require().deleteComment(songId, commentId);
 
   @override
   Future<List<SourcePodcastEpisode>> recommendPodcasts({int limit = 20}) =>

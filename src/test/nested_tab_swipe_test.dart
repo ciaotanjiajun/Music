@@ -188,4 +188,77 @@ void main() {
     expect(find.text('收藏的歌手/专辑').hitTestable(), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('左右滑切一级页签：二级滑到头后继续同向滑，才切大标签页', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _NestedSource();
+    final player = PlayerController(api);
+    final auth = AuthController(api);
+    addTearDown(player.dispose);
+    addTearDown(auth.dispose);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<PlayerController>.value(value: player),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+        ],
+        child: MaterialApp(home: Scaffold(body: PluginPage(source: api))),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    TextStyle tabStyle(String label) => tester
+        .widget<Text>(find.descendant(
+          of: find.byType(PageTabs),
+          matching: find.text(label),
+        ))
+        .style!;
+
+    Future<void> swipeHorizontal({required double fromX, required double dx}) async {
+      final gesture = await tester.startGesture(Offset(fromX, 420));
+      final step = dx / 6;
+      for (var i = 0; i < 6; i++) {
+        await gesture.moveBy(Offset(step, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    // 发现页（无二级页签）向左滑 → 歌单。
+    await swipeHorizontal(fromX: 320, dx: -240);
+    expect(tabStyle('歌单').fontWeight, FontWeight.w700);
+
+    // 歌单未登录没有二级 TabBarView：向左滑直接 → 播客。
+    await swipeHorizontal(fromX: 320, dx: -240);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('听书').hitTestable(), findsOneWidget);
+
+    // 播客页第 1 个二级「播客」向左滑：先被二级消费，切到「听书」，大标签不动。
+    await swipeHorizontal(fromX: 320, dx: -240);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+
+    // 二级「听书」已是最后一页，再向左滑：切下一个大标签「搜索」。
+    await swipeHorizontal(fromX: 320, dx: -240);
+    expect(tabStyle('搜索').fontWeight, FontWeight.w700);
+
+    // 搜索页（无二级页签）向右滑 → 回到播客；播客保留在「听书」。
+    await swipeHorizontal(fromX: 70, dx: 240);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+
+    // 「听书」是最后一页，向右滑回上一个二级「播客」，大标签仍不动。
+    await swipeHorizontal(fromX: 70, dx: 240);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.byType(TextField).hitTestable(), findsNothing);
+
+    // 已在播客页第 1 个二级「播客」，再向右滑：切上一个一级「歌单」。
+    await swipeHorizontal(fromX: 70, dx: 240);
+    expect(tabStyle('歌单').fontWeight, FontWeight.w700);
+    expect(tester.takeException(), isNull);
+  });
 }

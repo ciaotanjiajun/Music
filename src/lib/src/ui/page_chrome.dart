@@ -20,6 +20,27 @@ import 'package:flutter/material.dart';
 /// 页面左右统一内边距。
 const double kPageGutter = 16;
 
+/// 插件页内部的二级横滑页签与该页一级横滑手势之间的桥。
+///
+/// 二级 `TabBarView` 挂载时把 [TabController] 交给外层；外层在每次横向
+/// 滑动结束时据此判断：滑动方向在二级页签里还有下一给时，由二级页签
+/// 自己消费；已经滑到二级页签的头/尾时，才把这一次横滑交给一级页签。
+class NestedTabHandle {
+  TabController? _controller;
+
+  void attach(TabController controller) {
+    _controller = controller;
+  }
+
+  void detach(TabController controller) {
+    if (identical(_controller, controller)) _controller = null;
+  }
+
+  bool get active => _controller != null;
+  int get index => _controller?.index ?? 0;
+  int get length => _controller?.length ?? 1;
+}
+
 /// 紧凑布局（<600dp）里悬浮迷你播放条 + 底部导航胶囊压住内容时，滚动列表
 /// 底部要额外让出的高度。迷你条自身高度约 77dp（44 封面 + 上下 8 + 3 进度 +
 /// 外上 4 / 外下 10），再多留 15dp 呼吸位；底部导航高度由首页按安全区另加。

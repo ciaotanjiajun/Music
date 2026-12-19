@@ -1,4 +1,4 @@
-/// 简易 LRC 歌词解析（支持逐行时间轴 + 翻译合并）。
+/// 简易 LRC 歌词解析（支持逐行时间轴 + 翻译 / 罗马音合并）。
 library;
 
 class LyricLine {
@@ -7,25 +7,39 @@ class LyricLine {
 
   /// 该行的译文（可为空字符串）。
   final String translation;
-  const LyricLine(this.time, this.text, [this.translation = '']);
+
+  /// 该行的罗马音（可为空字符串；网易云 `romalrc`）。
+  final String romaji;
+
+  const LyricLine(this.time, this.text,
+      [this.translation = '', this.romaji = '']);
 }
 
 class LrcParser {
   static final _timeRe = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
 
   /// 解析 LRC 文本，返回按时间排序的歌词行。
-  static List<LyricLine> parse(String lrc) => _parse(lrc, const {});
+  static List<LyricLine> parse(String lrc) => _parse(lrc, const {}, const {});
 
   /// 解析原文歌词 + 译文歌词，按时间戳合并成双语行。
-  static List<LyricLine> parseWithTranslation(String lrc, String tlyric) {
-    final trans = <int, String>{};
-    for (final line in _parse(tlyric, const {})) {
-      trans[line.time.inMilliseconds] = line.text;
-    }
-    return _parse(lrc, trans);
+  static List<LyricLine> parseWithTranslation(String lrc, String tlyric,
+      [String romalrc = '']) {
+    final trans = _byTime(tlyric);
+    final romaji = _byTime(romalrc);
+    return _parse(lrc, trans, romaji);
   }
 
-  static List<LyricLine> _parse(String lrc, Map<int, String> trans) {
+  static Map<int, String> _byTime(String raw) {
+    final out = <int, String>{};
+    if (raw.trim().isEmpty) return out;
+    for (final line in _parse(raw, const {}, const {})) {
+      out[line.time.inMilliseconds] = line.text;
+    }
+    return out;
+  }
+
+  static List<LyricLine> _parse(String lrc, Map<int, String> trans,
+      Map<int, String> romaji) {
     final lines = <LyricLine>[];
     for (final raw in lrc.split('\n')) {
       final matches = _timeRe.allMatches(raw).toList();
@@ -41,15 +55,20 @@ class LrcParser {
             ? int.parse(msRaw.padRight(2, '0')) * 10
             : int.parse(msRaw.padRight(3, '0'));
         final time = Duration(minutes: min, seconds: sec, milliseconds: ms);
-        final t = trans[time.inMilliseconds] ?? _near(trans, time.inMilliseconds);
-        lines.add(LyricLine(time, text, t));
+        final at = time.inMilliseconds;
+        lines.add(LyricLine(
+          time,
+          text,
+          trans[at] ?? _near(trans, at),
+          romaji[at] ?? _near(romaji, at),
+        ));
       }
     }
     lines.sort((a, b) => a.time.compareTo(b.time));
     return lines;
   }
 
-  /// 译文时间戳与原文可能差几十毫秒，做一次就近匹配（±80ms）。
+  /// 译文/罗马音时间戳与原文可能差几十毫秒，做一次就近匹配（±80ms）。
   static String _near(Map<int, String> trans, int ms) {
     for (final key in trans.keys) {
       if ((key - ms).abs() <= 80) return trans[key]!;
