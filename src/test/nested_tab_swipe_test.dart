@@ -132,4 +132,60 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     expect(find.text('听书'), findsOneWidget);
   });
+
+  testWidgets('四个一级标签快速连点：播客高亮与播客内容永远一致，不串歌单', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _NestedSource();
+    final player = PlayerController(api);
+    final auth = AuthController(api);
+    addTearDown(player.dispose);
+    addTearDown(auth.dispose);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<PlayerController>.value(value: player),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+        ],
+        child: MaterialApp(home: Scaffold(body: PluginPage(source: api))),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> tapTab(String label) async {
+      await tester.tap(find.descendant(
+        of: find.byType(PageTabs),
+        matching: find.text(label),
+      ));
+      await tester.pump();
+    }
+
+    TextStyle tabStyle(String label) => tester
+        .widget<Text>(find.descendant(
+          of: find.byType(PageTabs),
+          matching: find.text(label),
+        ))
+        .style!;
+
+    // 先切到歌单，再切播客：必须立即显示播客页的二级页签，绝不显示歌单内容。
+    await tapTab('歌单');
+    expect(find.text('收藏的歌手/专辑').hitTestable(), findsOneWidget);
+    await tapTab('播客');
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('听书').hitTestable(), findsOneWidget);
+    expect(find.text('收藏的歌手/专辑').hitTestable(), findsNothing);
+
+    // 模拟连续快速点四个一级标签（每 10ms 一次，不等动画），最终停在播客。
+    for (final label in const ['歌单', '搜索', '发现', '歌单', '播客', '搜索', '播客']) {
+      await tapTab(label);
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    await tester.pumpAndSettle();
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('听书').hitTestable(), findsOneWidget);
+    expect(find.text('收藏的歌手/专辑').hitTestable(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

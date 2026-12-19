@@ -393,4 +393,230 @@ void main() {
     auth.dispose();
     liked.dispose();
   });
+
+  testWidgets('播放页↔歌词页：留白一致、播控位置不跳、无额外背景暗纱层', (tester) async {
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    final timer = SleepTimerController(player);
+    final auth = AuthController(api);
+    final liked = LikedController(api);
+    addTearDown(player.dispose);
+    addTearDown(lyric.dispose);
+    addTearDown(timer.dispose);
+    addTearDown(auth.dispose);
+    addTearDown(liked.dispose);
+
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const song = Song(
+      id: 51,
+      name: 'しなにお乳が垂れてきた（很长很长的歌名用于检查右侧留白）',
+      artists: ['测试歌手'],
+      album: '测试专辑',
+      coverUrl: '',
+      durationMs: 180000,
+    );
+    player.queue = const [song];
+    player.index = 0;
+    lyric.lines = const [
+      LyricLine(Duration.zero, 'しなにお乳が垂れてきた', '你也下垂了'),
+      LyricLine(Duration(seconds: 3), '第二行歌词', '第二行译文'),
+    ];
+    // ignore: invalid_use_of_protected_member
+    lyric.notifyListeners();
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<PlayerController>.value(value: player),
+        ChangeNotifierProvider<LyricController>.value(value: lyric),
+        ChangeNotifierProvider<SleepTimerController>.value(value: timer),
+        ChangeNotifierProvider<AuthController>.value(value: auth),
+        ChangeNotifierProvider<LikedController>.value(value: liked),
+        ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+      ],
+      child: const MaterialApp(home: PlayerPage()),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    const gutter = 20.0;
+    const screenW = 392.0;
+    // 关键控件右侧都落在同一条 20dp 留白线上，不飞出屏幕。
+    final addRect = tester.getRect(find.byTooltip('添加到歌单'));
+    final totalRect = tester.getRect(find.text('03:00'));
+    final arrowRect =
+        tester.getRect(find.byIcon(Icons.keyboard_arrow_up_rounded));
+    expect(addRect.right, lessThanOrEqualTo(screenW - gutter + 0.5));
+    expect(totalRect.right, closeTo(screenW - gutter, 1.0));
+    expect(arrowRect.right, lessThanOrEqualTo(screenW - gutter + 0.5));
+    expect(
+        find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == const Color(0x52000000)),
+        findsNothing);
+
+    final nextBefore = tester.getCenter(find.byTooltip('下一首'));
+    final prevBefore = tester.getCenter(find.byTooltip('上一首'));
+    final playBefore = tester.getCenter(find.byIcon(Icons.play_arrow_rounded));
+    final sliderBefore = tester.getRect(find.byType(Slider).first);
+
+    await tester.tapAt(const Offset(20, 300));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('返回播放页'), findsOneWidget);
+    expect(find.byTooltip('歌词设置'), findsOneWidget);
+    // 底部进度条与三键播控和播放页完全同一位置（共享同一条播控，不重建第二套）。
+    expect(tester.getCenter(find.byTooltip('下一首')), nextBefore);
+    expect(tester.getCenter(find.byTooltip('上一首')), prevBefore);
+    expect(tester.getCenter(find.byIcon(Icons.play_arrow_rounded)), playBefore);
+    expect(tester.getRect(find.byType(Slider).first), sliderBefore);
+    expect(find.byTooltip('下一首'), findsOneWidget);
+    expect(find.byTooltip('上一首'), findsOneWidget);
+    expect(find.text('03:00').hitTestable(), findsOneWidget);
+    expect(tester.getRect(find.text('03:00')).right,
+        closeTo(screenW - gutter, 1.0));
+    // 歌词页不再叠第二层全屏暗纱。
+    expect(
+        find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == const Color(0x52000000)),
+        findsNothing);
+    final settingsRect = tester.getRect(find.byTooltip('歌词设置'));
+    expect(settingsRect.right, lessThanOrEqualTo(screenW - gutter + 0.5));
+    final backRect = tester.getRect(find.byTooltip('返回播放页'));
+    expect(backRect.left, greaterThanOrEqualTo(gutter - 0.5));
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('返回播放页'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byTooltip('下一首')), nextBefore);
+    expect(tester.getCenter(find.byIcon(Icons.play_arrow_rounded)), playBefore);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('宽屏「下一首」尾部箭头收进内容宽度，不被长歌名挤出屏幕', (tester) async {
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    final timer = SleepTimerController(player);
+    final auth = AuthController(api);
+    final liked = LikedController(api);
+    addTearDown(player.dispose);
+    addTearDown(lyric.dispose);
+    addTearDown(timer.dispose);
+    addTearDown(auth.dispose);
+    addTearDown(liked.dispose);
+
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    player.queue = const [
+      Song(
+        id: 61,
+        name: '当前歌曲',
+        artists: ['歌手'],
+        album: '专辑',
+        coverUrl: '',
+        durationMs: 180000,
+      ),
+      Song(
+        id: 62,
+        name: '下一首超级长歌名用于测试尾部箭头不能飞出屏幕外面并且要正确省略号截断',
+        artists: ['下一位歌手'],
+        album: '专辑',
+        coverUrl: '',
+        durationMs: 180000,
+      ),
+    ];
+    player.index = 0;
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<PlayerController>.value(value: player),
+        ChangeNotifierProvider<LyricController>.value(value: lyric),
+        ChangeNotifierProvider<SleepTimerController>.value(value: timer),
+        ChangeNotifierProvider<AuthController>.value(value: auth),
+        ChangeNotifierProvider<LikedController>.value(value: liked),
+        ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+      ],
+      child: const MaterialApp(home: PlayerPage()),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('下一首：'), findsOneWidget);
+    final chevron = find.byIcon(Icons.chevron_right_rounded);
+    expect(chevron, findsOneWidget);
+    final rect = tester.getRect(chevron);
+    expect(rect.right, lessThanOrEqualTo(1200 - 20));
+    expect(rect.left, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('歌词页打开后横屏仍可操作播放页，转回竖屏恢复歌词页', (tester) async {
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    final timer = SleepTimerController(player);
+    final auth = AuthController(api);
+    final liked = LikedController(api);
+    addTearDown(player.dispose);
+    addTearDown(lyric.dispose);
+    addTearDown(timer.dispose);
+    addTearDown(auth.dispose);
+    addTearDown(liked.dispose);
+
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const song = Song(
+      id: 71,
+      name: '旋转测试',
+      artists: ['歌手'],
+      album: '专辑',
+      coverUrl: '',
+      durationMs: 180000,
+    );
+    player.queue = const [song];
+    player.index = 0;
+    lyric.lines = const [
+      LyricLine(Duration.zero, '第一行', ''),
+      LyricLine(Duration(seconds: 3), '第二行', ''),
+    ];
+    // ignore: invalid_use_of_protected_member
+    lyric.notifyListeners();
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<PlayerController>.value(value: player),
+        ChangeNotifierProvider<LyricController>.value(value: lyric),
+        ChangeNotifierProvider<SleepTimerController>.value(value: timer),
+        ChangeNotifierProvider<AuthController>.value(value: auth),
+        ChangeNotifierProvider<LikedController>.value(value: liked),
+        ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+      ],
+      child: const MaterialApp(home: PlayerPage()),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tapAt(const Offset(20, 300));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('返回播放页'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(873, 392);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('返回播放页'), findsNothing);
+    expect(tester.takeException(), isNull);
+    expect(find.byTooltip('下一首').hitTestable(), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded).hitTestable(), findsOneWidget);
+    expect(find.byTooltip('返回播放页'), findsNothing);
+
+    tester.view.physicalSize = const Size(392, 873);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('返回播放页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
