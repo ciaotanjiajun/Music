@@ -72,6 +72,15 @@ abstract class PlatformShell {
   /// 打开系统目录选择器，返回可扫描的本地路径；取消或失败返回 null。
   Future<String?> pickDirectory({String? initial}) async => null;
 
+  /// 在系统文件管理器里打开指定目录；成功启动返回 true。
+  Future<bool> openDirectory(String path) async => false;
+
+  /// Android 11+ 是否已授予「所有文件访问权限」；其它平台恒为 true。
+  Future<bool> hasAllFilesAccess() async => true;
+
+  /// 申请「所有文件访问权限」（Android 跳系统设置页等待返回）；返回是否已授权。
+  Future<bool> requestAllFilesAccess() async => false;
+
   /// 用系统默认浏览器打开外部链接（Android 走 ACTION_VIEW）。
   Future<bool> openExternalUrl(String url) async => false;
 

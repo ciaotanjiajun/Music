@@ -2796,18 +2796,19 @@ class _LyricsPageState extends State<_LyricsPage> {
             key: ValueKey('$keyName-$keySuffix'),
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOut,
-            constraints: const BoxConstraints(minWidth: 26, minHeight: 24),
+            width: 30,
+            height: 26,
             alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
             decoration: BoxDecoration(
               color: active ? scheme.primary : Colors.transparent,
               borderRadius: BorderRadius.circular(999),
             ),
             child: Text(
               text,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12.5,
-                height: 1.05,
+                height: 1.0,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                 color: active ? scheme.onPrimary : lyricDim,
               ),
@@ -2841,14 +2842,21 @@ class _LyricsPageState extends State<_LyricsPage> {
                 onTap: onTranslationTap,
               ),
             if (hasTranslation && hasRomaji)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Text(
-                  '/',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: lyricDim.withValues(alpha: 0.72),
+              // 斜杠固定 12×26 居中，与两侧 30×26 字形盒等轴对齐；
+              // 无论激活哪一侧，两段与斜杠的左右留白都完全对称。
+              SizedBox(
+                width: 12,
+                height: 26,
+                child: Center(
+                  child: Text(
+                    '/',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.0,
+                      fontWeight: FontWeight.w500,
+                      color: lyricDim.withValues(alpha: 0.72),
+                    ),
                   ),
                 ),
               ),

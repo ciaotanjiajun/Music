@@ -544,6 +544,30 @@ class LocalPlaylistService extends ChangeNotifier {
 
   String _fileNameOf(String path) => _baseNameOf(path);
 
+  /// 删除本地文件后，把路径从所有歌单里移除并落盘（不是暂时失联，而是用户
+/// 明确删除了文件，留着只会变成永远修不回来的失效条目）。
+  Future<int> removeTracksEverywhere(Iterable<String> paths) async {
+    await ensureLoaded();
+    final keys = <String>{
+      for (final p in paths)
+        if (p.trim().isNotEmpty) p.trim().toLowerCase(),
+    };
+    if (keys.isEmpty) return 0;
+    var removed = 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final p in _items) {
+      final before = p.tracks.length;
+      p.tracks.removeWhere((t) => keys.contains(t.trim().toLowerCase()));
+      final n = before - p.tracks.length;
+      if (n == 0) continue;
+      removed += n;
+      p.snapshots.removeWhere((k, _) => keys.contains(k));
+      p.updatedAtMs = now;
+    }
+    if (removed > 0) await _persist();
+    return removed;
+  }
+
   Future<void> _persist() async {
     try {
       await _file.save(_items);

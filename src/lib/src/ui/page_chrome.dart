@@ -328,11 +328,16 @@ class PageTabs extends StatefulWidget {
     required this.labels,
     required this.selected,
     required this.onSelected,
+    this.compact = false,
   });
 
   final List<String> labels;
   final int selected;
   final ValueChanged<int> onSelected;
+
+  /// 紧凑样式：六项以上的移动端页签（如本地曲库）用更小的左右留白一字排开，
+  /// 避免最后一项被屏幕右缘切成半个字。仍可横向滚动兜底窄屏。
+  final bool compact;
 
   @override
   State<PageTabs> createState() => _PageTabsState();
@@ -423,6 +428,7 @@ class _PageTabsState extends State<PageTabs> {
               child: _SoftTab(
                 label: labels[i],
                 selected: i == index,
+                compact: widget.compact,
                 onTap: () {
                   widget.onSelected(i);
                   _reveal(true);

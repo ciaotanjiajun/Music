@@ -17,6 +17,7 @@ import '../services/update_service.dart';
 import '../utils/quality_labels.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
+import 'download_dir_sheet.dart';
 import 'equalizer_sheet.dart';
 import 'keyboard_shortcuts_sheet.dart';
 import 'page_chrome.dart';
@@ -25,6 +26,17 @@ import 'plugins_page.dart';
 import 'settings_subpages.dart';
 import 'settings_widgets.dart';
 import 'volume_sheet.dart';
+
+/// 设置行只展示目录末尾两级，完整路径在保存位置面板里看。
+String _dirTail(String path) {
+  final parts = path
+      .split(RegExp(r'[\\/]+'))
+      .where((e) => e.trim().isNotEmpty)
+      .toList(growable: false);
+  if (parts.isEmpty) return path;
+  if (parts.length == 1) return parts.first;
+  return '${parts[parts.length - 2]}/${parts.last}';
+}
 
 /// 设置页：主入口采用分组卡片 + 二级菜单，避免选项过长堆在一屏。
 class SettingsPage extends StatefulWidget {
@@ -339,6 +351,17 @@ class _SettingsPageState extends State<SettingsPage> {
                         icon: Icons.download_rounded,
                         title: '下载任务',
                         onTap: () => _showDownloads(context),
+                      ),
+                      ListenableBuilder(
+                        listenable: DownloadManager.instance,
+                        builder: (context, _) => SettingsNavRow(
+                          key: const Key('settings-download-dir'),
+                          icon: Icons.drive_folder_upload_outlined,
+                          title: '下载保存位置',
+                          value: _dirTail(DownloadManager.instance.dir),
+                          onTap: () =>
+                              showDownloadDirSheet(context),
+                        ),
                       ),
                       ListenableBuilder(
                         listenable: AudioCacheService.instance,
@@ -750,6 +773,51 @@ class _SettingsPageState extends State<SettingsPage> {
                         child: const Text('清空已完成'),
                       ),
                     ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: InkWell(
+                    key: const Key('downloads-dir-row'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => showDownloadDirSheet(context),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.folder_outlined,
+                              size: 18,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '保存到 ${dm.dir}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '更改',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 Expanded(

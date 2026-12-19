@@ -221,6 +221,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('多选删除入口：按选中状态启用，320 宽不溢出', (tester) async {
+    tester.view.physicalSize = const Size(320, 160);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var deleted = 0;
+    await tester.pumpWidget(_host(SizedBox(
+      width: 320,
+      child: LocalSelectionBar(
+        selectedCount: 2,
+        allSelected: false,
+        onToggleAll: () {},
+        onPlayNext: () {},
+        onAddToQueue: () {},
+        onAddToPlaylist: () {},
+        onDelete: () => deleted++,
+        onExit: () {},
+      ),
+    )));
+    await tester.pumpAndSettle();
+    final deleteBtn = find.byKey(const ValueKey('local-selection-delete'));
+    expect(deleteBtn, findsOneWidget);
+    await tester.tap(deleteBtn);
+    await tester.pumpAndSettle();
+    expect(deleted, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('golden：本地曲库多选底部操作条', (tester) async {
     tester.view.physicalSize = const Size(640, 100);
     tester.view.devicePixelRatio = 1.0;

@@ -4,12 +4,10 @@
 /// 封面 LocalCover、底部固定操作区；内容超出时可滚动，窄屏不溢出。
 library;
 
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../framework/platform/platform_facts.dart';
+import '../framework/platform/platform_shell.dart';
 import '../library/local_track.dart';
 import '../library/track_details.dart';
 import 'local_widgets.dart';
@@ -24,6 +22,7 @@ Future<void> showLocalTrackInfoSheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: true,
     builder: (_) => TrackInfoPanel(
       track: track,
@@ -82,13 +81,10 @@ class _TrackInfoPanelState extends State<TrackInfoPanel> {
   Future<String> _defaultOpenFolder(String folder) async {
     if (folder.trim().isEmpty) return '找不到文件所在目录';
     try {
-      final cmd = PlatformFacts.current().openDirCommand(folder);
-      if (cmd.isEmpty) return '当前平台不支持打开文件夹';
-      await Process.start(cmd.first, cmd.sublist(1),
-          mode: ProcessStartMode.detached);
-      return '已打开所在文件夹';
+      final ok = await PlatformShell.instance.openDirectory(folder);
+      return ok ? '已打开所在文件夹' : '无法打开所在文件夹';
     } catch (_) {
-      return '打开文件夹失败';
+      return '无法打开所在文件夹';
     }
   }
 

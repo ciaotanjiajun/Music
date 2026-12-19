@@ -99,6 +99,18 @@ class AndroidShell extends PlatformShell {
       _invoke<String>('pickDirectory', {'initial': initial ?? ''});
 
   @override
+  Future<bool> openDirectory(String path) async =>
+      await _invoke<bool>('openFolder', {'path': path}) ?? false;
+
+  @override
+  Future<bool> hasAllFilesAccess() async =>
+      await _invoke<bool>('hasAllFilesAccess') ?? false;
+
+  @override
+  Future<bool> requestAllFilesAccess() async =>
+      await _invoke<bool>('requestAllFilesAccess') ?? false;
+
+  @override
   Future<Map<String, String>?> pickPluginFile() async {
     final raw = await _invoke<Map<Object?, Object?>>('pickPluginFile');
     if (raw == null) return null;

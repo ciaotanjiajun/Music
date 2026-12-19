@@ -135,6 +135,24 @@ class ResumeService extends ChangeNotifier {
     await flush();
   }
 
+  /// 删除本地文件后清掉指向它的续播候选。
+  Future<void> forgetPaths(Iterable<String> paths) async {
+    final keys = <String>{
+      for (final p in paths)
+        if (p.trim().isNotEmpty) p.trim().toLowerCase(),
+    };
+    if (keys.isEmpty) return;
+    final next = _points
+        .where((p) => !keys.contains(p.path.trim().toLowerCase()))
+        .toList();
+    if (next.length == _points.length) return;
+    _flushTimer?.cancel();
+    _points = next;
+    _dirty = true;
+    notifyListeners();
+    await flush();
+  }
+
   Future<void> flush() async {
     _flushTimer?.cancel();
     if (!_dirty) return;

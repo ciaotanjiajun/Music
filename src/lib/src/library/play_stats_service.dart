@@ -187,6 +187,25 @@ class PlayStatsService extends ChangeNotifier {
     return before - next.length;
   }
 
+  /// 删除本地文件后清掉对应播放记录，避免「最近」和统计里留下已不存在的曲目。
+  Future<int> forgetPaths(Iterable<String> paths) async {
+    await ensureLoaded();
+    final keys = <String>{
+      for (final p in paths)
+        if (statKey(p.trim()).isNotEmpty) statKey(p.trim()),
+    };
+    if (keys.isEmpty) return 0;
+    final before = _stats.length;
+    final next = Map<String, PlayStat>.from(_stats)
+      ..removeWhere((k, _) => keys.contains(k));
+    if (next.length == before) return 0;
+    _stats = next;
+    _dirty = true;
+    await flush();
+    notifyListeners();
+    return before - next.length;
+  }
+
   /// 立刻落盘（退出前、或自检里手动调）。
   Future<void> flush() async {
     _flushTimer?.cancel();

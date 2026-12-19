@@ -90,8 +90,8 @@ class LocalAlbumPage extends StatelessWidget {
                         ),
                         if (album.tracks.isNotEmpty)
                           OutlinedButton.icon(
-                            onPressed: () =>
-                                showLocalTrackMenu(context, album.tracks),
+                            onPressed: () => showLocalTracksToPlaylistSheet(
+                                context, album.tracks),
                             icon: const Icon(Icons.playlist_add_rounded,
                                 size: 18),
                             label: const Text('整张加入歌单'),
