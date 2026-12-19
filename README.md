@@ -181,10 +181,6 @@ Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体�
 - [qr_flutter](https://pub.dev/packages/qr_flutter) - 登录二维码渲染
 - [provider](https://pub.dev/packages/provider) - 状态管理
 - [windows](https://crates.io/crates/windows) crate - WinRT SMTC 媒体卡与 Win32 窗口集成
-- [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next) - 交互与视觉参考
-- [bujuan](https://github.com/2697a/bujuan) - Flutter 音乐播放器（接口 / 架构参考）
-- [m3e-canvas](https://github.com/lnkiai/m3e-canvas) - Material 3 Expressive 设计画布参考
-- MusicFree / 落雪音乐 - JavaScript 插件协议风格参考
 
 ## 免责声明
 
