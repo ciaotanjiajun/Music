@@ -88,26 +88,35 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   Duration _lastRawPos = Duration.zero;
   String? _lastSongKey;
 
-  /// 手机端是否正处于沉浸歌词视图。直接在同一页面内切换 body，
-  /// 不 push 新路由，避免页面切换动画和返回栈。
+  /// 手机端是否正处于沉浸歌词视图。直接在页面内切换前景层，
+  /// 不 push 新路由；背景由播放页与歌词页共享，靠同一个控制器做上推/收起的
+  /// 连续过渡，不再像两个互不相干的页面硬切。
   bool _showLyrics = false;
+  late final AnimationController _lyricsAnim;
 
   @override
   void initState() {
     super.initState();
     _posTicker = createTicker(_onPositionTick);
+    _lyricsAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+      reverseDuration: const Duration(milliseconds: 300),
+    );
   }
 
   void _enterLyrics() {
     if (_showLyrics) return;
     _hiddenPos.value = _pos.value;
     setState(() => _showLyrics = true);
+    _lyricsAnim.forward(from: _lyricsAnim.value);
   }
 
   void _exitLyrics() {
     if (!_showLyrics) return;
     _hiddenPos.value = _pos.value;
     setState(() => _showLyrics = false);
+    _lyricsAnim.reverse();
   }
 
   void _bindPlayer() {
@@ -213,6 +222,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     _boundPlayer?.removeListener(_onPlaybackStateChanged);
     _rawPosSub?.cancel();
     _posTicker?.dispose();
+    _lyricsAnim.dispose();
     _pos.dispose();
     _hiddenPos.dispose();
     _lyricScroll.dispose();
@@ -330,850 +340,923 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                 fallback: scheme.surfaceContainerLow,
               ),
             ),
-            Offstage(
-              offstage: lyricsActive,
-              child: TickerMode(
-                enabled: !lyricsActive,
-                child: Stack(
+            // 播放页与完整歌词页共用同一层背景（模糊封面 + 同一条渐变压暗），
+            // 切换时背景不跳色，像在同一页里把前景歌词层推上来。
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        washTop.withValues(alpha: 0.82),
+                        washMid.withValues(alpha: 0.72),
+                        deepBase.withValues(alpha: 0.94),
+                      ],
+                      stops: const [0.0, 0.52, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            AnimatedBuilder(
+              animation: _lyricsAnim,
+              builder: (context, _) {
+                final rawT = wide ? 0.0 : _lyricsAnim.value;
+                final t = Curves.easeOutCubic.transform(rawT);
+                final playerFade = 1 - Curves.easeInCubic.transform(rawT);
+                return Stack(
                   fit: StackFit.expand,
                   children: [
-                    // 渐变压暗，保证歌词与控件可读。
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              washTop.withValues(alpha: 0.82),
-                              washMid.withValues(alpha: 0.72),
-                              deepBase.withValues(alpha: 0.94),
-                            ],
-                            stops: const [0.0, 0.52, 1.0],
-                          ),
-                        ),
-                      ),
-                    ),
-                    SafeArea(
-                      child: Center(
-                        child: ConstrainedBox(
-                          // PC 横版给足宽度（封面+歌词），窄屏限宽保证可读；与 AppBar 红心同一判定基准。
-                          constraints:
-                              BoxConstraints(maxWidth: wide ? 1200 : 880),
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                                horizontal: landscapeCompact
-                                    ? 12
-                                    : (compact ? 16 : 24)),
-                            child: Column(
-                              children: [
-                                AppBar(
-                                  backgroundColor: Colors.transparent,
-                                  surfaceTintColor: Colors.transparent,
-                                  scrolledUnderElevation: 0,
-                                  foregroundColor: scheme.onSurface,
-                                  toolbarHeight: compact ? 44 : kToolbarHeight,
-                                  centerTitle: false,
-                                  automaticallyImplyLeading: false,
-                                  leadingWidth: 44,
-                                  titleSpacing: compact ? 4 : 8,
-                                  leading: IconButton(
-                                    icon: Icon(compact
-                                        ? Icons.expand_more_rounded
-                                        : Icons.arrow_back_rounded),
-                                    tooltip: '返回',
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints.tightFor(
-                                        width: 44, height: 44),
-                                    onPressed: () =>
-                                        Navigator.of(context).maybePop(),
-                                  ),
-                                  title: compact
-                                      ? Text(song.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                              color: scheme.onSurface,
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w500))
-                                      : const Text('正在播放'),
-                                  actions: [
-                                    Consumer<LyricController>(
-                                      builder: (context, lyricCtl, _) =>
-                                          ListenableBuilder(
-                                        listenable: FloatLyricService.instance,
-                                        builder: (context, _) {
-                                          final floating =
-                                              FloatLyricService.instance.isOpen;
-                                          return IconButton(
-                                            tooltip: '悬浮歌词',
-                                            visualDensity: compact
-                                                ? VisualDensity.compact
-                                                : null,
-                                            icon: Icon(
-                                              floating
-                                                  ? Icons
-                                                      .picture_in_picture_alt_rounded
-                                                  : Icons
-                                                      .picture_in_picture_alt_outlined,
-                                              color: floating
-                                                  ? scheme.primary
-                                                  : null,
-                                            ),
-                                            onPressed: () async {
-                                              final ok = await lyricCtl
-                                                  .setFloating(!floating);
-                                              if (!ok && context.mounted) {
-                                                ScaffoldMessenger.of(context)
-                                                    .showSnackBar(
-                                                  SnackBar(
-                                                      content: Text(
-                                                          FloatLyricService
-                                                                  .instance
-                                                                  .lastError ??
-                                                              '悬浮歌词创建失败，请重试')),
-                                                );
-                                              }
-                                            },
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                    // 红心 + 添加到歌单：宽屏(PC)放在 AppBar；窄屏(手机竖版)放在歌名行。
-                                    // 播放页只保留这一个「添加到歌单」入口，更多操作面板不再重复。
-                                    if (song.filePath == null && wide) ...[
-                                      LikeButton(songId: song.id, size: 26),
-                                      IconButton(
-                                        tooltip: '添加到歌单',
-                                        icon: const Icon(
-                                            Icons.playlist_add_rounded),
-                                        onPressed: () =>
-                                            showAddToPlaylist(context, song),
-                                      ),
-                                    ],
-                                    if (wide) ...[
-                                      IconButton(
-                                        tooltip: '音量',
-                                        icon: Icon(volumeIconFor(player.volume,
-                                            muted: player.muted)),
-                                        onPressed: () =>
-                                            showVolumeSheet(context, player),
-                                      ),
-                                      IconButton(
-                                        tooltip: '评论',
-                                        icon: const Icon(
-                                            Icons.chat_bubble_outline_rounded),
-                                        onPressed: () => CommentsSheet.show(
-                                            context, song.id, song.name),
-                                      ),
-                                    ],
-                                    IconButton(
-                                      tooltip: '播放列表',
-                                      visualDensity: compact
-                                          ? VisualDensity.compact
-                                          : null,
-                                      icon:
-                                          const Icon(Icons.queue_music_rounded),
-                                      onPressed: () => showPlayQueue(context),
-                                    ),
-                                    IconButton(
-                                      tooltip: '更多操作',
-                                      visualDensity: compact
-                                          ? VisualDensity.compact
-                                          : null,
-                                      icon: const Icon(Icons.more_vert_rounded),
-                                      onPressed: () => showSongActions(
-                                        context,
-                                        song,
-                                        // 在线曲目在歌名行已有独立入口；本地曲目工具行
-                                        // 没有该按钮，保留更多面板这一处入口。
-                                        includeAddToPlaylist:
-                                            song.filePath != null,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                // 主体：宽屏=PC 横版（左封面+右歌词），窄屏=手机竖版（封面+信息）。
-                                Expanded(
-                                  child: LayoutBuilder(
-                                    builder: (context, constraints) {
-                                      // 判定基准与 AppBar 红心一致（窗口宽度），避免“PC 却套移动版”。
-                                      if (wide) {
-                                        return Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            // 左：封面与歌曲信息
-                                            Expanded(
-                                              flex: 2,
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 24),
-                                                child: Column(
-                                                  mainAxisAlignment:
-                                                      MainAxisAlignment.center,
-                                                  children: [
-                                                    // 封面：可在「方形静止 / 圆形唱片旋转」间切换（点封面或右上角按钮）。
-                                                    // FittedBox 等比缩放：容器变窄/变矮时封面整体缩小，绝不拉变形。
-                                                    // Flexible + FittedBox：信息区多出「下一首」一行后，
-                                                    // 竖向空间不足时让封面整体缩小，而不是把新文字挤到进度条上。
-                                                    // FittedBox 本来就写着「容器变矮时封面等比缩小」，只是缺这层
-                                                    // Flexible —— Column 给非 flex 子项的高度上限是无限的，它永远不缩。
-                                                    Flexible(
-                                                      child: FittedBox(
-                                                        fit: BoxFit.scaleDown,
-                                                        child: GestureDetector(
-                                                          child: Stack(
-                                                            alignment: Alignment
-                                                                .center,
-                                                            children: [
-                                                              if (coverRound &&
-                                                                  coverSpin)
-                                                                // 圆形唱片 + 旋转：播放时持续旋转（唱片感）。
-                                                                _SpinningCover(
-                                                                  playing: player
-                                                                      .playing,
-                                                                  child: _discCover(
-                                                                      coverUrl,
-                                                                      scheme,
-                                                                      320,
-                                                                      300),
-                                                                )
-                                                              else if (coverRound)
-                                                                // 圆形唱片 + 静止：不旋转。
-                                                                _discCover(
-                                                                    coverUrl,
-                                                                    scheme,
-                                                                    320,
-                                                                    300)
-                                                              else
-                                                                // 方形（圆角）：静止不转
-                                                                Container(
-                                                                  padding:
-                                                                      const EdgeInsets
-                                                                          .all(
-                                                                          10),
-                                                                  decoration:
-                                                                      BoxDecoration(
-                                                                    color: scheme
-                                                                        .outlineVariant,
-                                                                    borderRadius:
-                                                                        BorderRadius.circular(
-                                                                            36),
-                                                                  ),
-                                                                  child:
-                                                                      ClipRRect(
-                                                                    borderRadius:
-                                                                        BorderRadius.circular(
-                                                                            28),
-                                                                    child: sourceImage(
-                                                                        coverUrl,
-                                                                        gaplessPlayback:
-                                                                            false,
-                                                                        width:
-                                                                            300,
-                                                                        height:
-                                                                            300,
-                                                                        fit: BoxFit
-                                                                            .cover,
-                                                                        errorBuilder: (_,
-                                                                                __,
-                                                                                ___) =>
-                                                                            Container(
-                                                                              width: 300,
-                                                                              height: 300,
-                                                                              color: scheme.surfaceContainerHighest,
-                                                                              child: const Icon(Icons.album, size: 112),
-                                                                            )),
-                                                                  ),
-                                                                ),
-                                                            ],
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    const SizedBox(height: 24),
-                                                    Center(
-                                                      child: SongTitle(
-                                                        song: song,
-                                                        textAlign:
-                                                            TextAlign.center,
-                                                        style: Theme.of(context)
-                                                            .textTheme
-                                                            .titleLarge
-                                                            ?.copyWith(
-                                                                fontSize: 19,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w600),
-                                                      ),
-                                                    ),
-                                                    const SizedBox(height: 12),
-                                                    // 来源 / 音质 标签（本地文件 / 在线流）。
-                                                    Wrap(
-                                                      spacing: 8,
-                                                      runSpacing: 8,
-                                                      alignment:
-                                                          WrapAlignment.center,
-                                                      children: [
-                                                        _infoTag(
-                                                            scheme,
-                                                            song.filePath !=
-                                                                    null
-                                                                ? '本地'
-                                                                : '在线'),
-                                                        GestureDetector(
-                                                          onTap: song.filePath ==
-                                                                  null
-                                                              ? () =>
-                                                                  _showQualitySheet(
-                                                                      settings,
-                                                                      isVip:
-                                                                          isVip)
-                                                              : null,
-                                                          child:
-                                                              ListenableBuilder(
-                                                            listenable:
-                                                                AppSettings
-                                                                    .instance,
-                                                            builder: (_, __) =>
-                                                                _infoTag(
-                                                              scheme,
-                                                              song.filePath !=
-                                                                      null
-                                                                  ? '本地文件'
-                                                                  : qualityLabel(effectiveQualityBr(
-                                                                      AppSettings
-                                                                          .instance
-                                                                          .qualityBr,
-                                                                      isVip:
-                                                                          isVip)),
-                                                              trailing:
-                                                                  song.filePath ==
-                                                                          null
-                                                                      ? Icons
-                                                                          .expand_more_rounded
-                                                                      : null,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        GestureDetector(
-                                                          onTap: () =>
-                                                              showPlaybackSpeedSheet(
-                                                                  context,
-                                                                  player),
-                                                          child: _infoTag(
-                                                            scheme,
-                                                            playbackSpeedLabel(
-                                                                player
-                                                                    .playbackSpeed),
-                                                            trailing: Icons
-                                                                .expand_more_rounded,
-                                                            highlight:
-                                                                !isDefaultPlaybackSpeed(
-                                                                    player
-                                                                        .playbackSpeed),
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                    const SizedBox(height: 16),
-                                                    // 歌手 / 专辑：带图标（参考图小人 + 唱片图标）。
-                                                    Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      mainAxisAlignment:
-                                                          MainAxisAlignment
-                                                              .center,
-                                                      children: [
-                                                        Icon(
-                                                            Icons
-                                                                .person_outline_rounded,
-                                                            size: 15,
-                                                            color: scheme
-                                                                .onSurfaceVariant),
-                                                        const SizedBox(
-                                                            width: 5),
-                                                        Flexible(
-                                                          child:
-                                                              SongArtistsText(
-                                                            song,
-                                                            style: TextStyle(
-                                                                color: scheme
-                                                                    .onSurfaceVariant),
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                    if (song
-                                                        .album.isNotEmpty) ...[
-                                                      const SizedBox(height: 6),
-                                                      Row(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        mainAxisAlignment:
-                                                            MainAxisAlignment
-                                                                .center,
-                                                        children: [
-                                                          Icon(
-                                                              Icons
-                                                                  .album_outlined,
-                                                              size: 15,
-                                                              color: scheme
-                                                                  .onSurfaceVariant),
-                                                          const SizedBox(
-                                                              width: 5),
-                                                          Flexible(
-                                                            child: Text(
-                                                                song.album,
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style: TextStyle(
-                                                                    color: scheme
-                                                                        .onSurfaceVariant,
-                                                                    fontSize:
-                                                                        12)),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                    ],
-                                                    if (myPlays > 0) ...[
-                                                      const SizedBox(height: 6),
-                                                      // 单行 Text，不拼 Row + Icon：这页的图标虽然能画，
-                                                      // 但行内组合控件在 release 里有丢图前科（红线 27/32）。
-                                                      // 外面套 PeriodicRebuild：暂停久了「刚刚」也得往下走。
-                                                      PeriodicRebuild(
-                                                        builder: (context) =>
-                                                            Text(
-                                                          '听过 $myPlays 次 · 最近 ${relativePlayedAt(myLastAt)}'
-                                                          '${formatListenSummary(myListened).isEmpty ? '' : ' · ${formatListenSummary(myListened)}'}',
-                                                          style: TextStyle(
-                                                              fontSize: 11,
-                                                              color: scheme
-                                                                  .onSurfaceVariant),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                    _nextPreviewLine(
-                                                        player, scheme),
-                                                  ],
+                    // 动画完全收起后把播放页前景移出布局与语义树：
+                    // 底层只留共享背景，避免前后两层播控/语义节点同时存在。
+                    Offstage(
+                      offstage: _showLyrics && rawT >= 1.0,
+                      child: Opacity(
+                        opacity: playerFade.clamp(0.0, 1.0),
+                        child: Transform.translate(
+                          offset: Offset(0, -40 * t),
+                          child: IgnorePointer(
+                            ignoring: _showLyrics || rawT > 0,
+                            child: TickerMode(
+                              enabled: !_showLyrics,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  SafeArea(
+                                    child: Center(
+                                      child: ConstrainedBox(
+                                        // PC 横版给足宽度（封面+歌词），窄屏限宽保证可读；与 AppBar 红心同一判定基准。
+                                        constraints: BoxConstraints(
+                                            maxWidth: wide ? 1200 : 880),
+                                        child: Padding(
+                                          padding: EdgeInsets.symmetric(
+                                              horizontal: landscapeCompact
+                                                  ? 12
+                                                  : (compact ? 16 : 24)),
+                                          child: Column(
+                                            children: [
+                                              AppBar(
+                                                backgroundColor:
+                                                    Colors.transparent,
+                                                surfaceTintColor:
+                                                    Colors.transparent,
+                                                scrolledUnderElevation: 0,
+                                                foregroundColor:
+                                                    scheme.onSurface,
+                                                toolbarHeight: compact
+                                                    ? 44
+                                                    : kToolbarHeight,
+                                                centerTitle: false,
+                                                automaticallyImplyLeading:
+                                                    false,
+                                                leadingWidth: 44,
+                                                titleSpacing: compact ? 4 : 8,
+                                                leading: IconButton(
+                                                  icon: Icon(compact
+                                                      ? Icons
+                                                          .expand_more_rounded
+                                                      : Icons
+                                                          .arrow_back_rounded),
+                                                  tooltip: '返回',
+                                                  padding: EdgeInsets.zero,
+                                                  constraints:
+                                                      const BoxConstraints
+                                                          .tightFor(
+                                                          width: 44,
+                                                          height: 44),
+                                                  onPressed: () =>
+                                                      Navigator.of(context)
+                                                          .maybePop(),
                                                 ),
-                                              ),
-                                            ),
-                                            // 右：滚动歌词
-                                            Expanded(
-                                              flex: 3,
-                                              child: lines.isEmpty
-                                                  ? (lyric.plainLines.isEmpty
-                                                      ? Center(
-                                                          child: Column(
-                                                            mainAxisAlignment:
-                                                                MainAxisAlignment
-                                                                    .center,
-                                                            children: [
-                                                              Icon(
-                                                                  Icons
-                                                                      .music_note_rounded,
-                                                                  size: 72,
-                                                                  color: scheme
-                                                                      .onSurfaceVariant),
-                                                              const SizedBox(
-                                                                  height: 16),
-                                                              Text(song.name,
-                                                                  style: const TextStyle(
-                                                                      fontSize:
-                                                                          26,
-                                                                      fontWeight:
-                                                                          FontWeight
-                                                                              .w800)),
-                                                              const SizedBox(
-                                                                  height: 8),
-                                                              Text(
-                                                                  lyric.loading
-                                                                      ? '歌词加载中…'
-                                                                      : (lyric.error ??
-                                                                          '暂无歌词，享受旋律吧'),
-                                                                  style: TextStyle(
-                                                                      fontSize:
-                                                                          15,
-                                                                      color: scheme
-                                                                          .onSurfaceVariant)),
-                                                            ],
+                                                title: compact
+                                                    ? Text(song.name,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                            color: scheme
+                                                                .onSurface,
+                                                            fontSize: 15,
+                                                            fontWeight:
+                                                                FontWeight
+                                                                    .w500))
+                                                    : const Text('正在播放'),
+                                                actions: [
+                                                  Consumer<LyricController>(
+                                                    builder: (context, lyricCtl,
+                                                            _) =>
+                                                        ListenableBuilder(
+                                                      listenable:
+                                                          FloatLyricService
+                                                              .instance,
+                                                      builder: (context, _) {
+                                                        final floating =
+                                                            FloatLyricService
+                                                                .instance
+                                                                .isOpen;
+                                                        return IconButton(
+                                                          tooltip: '悬浮歌词',
+                                                          visualDensity: compact
+                                                              ? VisualDensity
+                                                                  .compact
+                                                              : null,
+                                                          icon: Icon(
+                                                            floating
+                                                                ? Icons
+                                                                    .picture_in_picture_alt_rounded
+                                                                : Icons
+                                                                    .picture_in_picture_alt_outlined,
+                                                            color: floating
+                                                                ? scheme.primary
+                                                                : null,
                                                           ),
-                                                        )
-                                                      : _UnsyncedLyrics(
-                                                          lines:
-                                                              lyric.plainLines,
-                                                          scheme: scheme,
-                                                          fontSize: lyricSize))
-                                                  : ShaderMask(
-                                                      shaderCallback: (rect) =>
-                                                          const LinearGradient(
-                                                        begin:
-                                                            Alignment.topCenter,
-                                                        end: Alignment
-                                                            .bottomCenter,
-                                                        colors: [
-                                                          Colors.transparent,
-                                                          Colors.white,
-                                                          Colors.white,
-                                                          Colors.transparent,
-                                                        ],
-                                                        stops: [
-                                                          0.0,
-                                                          0.12,
-                                                          0.88,
-                                                          1.0
-                                                        ],
-                                                      ).createShader(rect),
-                                                      blendMode:
-                                                          BlendMode.dstIn,
-                                                      child: StreamBuilder<
-                                                          Duration>(
-                                                        stream: player
-                                                            .positionStream,
-                                                        builder:
-                                                            (context, snap) {
-                                                          final pos =
-                                                              snap.data ??
-                                                                  Duration.zero;
-                                                          final eff =
-                                                              shiftedLyricPosition(
-                                                                  pos,
-                                                                  lyric
-                                                                      .offsetMs);
-                                                          final i =
-                                                              LrcParser.indexAt(
-                                                                  lines, eff);
-                                                          final progress =
-                                                              LrcParser
-                                                                  .lineProgress(
-                                                                      lines,
-                                                                      i,
-                                                                      eff);
-                                                          WidgetsBinding
-                                                              .instance
-                                                              .addPostFrameCallback(
-                                                                  (_) =>
-                                                                      _autoScroll(
-                                                                          i));
-                                                          return ListView
-                                                              .builder(
-                                                            controller:
-                                                                _lyricScroll,
-                                                            physics:
-                                                                const BouncingScrollPhysics(),
-                                                            padding:
-                                                                const EdgeInsets
-                                                                    .symmetric(
-                                                                    vertical:
-                                                                        120),
-                                                            itemCount:
-                                                                lines.length,
-                                                            itemExtent:
-                                                                _lyricExtent,
-                                                            itemBuilder:
-                                                                (context, li) {
-                                                              final active =
-                                                                  li == i;
-                                                              final line =
-                                                                  lines[li];
-                                                              final hasTrans = line
-                                                                      .translation
-                                                                      .isNotEmpty &&
-                                                                  context
-                                                                      .read<
-                                                                          AppSettings>()
-                                                                      .showTranslation;
-                                                              return GestureDetector(
-                                                                onTap: () =>
-                                                                    player.seek(
-                                                                        line.time),
-                                                                child:
-                                                                    AnimatedContainer(
-                                                                  duration: const Duration(
-                                                                      milliseconds:
-                                                                          320),
-                                                                  curve: AppCurve
-                                                                      .decelerate,
-                                                                  padding: const EdgeInsets
+                                                          onPressed: () async {
+                                                            final ok =
+                                                                await lyricCtl
+                                                                    .setFloating(
+                                                                        !floating);
+                                                            if (!ok &&
+                                                                context
+                                                                    .mounted) {
+                                                              ScaffoldMessenger
+                                                                      .of(context)
+                                                                  .showSnackBar(
+                                                                SnackBar(
+                                                                    content: Text(FloatLyricService
+                                                                            .instance
+                                                                            .lastError ??
+                                                                        '悬浮歌词创建失败，请重试')),
+                                                              );
+                                                            }
+                                                          },
+                                                        );
+                                                      },
+                                                    ),
+                                                  ),
+                                                  // 红心 + 添加到歌单：宽屏(PC)放在 AppBar；窄屏(手机竖版)放在歌名行。
+                                                  // 播放页只保留这一个「添加到歌单」入口，更多操作面板不再重复。
+                                                  if (song.filePath == null &&
+                                                      wide) ...[
+                                                    LikeButton(
+                                                        songId: song.id,
+                                                        size: 26),
+                                                    IconButton(
+                                                      tooltip: '添加到歌单',
+                                                      icon: const Icon(Icons
+                                                          .playlist_add_rounded),
+                                                      onPressed: () =>
+                                                          showAddToPlaylist(
+                                                              context, song),
+                                                    ),
+                                                  ],
+                                                  if (wide) ...[
+                                                    IconButton(
+                                                      tooltip: '音量',
+                                                      icon: Icon(volumeIconFor(
+                                                          player.volume,
+                                                          muted: player.muted)),
+                                                      onPressed: () =>
+                                                          showVolumeSheet(
+                                                              context, player),
+                                                    ),
+                                                    IconButton(
+                                                      tooltip: '评论',
+                                                      icon: const Icon(Icons
+                                                          .chat_bubble_outline_rounded),
+                                                      onPressed: () =>
+                                                          CommentsSheet.show(
+                                                              context,
+                                                              song.id,
+                                                              song.name),
+                                                    ),
+                                                  ],
+                                                  IconButton(
+                                                    tooltip: '播放列表',
+                                                    visualDensity: compact
+                                                        ? VisualDensity.compact
+                                                        : null,
+                                                    icon: const Icon(Icons
+                                                        .queue_music_rounded),
+                                                    onPressed: () =>
+                                                        showPlayQueue(context),
+                                                  ),
+                                                  IconButton(
+                                                    tooltip: '更多操作',
+                                                    visualDensity: compact
+                                                        ? VisualDensity.compact
+                                                        : null,
+                                                    icon: const Icon(Icons
+                                                        .more_vert_rounded),
+                                                    onPressed: () =>
+                                                        showSongActions(
+                                                      context,
+                                                      song,
+                                                      // 在线曲目在歌名行已有独立入口；本地曲目工具行
+                                                      // 没有该按钮，保留更多面板这一处入口。
+                                                      includeAddToPlaylist:
+                                                          song.filePath != null,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              // 主体：宽屏=PC 横版（左封面+右歌词），窄屏=手机竖版（封面+信息）。
+                                              Expanded(
+                                                child: LayoutBuilder(
+                                                  builder:
+                                                      (context, constraints) {
+                                                    // 判定基准与 AppBar 红心一致（窗口宽度），避免“PC 却套移动版”。
+                                                    if (wide) {
+                                                      return Row(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .stretch,
+                                                        children: [
+                                                          // 左：封面与歌曲信息
+                                                          Expanded(
+                                                            flex: 2,
+                                                            child: Padding(
+                                                              padding:
+                                                                  const EdgeInsets
                                                                       .symmetric(
                                                                       horizontal:
-                                                                          56),
-                                                                  child: Column(
+                                                                          24),
+                                                              child: Column(
+                                                                mainAxisAlignment:
+                                                                    MainAxisAlignment
+                                                                        .center,
+                                                                children: [
+                                                                  // 封面：可在「方形静止 / 圆形唱片旋转」间切换（点封面或右上角按钮）。
+                                                                  // FittedBox 等比缩放：容器变窄/变矮时封面整体缩小，绝不拉变形。
+                                                                  // Flexible + FittedBox：信息区多出「下一首」一行后，
+                                                                  // 竖向空间不足时让封面整体缩小，而不是把新文字挤到进度条上。
+                                                                  // FittedBox 本来就写着「容器变矮时封面等比缩小」，只是缺这层
+                                                                  // Flexible —— Column 给非 flex 子项的高度上限是无限的，它永远不缩。
+                                                                  Flexible(
+                                                                    child:
+                                                                        FittedBox(
+                                                                      fit: BoxFit
+                                                                          .scaleDown,
+                                                                      child:
+                                                                          GestureDetector(
+                                                                        child:
+                                                                            Stack(
+                                                                          alignment:
+                                                                              Alignment.center,
+                                                                          children: [
+                                                                            if (coverRound &&
+                                                                                coverSpin)
+                                                                              // 圆形唱片 + 旋转：播放时持续旋转（唱片感）。
+                                                                              _SpinningCover(
+                                                                                playing: player.playing,
+                                                                                child: _discCover(coverUrl, scheme, 320, 300),
+                                                                              )
+                                                                            else if (coverRound)
+                                                                              // 圆形唱片 + 静止：不旋转。
+                                                                              _discCover(coverUrl, scheme, 320, 300)
+                                                                            else
+                                                                              // 方形（圆角）：静止不转
+                                                                              Container(
+                                                                                padding: const EdgeInsets.all(10),
+                                                                                decoration: BoxDecoration(
+                                                                                  color: scheme.outlineVariant,
+                                                                                  borderRadius: BorderRadius.circular(36),
+                                                                                ),
+                                                                                child: ClipRRect(
+                                                                                  borderRadius: BorderRadius.circular(28),
+                                                                                  child: sourceImage(coverUrl,
+                                                                                      gaplessPlayback: false,
+                                                                                      width: 300,
+                                                                                      height: 300,
+                                                                                      fit: BoxFit.cover,
+                                                                                      errorBuilder: (_, __, ___) => Container(
+                                                                                            width: 300,
+                                                                                            height: 300,
+                                                                                            color: scheme.surfaceContainerHighest,
+                                                                                            child: const Icon(Icons.album, size: 112),
+                                                                                          )),
+                                                                                ),
+                                                                              ),
+                                                                          ],
+                                                                        ),
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                  const SizedBox(
+                                                                      height:
+                                                                          24),
+                                                                  Center(
+                                                                    child:
+                                                                        SongTitle(
+                                                                      song:
+                                                                          song,
+                                                                      textAlign:
+                                                                          TextAlign
+                                                                              .center,
+                                                                      style: Theme.of(
+                                                                              context)
+                                                                          .textTheme
+                                                                          .titleLarge
+                                                                          ?.copyWith(
+                                                                              fontSize: 19,
+                                                                              fontWeight: FontWeight.w600),
+                                                                    ),
+                                                                  ),
+                                                                  const SizedBox(
+                                                                      height:
+                                                                          12),
+                                                                  // 来源 / 音质 标签（本地文件 / 在线流）。
+                                                                  Wrap(
+                                                                    spacing: 8,
+                                                                    runSpacing:
+                                                                        8,
+                                                                    alignment:
+                                                                        WrapAlignment
+                                                                            .center,
+                                                                    children: [
+                                                                      _infoTag(
+                                                                          scheme,
+                                                                          song.filePath != null
+                                                                              ? '本地'
+                                                                              : '在线'),
+                                                                      GestureDetector(
+                                                                        onTap: song.filePath ==
+                                                                                null
+                                                                            ? () =>
+                                                                                _showQualitySheet(settings, isVip: isVip)
+                                                                            : null,
+                                                                        child:
+                                                                            ListenableBuilder(
+                                                                          listenable:
+                                                                              AppSettings.instance,
+                                                                          builder: (_, __) =>
+                                                                              _infoTag(
+                                                                            scheme,
+                                                                            song.filePath != null
+                                                                                ? '本地文件'
+                                                                                : qualityLabel(effectiveQualityBr(AppSettings.instance.qualityBr, isVip: isVip)),
+                                                                            trailing: song.filePath == null
+                                                                                ? Icons.expand_more_rounded
+                                                                                : null,
+                                                                          ),
+                                                                        ),
+                                                                      ),
+                                                                      GestureDetector(
+                                                                        onTap: () => showPlaybackSpeedSheet(
+                                                                            context,
+                                                                            player),
+                                                                        child:
+                                                                            _infoTag(
+                                                                          scheme,
+                                                                          playbackSpeedLabel(
+                                                                              player.playbackSpeed),
+                                                                          trailing:
+                                                                              Icons.expand_more_rounded,
+                                                                          highlight:
+                                                                              !isDefaultPlaybackSpeed(player.playbackSpeed),
+                                                                        ),
+                                                                      ),
+                                                                    ],
+                                                                  ),
+                                                                  const SizedBox(
+                                                                      height:
+                                                                          16),
+                                                                  // 歌手 / 专辑：带图标（参考图小人 + 唱片图标）。
+                                                                  Row(
+                                                                    mainAxisSize:
+                                                                        MainAxisSize
+                                                                            .min,
                                                                     mainAxisAlignment:
                                                                         MainAxisAlignment
                                                                             .center,
                                                                     children: [
-                                                                      // 当前行：逐句进度填充（渐变覆盖）
-                                                                      LyricText(
-                                                                        text: line
-                                                                            .text,
-                                                                        active:
-                                                                            active,
-                                                                        progress: active
-                                                                            ? progress
-                                                                            : 0,
-                                                                        baseSize:
-                                                                            lyricSize,
-                                                                        activeSize:
-                                                                            activeLyricFontSize(lyricSize),
-                                                                      ),
-                                                                      if (hasTrans)
-                                                                        AnimatedSize(
-                                                                          duration:
-                                                                              const Duration(milliseconds: 260),
-                                                                          curve:
-                                                                              AppCurve.decelerate,
-                                                                          child:
-                                                                              AnimatedOpacity(
-                                                                            duration:
-                                                                                const Duration(milliseconds: 260),
-                                                                            opacity: active
-                                                                                ? 1.0
-                                                                                : 0.45,
-                                                                            child:
-                                                                                Padding(
-                                                                              padding: const EdgeInsets.only(top: 4),
-                                                                              child: Text(
-                                                                                line.translation,
-                                                                                textAlign: TextAlign.center,
-                                                                                maxLines: 1,
-                                                                                overflow: TextOverflow.ellipsis,
-                                                                                style: TextStyle(
-                                                                                  fontSize: lyricTranslationFontSize(lyricSize, active: active),
-                                                                                  height: 1.2,
-                                                                                  // 与歌词同色系：
-                                                                                  // 当前行用 onSurface、其余用
-                                                                                  // onSurfaceVariant，仅靠
-                                                                                  // AnimatedOpacity 区分层级。
-                                                                                  color: active ? scheme.onSurface : scheme.onSurfaceVariant,
-                                                                                ),
-                                                                              ),
-                                                                            ),
-                                                                          ),
+                                                                      Icon(
+                                                                          Icons
+                                                                              .person_outline_rounded,
+                                                                          size:
+                                                                              15,
+                                                                          color:
+                                                                              scheme.onSurfaceVariant),
+                                                                      const SizedBox(
+                                                                          width:
+                                                                              5),
+                                                                      Flexible(
+                                                                        child:
+                                                                            SongArtistsText(
+                                                                          song,
+                                                                          style:
+                                                                              TextStyle(color: scheme.onSurfaceVariant),
                                                                         ),
+                                                                      ),
                                                                     ],
                                                                   ),
+                                                                  if (song.album
+                                                                      .isNotEmpty) ...[
+                                                                    const SizedBox(
+                                                                        height:
+                                                                            6),
+                                                                    Row(
+                                                                      mainAxisSize:
+                                                                          MainAxisSize
+                                                                              .min,
+                                                                      mainAxisAlignment:
+                                                                          MainAxisAlignment
+                                                                              .center,
+                                                                      children: [
+                                                                        Icon(
+                                                                            Icons
+                                                                                .album_outlined,
+                                                                            size:
+                                                                                15,
+                                                                            color:
+                                                                                scheme.onSurfaceVariant),
+                                                                        const SizedBox(
+                                                                            width:
+                                                                                5),
+                                                                        Flexible(
+                                                                          child: Text(
+                                                                              song.album,
+                                                                              maxLines: 1,
+                                                                              overflow: TextOverflow.ellipsis,
+                                                                              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
+                                                                        ),
+                                                                      ],
+                                                                    ),
+                                                                  ],
+                                                                  if (myPlays >
+                                                                      0) ...[
+                                                                    const SizedBox(
+                                                                        height:
+                                                                            6),
+                                                                    // 单行 Text，不拼 Row + Icon：这页的图标虽然能画，
+                                                                    // 但行内组合控件在 release 里有丢图前科（红线 27/32）。
+                                                                    // 外面套 PeriodicRebuild：暂停久了「刚刚」也得往下走。
+                                                                    PeriodicRebuild(
+                                                                      builder:
+                                                                          (context) =>
+                                                                              Text(
+                                                                        '听过 $myPlays 次 · 最近 ${relativePlayedAt(myLastAt)}'
+                                                                        '${formatListenSummary(myListened).isEmpty ? '' : ' · ${formatListenSummary(myListened)}'}',
+                                                                        style: TextStyle(
+                                                                            fontSize:
+                                                                                11,
+                                                                            color:
+                                                                                scheme.onSurfaceVariant),
+                                                                      ),
+                                                                    ),
+                                                                  ],
+                                                                  _nextPreviewLine(
+                                                                      player,
+                                                                      scheme),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          // 右：滚动歌词
+                                                          Expanded(
+                                                            flex: 3,
+                                                            child: lines.isEmpty
+                                                                ? (lyric.plainLines
+                                                                        .isEmpty
+                                                                    ? Center(
+                                                                        child:
+                                                                            Column(
+                                                                          mainAxisAlignment:
+                                                                              MainAxisAlignment.center,
+                                                                          children: [
+                                                                            Icon(Icons.music_note_rounded,
+                                                                                size: 72,
+                                                                                color: scheme.onSurfaceVariant),
+                                                                            const SizedBox(height: 16),
+                                                                            Text(song.name,
+                                                                                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+                                                                            const SizedBox(height: 8),
+                                                                            Text(lyric.loading ? '歌词加载中…' : (lyric.error ?? '暂无歌词，享受旋律吧'),
+                                                                                style: TextStyle(fontSize: 15, color: scheme.onSurfaceVariant)),
+                                                                          ],
+                                                                        ),
+                                                                      )
+                                                                    : _UnsyncedLyrics(
+                                                                        lines: lyric
+                                                                            .plainLines,
+                                                                        scheme:
+                                                                            scheme,
+                                                                        fontSize:
+                                                                            lyricSize))
+                                                                : ShaderMask(
+                                                                    shaderCallback:
+                                                                        (rect) =>
+                                                                            const LinearGradient(
+                                                                      begin: Alignment
+                                                                          .topCenter,
+                                                                      end: Alignment
+                                                                          .bottomCenter,
+                                                                      colors: [
+                                                                        Colors
+                                                                            .transparent,
+                                                                        Colors
+                                                                            .white,
+                                                                        Colors
+                                                                            .white,
+                                                                        Colors
+                                                                            .transparent,
+                                                                      ],
+                                                                      stops: [
+                                                                        0.0,
+                                                                        0.12,
+                                                                        0.88,
+                                                                        1.0
+                                                                      ],
+                                                                    ).createShader(rect),
+                                                                    blendMode:
+                                                                        BlendMode
+                                                                            .dstIn,
+                                                                    child: StreamBuilder<
+                                                                        Duration>(
+                                                                      stream: player
+                                                                          .positionStream,
+                                                                      builder:
+                                                                          (context,
+                                                                              snap) {
+                                                                        final pos =
+                                                                            snap.data ??
+                                                                                Duration.zero;
+                                                                        final eff = shiftedLyricPosition(
+                                                                            pos,
+                                                                            lyric.offsetMs);
+                                                                        final i = LrcParser.indexAt(
+                                                                            lines,
+                                                                            eff);
+                                                                        final progress = LrcParser.lineProgress(
+                                                                            lines,
+                                                                            i,
+                                                                            eff);
+                                                                        WidgetsBinding
+                                                                            .instance
+                                                                            .addPostFrameCallback((_) =>
+                                                                                _autoScroll(i));
+                                                                        return ListView
+                                                                            .builder(
+                                                                          controller:
+                                                                              _lyricScroll,
+                                                                          physics:
+                                                                              const BouncingScrollPhysics(),
+                                                                          padding: const EdgeInsets
+                                                                              .symmetric(
+                                                                              vertical: 120),
+                                                                          itemCount:
+                                                                              lines.length,
+                                                                          itemExtent:
+                                                                              _lyricExtent,
+                                                                          itemBuilder:
+                                                                              (context, li) {
+                                                                            final active =
+                                                                                li == i;
+                                                                            final line =
+                                                                                lines[li];
+                                                                            final hasTrans =
+                                                                                line.translation.isNotEmpty && context.read<AppSettings>().showTranslation;
+                                                                            return GestureDetector(
+                                                                              onTap: () => player.seek(line.time),
+                                                                              child: AnimatedContainer(
+                                                                                duration: const Duration(milliseconds: 320),
+                                                                                curve: AppCurve.decelerate,
+                                                                                padding: const EdgeInsets.symmetric(horizontal: 56),
+                                                                                child: Column(
+                                                                                  mainAxisAlignment: MainAxisAlignment.center,
+                                                                                  children: [
+                                                                                    // 当前行：逐句进度填充（渐变覆盖）
+                                                                                    LyricText(
+                                                                                      text: line.text,
+                                                                                      active: active,
+                                                                                      progress: active ? progress : 0,
+                                                                                      baseSize: lyricSize,
+                                                                                      activeSize: activeLyricFontSize(lyricSize),
+                                                                                    ),
+                                                                                    if (hasTrans)
+                                                                                      AnimatedSize(
+                                                                                        duration: const Duration(milliseconds: 260),
+                                                                                        curve: AppCurve.decelerate,
+                                                                                        child: AnimatedOpacity(
+                                                                                          duration: const Duration(milliseconds: 260),
+                                                                                          opacity: active ? 1.0 : 0.45,
+                                                                                          child: Padding(
+                                                                                            padding: const EdgeInsets.only(top: 4),
+                                                                                            child: Text(
+                                                                                              line.translation,
+                                                                                              textAlign: TextAlign.center,
+                                                                                              maxLines: 1,
+                                                                                              overflow: TextOverflow.ellipsis,
+                                                                                              style: TextStyle(
+                                                                                                fontSize: lyricTranslationFontSize(lyricSize, active: active),
+                                                                                                height: 1.2,
+                                                                                                // 与歌词同色系：
+                                                                                                // 当前行用 onSurface、其余用
+                                                                                                // onSurfaceVariant，仅靠
+                                                                                                // AnimatedOpacity 区分层级。
+                                                                                                color: active ? scheme.onSurface : scheme.onSurfaceVariant,
+                                                                                              ),
+                                                                                            ),
+                                                                                          ),
+                                                                                        ),
+                                                                                      ),
+                                                                                  ],
+                                                                                ),
+                                                                              ),
+                                                                            );
+                                                                          },
+                                                                        );
+                                                                      },
+                                                                    ),
+                                                                  ),
+                                                          ),
+                                                        ],
+                                                      );
+                                                    }
+                                                    // 窄屏：手机竖版 / 手机横屏（多平台互通，PC 缩窄窗口即可预览）。
+                                                    // 点击空白处或在封面/歌词区域向上滑：原地把歌词层推上来。
+                                                    Widget tapToLyrics(
+                                                            Widget child) =>
+                                                        GestureDetector(
+                                                          behavior:
+                                                              HitTestBehavior
+                                                                  .translucent,
+                                                          onTap: _enterLyrics,
+                                                          onVerticalDragEnd:
+                                                              (d) {
+                                                            if ((d.primaryVelocity ??
+                                                                    0) <
+                                                                -260) {
+                                                              _enterLyrics();
+                                                            }
+                                                          },
+                                                          child: child,
+                                                        );
+                                                    if (landscapeCompact) {
+                                                      return tapToLyrics(
+                                                          _mobileLandscapeBody(
+                                                              player,
+                                                              lyric,
+                                                              scheme,
+                                                              lines,
+                                                              coverRound,
+                                                              coverSpin,
+                                                              settings,
+                                                              playerPos,
+                                                              isVip));
+                                                    }
+                                                    return tapToLyrics(
+                                                        _mobileBody(
+                                                            player,
+                                                            lyric,
+                                                            scheme,
+                                                            lines,
+                                                            coverRound,
+                                                            coverSpin,
+                                                            settings,
+                                                            playerPos,
+                                                            isVip));
+                                                  },
+                                                ),
+                                              ),
+                                              // 底部：控制区 + 进度条（手机竖屏 / PC 共用；手机横屏把控制放进右栏）。
+                                              if (!landscapeCompact) ...[
+                                                ValueListenableBuilder<
+                                                    Duration>(
+                                                  valueListenable: playerPos,
+                                                  builder: (context, pos, _) {
+                                                    final total = player
+                                                            .player.duration ??
+                                                        song.duration;
+                                                    final bottom =
+                                                        compact ? 10.0 : 28.0;
+                                                    final side =
+                                                        landscapeCompact
+                                                            ? 12.0
+                                                            : (compact
+                                                                ? 22.0
+                                                                : 32.0);
+                                                    return Center(
+                                                      child: ConstrainedBox(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                                maxWidth: 880),
+                                                        child: Padding(
+                                                          padding: EdgeInsets
+                                                              .fromLTRB(
+                                                                  side,
+                                                                  compact
+                                                                      ? 2
+                                                                      : 12,
+                                                                  side,
+                                                                  bottom),
+                                                          child: Column(
+                                                            children: [
+                                                              if (compact) ...[
+                                                                // 参考网易云播放页：细进度条与时间在上，
+                                                                // 极简三键播控在下；音质选择移入工具行。
+                                                                _progressRow(
+                                                                    player,
+                                                                    pos,
+                                                                    total,
+                                                                    scheme,
+                                                                    compact:
+                                                                        true,
+                                                                    stacked:
+                                                                        true),
+                                                                const SizedBox(
+                                                                    height: 6),
+                                                                _transportRow(
+                                                                    player,
+                                                                    scheme,
+                                                                    compact:
+                                                                        true,
+                                                                    showAux:
+                                                                        false),
+                                                              ] else ...[
+                                                                _transportRow(
+                                                                    player,
+                                                                    scheme,
+                                                                    compact:
+                                                                        false),
+                                                                const SizedBox(
+                                                                    height: 6),
+                                                                _progressRow(
+                                                                    player,
+                                                                    pos,
+                                                                    total,
+                                                                    scheme,
+                                                                    compact:
+                                                                        false),
+                                                              ],
+                                                              if (player
+                                                                  .abRepeatArmed)
+                                                                Padding(
+                                                                  padding:
+                                                                      const EdgeInsets
+                                                                          .only(
+                                                                          top:
+                                                                              4),
+                                                                  child:
+                                                                      InkWell(
+                                                                    borderRadius:
+                                                                        BorderRadius.circular(
+                                                                            999),
+                                                                    onTap: () =>
+                                                                        showAbRepeatSheet(
+                                                                            context,
+                                                                            player),
+                                                                    child:
+                                                                        Container(
+                                                                      padding: const EdgeInsets
+                                                                          .symmetric(
+                                                                          horizontal:
+                                                                              12,
+                                                                          vertical:
+                                                                              4),
+                                                                      decoration:
+                                                                          BoxDecoration(
+                                                                        color: player.abRepeatActive
+                                                                            ? scheme.primaryContainer
+                                                                            : scheme.secondaryContainer,
+                                                                        borderRadius:
+                                                                            BorderRadius.circular(999),
+                                                                      ),
+                                                                      child:
+                                                                          Text(
+                                                                        'A-B · ${abSummary(player.abStartMs, player.abEndMs)}',
+                                                                        style:
+                                                                            TextStyle(
+                                                                          fontSize:
+                                                                              11.5,
+                                                                          fontWeight:
+                                                                              FontWeight.w600,
+                                                                          color: player.abRepeatActive
+                                                                              ? scheme.onPrimaryContainer
+                                                                              : scheme.onSecondaryContainer,
+                                                                        ),
+                                                                      ),
+                                                                    ),
+                                                                  ),
                                                                 ),
-                                                              );
-                                                            },
-                                                          );
-                                                        },
-                                                      ),
-                                                    ),
-                                            ),
-                                          ],
-                                        );
-                                      }
-                                      // 窄屏：手机竖版 / 手机横屏（多平台互通，PC 缩窄窗口即可预览）。
-                                      // 点击空白处（封面周围、信息区空白等非交互区域）原地切到完整歌词视图。
-                                      Widget tapToLyrics(Widget child) =>
-                                          GestureDetector(
-                                            behavior:
-                                                HitTestBehavior.translucent,
-                                            onTap: _enterLyrics,
-                                            child: child,
-                                          );
-                                      if (landscapeCompact) {
-                                        return tapToLyrics(_mobileLandscapeBody(
-                                            player,
-                                            lyric,
-                                            scheme,
-                                            lines,
-                                            coverRound,
-                                            coverSpin,
-                                            settings,
-                                            playerPos,
-                                            isVip));
-                                      }
-                                      return tapToLyrics(_mobileBody(
-                                          player,
-                                          lyric,
-                                          scheme,
-                                          lines,
-                                          coverRound,
-                                          coverSpin,
-                                          settings,
-                                          playerPos,
-                                          isVip));
-                                    },
-                                  ),
-                                ),
-                                // 底部：控制区 + 进度条（手机竖屏 / PC 共用；手机横屏把控制放进右栏）。
-                                if (!landscapeCompact) ...[
-                                  ValueListenableBuilder<Duration>(
-                                    valueListenable: playerPos,
-                                    builder: (context, pos, _) {
-                                      final total = player.player.duration ??
-                                          song.duration;
-                                      final bottom = compact ? 10.0 : 28.0;
-                                      final side = landscapeCompact
-                                          ? 12.0
-                                          : (compact ? 22.0 : 32.0);
-                                      return Center(
-                                        child: ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                              maxWidth: 880),
-                                          child: Padding(
-                                            padding: EdgeInsets.fromLTRB(side,
-                                                compact ? 2 : 12, side, bottom),
-                                            child: Column(
-                                              children: [
-                                                if (compact) ...[
-                                                  // 参考网易云播放页：细进度条与时间在上，
-                                                  // 极简三键播控在下；音质选择移入工具行。
-                                                  _progressRow(player, pos,
-                                                      total, scheme,
-                                                      compact: true,
-                                                      stacked: true),
-                                                  const SizedBox(height: 6),
-                                                  _transportRow(player, scheme,
-                                                      compact: true,
-                                                      showAux: false),
-                                                ] else ...[
-                                                  _transportRow(player, scheme,
-                                                      compact: false),
-                                                  const SizedBox(height: 6),
-                                                  _progressRow(player, pos,
-                                                      total, scheme,
-                                                      compact: false),
-                                                ],
-                                                if (player.abRepeatArmed)
-                                                  Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                            top: 4),
-                                                    child: InkWell(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                              999),
-                                                      onTap: () =>
-                                                          showAbRepeatSheet(
-                                                              context, player),
-                                                      child: Container(
-                                                        padding:
-                                                            const EdgeInsets
-                                                                .symmetric(
-                                                                horizontal: 12,
-                                                                vertical: 4),
-                                                        decoration:
-                                                            BoxDecoration(
-                                                          color: player
-                                                                  .abRepeatActive
-                                                              ? scheme
-                                                                  .primaryContainer
-                                                              : scheme
-                                                                  .secondaryContainer,
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(
-                                                                      999),
-                                                        ),
-                                                        child: Text(
-                                                          'A-B · ${abSummary(player.abStartMs, player.abEndMs)}',
-                                                          style: TextStyle(
-                                                            fontSize: 11.5,
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            color: player
-                                                                    .abRepeatActive
-                                                                ? scheme
-                                                                    .onPrimaryContainer
-                                                                : scheme
-                                                                    .onSecondaryContainer,
+                                                            ],
                                                           ),
                                                         ),
                                                       ),
-                                                    ),
+                                                    );
+                                                  },
+                                                ),
+                                                // 定时提示改为 Stack 顶部悬浮胶囊（见下方 Positioned），
+                                                // 不再作为 Column 子项挤压封面/控件导致整体上移。
+                                                if (player.error != null)
+                                                  Padding(
+                                                    padding: const EdgeInsets
+                                                        .fromLTRB(16, 6, 16, 6),
+                                                    child: Text(player.error!,
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        style: TextStyle(
+                                                            color: scheme.error,
+                                                            fontSize: 12)),
                                                   ),
                                               ],
-                                            ),
+                                            ],
                                           ),
                                         ),
-                                      );
-                                    },
-                                  ),
-                                  // 定时提示改为 Stack 顶部悬浮胶囊（见下方 Positioned），
-                                  // 不再作为 Column 子项挤压封面/控件导致整体上移。
-                                  if (player.error != null)
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          16, 6, 16, 6),
-                                      child: Text(player.error!,
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                              color: scheme.error,
-                                              fontSize: 12)),
+                                      ),
                                     ),
+                                  ),
+                                  // 定时关闭状态胶囊：顶部悬浮层，不参与 Column 布局，也不压住底部播控。
+                                  // 紧贴 AppBar 下方居中显示，激活/取消定时既不抬高控件也不遮挡播放键。
+                                  Positioned(
+                                    top: MediaQuery.paddingOf(context).top +
+                                        (compact ? 44 : kToolbarHeight) +
+                                        6,
+                                    left: 16,
+                                    right: 16,
+                                    child: Consumer<SleepTimerController>(
+                                      builder: (context, timer, _) {
+                                        if (!timer.active)
+                                          return const SizedBox.shrink();
+                                        return IgnorePointer(
+                                          child: Center(
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 16,
+                                                      vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: scheme.primaryContainer,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Colors.black
+                                                        .withValues(
+                                                            alpha: 0.18),
+                                                    blurRadius: 12,
+                                                    offset: const Offset(0, 4),
+                                                  ),
+                                                ],
+                                              ),
+                                              child: Text(
+                                                timer.mode ==
+                                                        SleepMode.countdown
+                                                    ? '${formatDuration(timer.remaining)} 后自动暂停'
+                                                    : timer.mode ==
+                                                            SleepMode
+                                                                .afterCurrent
+                                                        ? '播完当前歌曲后自动暂停'
+                                                        : timer.smartStatusText,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                    color: scheme
+                                                        .onPrimaryContainer,
+                                                    fontSize: 12,
+                                                    fontWeight:
+                                                        FontWeight.w600),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                    // 定时关闭状态胶囊：顶部悬浮层，不参与 Column 布局，也不压住底部播控。
-                    // 紧贴 AppBar 下方居中显示，激活/取消定时既不抬高控件也不遮挡播放键。
-                    Positioned(
-                      top: MediaQuery.paddingOf(context).top +
-                          (compact ? 44 : kToolbarHeight) +
-                          6,
-                      left: 16,
-                      right: 16,
-                      child: Consumer<SleepTimerController>(
-                        builder: (context, timer, _) {
-                          if (!timer.active) return const SizedBox.shrink();
-                          return IgnorePointer(
-                            child: Center(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: scheme.primaryContainer,
-                                  borderRadius: BorderRadius.circular(999),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.18),
-                                      blurRadius: 12,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                                child: Text(
-                                  timer.mode == SleepMode.countdown
-                                      ? '${formatDuration(timer.remaining)} 后自动暂停'
-                                      : timer.mode == SleepMode.afterCurrent
-                                          ? '播完当前歌曲后自动暂停'
-                                          : timer.smartStatusText,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      color: scheme.onPrimaryContainer,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600),
+                    if (!wide && (_showLyrics || rawT > 0))
+                      Positioned.fill(
+                        child: Opacity(
+                          opacity: t,
+                          child: Transform.translate(
+                            offset: Offset(0, (1 - t) * 56),
+                            child: IgnorePointer(
+                              ignoring: !_showLyrics || rawT < 1,
+                              child: TickerMode(
+                                enabled: _showLyrics,
+                                child: _LyricsPage(
+                                  player: player,
+                                  lyric: lyric,
+                                  onExit: _exitLyrics,
+                                  position: _pos,
+                                  deepBase: deepBase,
                                 ),
                               ),
                             ),
-                          );
-                        },
+                          ),
+                        ),
                       ),
-                    ),
                   ],
-                ),
-              ),
+                );
+              },
             ),
-            if (lyricsActive)
-              _LyricsPage(
-                player: player,
-                lyric: lyric,
-                onExit: _exitLyrics,
-                position: _pos,
-              ),
           ],
         ),
       ),
@@ -1745,10 +1828,22 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                 // 固定槽高：歌词行有无译文、是否当前行都不改变高度，
                 // 上方歌名/歌手信息不会因为切行或字号变化上下跳。
+                // 右侧小上箭头提示可点/上滑展开完整歌词。
                 child: SizedBox(
                   height: 38,
-                  child:
-                      _mobileLyricStrip(player, lyric, lines, scheme, position),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _mobileLyricStrip(
+                            player, lyric, lines, scheme, position),
+                      ),
+                      Icon(
+                        Icons.keyboard_arrow_up_rounded,
+                        size: 18,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2303,9 +2398,14 @@ class _LyricsPage extends StatefulWidget {
     required this.lyric,
     required this.onExit,
     required this.position,
+    required this.deepBase,
   });
   final PlayerController player;
   final LyricController lyric;
+
+  /// 与播放页一致的深色基底：歌词页只叠半透明暗纱，不再另铺一块纯黑底，
+  /// 切换前后背景保持同一张模糊封面与同色系渐变。
+  final Color deepBase;
 
   /// 点击顶部收起键或歌词页空白处，原地切回播放页，不操作路由栈。
   final VoidCallback onExit;
@@ -2417,11 +2517,9 @@ class _LyricsPageState extends State<_LyricsPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncPosition());
     }
     final song = player.current;
-    // 完整歌词页始终压成深色底：固定深色基底 + 莫奈色微染，
-    // 即使封面是大面积白/浅粉也不会把歌词冲得看不清。
-    final deepBase = const Color(0xFF0C0A12);
-    final washTop = Color.lerp(deepBase, scheme.primary, 0.22)!;
-    final washMid = Color.lerp(deepBase, scheme.primary, 0.10)!;
+    // 共用播放页的模糊封面与渐变压暗；这里只再罩一层 32% 暗纱，
+    // 既保住浅色封面上的白字对比度，又保留同一套背景色不跳变。
+    final deepBase = widget.deepBase;
     final lyricBright = Colors.white;
     final lyricDim = Colors.white.withValues(alpha: 0.68);
     final lines = lyric.lines;
@@ -2432,72 +2530,67 @@ class _LyricsPageState extends State<_LyricsPage> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // 背景模糊层由外层播放页统一提供（只栅格化一次），这里只叠一层
-          // 与播放页同源的深色氛围遮罩，保证浅色封面上的歌词对比度。
-          // 底部收到不透明 deepBase，与下方播控坞、系统手势区连成同一底色，
-          // 避免歌词视口在导航横条上方硬切出一条色带。
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    washTop.withValues(alpha: 0.86),
-                    washMid.withValues(alpha: 0.86),
-                    deepBase,
-                  ],
-                  stops: const [0.0, 0.5, 1.0],
-                ),
-              ),
+          // 背景模糊层与渐变压暗由外层播放页统一提供（只栅格化一次），
+          // 这里只叠半透明暗纱提高歌词对比度，不再盖成另一块纯色页面。
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: ColoredBox(color: Color(0x52000000)),
             ),
           ),
           SafeArea(
             bottom: false,
             child: Column(
               children: [
-                AppBar(
-                  backgroundColor: Colors.transparent,
-                  surfaceTintColor: Colors.transparent,
-                  scrolledUnderElevation: 0,
-                  foregroundColor: lyricBright,
-                  automaticallyImplyLeading: false,
-                  leading: IconButton(
-                    icon: const Icon(Icons.expand_more_rounded),
-                    tooltip: '返回播放页',
-                    onPressed: widget.onExit,
+                // 顶栏支持向下甩动收起歌词层，和收起箭头/点击空白处同一动作。
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onVerticalDragEnd: (d) {
+                    if ((d.primaryVelocity ?? 0) > 260) widget.onExit();
+                  },
+                  child: AppBar(
+                    backgroundColor: Colors.transparent,
+                    surfaceTintColor: Colors.transparent,
+                    scrolledUnderElevation: 0,
+                    foregroundColor: lyricBright,
+                    automaticallyImplyLeading: false,
+                    leading: IconButton(
+                      icon: const Icon(Icons.expand_more_rounded),
+                      tooltip: '返回播放页',
+                      onPressed: widget.onExit,
+                    ),
+                    title: Text(song?.name ?? '歌词',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: lyricBright.withValues(alpha: 0.90),
+                        )),
+                    actions: [
+                      ListenableBuilder(
+                        listenable: lyric,
+                        builder: (context, _) => TextButton(
+                          onPressed: () => showLyricOffsetSheet(context, lyric),
+                          style: TextButton.styleFrom(
+                            foregroundColor:
+                                lyricBright.withValues(alpha: 0.88),
+                            textStyle: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w500),
+                          ),
+                          child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '歌词设置',
+                        icon: const Icon(Icons.tune_rounded),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const LyricsSettingsPage(),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  title: Text(song?.name ?? '歌词',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        color: lyricBright.withValues(alpha: 0.90),
-                      )),
-                  actions: [
-                    ListenableBuilder(
-                      listenable: lyric,
-                      builder: (context, _) => TextButton(
-                        onPressed: () => showLyricOffsetSheet(context, lyric),
-                        style: TextButton.styleFrom(
-                          foregroundColor: lyricBright.withValues(alpha: 0.88),
-                          textStyle: const TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w500),
-                        ),
-                        child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '歌词设置',
-                      icon: const Icon(Icons.tune_rounded),
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const LyricsSettingsPage(),
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
                 Expanded(
                   child: Stack(
@@ -2622,7 +2715,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                                   colors: [
                                     deepBase.withValues(alpha: 0),
                                     deepBase.withValues(alpha: 0.72),
-                                    deepBase,
+                                    deepBase.withValues(alpha: 0.94),
                                   ],
                                   stops: const [0.0, 0.58, 1.0],
                                 ),
@@ -2882,7 +2975,20 @@ class _LyricsPageState extends State<_LyricsPage> {
       ),
     );
     return Container(
-      color: deepBase,
+      decoration: BoxDecoration(
+        // 底部播控坞不再是一块纯色底：顶部与共享背景渐隐相接，
+        // 和上面的歌词区连成同一张页面。
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            deepBase.withValues(alpha: 0.0),
+            deepBase.withValues(alpha: 0.82),
+            deepBase.withValues(alpha: 0.94),
+          ],
+          stops: const [0.0, 0.28, 1.0],
+        ),
+      ),
       padding: EdgeInsets.fromLTRB(16, 2, 16, 6 + bottomInset),
       child: Column(
         mainAxisSize: MainAxisSize.min,

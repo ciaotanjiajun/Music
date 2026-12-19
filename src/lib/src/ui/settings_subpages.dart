@@ -29,7 +29,7 @@ class _PlaybackEffectsPageState extends State<PlaybackEffectsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('播放效果')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, pageBottomInset(context, 32)),
         children: [
           SettingsSectionCard(
             title: '过渡效果',
@@ -122,7 +122,8 @@ class LyricsSettingsPage extends StatelessWidget {
           final api = context.watch<AppSettings>();
           final floating = FloatLyricService.instance.isOpen;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            padding:
+                EdgeInsets.fromLTRB(16, 8, 16, pageBottomInset(context, 32)),
             children: [
               SettingsSectionCard(
                 title: '歌词显示',
@@ -351,7 +352,7 @@ class AppearanceSettingsPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('外观设置')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, pageBottomInset(context, 32)),
         children: [
           SettingsSectionCard(
             title: '主题与封面',

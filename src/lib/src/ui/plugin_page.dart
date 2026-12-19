@@ -94,6 +94,11 @@ class _PluginPageState extends State<PluginPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final labels = [for (final t in _tabs) t.label];
+    // 只要当前插件包含带横向二级页签的页面（歌单 / 播客），外层一级页签
+    // 全程禁用横向拖动：切到嵌套页后外层和内部 PageView 会抢手势，边界
+    // 处把相邻一级页（如歌单）整页带出来再弹回。一级页签仍可点击切换，
+    // 嵌套页内的二级横滑不受影响。
+    final hasNestedHorizontal = _tabs.any((t) => t.nestedHorizontal);
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -118,7 +123,7 @@ class _PluginPageState extends State<PluginPage> {
               : PageView.builder(
                   controller: _page,
                   itemCount: _tabs.length,
-                  physics: _tabs.isNotEmpty && _tabs[_index].nestedHorizontal
+                  physics: hasNestedHorizontal
                       ? const NeverScrollableScrollPhysics()
                       : const PageScrollPhysics(),
                   onPageChanged: _onPageChanged,

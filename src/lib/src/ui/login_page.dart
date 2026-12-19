@@ -9,6 +9,7 @@ import '../framework/source/music_source.dart';
 import '../framework/source/source_exception.dart';
 import '../state/auth_controller.dart';
 import 'brand_mark.dart';
+import 'page_chrome.dart';
 
 /// 登录页：扫码 / 短信验证码 / Cookie（Material 3 Expressive 风格）。
 class LoginPage extends StatefulWidget {
@@ -33,7 +34,8 @@ class _LoginPageState extends State<LoginPage> {
           builder: (context, constraints) {
             final minH = constraints.maxHeight - 48;
             return SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
+              padding:
+                  EdgeInsets.fromLTRB(24, 24, 24, pageBottomInset(context, 24)),
               // 撑满整行宽度，让滚动条贴窗口右缘，避免错位。
               child: SizedBox(
                 width: constraints.maxWidth - 48 < 0
@@ -335,7 +337,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
   Widget build(BuildContext context) {
     final key = _key;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+      padding: EdgeInsets.fromLTRB(24, 28, 24, pageBottomInset(context, 28)),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -466,7 +468,7 @@ class _SmsLoginTabState extends State<SmsLoginTab> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+      padding: EdgeInsets.fromLTRB(24, 28, 24, pageBottomInset(context, 28)),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -566,7 +568,7 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+      padding: EdgeInsets.fromLTRB(24, 28, 24, pageBottomInset(context, 28)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

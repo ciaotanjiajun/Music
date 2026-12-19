@@ -9,6 +9,7 @@ import '../framework/plugin/plugin_host.dart';
 import '../framework/plugin/plugin_manifest.dart';
 import '../services/app_settings.dart';
 import 'path_prompt.dart';
+import 'page_chrome.dart';
 
 /// 插件管理。
 ///
@@ -393,7 +394,7 @@ class _PluginsPageState extends State<PluginsPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+        padding: EdgeInsets.fromLTRB(20, 8, 20, pageBottomInset(context, 28)),
         children: [
           if (_busy) ...[
             const SizedBox(height: 4),

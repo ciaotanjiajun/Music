@@ -623,7 +623,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: dm.tasks.isEmpty
                       ? const Center(child: Text('暂无下载任务'))
                       : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                          // 弹层延伸到屏幕底部：列表尾部留出系统手势条高度，
+                          // 最后一条任务不会被底部手势区盖住。
+                          padding: EdgeInsets.fromLTRB(12, 0, 12,
+                              16 + MediaQuery.paddingOf(context).bottom),
                           itemCount: dm.tasks.length,
                           itemBuilder: (_, i) {
                             final t = dm.tasks[i];

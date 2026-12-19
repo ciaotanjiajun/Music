@@ -225,6 +225,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       onAddToQueue: _selectionAddToQueue,
       onAddToPlaylist: _selectionAddToPlaylist,
       onExit: _exitSelection,
+      bottomInset: HomeFloatingMiniInset.of(context),
     );
   }
 
@@ -538,6 +539,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               ),
             ),
             if (_selection.active && _canSelect) _selectionBar(),
+            // 多选条本身就贴着内容区底部：它内部会按 HomeFloatingMiniInset
+            // 垫高，确保按钮不被悬浮迷你条/导航胶囊遮挡。
           ],
         );
       },

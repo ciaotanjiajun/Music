@@ -10,6 +10,10 @@ import 'playlist_detail_page.dart';
 
 /// 播客 / 听书页：
 /// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目。
+///
+/// 2026-12-19：两个二级页都保活（AutomaticKeepAliveClientMixin），来回横滑
+/// 不再反复清空重建、每次重新请求；听书页的搜索框放进滚动内容顶部，随列表
+/// 一起滚走，不再悬浮压着列表第一张卡片、露出半截行。
 class PodcastsPage extends StatefulWidget {
   const PodcastsPage({super.key});
 
@@ -64,10 +68,13 @@ class _DjTab extends StatefulWidget {
   State<_DjTab> createState() => _DjTabState();
 }
 
-class _DjTabState extends State<_DjTab> {
+class _DjTabState extends State<_DjTab> with AutomaticKeepAliveClientMixin {
   List<SourcePodcastEpisode> _items = [];
   bool _loading = true;
   String? _error;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -76,31 +83,60 @@ class _DjTabState extends State<_DjTab> {
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (_items.isEmpty) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    } else {
+      setState(() => _error = null);
+    }
     try {
       final list =
           await context.read<MusicSource>().recommendPodcasts(limit: 20);
       if (mounted) setState(() => _items = list);
     } catch (e) {
-      if (mounted) _error = '播客加载失败：$e';
+      if (mounted && _items.isEmpty) setState(() => _error = '播客加载失败：$e');
     }
     if (mounted) setState(() => _loading = false);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    super.build(context);
+    if (_loading && _items.isEmpty) {
+      return _PodcastSkeleton(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      );
+    }
+    if (_error != null && _items.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_error!),
-            const SizedBox(height: 12),
-            FilledButton(onPressed: _load, child: const Text('重试')),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _load, child: const Text('重试')),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_items.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(vertical: 64, horizontal: 24),
+          children: const [
+            Center(
+              child: Text(
+                '暂无推荐播客',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
           ],
         ),
       );
@@ -108,6 +144,7 @@ class _DjTabState extends State<_DjTab> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
         itemCount: _items.length,
         separatorBuilder: (_, __) => const SizedBox(height: 6),
@@ -223,12 +260,17 @@ class _AudiobookTab extends StatefulWidget {
   State<_AudiobookTab> createState() => _AudiobookTabState();
 }
 
-class _AudiobookTabState extends State<_AudiobookTab> {
+class _AudiobookTabState extends State<_AudiobookTab>
+    with AutomaticKeepAliveClientMixin {
   final _controller = TextEditingController(text: '有声书');
   List<Playlist> _playlists = [];
   List<SourcePodcastShow> _radios = [];
   bool _loading = true;
+  bool _hasSearched = false;
   String? _error;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -244,75 +286,133 @@ class _AudiobookTabState extends State<_AudiobookTab> {
 
   Future<void> _search() async {
     final kw = _controller.text.trim();
-    if (kw.isEmpty) return;
+    if (kw.isEmpty) {
+      setState(() {
+        _playlists = [];
+        _radios = [];
+        _error = null;
+        _loading = false;
+        _hasSearched = true;
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     final api = context.read<MusicSource>();
     try {
-      final pl = await api.searchPlaylists(kw, limit: 30);
-      final dj = await api.searchPodcastShows(kw, limit: 15);
+      // 两路并发，少等一个串行 RTT。
+      final results = await Future.wait<Object>([
+        api.searchPlaylists(kw, limit: 30),
+        api.searchPodcastShows(kw, limit: 15),
+      ]);
       if (!mounted) return;
-      _playlists = pl.items;
-      _radios = dj.items;
+      _playlists = (results[0] as SourcePage<Playlist>).items;
+      _radios = (results[1] as SourcePage<SourcePodcastShow>).items;
     } catch (e) {
       if (mounted) _error = '搜索失败：$e';
     }
-    if (mounted) setState(() => _loading = false);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _hasSearched = true;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: TextField(
-            controller: _controller,
-            textInputAction: TextInputAction.search,
-            onSubmitted: (_) => _search(),
-            decoration: InputDecoration(
-              hintText: '搜有声书、评书、广播剧…',
-              prefixIcon: const Icon(Icons.search_rounded),
-              suffixIcon: IconButton(
-                  icon: const Icon(Icons.arrow_forward_rounded),
-                  onPressed: _search),
+    super.build(context);
+    final initialLoading = _loading && !_hasSearched;
+    final bottomPad = homeScrollBottom(context, 24);
+    final hasResult = _playlists.isNotEmpty || _radios.isNotEmpty;
+    return RefreshIndicator(
+      onRefresh: _search,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          // 搜索框作为滚动内容的一部分：往下刷结果时随列表滚走，
+          // 不再固定悬浮在列表上方压出半截卡片。
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: TextField(
+                controller: _controller,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _search(),
+                decoration: InputDecoration(
+                  hintText: '搜有声书、评书、广播剧…',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: IconButton(
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                      onPressed: _search),
+                ),
+              ),
             ),
           ),
-        ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null
-                  ? Center(child: Text(_error!))
-                  : RefreshIndicator(
-                      onRefresh: _search,
-                      child: ListView(
-                        padding: EdgeInsets.fromLTRB(
-                            16, 8, 16, homeScrollBottom(context, 24)),
-                        children: [
-                          if (_playlists.isNotEmpty) ...[
-                            const _SectionTitle('有声书 / 歌单'),
-                            for (final p in _playlists) _playlistTile(p),
-                          ],
-                          if (_radios.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            const _SectionTitle('电台 / 播客'),
-                            for (final r in _radios) _radioTile(r),
-                          ],
-                          if (_playlists.isEmpty && _radios.isEmpty)
-                            const Center(
-                              child: Padding(
-                                padding: EdgeInsets.all(32),
-                                child: Text('没有找到相关内容，换个关键词试试'),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-        ),
-      ],
+          if (_loading && _hasSearched)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: const LinearProgressIndicator(minHeight: 2),
+                ),
+              ),
+            ),
+          if (initialLoading)
+            SliverToBoxAdapter(
+              child: _PodcastSkeleton(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad),
+                count: 4,
+              ),
+            )
+          else if (_error != null && !hasResult)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: _search, child: const Text('重试')),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (!hasResult)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Text('没有找到相关内容，换个关键词试试'),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  if (_playlists.isNotEmpty) ...[
+                    const _SectionTitle('有声书 / 歌单'),
+                    for (final p in _playlists) _playlistTile(p),
+                  ],
+                  if (_radios.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    const _SectionTitle('电台 / 播客'),
+                    for (final r in _radios) _radioTile(r),
+                  ],
+                ]),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -329,7 +429,8 @@ class _AudiobookTabState extends State<_AudiobookTab> {
                   const Icon(Icons.menu_book_rounded, size: 32)),
         ),
         title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text('${p.trackCount} 首 · ${p.creatorName}'),
+        subtitle: Text('${p.trackCount} 首 · ${p.creatorName}',
+            maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => Navigator.push(
           context,
@@ -383,6 +484,81 @@ class _SectionTitle extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Text(text,
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+    );
+  }
+}
+
+/// 播客 / 听书首屏骨架：替代居中的大空白转圈，切页签时布局不闪跳。
+class _PodcastSkeleton extends StatelessWidget {
+  const _PodcastSkeleton({required this.padding, this.count = 4});
+
+  final EdgeInsets padding;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bar = scheme.onSurface.withValues(alpha: 0.07);
+    return Padding(
+      padding: padding,
+      child: Column(
+        children: [
+          for (var i = 0; i < count; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Container(
+                height: 76,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: bar,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          FractionallySizedBox(
+                            widthFactor: 0.78 - (i % 2) * 0.12,
+                            child: Container(
+                              height: 13,
+                              decoration: BoxDecoration(
+                                color: bar,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 9),
+                          FractionallySizedBox(
+                            widthFactor: 0.46,
+                            child: Container(
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: bar.withValues(alpha: 0.65),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

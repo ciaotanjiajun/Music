@@ -15,6 +15,7 @@ class LocalSelectionBar extends StatelessWidget {
     required this.onAddToQueue,
     required this.onAddToPlaylist,
     required this.onExit,
+    this.bottomInset = 0,
   });
 
   /// 当前可见列表里实际选中的曲目数。
@@ -29,6 +30,10 @@ class LocalSelectionBar extends StatelessWidget {
   final VoidCallback onAddToPlaylist;
   final VoidCallback onExit;
 
+  /// 紧凑首页里底部导航与悬浮迷你条占据的高度：把操作内容抬到悬浮控件
+  /// 上方，底色继续铺到底，避免操作条本身被迷你播放条 / 导航胶囊遮住。
+  final double bottomInset;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -41,14 +46,13 @@ class LocalSelectionBar extends StatelessWidget {
           top: BorderSide(color: scheme.outlineVariant, width: 0.6),
         ),
       ),
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 10 + bottomInset),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
-              Icon(Icons.check_circle_rounded,
-                  size: 18, color: scheme.primary),
+              Icon(Icons.check_circle_rounded, size: 18, color: scheme.primary),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(

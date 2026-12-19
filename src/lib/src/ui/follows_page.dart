@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'source_image.dart';
 import '../framework/source/music_source.dart';
+import 'page_chrome.dart';
 
 /// “我的关注”页：列出关注的人。
 class FollowsPage extends StatefulWidget {
@@ -62,7 +63,8 @@ class _FollowsPageState extends State<FollowsPage> {
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                        padding: EdgeInsets.fromLTRB(
+                            16, 8, 16, pageBottomInset(context, 24)),
                         itemCount: _follows.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 4),
                         itemBuilder: (context, i) {
@@ -93,8 +95,7 @@ class _FollowsPageState extends State<FollowsPage> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text('签名：${sign.isEmpty ? '无' : sign}'),
-                                    Text(
-                                        '关注 ${f.follows} · 粉丝 ${f.followeds}'),
+                                    Text('关注 ${f.follows} · 粉丝 ${f.followeds}'),
                                   ],
                                 ),
                                 actions: [

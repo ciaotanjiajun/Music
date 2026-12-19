@@ -8,7 +8,8 @@
     - 正式版（-Channel release）：版本号只有日期，如 2026.12.19
     - debug 版（-Channel debug）：日期后加 `.N`，表示当天第 N 版，如 2026.12.19.2
 
-  Android versionCode 规则：YYYYMMDD * 10 + (debug ? N : 0)
+  Android versionCode 规则：YYYYMMDD * 100 + (debug ? N : 0)
+    （当天第 N 版支持两位序号，避免 `.10` 的 code 与次日正式版相撞）
     pub_semver 只允许 x.y.z 三段，所以 pubspec 的 version: 写 `<日期>+<code>`；
     debug 版的 versionName（2026.12.19.2）由构建时 `--build-name` 覆盖。
 
@@ -29,7 +30,7 @@ param(
   [ValidateSet('release', 'debug')]
   [string]$Channel = 'release',
   [string]$Date = '',
-  [ValidateRange(1, 9)]
+  [ValidateRange(1, 99)]
   [int]$Pre = 1
 )
 
@@ -47,7 +48,7 @@ if ($Date -notmatch '^\d{4}\.\d{2}\.\d{2}$') {
 $isDebug = $Channel -eq 'debug'
 $buildNo = if ($isDebug) { $Pre } else { 0 }
 $versionName = if ($isDebug) { "$Date.$Pre" } else { $Date }
-$code = [long]($Date -replace '\.', '') * 10 + $buildNo
+$code = [long]($Date -replace '\.', '') * 100 + $buildNo
 $ver4 = if ($isDebug) { $versionName } else { "$Date.0" }
 
 function Read-Src([string]$path) {

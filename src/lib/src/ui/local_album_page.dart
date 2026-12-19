@@ -11,6 +11,7 @@ import '../library/local_track.dart';
 import '../state/player_controller.dart';
 import 'local_track_menu.dart';
 import 'local_widgets.dart';
+import 'page_chrome.dart';
 
 class LocalAlbumPage extends StatelessWidget {
   const LocalAlbumPage({super.key, required this.album});
@@ -20,18 +21,18 @@ class LocalAlbumPage extends StatelessWidget {
   void _play(BuildContext context, int index) {
     if (album.tracks.isEmpty) return;
     context.read<PlayerController>().playQueue(
-          [for (final t in album.tracks) t.toSong()],
-          index,
-        );
+      [for (final t in album.tracks) t.toSong()],
+      index,
+    );
   }
 
   void _shuffle(BuildContext context) {
     if (album.tracks.isEmpty) return;
     final list = List<LocalTrack>.from(album.tracks)..shuffle();
     context.read<PlayerController>().playQueue(
-          [for (final t in list) t.toSong()],
-          0,
-        );
+      [for (final t in list) t.toSong()],
+      0,
+    );
   }
 
   @override
@@ -53,7 +54,7 @@ class LocalAlbumPage extends StatelessWidget {
         title: Text(album.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, pageBottomInset(context, 24)),
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -117,8 +118,7 @@ class LocalAlbumPage extends StatelessWidget {
                   : '${i + 1}',
               showAlbum: false,
               onTap: () => _play(context, i),
-              onMenu: () =>
-                  showLocalTrackMenu(context, [album.tracks[i]]),
+              onMenu: () => showLocalTrackMenu(context, [album.tracks[i]]),
             ),
         ],
       ),

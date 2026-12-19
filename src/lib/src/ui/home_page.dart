@@ -179,19 +179,21 @@ class _HomePageState extends State<HomePage> {
             builder: (context, player, _) {
               final hasSong = player.current != null;
               return HomeFloatingMiniInset(
-                bottom:
-                    navReserve + (hasSong ? kHomeFloatingMiniReserve : 0),
+                bottom: navReserve + (hasSong ? kHomeFloatingMiniReserve : 0),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     _content(navItems, plugins, showMiniPlayer: false),
-                    // 底部渐隐层：列表滑到底部导航背后时平滑隐入页面底色，
-                    // 不再在导航胶囊上沿留出一条硬切口。
+                    // 底部渐隐层：同时盖住悬浮迷你播放条与底部导航的高度，
+                    // 列表从它们背后滑过时在整块悬浮区上沿柔和淡出，
+                    // 不会在迷你播放条上方或两侧露出半截行/硬切口。
                     Positioned(
                       left: 0,
                       right: 0,
                       bottom: 0,
-                      height: navReserve + 20,
+                      height: navReserve +
+                          (hasSong ? kHomeFloatingMiniReserve : 0) +
+                          20,
                       child: IgnorePointer(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
@@ -200,10 +202,10 @@ class _HomePageState extends State<HomePage> {
                               end: Alignment.bottomCenter,
                               colors: [
                                 scheme.surface.withValues(alpha: 0),
-                                scheme.surface.withValues(alpha: 0.96),
+                                scheme.surface.withValues(alpha: 0.94),
                                 scheme.surface,
                               ],
-                              stops: const [0.0, 0.55, 0.80],
+                              stops: const [0.0, 0.35, 0.65],
                             ),
                           ),
                         ),
@@ -673,7 +675,8 @@ class SleepTimerButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<SleepTimerController>(
       builder: (context, timer, _) {
-        final active = timer.mode == SleepMode.countdown || timer.autoSleepEnabled;
+        final active =
+            timer.mode == SleepMode.countdown || timer.autoSleepEnabled;
         final label = timer.mode == SleepMode.countdown
             ? formatDuration(timer.remaining)
             : timer.autoSleepEnabled
@@ -697,8 +700,8 @@ class SleepTimerButton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               shape: const StadiumBorder(),
-              textStyle: const TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600),
+              textStyle:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
           ),
         );

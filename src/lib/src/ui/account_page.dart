@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../state/auth_controller.dart';
 import '../utils/region_codes.dart';
 import 'follows_page.dart';
+import 'page_chrome.dart';
 
 /// 账号信息页（PC / 横屏样式）：左「资料」右「最近在听」两栏，
 /// 顶部为头像 / 昵称 / 等级 / 关注统计横向铺开，适配宽屏。
@@ -93,7 +94,8 @@ class _AccountPageState extends State<AccountPage> {
           : LayoutBuilder(builder: (context, constraints) {
               final wide = constraints.maxWidth >= 840;
               return SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
+                padding: EdgeInsets.fromLTRB(
+                    24, 24, 24, pageBottomInset(context, 24)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
