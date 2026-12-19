@@ -2,9 +2,9 @@
 ///
 /// 默认基准 [kLyricFontSizeDefault] = 17：
 /// - 当前行 = 基准 × 20 / 17（默认正好 20，贴近网易云/QQ音乐的克制高亮）
-/// - 译文当前/非当前 = 基准 × 13 / 17、基准 × 11.5 / 17（默认正好 13 / 11.5）
-/// - 竖屏单行歌词条当前行 = 基准 × 18 / 17（默认正好 18）
-/// - 行高 = max(76, 当前行字号 × 2.375 四舍五入)
+/// - 完整歌词页再乘 [kLyricsPageFontScale] = 0.88：默认 15.0 / 17.6 / 译文 11.4 / 10.1
+/// - 播放页单行歌词条固定 15 / 16 / 译文 11.5，不随歌词页的倍数放大
+/// - 行高 = max(76, 当前行字号 × 2.375 四舍五入)；完整歌词页下限 68
 library;
 
 import 'dart:math' as math;
@@ -26,9 +26,12 @@ double normalizeLyricFontSize(double? raw) {
 double activeLyricFontSize(double base) =>
     normalizeLyricFontSize(base) * 20 / 17;
 
-/// 竖屏单行歌词条里高亮行的字号（默认 18，比行内正文略大）。
-double mobileActiveLyricFontSize(double base) =>
-    normalizeLyricFontSize(base) * 18 / 17;
+/// 播放页单行歌词条使用独立固定字号（15 / 16 / 译文 11.5），
+/// 不跟随完整歌词页的「歌词字号」倍数；否则用户把歌词页调大后，
+/// 首页/播放页那行歌词会反超歌名，和网易云、QQ 音乐的层级脱节。
+const double kMobileLyricStripBaseFontSize = 15;
+const double kMobileLyricStripActiveFontSize = 16;
+const double kMobileLyricStripTranslationFontSize = 11.5;
 
 /// 译文/副行字号：当前行 13、非当前 11.5（按基准等比缩放）。
 double lyricTranslationFontSize(double base, {required bool active}) =>
@@ -40,6 +43,23 @@ double lyricTranslationFontSize(double base, {required bool active}) =>
 /// 的预设档位绝对行高保持不变（28 档 78、30 档 84），不会因为字号调轻而挤行。
 double lyricLineExtent(double base) =>
     math.max(76.0, (activeLyricFontSize(base) * 2.375).roundToDouble());
+
+/// 完整歌词页的独立排版权重：整页歌词比播放页单行歌词更克制，
+/// 默认基准 17 时正文 15.0、当前行 17.6、译文 11.4/10.1，行高 68。
+const double kLyricsPageFontScale = 0.88;
+const double kLyricsPageMinLineExtent = 68;
+
+double lyricsPageBaseFontSize(double base) =>
+    normalizeLyricFontSize(base) * kLyricsPageFontScale;
+
+double lyricsPageActiveFontSize(double base) =>
+    activeLyricFontSize(base) * kLyricsPageFontScale;
+
+double lyricsPageTranslationFontSize(double base, {required bool active}) =>
+    lyricTranslationFontSize(base, active: active) * kLyricsPageFontScale;
+
+double lyricsPageLineExtent(double base) => math.max(kLyricsPageMinLineExtent,
+    (lyricsPageActiveFontSize(base) * 2.375).roundToDouble());
 
 /// 字号徽标（如 `17 px`）；null 回默认 17。
 String lyricFontSizeLabel(double? base) =>

@@ -40,14 +40,20 @@ class BrandMark extends StatelessWidget {
   }
 }
 
+/// 音符相对 1024 画布的缩放：0.86 让图标内主体留出更舒服的呼吸感，
+/// 不再贴满自适应图标圆形安全区（Android 前景矢量同步用 0.60 组缩放）。
+const double brandNoteScale = 0.86;
+
 /// 1024 基准下的单音符几何。所有端（Flutter / PowerShell / Android）共用同一套坐标。
 ///
-/// 结构对齐 QQ 音乐：一个占满安全区的大符头 + 圆角竖符干 + 右上弯钩符尾。
-/// 符头 -22° 倾斜，外接框 x=208..820 / y=170..860，包围盒中心约 (514,515)，
-/// 与画布中心误差 2–3px（0.2–0.3dp），整体不再出现双符干导致的右倾错觉。
+/// 结构对齐 QQ 音乐：圆角符头 + 圆角竖符干 + 右上弯钩符尾。
+/// 符头 -22° 倾斜；按 [brandNoteScale] 绕外接框中心 (514,515) 缩小并回正到 (512,512)。
 Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
   final k = s / 1024.0;
-  Offset p(double x, double y) => Offset((x + dx) * k, (y + dy) * k);
+  Offset p(double x, double y) => Offset(
+        s / 2 + (x - 514) * k * brandNoteScale + dx * k,
+        s / 2 + (y - 515) * k * brandNoteScale + dy * k,
+      );
 
   // 符尾：从符干顶部向右下扫出的弯钩。
   final flag = Path()

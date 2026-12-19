@@ -287,7 +287,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                         style: TextStyle(
                                             color: scheme.onSurface,
                                             fontSize: 15,
-                                            fontWeight: FontWeight.w600))
+                                            fontWeight: FontWeight.w500))
                                     : const Text('正在播放'),
                                 actions: [
                                   Consumer<LyricController>(
@@ -883,7 +883,6 @@ class _PlayerPageState extends State<PlayerPage> {
                                           lines,
                                           coverRound,
                                           coverSpin,
-                                          lyricSize,
                                           settings));
                                     }
                                     return tapToLyrics(_mobileBody(
@@ -893,7 +892,6 @@ class _PlayerPageState extends State<PlayerPage> {
                                         lines,
                                         coverRound,
                                         coverSpin,
-                                        lyricSize,
                                         settings));
                                   },
                                 ),
@@ -928,7 +926,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                                     stacked: true,
                                                     center: _qualityCenter(song,
                                                         settings, scheme)),
-                                                const SizedBox(height: 2),
+                                                const SizedBox(height: 6),
                                                 _transportRow(player, scheme,
                                                     compact: true,
                                                     showAux: false),
@@ -1323,9 +1321,9 @@ class _PlayerPageState extends State<PlayerPage> {
               touch: compact ? 46 : 52,
               onTap: player.previous,
             ),
-            SizedBox(width: compact ? 10 : 16),
+            SizedBox(width: compact ? 8 : 12),
             play,
-            SizedBox(width: compact ? 10 : 16),
+            SizedBox(width: compact ? 8 : 12),
             _plainControl(
               icon: Icons.skip_next_rounded,
               tooltip: '下一首',
@@ -1551,7 +1549,6 @@ class _PlayerPageState extends State<PlayerPage> {
       List<LyricLine> lines,
       bool coverRound,
       bool coverSpin,
-      double lyricSize,
       AppSettings settings) {
     final song = player.current;
     if (song == null) return const SizedBox.shrink();
@@ -1596,7 +1593,7 @@ class _PlayerPageState extends State<PlayerPage> {
                           textAlign: TextAlign.start,
                           style: TextStyle(
                             color: scheme.onSurface,
-                            fontSize: 18,
+                            fontSize: 17,
                             height: 1.25,
                             fontWeight: FontWeight.w600,
                             letterSpacing: -0.1,
@@ -1670,8 +1667,7 @@ class _PlayerPageState extends State<PlayerPage> {
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                child:
-                    _mobileLyricStrip(player, lyric, lines, scheme, lyricSize),
+                child: _mobileLyricStrip(player, lyric, lines, scheme),
               ),
             ),
             SizedBox(height: short ? 2 : 4),
@@ -1767,7 +1763,6 @@ class _PlayerPageState extends State<PlayerPage> {
       List<LyricLine> lines,
       bool coverRound,
       bool coverSpin,
-      double lyricSize,
       AppSettings settings) {
     final song = player.current;
     if (song == null) return const SizedBox.shrink();
@@ -1778,7 +1773,6 @@ class _PlayerPageState extends State<PlayerPage> {
             constraints.maxHeight.isFinite ? constraints.maxHeight : 280.0;
         final coverW = (constraints.maxWidth * 0.34).clamp(120.0, 320.0);
         final cover = (maxH - 8).clamp(110.0, coverW).toDouble();
-        final compactLyric = (lyricSize - 2).clamp(13.0, 22.0).toDouble();
         return Row(
           children: [
             Center(
@@ -1798,8 +1792,8 @@ class _PlayerPageState extends State<PlayerPage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
                           color: scheme.onSurface)),
                   const SizedBox(height: 2),
                   GestureDetector(
@@ -1810,11 +1804,11 @@ class _PlayerPageState extends State<PlayerPage> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w400,
                             color: scheme.onSurface.withValues(alpha: 0.72))),
                   ),
                   const SizedBox(height: 6),
-                  _mobileLyricStrip(player, lyric, lines, scheme, compactLyric),
+                  _mobileLyricStrip(player, lyric, lines, scheme),
                   const SizedBox(height: 6),
                   StreamBuilder<Duration>(
                     stream: player.positionStream,
@@ -1866,7 +1860,7 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 手机竖版：一行当前歌词（纯展示）。稳定单行 + 译文小字 + 卡拉OK逐句填充；
   /// 完整歌词的入口是歌名行的独立按钮（与收藏并排），不整行可点。
   Widget _mobileLyricStrip(PlayerController player, LyricController lyric,
-      List<LyricLine> lines, ColorScheme scheme, double lyricSize) {
+      List<LyricLine> lines, ColorScheme scheme) {
     return StreamBuilder<Duration>(
       stream: player.positionStream,
       builder: (context, snap) {
@@ -1900,16 +1894,22 @@ class _PlayerPageState extends State<PlayerPage> {
                 text: main,
                 active: karaoke,
                 progress: p,
-                baseSize: lyricSize,
-                activeSize: mobileActiveLyricFontSize(lyricSize)),
+                baseSize: kMobileLyricStripBaseFontSize,
+                activeSize: kMobileLyricStripActiveFontSize,
+                activeWeight: FontWeight.w500,
+                baseWeight: FontWeight.w400,
+                brightColor: scheme.onSurface,
+                dimColor: scheme.onSurface.withValues(alpha: 0.72)),
             if (sub.isNotEmpty) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: 3),
               Text(sub,
                   textAlign: TextAlign.center,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontSize: lyricSize * 11.5 / 17, color: scheme.outline)),
+                      fontSize: kMobileLyricStripTranslationFontSize,
+                      height: 1.2,
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.78))),
             ],
           ],
         );
@@ -2025,7 +2025,7 @@ class _LyricsPage extends StatefulWidget {
 }
 
 class _LyricsPageState extends State<_LyricsPage> {
-  double _lyricExtent = lyricLineExtent(kLyricFontSizeDefault);
+  double _lyricExtent = lyricsPageLineExtent(kLyricFontSizeDefault);
   final _scroll = ScrollController();
   int _lastIdx = -1;
   bool _coverBound = false;
@@ -2068,13 +2068,20 @@ class _LyricsPageState extends State<_LyricsPage> {
     final scheme = Theme.of(context).colorScheme;
     final settings = context.watch<AppSettings>();
     final lyricSize = settings.lyricFontSize;
-    final newExtent = lyricLineExtent(lyricSize);
+    final newExtent = lyricsPageLineExtent(lyricSize);
     if (newExtent != _lyricExtent) {
       _lyricExtent = newExtent;
       _lastIdx = -1;
     }
     final song = player.current;
     final coverUrl = song == null ? '' : _coverOf(song);
+    // 完整歌词页始终压成深色底：固定深色基底 + 莫奈色微染，
+    // 即使封面是大面积白/浅粉也不会把歌词冲得看不清。
+    final deepBase = const Color(0xFF0C0A12);
+    final washTop = Color.lerp(deepBase, scheme.primary, 0.22)!;
+    final washMid = Color.lerp(deepBase, scheme.primary, 0.10)!;
+    final lyricBright = Colors.white;
+    final lyricDim = Colors.white.withValues(alpha: 0.68);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onExit,
@@ -2100,7 +2107,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                 ),
               ),
             ),
-            // 渐变压暗，保证歌词可读（与播放页同一套）。
+            // 与播放页同源的深色氛围遮罩，保证浅色封面上的歌词与顶栏始终有足够对比度。
             Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -2108,9 +2115,9 @@ class _LyricsPageState extends State<_LyricsPage> {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      scheme.primary.withValues(alpha: 0.30),
-                      Colors.black.withValues(alpha: 0.32),
-                      Colors.black.withValues(alpha: 0.54),
+                      washTop.withValues(alpha: 0.86),
+                      washMid.withValues(alpha: 0.82),
+                      deepBase.withValues(alpha: 0.94),
                     ],
                     stops: const [0.0, 0.5, 1.0],
                   ),
@@ -2122,6 +2129,9 @@ class _LyricsPageState extends State<_LyricsPage> {
                 children: [
                   AppBar(
                     backgroundColor: Colors.transparent,
+                    surfaceTintColor: Colors.transparent,
+                    scrolledUnderElevation: 0,
+                    foregroundColor: lyricBright,
                     automaticallyImplyLeading: false,
                     leading: IconButton(
                       icon: const Icon(Icons.expand_more_rounded),
@@ -2129,12 +2139,24 @@ class _LyricsPageState extends State<_LyricsPage> {
                       onPressed: widget.onExit,
                     ),
                     title: Text(song?.name ?? '歌词',
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: lyricBright.withValues(alpha: 0.90),
+                        )),
                     actions: [
                       ListenableBuilder(
                         listenable: lyric,
                         builder: (context, _) => TextButton(
                           onPressed: () => showLyricOffsetSheet(context, lyric),
+                          style: TextButton.styleFrom(
+                            foregroundColor:
+                                lyricBright.withValues(alpha: 0.88),
+                            textStyle: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w500),
+                          ),
                           child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
                         ),
                       ),
@@ -2180,7 +2202,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                               controller: _scroll,
                               physics: const BouncingScrollPhysics(),
                               padding: const EdgeInsets.symmetric(
-                                  vertical: 44, horizontal: 24),
+                                  vertical: 44, horizontal: 20),
                               itemCount: lines.length,
                               itemExtent: _lyricExtent,
                               itemBuilder: (context, li) {
@@ -2201,9 +2223,13 @@ class _LyricsPageState extends State<_LyricsPage> {
                                             text: line.text,
                                             active: active,
                                             progress: active ? progress : 0,
-                                            baseSize: lyricSize,
+                                            baseSize: lyricsPageBaseFontSize(
+                                                lyricSize),
                                             activeSize:
-                                                activeLyricFontSize(lyricSize)),
+                                                lyricsPageActiveFontSize(
+                                                    lyricSize),
+                                            brightColor: lyricBright,
+                                            dimColor: lyricDim),
                                         if (hasTrans)
                                           Padding(
                                             padding:
@@ -2214,14 +2240,15 @@ class _LyricsPageState extends State<_LyricsPage> {
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
                                                     fontSize:
-                                                        lyricTranslationFontSize(
+                                                        lyricsPageTranslationFontSize(
                                                             lyricSize,
                                                             active: active),
                                                     height: 1.2,
                                                     color: active
-                                                        ? scheme.onSurface
-                                                        : scheme
-                                                            .onSurfaceVariant)),
+                                                        ? lyricBright
+                                                            .withValues(
+                                                                alpha: 0.86)
+                                                        : lyricDim)),
                                           ),
                                       ],
                                     ),
