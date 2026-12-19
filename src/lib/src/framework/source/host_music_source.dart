@@ -65,7 +65,8 @@ class HostMusicSource implements MusicSource {
   }
 
   @override
-  Future<SourceLyric> lyric(int id) => _require().lyric(id);
+  Future<SourceLyric> lyric(int id, {bool withRomaji = false}) =>
+      _require().lyric(id, withRomaji: withRomaji);
 
   @override
   Future<void> fmTrash(int id) => _require().fmTrash(id);
@@ -80,7 +81,8 @@ class HostMusicSource implements MusicSource {
       _require().playlistDetail(id);
 
   @override
-  Future<List<Playlist>> recommendPlaylists() => _require().recommendPlaylists();
+  Future<List<Playlist>> recommendPlaylists() =>
+      _require().recommendPlaylists();
 
   @override
   Future<List<Playlist>> hotPlaylists({int limit = 30, int offset = 0}) =>
@@ -111,8 +113,7 @@ class HostMusicSource implements MusicSource {
       _require().playlistSubscribe(id, t: t);
 
   @override
-  Future<void> playlistUpdate(int id,
-          {String? name, String? description}) =>
+  Future<void> playlistUpdate(int id, {String? name, String? description}) =>
       _require().playlistUpdate(id, name: name, description: description);
 
   @override
@@ -138,8 +139,7 @@ class HostMusicSource implements MusicSource {
       _require().artistSongs(id, offset: offset, limit: limit);
 
   @override
-  Future<SourceAlbumDetail> albumDetail(int id) =>
-      _require().albumDetail(id);
+  Future<SourceAlbumDetail> albumDetail(int id) => _require().albumDetail(id);
 
   @override
   Future<SourceCommentsPage> comments(int songId,
@@ -160,7 +160,10 @@ class HostMusicSource implements MusicSource {
 
   @override
   Future<List<SourcePodcastEpisode>> podcastEpisodes(int showId,
-          {int limit = 50, int offset = 0, bool asc = true, String showName = ''}) =>
+          {int limit = 50,
+          int offset = 0,
+          bool asc = true,
+          String showName = ''}) =>
       _require().podcastEpisodes(showId,
           limit: limit, offset: offset, asc: asc, showName: showName);
 
@@ -168,6 +171,11 @@ class HostMusicSource implements MusicSource {
   Future<SourcePage<SourcePodcastShow>> searchPodcastShows(String keyword,
           {int limit = 30, int offset = 0}) =>
       _require().searchPodcastShows(keyword, limit: limit, offset: offset);
+
+  @override
+  Future<List<SourcePodcastShow>> subscribedPodcasts(
+          {int limit = 30, int offset = 0}) =>
+      _require().subscribedPodcasts(limit: limit, offset: offset);
 
   @override
   Future<SourceAccount> account() => _require().account();

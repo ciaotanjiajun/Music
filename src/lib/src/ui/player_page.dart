@@ -246,8 +246,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final coverRound = settings.coverStyle == 'round';
     final coverSpin = settings.coverSpin;
     final lyricSize = settings.lyricFontSize;
-    final hasLyricRomaji =
-        settings.showRomaji && lyric.lines.any((l) => l.romaji.isNotEmpty);
+    // 译文与罗马音互斥：同一时刻只占一行副歌词。
+    final hasLyricRomaji = !settings.showTranslation &&
+        settings.showRomaji &&
+        lyric.lines.any((l) => l.romaji.isNotEmpty);
     final newExtent = hasLyricRomaji
         ? lyricLineExtentWithRomaji(lyricSize)
         : lyricLineExtent(lyricSize);
@@ -777,22 +779,28 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                 li == i;
                                                             final line =
                                                                 lines[li];
-                                                            final hasTrans = line.translation.isNotEmpty &&
+                                                            final hasTrans = !settings
+                                                                    .showRomaji &&
                                                                 settings
-                                                                    .showTranslation;
-                                                            final hasRomaji = line
-                                                                    .romaji
-                                                                    .isNotEmpty &&
-                                                                settings
-                                                                    .showRomaji;
+                                                                    .showTranslation &&
+                                                                line.translation
+                                                                    .isNotEmpty;
+                                                            final hasRomaji =
+                                                                !hasTrans &&
+                                                                    settings
+                                                                        .showRomaji &&
+                                                                    line.romaji
+                                                                        .isNotEmpty;
                                                             final subSize =
                                                                 lyricTranslationFontSize(
                                                                     lyricSize,
                                                                     active:
                                                                         active);
                                                             final subColor = active
-                                                                ? scheme.onSurface
-                                                                : scheme.onSurfaceVariant;
+                                                                ? scheme
+                                                                    .onSurface
+                                                                : scheme
+                                                                    .onSurfaceVariant;
                                                             return GestureDetector(
                                                               onTap: () =>
                                                                   player.seek(
@@ -829,7 +837,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                           activeLyricFontSize(
                                                                               lyricSize),
                                                                     ),
-                                                                    if (hasTrans || hasRomaji)
+                                                                    if (hasTrans ||
+                                                                        hasRomaji)
                                                                       AnimatedSize(
                                                                         duration:
                                                                             const Duration(milliseconds: 260),
@@ -2212,11 +2221,14 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
           main = lines[i].text;
           karaoke = true;
           p = progress;
-          if (lines[i].translation.isNotEmpty &&
-              context.read<AppSettings>().showTranslation) {
+          final s = context.read<AppSettings>();
+          if (s.showTranslation &&
+              !s.showRomaji &&
+              lines[i].translation.isNotEmpty) {
             sub = lines[i].translation;
-          } else if (lines[i].romaji.isNotEmpty &&
-              context.read<AppSettings>().showRomaji) {
+          } else if (s.showRomaji &&
+              !s.showTranslation &&
+              lines[i].romaji.isNotEmpty) {
             sub = lines[i].romaji;
           }
         } else {
@@ -2568,6 +2580,9 @@ class _LyricsPageState extends State<_LyricsPage> {
     widget.position.addListener(_syncPosition);
     widget.lyric.addListener(_onLyricChanged);
     _syncPosition();
+    // 日文歌词首屏先不带 rv 快速出原文+译文，进入完整歌词页后再后台补拉
+    // 罗马音（音胶囊已按假名预判提前出现，避免点击时等待）。
+    widget.lyric.prefetchRomaji();
   }
 
   @override
@@ -2582,6 +2597,7 @@ class _LyricsPageState extends State<_LyricsPage> {
       oldWidget.lyric.removeListener(_onLyricChanged);
       widget.lyric.addListener(_onLyricChanged);
       _linesRef = widget.lyric.lines;
+      widget.lyric.prefetchRomaji();
     }
   }
 
@@ -2672,6 +2688,46 @@ class _LyricsPageState extends State<_LyricsPage> {
     );
   }
 
+  /// 官方歌词副行开关胶囊：「译」/「音」二选一，再点一次隐藏副行。
+  Widget _lyricModePill({
+    required ColorScheme scheme,
+    required String keyName,
+    required String label,
+    required bool active,
+    required String tooltip,
+    required Color lyricDim,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        key: ValueKey(keyName),
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+          decoration: BoxDecoration(
+            color: active ? scheme.primaryContainer : Colors.transparent,
+            border: Border.all(
+              color: active
+                  ? scheme.primary.withValues(alpha: 0.55)
+                  : scheme.onSurface.withValues(alpha: 0.24),
+            ),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: active ? scheme.onPrimaryContainer : lyricDim,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final player = widget.player;
@@ -2684,8 +2740,11 @@ class _LyricsPageState extends State<_LyricsPage> {
     final lyricDim = scheme.onSurface.withValues(alpha: 0.56);
     final lines = lyric.lines;
     final hasTranslation = lines.any((l) => l.translation.isNotEmpty);
-    final hasAnyRomaji = lines.any((l) => l.romaji.isNotEmpty);
-    final hasRomajiVisible = hasAnyRomaji && settings.showRomaji;
+    final hasAnyRomaji =
+        lines.any((l) => l.romaji.isNotEmpty) ||
+            (lines.isNotEmpty && widget.lyric.mightHaveRomaji);
+    final hasRomajiVisible =
+        hasAnyRomaji && settings.showRomaji && !settings.showTranslation;
     final newExtent = hasRomajiVisible
         ? lyricsPageLineExtentWithRomaji(lyricSize)
         : lyricsPageLineExtent(lyricSize);
@@ -2757,74 +2816,38 @@ class _LyricsPageState extends State<_LyricsPage> {
             child: Row(
               children: [
                 if (hasTranslation) ...[
-                  Tooltip(
-                    message: settings.showTranslation ? '隐藏译文' : '显示译文',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => settings
-                          .setShowTranslation(!settings.showTranslation),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 11, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: settings.showTranslation
-                              ? scheme.primaryContainer
-                              : Colors.transparent,
-                          border: Border.all(
-                            color: settings.showTranslation
-                                ? scheme.primary.withValues(alpha: 0.55)
-                                : scheme.onSurface.withValues(alpha: 0.24),
-                          ),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '译',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: settings.showTranslation
-                                ? scheme.onPrimaryContainer
-                                : lyricDim,
-                          ),
-                        ),
-                      ),
-                    ),
+                  _lyricModePill(
+                    scheme: scheme,
+                    keyName: 'lyrics-translation-toggle',
+                    label: '译',
+                    active: settings.showTranslation && !settings.showRomaji,
+                    tooltip: settings.showTranslation && !settings.showRomaji
+                        ? '隐藏译文'
+                        : '显示译文',
+                    lyricDim: lyricDim,
+                    onTap: () {
+                      final on =
+                          settings.showTranslation && !settings.showRomaji;
+                      settings.setShowTranslation(!on);
+                    },
                   ),
                   const SizedBox(width: 8),
                 ],
                 if (hasAnyRomaji) ...[
-                  Tooltip(
-                    message: settings.showRomaji ? '隐藏罗马音' : '显示罗马音',
-                    child: InkWell(
-                      key: const ValueKey('lyrics-romaji-toggle'),
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => settings.setShowRomaji(!settings.showRomaji),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: settings.showRomaji
-                              ? scheme.primaryContainer
-                              : Colors.transparent,
-                          border: Border.all(
-                            color: settings.showRomaji
-                                ? scheme.primary.withValues(alpha: 0.55)
-                                : scheme.onSurface.withValues(alpha: 0.24),
-                          ),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '罗马',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: settings.showRomaji
-                                ? scheme.onPrimaryContainer
-                                : lyricDim,
-                          ),
-                        ),
-                      ),
-                    ),
+                  _lyricModePill(
+                    scheme: scheme,
+                    keyName: 'lyrics-romaji-toggle',
+                    label: '音',
+                    active: settings.showRomaji && !settings.showTranslation,
+                    tooltip: settings.showRomaji && !settings.showTranslation
+                        ? '隐藏罗马音'
+                        : '显示罗马音',
+                    lyricDim: lyricDim,
+                    onTap: () {
+                      final on =
+                          settings.showRomaji && !settings.showTranslation;
+                      settings.setShowRomaji(!on);
+                    },
                   ),
                   const SizedBox(width: 8),
                 ],
@@ -2885,10 +2908,12 @@ class _LyricsPageState extends State<_LyricsPage> {
                               itemExtent: _lyricExtent,
                               itemBuilder: (context, li) {
                                 final line = lines[li];
-                                final hasTrans = line.translation.isNotEmpty &&
-                                    settings.showTranslation;
-                                final hasRomaji = line.romaji.isNotEmpty &&
-                                    settings.showRomaji;
+                                final hasTrans = !settings.showRomaji &&
+                                    settings.showTranslation &&
+                                    line.translation.isNotEmpty;
+                                final hasRomaji = !hasTrans &&
+                                    settings.showRomaji &&
+                                    line.romaji.isNotEmpty;
                                 return ValueListenableBuilder<int>(
                                   valueListenable: _activeIndex,
                                   builder: (context, activeIndex, _) {
@@ -2952,8 +2977,8 @@ class _LyricsPageState extends State<_LyricsPage> {
                                             ),
                                           if (hasRomaji)
                                             Padding(
-                                              padding: EdgeInsets.only(
-                                                  top: hasTrans ? 2 : 3),
+                                              padding:
+                                                  const EdgeInsets.only(top: 3),
                                               child: Text(line.romaji,
                                                   textAlign: TextAlign.center,
                                                   maxLines: 1,

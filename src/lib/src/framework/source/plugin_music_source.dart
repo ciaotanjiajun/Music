@@ -78,9 +78,7 @@ class PluginMusicSource implements MusicSource {
       throw SourceException(
         e.message,
         code: e.code,
-        data: e.data is Map
-            ? Map<String, Object?>.from(e.data as Map)
-            : null,
+        data: e.data is Map ? Map<String, Object?>.from(e.data as Map) : null,
       );
     }
   }
@@ -129,7 +127,8 @@ class PluginMusicSource implements MusicSource {
     for (final e in raw.entries) {
       final id = int.tryParse(e.key);
       if (id == null || e.value is! Map) continue;
-      final s = SourceStream.fromJson(Map<String, dynamic>.from(e.value as Map));
+      final s =
+          SourceStream.fromJson(Map<String, dynamic>.from(e.value as Map));
       if (s.url.isNotEmpty) out[id] = s;
     }
     return out;
@@ -144,7 +143,7 @@ class PluginMusicSource implements MusicSource {
           'Range': 'bytes=0-1023',
           'User-Agent':
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-              '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+                  '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
         },
       ).timeout(const Duration(milliseconds: 1500));
       return resp.statusCode == 200 || resp.statusCode == 206;
@@ -154,8 +153,11 @@ class PluginMusicSource implements MusicSource {
   }
 
   @override
-  Future<SourceLyric> lyric(int id) async {
-    final r = _asMap(await _call('lyric.get', {'id': id}));
+  Future<SourceLyric> lyric(int id, {bool withRomaji = false}) async {
+    final r = _asMap(await _call('lyric.get', {
+      'id': id,
+      'withRomaji': withRomaji,
+    }));
     return SourceLyric(
       lrc: (r['lrc'] ?? '').toString(),
       translated: (r['translated'] ?? '').toString(),
@@ -191,7 +193,8 @@ class PluginMusicSource implements MusicSource {
 
   @override
   Future<List<Playlist>> hotPlaylists({int limit = 30, int offset = 0}) async =>
-      _playlists(await _call('playlist.hot', {'limit': limit, 'offset': offset}));
+      _playlists(
+          await _call('playlist.hot', {'limit': limit, 'offset': offset}));
 
   @override
   Future<SourcePage<Playlist>> searchPlaylists(String keyword,
@@ -208,9 +211,7 @@ class PluginMusicSource implements MusicSource {
   @override
   Future<List<int>> likedSongIds(int uid) async {
     final raw = await _call('playlist.likedIds', {'uid': uid});
-    return raw is List
-        ? raw.map((e) => (e as num).toInt()).toList()
-        : const [];
+    return raw is List ? raw.map((e) => (e as num).toInt()).toList() : const [];
   }
 
   @override
@@ -271,7 +272,8 @@ class PluginMusicSource implements MusicSource {
 
   @override
   Future<SourceArtistDetail> artistDetail(int id) async =>
-      SourceArtistDetail.fromJson(_asMap(await _call('artist.detail', {'id': id})));
+      SourceArtistDetail.fromJson(
+          _asMap(await _call('artist.detail', {'id': id})));
 
   @override
   Future<SourceSongWiki> songWiki(int id) async =>
@@ -280,8 +282,8 @@ class PluginMusicSource implements MusicSource {
   @override
   Future<SourcePage<Song>> artistSongs(int id,
       {int offset = 0, int limit = 100}) async {
-    final r = _asMap(
-        await _call('artist.songs', {'id': id, 'offset': offset, 'limit': limit}));
+    final r = _asMap(await _call(
+        'artist.songs', {'id': id, 'offset': offset, 'limit': limit}));
     return SourcePage<Song>(
       items: _songs(r['items'], sourceId: manifestId),
       total: (r['total'] as num?)?.toInt() ?? 0,
@@ -291,7 +293,8 @@ class PluginMusicSource implements MusicSource {
 
   @override
   Future<SourceAlbumDetail> albumDetail(int id) async =>
-      SourceAlbumDetail.fromJson(_asMap(await _call('album.detail', {'id': id})));
+      SourceAlbumDetail.fromJson(
+          _asMap(await _call('album.detail', {'id': id})));
 
   @override
   Future<SourceCommentsPage> comments(int songId,
@@ -329,8 +332,7 @@ class PluginMusicSource implements MusicSource {
   }
 
   @override
-  Future<List<SourcePodcastEpisode>> podcastEpisodes(
-      int showId,
+  Future<List<SourcePodcastEpisode>> podcastEpisodes(int showId,
       {int limit = 50,
       int offset = 0,
       bool asc = true,
@@ -350,16 +352,26 @@ class PluginMusicSource implements MusicSource {
   @override
   Future<SourcePage<SourcePodcastShow>> searchPodcastShows(String keyword,
       {int limit = 30, int offset = 0}) async {
-    final r = _asMap(await _call(
-        'search.podcastShows', {'q': keyword, 'limit': limit, 'offset': offset}));
+    final r = _asMap(await _call('search.podcastShows',
+        {'q': keyword, 'limit': limit, 'offset': offset}));
     return SourcePage<SourcePodcastShow>(
       items: [
-        for (final m in _asMapList(r['items']))
-          SourcePodcastShow.fromJson(m),
+        for (final m in _asMapList(r['items'])) SourcePodcastShow.fromJson(m),
       ],
       total: (r['total'] as num?)?.toInt() ?? 0,
       hasMore: r['hasMore'] == true,
     );
+  }
+
+  @override
+  Future<List<SourcePodcastShow>> subscribedPodcasts(
+      {int limit = 30, int offset = 0}) async {
+    final raw =
+        await _call('podcast.subscribed', {'limit': limit, 'offset': offset});
+    final list = raw is Map ? (raw['djRadios'] ?? raw['items'] ?? raw) : raw;
+    return [
+      for (final m in _asMapList(list)) SourcePodcastShow.fromJson(m),
+    ];
   }
 
   // ------------------------------------------------------------ 账号
@@ -436,8 +448,7 @@ class PluginMusicSource implements MusicSource {
 
   @override
   Future<SourceUserInfo> userDetail(int uid) async =>
-      SourceUserInfo.fromJson(
-          _asMap(await _call('user.detail', {'uid': uid})));
+      SourceUserInfo.fromJson(_asMap(await _call('user.detail', {'uid': uid})));
 
   @override
   Future<SourceUserLevel> userLevel() async =>
@@ -446,8 +457,8 @@ class PluginMusicSource implements MusicSource {
   @override
   Future<List<SourceUserInfo>> userFollows(int uid,
       {int limit = 30, int offset = 0}) async {
-    final raw =
-        await _call('user.follows', {'uid': uid, 'limit': limit, 'offset': offset});
+    final raw = await _call(
+        'user.follows', {'uid': uid, 'limit': limit, 'offset': offset});
     return [
       for (final m in _asMapList(raw)) SourceUserInfo.fromJson(m),
     ];
@@ -456,8 +467,8 @@ class PluginMusicSource implements MusicSource {
   @override
   Future<List<SourceArtist>> subscribedArtists(
       {int limit = 30, int offset = 0}) async {
-    final raw =
-        await _call('user.subscribedArtists', {'limit': limit, 'offset': offset});
+    final raw = await _call(
+        'user.subscribedArtists', {'limit': limit, 'offset': offset});
     return [
       for (final m in _asMapList(raw)) SourceArtist.fromJson(m),
     ];
@@ -466,11 +477,10 @@ class PluginMusicSource implements MusicSource {
   @override
   Future<List<SourceAlbum>> subscribedAlbums(
       {int limit = 30, int offset = 0}) async {
-    final raw =
-        await _call('user.subscribedAlbums', {'limit': limit, 'offset': offset});
+    final raw = await _call(
+        'user.subscribedAlbums', {'limit': limit, 'offset': offset});
     return [
       for (final m in _asMapList(raw)) SourceAlbum.fromJson(m),
     ];
   }
 }
-

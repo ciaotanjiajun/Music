@@ -75,6 +75,7 @@ class MainActivity : FlutterActivity() {
             "pickDirectory" -> pickDirectory(result)
             "pickPluginFile" -> pickPluginFile(result)
             "openUrl" -> openUrl(call.argument<String>("url") ?: "", result)
+            "shareText" -> shareText(call.argument<String>("text") ?: "", result)
             "installApk" -> installApk(call.argument<String>("path") ?: "", result)
 
             // ---- 智能关闭：睡眠声音监测 ----
@@ -313,6 +314,24 @@ class MainActivity : FlutterActivity() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(intent)
+            result.success(true)
+        } catch (_: Throwable) {
+            result.success(false)
+        }
+    }
+
+    // 调起系统分享面板（评论长按菜单的「分享」）。
+    private fun shareText(text: String, result: MethodChannel.Result) {
+        if (text.isBlank()) {
+            result.success(false)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(intent, "分享评论"))
             result.success(true)
         } catch (_: Throwable) {
             result.success(false)

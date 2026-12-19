@@ -77,7 +77,8 @@ void main() {
   testWidgets('评论区：热门/最新可切换，发送成功与失败都有可见反馈', (tester) async {
     final api = _CommentSource();
     final auth = AuthController(api)
-      ..profile = const UserProfile(userId: 9, nickname: '我', avatarUrl: '', vipType: 0);
+      ..profile = const UserProfile(
+          userId: 9, nickname: '我', avatarUrl: '', vipType: 0);
     addTearDown(auth.dispose);
 
     Widget app() => MultiProvider(
@@ -129,25 +130,45 @@ void main() {
         '失败的评论');
     expect(tester.takeException(), isNull);
 
-    // 只给自己的评论显示「撤回」；别人的评论没有撤回入口。
-    expect(find.byKey(const ValueKey('comment-withdraw-c-9')), findsOneWidget);
-    expect(find.byKey(const ValueKey('comment-withdraw-c-other')),
-        findsNothing);
-    expect(find.byKey(const ValueKey('comment-withdraw-c100')), findsOneWidget);
+    // 不再常显「撤回」按钮：自己/别人的评论元信息行都没有常驻入口。
+    expect(find.byKey(const ValueKey('comment-withdraw-c-9')), findsNothing);
+    expect(find.byKey(const ValueKey('comment-withdraw-c100')), findsNothing);
 
-    // 撤回成功：二次确认后调用 deleteComment，列表移除并显示「评论已撤回」。
-    await tester.tap(find.byKey(const ValueKey('comment-withdraw-c100')));
+    // 长按别人的评论：官方式操作卡含复制/分享/回复，但绝不出现删除。
+    await tester.longPress(find.text('这是最新评论'));
     await tester.pumpAndSettle();
-    expect(find.text('撤回评论'), findsOneWidget);
+    expect(find.byKey(const ValueKey('comment-action-copy')), findsOneWidget);
+    expect(find.byKey(const ValueKey('comment-action-share')), findsOneWidget);
+    expect(find.byKey(const ValueKey('comment-action-reply')), findsOneWidget);
+    expect(find.byKey(const ValueKey('comment-action-delete')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('comment-action-reply')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        startsWith('回复 @最新用户：'));
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+
+    // 长按自己的评论：多出删除；确认后调用 deleteComment，列表移除并提示已删除。
+    await tester.longPress(find.text('新发的评论'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('comment-action-copy')), findsOneWidget);
+    expect(find.byKey(const ValueKey('comment-action-share')), findsOneWidget);
+    expect(find.byKey(const ValueKey('comment-action-reply')), findsOneWidget);
+    expect(find.byKey(const ValueKey('comment-action-delete')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('comment-action-delete')));
+    await tester.pumpAndSettle();
+    expect(find.text('删除评论'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('comment-withdraw-confirm')));
     await tester.pumpAndSettle();
     expect(api.deleted, contains('c100'));
     expect(find.text('新发的评论'), findsNothing);
-    expect(find.text('评论已撤回'), findsOneWidget);
+    expect(find.text('评论已删除'), findsOneWidget);
 
-    // 撤回失败：评论保留，并在面板内显示错误提示。
+    // 删除失败：评论保留，并在面板内显示错误提示。
     api.failDelete = true;
-    await tester.tap(find.byKey(const ValueKey('comment-withdraw-c-9')));
+    await tester.longPress(find.text('我之前的评论'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('comment-action-delete')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('comment-withdraw-confirm')));
     await tester.pumpAndSettle();
