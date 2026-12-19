@@ -15,6 +15,13 @@ if (-not (Test-Path -LiteralPath $squarePath)) { throw "缺少图标母版：$sq
 
 $squareMaster = [System.Drawing.Bitmap]::FromFile($squarePath)
 
+# 桌面端 Windows .ico 使用 Monet 莫奈紫母版（浅薰衣草底 + 深藕荷音符），
+# 与 Android 12+ 日间 system_accent1_100 / system_neutral2_700 系统取色一致；
+# Android legacy mipmap 继续使用品牌紫母版。
+$monetPath = Join-Path $masterDir 'icon_monet_1024.png'
+if (-not (Test-Path -LiteralPath $monetPath)) { throw "缺少桌面 Monet 图标母版：$monetPath" }
+$monetMaster = [System.Drawing.Bitmap]::FromFile($monetPath)
+
 # 圆形母版：把圆角方形母版裁成圆形
 $roundMaster = New-Object System.Drawing.Bitmap(1024, 1024, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $rc = [System.Drawing.Graphics]::FromImage($roundMaster)
@@ -45,7 +52,7 @@ function Resize-Bitmap([System.Drawing.Bitmap]$src, [int]$px) {
 $sizes = @(16, 24, 32, 48, 64, 128, 256)
 $pngs = @()
 foreach ($s in $sizes) {
-  $small = Resize-Bitmap $squareMaster $s
+  $small = Resize-Bitmap $monetMaster $s
   $ms = New-Object System.IO.MemoryStream
   $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
   $pngs += , ($ms.ToArray())
@@ -102,5 +109,6 @@ if (Test-Path -LiteralPath $resRoot) {
 }
 
 $squareMaster.Dispose()
+$monetMaster.Dispose()
 $roundMaster.Dispose()
 Write-Host '下一步：pwsh -File _setup\apply_exe_meta.ps1   # 写入 exe 资源'

@@ -26,9 +26,13 @@ class PluginPage extends StatefulWidget {
 }
 
 class _PluginTab {
-  const _PluginTab(this.label, this.builder);
+  const _PluginTab(this.label, this.builder, {this.nestedHorizontal = false});
   final String label;
   final WidgetBuilder builder;
+
+  /// 子页内部自带横向 TabBarView（歌单 / 播客）。此时关闭外层 PageView
+  /// 的横向拖动，否则内层滑到边界时外层也被拖动，会把左边一页带出来再弹回。
+  final bool nestedHorizontal;
 }
 
 class _PluginPageState extends State<PluginPage> {
@@ -49,10 +53,12 @@ class _PluginPageState extends State<PluginPage> {
       out.add(_PluginTab('发现', (_) => const DiscoveryPage()));
     }
     if (source.supports('auth') && source.supports('playlist')) {
-      out.add(_PluginTab('歌单', (_) => const PlaylistsPage()));
+      out.add(_PluginTab('歌单', (_) => const PlaylistsPage(),
+          nestedHorizontal: true));
     }
     if (source.supports('podcast')) {
-      out.add(_PluginTab('播客', (_) => const PodcastsPage()));
+      out.add(_PluginTab('播客', (_) => const PodcastsPage(),
+          nestedHorizontal: true));
     }
     if (source.supports('search')) {
       out.add(_PluginTab('搜索', (_) => const SearchPage()));
@@ -67,10 +73,10 @@ class _PluginPageState extends State<PluginPage> {
       _animatingTo = i;
       _page
           .animateToPage(
-            i,
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
-          )
+        i,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      )
           .whenComplete(() {
         if (_animatingTo == i) _animatingTo = null;
       });
@@ -109,9 +115,12 @@ class _PluginPageState extends State<PluginPage> {
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 )
-              : withTopFade(PageView.builder(
+              : PageView.builder(
                   controller: _page,
                   itemCount: _tabs.length,
+                  physics: _tabs.isNotEmpty && _tabs[_index].nestedHorizontal
+                      ? const NeverScrollableScrollPhysics()
+                      : const PageScrollPhysics(),
                   onPageChanged: _onPageChanged,
                   itemBuilder: (context, i) => KeepAlivePage(
                     child: KeyedSubtree(
@@ -119,7 +128,7 @@ class _PluginPageState extends State<PluginPage> {
                       child: Builder(builder: _tabs[i].builder),
                     ),
                   ),
-                )),
+                ),
         ),
       ],
     );

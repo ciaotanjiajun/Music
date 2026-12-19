@@ -2407,6 +2407,8 @@ class _LyricsPageState extends State<_LyricsPage> {
     final lyric = widget.lyric;
     final scheme = Theme.of(context).colorScheme;
     final settings = context.watch<AppSettings>();
+    final auth = context.watch<AuthController>();
+    final isVip = (auth.profile?.vipType ?? 0) != 0;
     final lyricSize = settings.lyricFontSize;
     final newExtent = lyricsPageLineExtent(lyricSize);
     if (newExtent != _lyricExtent) {
@@ -2423,177 +2425,472 @@ class _LyricsPageState extends State<_LyricsPage> {
     final lyricBright = Colors.white;
     final lyricDim = Colors.white.withValues(alpha: 0.68);
     final lines = lyric.lines;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onExit,
-      child: Material(
-        type: MaterialType.transparency,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // 背景模糊层由外层播放页统一提供（只栅格化一次），这里只叠一层
-            // 与播放页同源的深色氛围遮罩，保证浅色封面上的歌词对比度。
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      washTop.withValues(alpha: 0.86),
-                      washMid.withValues(alpha: 0.82),
-                      deepBase.withValues(alpha: 0.94),
+    final hasTranslation = lines.any((l) => l.translation.isNotEmpty);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 背景模糊层由外层播放页统一提供（只栅格化一次），这里只叠一层
+          // 与播放页同源的深色氛围遮罩，保证浅色封面上的歌词对比度。
+          // 底部收到不透明 deepBase，与下方播控坞、系统手势区连成同一底色，
+          // 避免歌词视口在导航横条上方硬切出一条色带。
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    washTop.withValues(alpha: 0.86),
+                    washMid.withValues(alpha: 0.86),
+                    deepBase,
+                  ],
+                  stops: const [0.0, 0.5, 1.0],
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                AppBar(
+                  backgroundColor: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  scrolledUnderElevation: 0,
+                  foregroundColor: lyricBright,
+                  automaticallyImplyLeading: false,
+                  leading: IconButton(
+                    icon: const Icon(Icons.expand_more_rounded),
+                    tooltip: '返回播放页',
+                    onPressed: widget.onExit,
+                  ),
+                  title: Text(song?.name ?? '歌词',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: lyricBright.withValues(alpha: 0.90),
+                      )),
+                  actions: [
+                    ListenableBuilder(
+                      listenable: lyric,
+                      builder: (context, _) => TextButton(
+                        onPressed: () => showLyricOffsetSheet(context, lyric),
+                        style: TextButton.styleFrom(
+                          foregroundColor: lyricBright.withValues(alpha: 0.88),
+                          textStyle: const TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w500),
+                        ),
+                        child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '歌词设置',
+                      icon: const Icon(Icons.tune_rounded),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const LyricsSettingsPage(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: widget.onExit,
+                        child: lines.isEmpty
+                            ? Center(
+                                child: Text(
+                                    lyric.loading
+                                        ? '歌词加载中…'
+                                        : (lyric.error ?? '暂无歌词，享受旋律吧'),
+                                    style: TextStyle(
+                                        color: scheme.onSurfaceVariant,
+                                        fontSize: 14)),
+                              )
+                            : ListView.builder(
+                                controller: _scroll,
+                                physics: const BouncingScrollPhysics(),
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 44, 20, 56),
+                                itemCount: lines.length,
+                                itemExtent: _lyricExtent,
+                                itemBuilder: (context, li) {
+                                  final line = lines[li];
+                                  final hasTrans =
+                                      line.translation.isNotEmpty &&
+                                          settings.showTranslation;
+                                  return ValueListenableBuilder<int>(
+                                    valueListenable: _activeIndex,
+                                    builder: (context, activeIndex, _) {
+                                      final active = activeIndex == li;
+                                      final text = active
+                                          ? ValueListenableBuilder<double>(
+                                              valueListenable: _progress,
+                                              builder: (context, p, _) =>
+                                                  LyricText(
+                                                text: line.text,
+                                                active: true,
+                                                progress: p,
+                                                baseSize:
+                                                    lyricsPageBaseFontSize(
+                                                        lyricSize),
+                                                activeSize:
+                                                    lyricsPageActiveFontSize(
+                                                        lyricSize),
+                                                brightColor: lyricBright,
+                                                dimColor: lyricDim,
+                                              ),
+                                            )
+                                          : LyricText(
+                                              text: line.text,
+                                              active: false,
+                                              progress: 0,
+                                              baseSize: lyricsPageBaseFontSize(
+                                                  lyricSize),
+                                              activeSize:
+                                                  lyricsPageActiveFontSize(
+                                                      lyricSize),
+                                              brightColor: lyricBright,
+                                              dimColor: lyricDim,
+                                            );
+                                      return GestureDetector(
+                                        onTap: () => player.seek(line.time),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 2),
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              text,
+                                              if (hasTrans)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          top: 3),
+                                                  child: Text(line.translation,
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                          fontSize:
+                                                              lyricsPageTranslationFontSize(
+                                                                  lyricSize,
+                                                                  active:
+                                                                      active),
+                                                          height: 1.2,
+                                                          color: active
+                                                              ? lyricBright
+                                                                  .withValues(
+                                                                      alpha:
+                                                                          0.86)
+                                                              : lyricDim)),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                      ),
+                      // 歌词滚到底部播控坞上方时渐隐进同色底，避免文字被播控区硬切。
+                      if (lines.isNotEmpty)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          height: 52,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    deepBase.withValues(alpha: 0),
+                                    deepBase.withValues(alpha: 0.72),
+                                    deepBase,
+                                  ],
+                                  stops: const [0.0, 0.58, 1.0],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
-                    stops: const [0.0, 0.5, 1.0],
+                  ),
+                ),
+                _lyricsDock(
+                  context,
+                  player,
+                  settings,
+                  isVip: isVip,
+                  deepBase: deepBase,
+                  lyricBright: lyricBright,
+                  lyricDim: lyricDim,
+                  showTranslateToggle: hasTranslation,
+                  bottomInset: bottomInset,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dockIcon({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    double size = 22,
+    double touch = 44,
+    Color color = Colors.white,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon, size: size, color: color),
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tightFor(width: touch, height: touch),
+      visualDensity: VisualDensity.compact,
+      onPressed: onTap,
+    );
+  }
+
+  IconData _dockPlayModeIcon(PlayMode mode) => switch (mode) {
+        PlayMode.sequence => Icons.repeat_rounded,
+        PlayMode.loopOne => Icons.repeat_one_rounded,
+        PlayMode.shuffle => Icons.shuffle_rounded,
+      };
+
+  String _dockPlayModeLabel(PlayMode mode) => switch (mode) {
+        PlayMode.sequence => '顺序播放',
+        PlayMode.loopOne => '单曲循环',
+        PlayMode.shuffle => '随机播放',
+      };
+
+  Widget _lyricsDock(
+    BuildContext context,
+    PlayerController player,
+    AppSettings settings, {
+    required bool isVip,
+    required Color deepBase,
+    required Color lyricBright,
+    required Color lyricDim,
+    required bool showTranslateToggle,
+    required double bottomInset,
+  }) {
+    final song = player.current;
+    final hasOnlineActions = song != null && song.filePath == null;
+    final iconColor = lyricBright.withValues(alpha: 0.86);
+    final actionRow = SizedBox(
+      height: 40,
+      child: Row(
+        children: [
+          if (showTranslateToggle)
+            Tooltip(
+              message: settings.showTranslation ? '隐藏译文' : '显示译文',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () =>
+                    settings.setShowTranslation(!settings.showTranslation),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: settings.showTranslation
+                        ? Colors.white.withValues(alpha: 0.16)
+                        : null,
+                    border: Border.all(
+                      color: Colors.white.withValues(
+                          alpha: settings.showTranslation ? 0.42 : 0.22),
+                    ),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '译',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: settings.showTranslation ? lyricBright : lyricDim,
+                    ),
                   ),
                 ),
               ),
             ),
-            SafeArea(
-              child: Column(
+          const Spacer(),
+          if (hasOnlineActions) ...[
+            LikeButton(
+              songId: song.id,
+              size: 23,
+              color: iconColor,
+            ),
+            _dockIcon(
+              icon: Icons.chat_bubble_outline_rounded,
+              tooltip: '评论',
+              color: iconColor,
+              size: 21,
+              onTap: () => CommentsSheet.show(context, song.id, song.name),
+            ),
+          ],
+        ],
+      ),
+    );
+    final progressRow = ValueListenableBuilder<Duration>(
+      valueListenable: widget.position,
+      builder: (context, pos, _) {
+        final total = song?.duration ?? Duration.zero;
+        final maxMs = total.inMilliseconds.toDouble();
+        final posMs = pos.inMilliseconds.clamp(0, maxMs > 0 ? maxMs : 1);
+        final timeStyle = TextStyle(
+          fontSize: 11,
+          color: lyricBright.withValues(alpha: 0.62),
+          fontFeatures: [ui.FontFeature.tabularFigures()],
+        );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 30,
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 2.5,
+                  activeTrackColor: lyricBright.withValues(alpha: 0.92),
+                  inactiveTrackColor: lyricBright.withValues(alpha: 0.22),
+                  thumbColor: lyricBright,
+                  overlayColor: lyricBright.withValues(alpha: 0.10),
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 4.5),
+                  overlayShape:
+                      const RoundSliderOverlayShape(overlayRadius: 12),
+                  trackShape: const RoundedRectSliderTrackShape(),
+                ),
+                child: Slider(
+                  value: posMs.toDouble(),
+                  max: maxMs > 0 ? maxMs : 1,
+                  onChanged: (v) =>
+                      player.seek(Duration(milliseconds: v.round())),
+                ),
+              ),
+            ),
+            SizedBox(
+              height: 18,
+              child: Row(
                 children: [
-                  AppBar(
-                    backgroundColor: Colors.transparent,
-                    surfaceTintColor: Colors.transparent,
-                    scrolledUnderElevation: 0,
-                    foregroundColor: lyricBright,
-                    automaticallyImplyLeading: false,
-                    leading: IconButton(
-                      icon: const Icon(Icons.expand_more_rounded),
-                      tooltip: '返回播放页',
-                      onPressed: widget.onExit,
-                    ),
-                    title: Text(song?.name ?? '歌词',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                          color: lyricBright.withValues(alpha: 0.90),
-                        )),
-                    actions: [
-                      ListenableBuilder(
-                        listenable: lyric,
-                        builder: (context, _) => TextButton(
-                          onPressed: () => showLyricOffsetSheet(context, lyric),
-                          style: TextButton.styleFrom(
-                            foregroundColor:
-                                lyricBright.withValues(alpha: 0.88),
-                            textStyle: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w500),
-                          ),
-                          child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '歌词设置',
-                        icon: const Icon(Icons.tune_rounded),
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const LyricsSettingsPage(),
-                          ),
-                        ),
-                      ),
-                    ],
+                  SizedBox(
+                    width: 42,
+                    child: Text(formatDuration(pos), style: timeStyle),
                   ),
                   Expanded(
-                    child: lines.isEmpty
-                        ? Center(
-                            child: Text(
-                                lyric.loading
-                                    ? '歌词加载中…'
-                                    : (lyric.error ?? '暂无歌词，享受旋律吧'),
-                                style: TextStyle(
-                                    color: scheme.onSurfaceVariant,
-                                    fontSize: 14)),
-                          )
-                        : ListView.builder(
-                            controller: _scroll,
-                            physics: const BouncingScrollPhysics(),
-                            padding: const EdgeInsets.symmetric(
-                                vertical: 44, horizontal: 20),
-                            itemCount: lines.length,
-                            itemExtent: _lyricExtent,
-                            itemBuilder: (context, li) {
-                              final line = lines[li];
-                              final hasTrans = line.translation.isNotEmpty &&
-                                  settings.showTranslation;
-                              return ValueListenableBuilder<int>(
-                                valueListenable: _activeIndex,
-                                builder: (context, activeIndex, _) {
-                                  final active = activeIndex == li;
-                                  final text = active
-                                      ? ValueListenableBuilder<double>(
-                                          valueListenable: _progress,
-                                          builder: (context, p, _) => LyricText(
-                                            text: line.text,
-                                            active: true,
-                                            progress: p,
-                                            baseSize: lyricsPageBaseFontSize(
-                                                lyricSize),
-                                            activeSize:
-                                                lyricsPageActiveFontSize(
-                                                    lyricSize),
-                                            brightColor: lyricBright,
-                                            dimColor: lyricDim,
-                                          ),
-                                        )
-                                      : LyricText(
-                                          text: line.text,
-                                          active: false,
-                                          progress: 0,
-                                          baseSize:
-                                              lyricsPageBaseFontSize(lyricSize),
-                                          activeSize: lyricsPageActiveFontSize(
-                                              lyricSize),
-                                          brightColor: lyricBright,
-                                          dimColor: lyricDim,
-                                        );
-                                  return GestureDetector(
-                                    onTap: () => player.seek(line.time),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 2),
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          text,
-                                          if (hasTrans)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.only(top: 3),
-                                              child: Text(line.translation,
-                                                  textAlign: TextAlign.center,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                      fontSize:
-                                                          lyricsPageTranslationFontSize(
-                                                              lyricSize,
-                                                              active: active),
-                                                      height: 1.2,
-                                                      color: active
-                                                          ? lyricBright
-                                                              .withValues(
-                                                                  alpha: 0.86)
-                                                          : lyricDim)),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              );
-                            },
-                          ),
+                    child: Center(
+                      child: hasOnlineActions
+                          ? Text(
+                              qualityShortLabel(effectiveQualityBr(
+                                  settings.qualityBr,
+                                  isVip: isVip)),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: lyricBright.withValues(alpha: 0.66),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 42,
+                    child: Text(formatDuration(total),
+                        textAlign: TextAlign.right, style: timeStyle),
                   ),
                 ],
               ),
             ),
           ],
-        ),
+        );
+      },
+    );
+    final transportRow = SizedBox(
+      height: 58,
+      child: Row(
+        children: [
+          _dockIcon(
+            icon: _dockPlayModeIcon(player.playMode),
+            tooltip: _dockPlayModeLabel(player.playMode),
+            size: 22,
+            color: iconColor,
+            onTap: player.cyclePlayMode,
+          ),
+          const Spacer(),
+          _dockIcon(
+            icon: Icons.skip_previous_rounded,
+            tooltip: '上一首',
+            size: 32,
+            onTap: player.previous,
+          ),
+          const SizedBox(width: 10),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: player.toggle,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: AppCurve.decelerate,
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.10),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.12),
+                ),
+              ),
+              child: Icon(
+                player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                size: 34,
+                color: lyricBright,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          _dockIcon(
+            icon: Icons.skip_next_rounded,
+            tooltip: '下一首',
+            size: 32,
+            onTap: player.next,
+          ),
+          const Spacer(),
+          _dockIcon(
+            icon: Icons.queue_music_rounded,
+            tooltip: '播放列表',
+            size: 22,
+            color: iconColor,
+            onTap: () => showPlayQueue(context),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      color: deepBase,
+      padding: EdgeInsets.fromLTRB(16, 2, 16, 6 + bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          actionRow,
+          progressRow,
+          transportRow,
+        ],
       ),
     );
   }
@@ -2668,28 +2965,19 @@ class _UnsyncedLyrics extends StatelessWidget {
           ],
         ),
         Expanded(
-          child: ShaderMask(
-            shaderCallback: (rect) => const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Colors.transparent, Colors.white, Colors.white],
-              stops: [0.0, 0.06, 1.0],
-            ).createShader(rect),
-            blendMode: BlendMode.dstIn,
-            child: ListView.builder(
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(56, 24, 56, 48),
-              itemCount: lines.length,
-              itemBuilder: (context, i) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Text(
-                  lines[i],
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: fontSize,
-                    height: 1.5,
-                    color: scheme.onSurfaceVariant,
-                  ),
+          child: ListView.builder(
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(56, 24, 56, 48),
+            itemCount: lines.length,
+            itemBuilder: (context, i) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                lines[i],
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: fontSize,
+                  height: 1.5,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
             ),
