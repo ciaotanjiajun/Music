@@ -58,6 +58,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void _showAudioCacheSheet(BuildContext context, AppSettings api) {
     showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (sheetCtx) => ListenableBuilder(
         listenable: AudioCacheService.instance,
@@ -594,6 +595,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void _showUpdateChannelSheet(BuildContext context, AppSettings api) {
     showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (sheetContext) {
         final scheme = Theme.of(sheetContext).colorScheme;
@@ -675,6 +677,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final selected = effectiveQualityBr(api.qualityBr, isVip: isVip);
     showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
         child: Padding(
@@ -748,6 +751,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final api = context.read<MusicSource>();
     showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (_) => FractionallySizedBox(

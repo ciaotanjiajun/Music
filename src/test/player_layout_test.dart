@@ -623,7 +623,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('完整歌词页：译文与罗马音互斥，译/音胶囊二选一', (tester) async {
+  testWidgets('完整歌词页：译文与罗马音互斥，「译」「音」胶囊二选一且无斜杠', (tester) async {
     final api = _FakeSource();
     final player = PlayerController(api);
     final lyric = LyricController(api, player);
@@ -695,7 +695,8 @@ void main() {
     expect(pillBg('lyrics-yinyi-toggle-translation'), Colors.transparent);
     expect(pillBg('lyrics-yinyi-toggle-romaji'), Colors.transparent);
 
-    // 点「译」开启译文：官方样式为单颗「译/音」胶囊，仅当前项高亮。
+    // 点「译」开启译文：单颗胶囊内「译」「音」并列，中间不放斜杠，仅当前项高亮。
+    expect(find.text('/'), findsNothing);
     await tester.tap(
         find.byKey(const ValueKey('lyrics-yinyi-toggle-translation')));
     await tester.pump(const Duration(milliseconds: 300));

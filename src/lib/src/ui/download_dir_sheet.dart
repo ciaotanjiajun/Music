@@ -187,8 +187,8 @@ class _DownloadDirSheetState extends State<_DownloadDirSheet> {
                 decoration: InputDecoration(
                   labelText: '文件夹路径',
                   hintText: Platform.isAndroid
-                      ? '/storage/emulated/0/Music/音乐下载'
-                      : r'D:\Music\音乐下载',
+                      ? '/storage/emulated/0/Music'
+                      : r'C:\Users\<用户名>\Music',
                   prefixIcon: const Icon(Icons.folder_outlined),
                   border: const OutlineInputBorder(),
                 ),

@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
+import '../framework/platform/platform_shell.dart';
 import '../framework/source/music_source.dart';
 import '../library/download_http.dart';
 import '../library/download_metadata.dart';
@@ -39,8 +39,8 @@ class DownloadTask {
       status == DownloadStatus.error || status == DownloadStatus.canceled;
 }
 
-/// 下载管理：把在线歌曲保存到本地目录（桌面默认「用户\音乐\音乐下载」，
-/// Android 默认应用专属外部目录 Android/data/<包名>/files/Music/音乐下载），
+/// 下载管理：把在线歌曲保存到本地目录（桌面默认「系统用户\Music」，
+/// Android 默认公共存储 `/storage/emulated/0/Music`），
 /// 该目录在本地曲库默认扫描范围内，下载完成自动出现在本地曲库）。
 ///
 /// 续91：底层走 [HttpFileDownloader]（`.part` 原子落盘、四道超时、取消、
@@ -61,56 +61,64 @@ class DownloadManager extends ChangeNotifier {
   /// 当前正在排队或下载的任务数。
   int get activeCount => tasks.where((t) => t.isActive).length;
 
+  /// 当前平台默认下载目录：系统用户的 Music 文件夹。
   static String defaultDir() {
+    if (Platform.isAndroid) return '/storage/emulated/0/Music';
     final env = Platform.environment;
     final home = env['USERPROFILE'] ?? env['HOME'] ?? Directory.current.path;
-    final sep = Platform.pathSeparator;
-    return [home, 'Music', '音乐下载'].join(sep);
+    return [home, 'Music'].join(Platform.pathSeparator);
   }
 
-  /// 当前平台默认下载目录。
-  ///
-  /// Android 的 HOME / 当前目录不是可写目录，必须走 path_provider 的应用专属
-  /// 外部目录（无需存储写权限）；桌面仍沿用 `[defaultDir]`。
-  static Future<String> resolveDefaultDir() async {
-    final sep = Platform.pathSeparator;
-    if (Platform.isAndroid) {
-      try {
-        final ext = await getExternalStorageDirectory();
-        if (ext != null && ext.path.isNotEmpty) {
-          return [ext.path, 'Music', '音乐下载'].join(sep);
-        }
-      } catch (_) {}
-      try {
-        final docs = await getApplicationDocumentsDirectory();
-        if (docs.path.isNotEmpty) {
-          return [docs.path, '音乐下载'].join(sep);
-        }
-      } catch (_) {}
+  /// 历史默认目录（桌面 `用户\Music\音乐下载`；Android 旧版还有应用专属
+  /// 外部目录与 `/Music/音乐下载`）。仅用于把未自定义过的旧默认值迁移到
+  /// 新的系统 Music 目录，用户手动选过的自定义目录不受影响。
+  static String legacyDefaultDir() {
+    final env = Platform.environment;
+    final home = env['USERPROFILE'] ?? env['HOME'] ?? Directory.current.path;
+    return [home, 'Music', '音乐下载'].join(Platform.pathSeparator);
+  }
+
+  static bool isLegacyDefaultPath(String saved) {
+    if (saved == legacyDefaultDir()) return true;
+    if (!Platform.isAndroid) return false;
+    final s = saved.replaceAll('\\', '/').toLowerCase();
+    return s.endsWith('/android/data/com.rinagi.music/files/music/音乐下载') ||
+        s == '/music/音乐下载';
+  }
+
+  /// 当前平台默认下载目录（Android 为公共 Music 文件夹）。
+  static Future<String> resolveDefaultDir() async => defaultDir();
+
+  /// Android 写公共 Music 目录前确认「所有文件访问权限」；需要时拉起系统
+  /// 授权页并返回最终结果。其它平台或应用专属目录直接放行。
+  Future<bool> ensureWritableAccess() async {
+    if (!Platform.isAndroid) return true;
+    final lower = _dir.replaceAll('\\', '/').toLowerCase();
+    final needsAllFiles = lower.startsWith('/storage/') &&
+        !lower.contains('/android/data/') &&
+        !lower.contains('/android/obb/');
+    if (!needsAllFiles) return true;
+    try {
+      final shell = PlatformShell.instance;
+      if (await shell.hasAllFilesAccess()) return true;
+      return await shell.requestAllFilesAccess();
+    } catch (_) {
+      return false;
     }
-    return defaultDir();
   }
 
   Future<void> init() async {
     final prefs = ProfileStore.instance;
     final saved = prefs.getString(_prefsKey)?.trim();
-    final legacy = defaultDir();
-    // 已保存有效目录就零等待直接用：Android 的 path_provider 是平台通道，
-    // 每次启动都 await 会让首屏多等一拍；只有首次启动或需迁移旧路径才解析。
+    // 已保存且不是历史默认值：零等待直接使用（保留用户手动选过的目录）。
     if (saved != null &&
         saved.isNotEmpty &&
-        !(Platform.isAndroid && saved == legacy)) {
+        !isLegacyDefaultPath(saved)) {
       _dir = saved;
       notifyListeners();
       return;
     }
-    final resolvedDefault = await resolveDefaultDir();
-    var target = (saved == null || saved.isEmpty) ? resolvedDefault : saved;
-    // Android 旧版本把 HOME/当前目录拼成不可写路径（如 /Music/音乐下载），
-    // 历史保存值直接迁移到新的应用专属目录。
-    if (Platform.isAndroid && target == legacy) {
-      target = resolvedDefault;
-    }
+    final target = await resolveDefaultDir();
     _dir = target;
     if (saved != target) {
       await prefs.setString(_prefsKey, target);

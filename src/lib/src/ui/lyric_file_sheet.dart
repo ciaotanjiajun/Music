@@ -25,6 +25,7 @@ Future<void> showLyricFileSheet(BuildContext context, Song song) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: true,
     builder: (ctx) => LyricFileSheet(
       songName: song.name,

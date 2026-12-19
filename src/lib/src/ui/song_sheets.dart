@@ -55,6 +55,7 @@ void showSongActions(BuildContext context, Song song,
   }
   showModalBottomSheet<void>(
     context: context,
+    useSafeArea: true,
     showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
       child: SingleChildScrollView(
@@ -118,9 +119,19 @@ void showSongActions(BuildContext context, Song song,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontSize: 11, color: scheme.onSurfaceVariant)),
-                onTap: () {
+                onTap: () async {
                   Navigator.of(sheetCtx).pop();
                   final api = context.read<MusicSource>();
+                  final ok =
+                      await DownloadManager.instance.ensureWritableAccess();
+                  if (!context.mounted) return;
+                  if (!ok) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text(
+                          '未授予「所有文件访问权限」| 无法保存到系统 Music 文件夹，请授权后重试或在设置里更改下载位置'),
+                    ));
+                    return;
+                  }
                   DownloadManager.instance.enqueue(song, api);
                   ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text('已加入下载队列：${song.name}')));
@@ -212,6 +223,7 @@ void showSongInfo(BuildContext context, Song song) {
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: true,
     builder: (_) => _SongInfoSheet(song: song),
   );
@@ -472,6 +484,7 @@ void showAddToPlaylist(BuildContext context, Song song) =>
 void showAddToPlaylistSongs(BuildContext context, List<Song> songs) {
   showModalBottomSheet<void>(
     context: context,
+    useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (_) => FractionallySizedBox(

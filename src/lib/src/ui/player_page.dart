@@ -2842,24 +2842,9 @@ class _LyricsPageState extends State<_LyricsPage> {
                 onTap: onTranslationTap,
               ),
             if (hasTranslation && hasRomaji)
-              // 斜杠固定 12×26 居中，与两侧 30×26 字形盒等轴对齐；
-              // 无论激活哪一侧，两段与斜杠的左右留白都完全对称。
-              SizedBox(
-                width: 12,
-                height: 26,
-                child: Center(
-                  child: Text(
-                    '/',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.0,
-                      fontWeight: FontWeight.w500,
-                      color: lyricDim.withValues(alpha: 0.72),
-                    ),
-                  ),
-                ),
-              ),
+              // 两段之间只留 2dp 呼吸位，不放斜杠；激活项以实心胶囊高亮，
+              // 两字等宽等高，整体保持单颗胶囊的官方体量。
+              const SizedBox(width: 2, height: 26),
             if (hasRomaji)
               glyph(
                 keySuffix: 'romaji',

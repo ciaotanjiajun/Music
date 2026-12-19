@@ -31,6 +31,7 @@ Future<void> showLocalTrackMenu(
   final scheme = Theme.of(context).colorScheme;
   final action = await showModalBottomSheet<String>(
     context: context,
+    useSafeArea: true,
     showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
       child: SingleChildScrollView(
@@ -382,6 +383,7 @@ Future<Object?> _pickPlaylistSheet(
   final text = Theme.of(context).textTheme;
   return showModalBottomSheet<Object>(
     context: context,
+    useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheetCtx) => FractionallySizedBox(
