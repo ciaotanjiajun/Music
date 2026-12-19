@@ -422,7 +422,7 @@ class _AudiobookTabState extends State<_AudiobookTab>
                     for (final p in _playlists) _playlistTile(p),
                   ],
                   if (_radios.isNotEmpty) ...[
-                    const SizedBox(height: 12),
+                    if (_playlists.isNotEmpty) const SizedBox(height: 12),
                     const _SectionTitle('电台 / 播客'),
                     for (final r in _radios) _radioTile(r),
                   ],
@@ -435,46 +435,52 @@ class _AudiobookTabState extends State<_AudiobookTab>
   }
 
   Widget _playlistTile(Playlist p) {
-    return Card(
-      child: ListTile(
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: sourceImage(p.coverUrl,
-              width: 56,
-              height: 56,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.menu_book_rounded, size: 32)),
-        ),
-        title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text('${p.trackCount} 首 | ${p.creatorName}',
-            maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => PlaylistDetailPage(playlist: p)),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Card(
+        child: ListTile(
+          leading: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: sourceImage(p.coverUrl,
+                width: 56,
+                height: 56,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) =>
+                    const Icon(Icons.menu_book_rounded, size: 32)),
+          ),
+          title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text('${p.trackCount} 首 | ${p.creatorName}',
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => PlaylistDetailPage(playlist: p)),
+          ),
         ),
       ),
     );
   }
 
   Widget _radioTile(SourcePodcastShow r) {
-    return Card(
-      child: ListTile(
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: sourceImage(r.coverUrl,
-              width: 56,
-              height: 56,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.podcasts_rounded, size: 32)),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Card(
+        child: ListTile(
+          leading: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: sourceImage(r.coverUrl,
+                width: 56,
+                height: 56,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) =>
+                    const Icon(Icons.podcasts_rounded, size: 32)),
+          ),
+          title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle:
+              Text(r.description, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => _openRadio(r.id, r.name),
         ),
-        title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle:
-            Text(r.description, maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: () => _openRadio(r.id, r.name),
       ),
     );
   }

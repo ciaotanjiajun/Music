@@ -2958,11 +2958,14 @@ class _LyricsPageState extends State<_LyricsPage> {
               ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.only(top: 2, bottom: 4),
-            child: Row(
+          // 官方布局：译/音胶囊独立居中一行，歌词偏移在左、播放列表在右，
+          // 三者互不挤占；没有译文/音译时中间留白，两侧控件仍保持对称。
+          SizedBox(
+            height: 40,
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                if (hasTranslation || hasAnyRomaji) ...[
+                if (hasTranslation || hasAnyRomaji)
                   _lyricModePill(
                     scheme: scheme,
                     keyName: 'lyrics-yinyi-toggle',
@@ -2978,30 +2981,39 @@ class _LyricsPageState extends State<_LyricsPage> {
                       settings.setShowRomaji(!roOn);
                     },
                   ),
-                  const SizedBox(width: 8),
-                ],
-                ListenableBuilder(
-                  listenable: lyric,
-                  builder: (context, _) => TextButton(
-                    onPressed: () => showLyricOffsetSheet(context, lyric),
-                    style: TextButton.styleFrom(
-                      foregroundColor: lyricBright.withValues(alpha: 0.84),
-                      minimumSize: const Size(0, 32),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: const TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w500),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: ListenableBuilder(
+                      listenable: lyric,
+                      builder: (context, _) => TextButton(
+                        onPressed: () => showLyricOffsetSheet(context, lyric),
+                        style: TextButton.styleFrom(
+                          foregroundColor: lyricBright.withValues(alpha: 0.84),
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: const TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.w500),
+                        ),
+                        child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
+                      ),
                     ),
-                    child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
                   ),
                 ),
-                const Spacer(),
-                _headerIcon(
-                  icon: Icons.queue_music_rounded,
-                  tooltip: '播放列表',
-                  color: lyricBright.withValues(alpha: 0.80),
-                  size: 20,
-                  onTap: () => showPlayQueue(context),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: _headerIcon(
+                      icon: Icons.queue_music_rounded,
+                      tooltip: '播放列表',
+                      color: lyricBright.withValues(alpha: 0.80),
+                      size: 20,
+                      onTap: () => showPlayQueue(context),
+                    ),
+                  ),
                 ),
               ],
             ),

@@ -45,6 +45,16 @@ class HostMusicSource implements MusicSource {
       _require().searchTracks(keyword, limit: limit, offset: offset);
 
   @override
+  Future<SourcePage<SourceArtist>> searchArtists(String keyword,
+          {int limit = 30, int offset = 0}) =>
+      _require().searchArtists(keyword, limit: limit, offset: offset);
+
+  @override
+  Future<SourcePage<SourceUserInfo>> searchUsers(String keyword,
+          {int limit = 30, int offset = 0}) =>
+      _require().searchUsers(keyword, limit: limit, offset: offset);
+
+  @override
   Future<List<Song>> dailySongs() => _require().dailySongs();
 
   @override
@@ -67,6 +77,9 @@ class HostMusicSource implements MusicSource {
   @override
   Future<SourceLyric> lyric(int id, {bool withRomaji = false}) =>
       _require().lyric(id, withRomaji: withRomaji);
+
+  @override
+  Future<SourceMv> mvDetail(int id) => _require().mvDetail(id);
 
   @override
   Future<void> fmTrash(int id) => _require().fmTrash(id);

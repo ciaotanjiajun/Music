@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import 'mv_player.dart';
 
 /// 曲目标签（原曲 / VIP / SQ / Hi-Res）——参考网易云在歌名旁挂的小标。
 ///
@@ -81,6 +82,52 @@ class SongTags extends StatelessWidget {
   }
 }
 
+/// 歌名旁的小「MV」徽标：可点击直接打开该曲 MV。
+class MvBadge extends StatelessWidget {
+  const MvBadge({super.key, required this.song});
+
+  final Song song;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Tooltip(
+        message: '观看 MV',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => playSongMv(context, song),
+          child: Container(
+            height: 16,
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: scheme.primaryContainer,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              'MV',
+              maxLines: 1,
+              textAlign: TextAlign.center,
+              textHeightBehavior: const TextHeightBehavior(
+                leadingDistribution: TextLeadingDistribution.even,
+              ),
+              style: TextStyle(
+                fontSize: 9.5,
+                height: 1.0,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.2,
+                color: scheme.onPrimaryContainer,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 歌名 + 标签的一行式标题：列表、播放页共用，避免每处再拼一遍。
 ///
 /// 标签排在歌名**后面**并跟随基线；歌名过长时先省略歌名，标签始终可读。
@@ -107,13 +154,14 @@ class SongTitle extends StatelessWidget {
       textAlign: textAlign,
       style: style,
     );
-    if (song.tags.isEmpty) return name;
+    if (song.tags.isEmpty && song.mvId <= 0) return name;
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Flexible(child: name),
         SongTags(song: song),
+        if (song.mvId > 0) MvBadge(song: song),
       ],
     );
   }

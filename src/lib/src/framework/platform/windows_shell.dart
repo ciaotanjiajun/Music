@@ -39,6 +39,24 @@ class WindowsShell extends PlatformShell {
   bool get hasSystemIdle => windowsShellSupported;
 
   @override
+  Future<bool> openMvVideo({
+    required String url,
+    required String title,
+  }) async {
+    if (url.trim().isEmpty) return false;
+    try {
+      await Process.start(
+        'rundll32.exe',
+        ['url.dll,FileProtocolHandler', url],
+        mode: ProcessStartMode.detached,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   bool singleInstance() => RustCore.shellSingleInstance();
 
   @override

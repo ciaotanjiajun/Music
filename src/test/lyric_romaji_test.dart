@@ -47,8 +47,20 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final s = AppSettings.instance;
     await s.load();
-    expect(s.showTranslation, isTrue);
+    expect(s.showTranslation, isFalse);
     expect(s.showRomaji, isFalse);
+    // 所有带开关的效果默认关闭，不替用户提前打开。
+    expect(s.smartFade, isFalse);
+    expect(s.fadeInOut, isFalse);
+    expect(s.floatLyric, isFalse);
+    expect(s.floatShowSub, isFalse);
+    expect(s.floatOnTop, isFalse);
+    expect(s.floatLocked, isFalse);
+    expect(s.monet, isFalse);
+    expect(s.coverSpin, isFalse);
+    expect(s.closeToTray, isFalse);
+    expect(s.audioCacheEnabled, isFalse);
+    expect(s.simultaneousPlayback, isFalse);
 
     await s.setShowRomaji(true);
     expect(s.showRomaji, isTrue);

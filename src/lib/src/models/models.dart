@@ -24,6 +24,9 @@ class Song {
   /// 专辑 id（供「查看专辑」跳转；0 表示未知）。
   final int albumId;
 
+  /// 网易云 MV id（0 表示无 MV；仅在线源提供）。
+  final int mvId;
+
   /// 本地文件路径（本地曲库用，非空表示直接播本地文件）。
   final String? filePath;
 
@@ -45,6 +48,7 @@ class Song {
     required this.durationMs,
     this.artistIds = const [],
     this.albumId = 0,
+    this.mvId = 0,
     this.filePath,
     this.sourceId = '',
     this.tags = const [],
@@ -59,6 +63,7 @@ class Song {
         durationMs: durationMs,
         artistIds: artistIds,
         albumId: albumId,
+        mvId: mvId,
         filePath: filePath,
         sourceId: sourceId,
         tags: tags,
@@ -101,6 +106,7 @@ class Song {
       albumId: (json['albumId'] as num?)?.toInt() ?? 0,
       coverUrl: _firstNonEmpty([json['coverUrl'], json['albumCoverUrl']]),
       durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      mvId: (json['mvId'] as num?)?.toInt() ?? 0,
       tags: _parseTags(json['tags']),
     );
   }
@@ -129,6 +135,7 @@ class Song {
         'albumName': album,
         'coverUrl': coverUrl,
         'durationMs': durationMs,
+        'mvId': mvId,
       };
 }
 

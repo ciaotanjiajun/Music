@@ -13,6 +13,7 @@ import 'src/framework/source/music_source.dart';
 import 'src/framework/source/host_music_source.dart';
 import 'src/library/encrypted_audio.dart';
 import 'src/library/keyboard_shortcuts.dart';
+import 'src/library/library_service.dart';
 import 'src/library/open_paths.dart';
 import 'src/library/play_mode.dart';
 import 'src/services/app_settings.dart';
@@ -141,6 +142,11 @@ Future<void> main(List<String> args) async {
     _openLog('plugins: active=${host.active?.id ?? '-'} online=$online');
   });
   await DownloadManager.instance.init(); // 下载目录设置。
+  if (io.Platform.isAndroid) {
+    // Android 下载保存在应用专属外部目录，作为本地曲库的平台内部扫描根，
+    // 下载完成后自动出现在本地曲库。
+    LibraryService.instance.addPlatformRoot(DownloadManager.instance.dir);
+  }
   // 在线歌曲自动缓存索引改到首帧后后台加载（见 runApp 之后），不阻塞进入首页。
   // 桌面壳层：托盘图标 + 关闭到托盘（关窗后音乐继续播，媒体会话不消失）。
   PlatformShell.instance.start(closeToTray: AppSettings.instance.closeToTray);
