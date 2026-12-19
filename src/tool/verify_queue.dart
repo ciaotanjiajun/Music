@@ -193,9 +193,9 @@ void main() {
   // 提示文案（两个入口共用，不各自拼一套）
   check('notice.none', queueAppendNotice(added: 0, skipped: 2) == '已在播放队列中');
   check('notice.one', queueAppendNotice(added: 1) == '已添加到播放队列');
-  check('notice.many', queueAppendNotice(added: 2) == '已添加到播放队列（2 首）');
+  check('notice.many', queueAppendNotice(added: 2) == '已添加到播放队列 | 2 首');
   check('notice.manySkipped',
-      queueAppendNotice(added: 2, skipped: 1) == '已添加到播放队列（2 首），1 首已在队列中');
+      queueAppendNotice(added: 2, skipped: 1) == '已添加到播放队列 | 2 首，1 首已在队列中');
   check('notice.oneSkipped',
       queueAppendNotice(added: 1, skipped: 2) == '已添加到播放队列，2 首已在队列中');
   check('notice.startedOne',
@@ -203,7 +203,7 @@ void main() {
   check(
       'notice.startedManySkipped',
       queueAppendNotice(added: 3, skipped: 1, started: true) ==
-          '已加入播放队列并开始播放（3 首），1 首已在队列中');
+          '已加入播放队列并开始播放 | 3 首，1 首已在队列中');
 
   // ------------------------------------------------ 清空队列撤销（续88）
   final noneSnap = captureQueueClear<String>(const [], -1);
@@ -270,7 +270,7 @@ void main() {
   check('clear.restore.orderKept', restored.items.join() == 'ABCD',
       restored.items.join());
   check('clear.restore.indexKept', restored.index == 2, '${restored.index}');
-  check('clear.restore.message', restored.message == '已恢复播放队列（4 首）',
+  check('clear.restore.message', restored.message == '已恢复播放队列 | 4 首',
       restored.message);
   restored.items.add('Z');
   check('clear.restore.newListNotSnapshot', snap.items.join() == 'ABCD',
@@ -309,13 +309,13 @@ void main() {
       secondRestore.restored && secondRestore.items.join() == '第一首第二首第三首');
 
   // 提示文案。
-  check('clear.notice.zero', queueClearedNotice(0) == '已清空播放队列（0 首）');
-  check('clear.notice.one', queueClearedNotice(1) == '已清空播放队列（1 首）');
-  check('clear.notice.many', queueClearedNotice(8) == '已清空播放队列（8 首）');
-  check('clear.notice.neg', queueClearedNotice(-2) == '已清空播放队列（0 首）');
-  check('restore.notice.zero', queueRestoredNotice(0) == '已恢复播放队列（0 首）');
-  check('restore.notice.three', queueRestoredNotice(3) == '已恢复播放队列（3 首）');
-  check('restore.notice.neg', queueRestoredNotice(-1) == '已恢复播放队列（0 首）');
+  check('clear.notice.zero', queueClearedNotice(0) == '已清空播放队列 | 0 首');
+  check('clear.notice.one', queueClearedNotice(1) == '已清空播放队列 | 1 首');
+  check('clear.notice.many', queueClearedNotice(8) == '已清空播放队列 | 8 首');
+  check('clear.notice.neg', queueClearedNotice(-2) == '已清空播放队列 | 0 首');
+  check('restore.notice.zero', queueRestoredNotice(0) == '已恢复播放队列 | 0 首');
+  check('restore.notice.three', queueRestoredNotice(3) == '已恢复播放队列 | 3 首');
+  check('restore.notice.neg', queueRestoredNotice(-1) == '已恢复播放队列 | 0 首');
 
   // ------------------------------------------------ 清除已播（续89）
   final emptyTrimSource = <String>[];

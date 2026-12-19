@@ -95,10 +95,10 @@ const String queueRestoreBlockedNotice = '队列已有内容，未撤销清空';
 
 String queueClearedNotice(int count) {
   final n = count < 0 ? 0 : count;
-  return '已清空播放队列（$n 首）';
+  return '已清空播放队列 | $n 首';
 }
 
 String queueRestoredNotice(int count) {
   final n = count < 0 ? 0 : count;
-  return '已恢复播放队列（$n 首）';
+  return '已恢复播放队列 | $n 首';
 }

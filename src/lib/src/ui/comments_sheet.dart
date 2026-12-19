@@ -424,7 +424,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
                   children: [
                     Expanded(
                       child: Text(
-                        _total > 0 ? '评论（$_total）' : '评论 | ${widget.title}',
+                        _total > 0 ? '评论 | $_total' : '评论 | ${widget.title}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

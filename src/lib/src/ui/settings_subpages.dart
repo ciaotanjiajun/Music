@@ -307,7 +307,7 @@ class _FloatStylePanel extends StatelessWidget {
           ),
           SettingsSwitchRow(
             icon: Icons.subtitles_rounded,
-            title: '显示副行（译文 / 歌手）',
+            title: '显示副行 | 译文 / 歌手',
             value: api.floatShowSub,
             onChanged: (v) async {
               await api.setFloatShowSub(v);
@@ -326,7 +326,7 @@ class _FloatStylePanel extends StatelessWidget {
             ),
           SettingsSwitchRow(
             icon: Icons.lock_outline_rounded,
-            title: android ? '锁定位置（触摸穿透）' : '锁定位置（鼠标穿透）',
+            title: android ? '锁定位置 | 触摸穿透' : '锁定位置 | 鼠标穿透',
             value: api.floatLocked,
             onChanged: (v) async {
               await api.setFloatLocked(v);

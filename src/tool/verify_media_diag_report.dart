@@ -118,12 +118,12 @@ void main() {
   check('empty.notReady', empty.contains('会话就绪: 否 (ready=0)'));
   check('empty.hrZero', empty.contains('最近 HRESULT: 0x00000000'));
   check('empty.countsZero', empty.contains('上报成功/失败: 0 / 0'));
-  check('empty.songNone', empty.contains('歌名: （无）') &&
-      empty.contains('歌手: （无）') &&
-      empty.contains('专辑: （无）') &&
-      empty.contains('时长: （无）') &&
-      empty.contains('封面地址: （无）'));
-  check('empty.logNone', empty.contains('[smtc.log 尾部 0 行]\n（无日志）\n'));
+  check('empty.songNone', empty.contains('歌名: 无') &&
+      empty.contains('歌手: 无') &&
+      empty.contains('专辑: 无') &&
+      empty.contains('时长: 无') &&
+      empty.contains('封面地址: 无'));
+  check('empty.logNone', empty.contains('[smtc.log 尾部 0 行]\n无日志\n'));
 
   stdout.writeln(_fail == 0
       ? '\nALL DONE  PASS=$_pass'

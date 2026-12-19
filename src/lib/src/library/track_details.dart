@@ -77,7 +77,7 @@ String formatSampleRate(int hz) {
 String formatChannelCount(int channels) {
   if (channels <= 0) return '—';
   if (channels == 1) return '单声道';
-  if (channels == 2) return '立体声（2 声道）';
+  if (channels == 2) return '立体声 | 2 声道';
   return '$channels 声道';
 }
 

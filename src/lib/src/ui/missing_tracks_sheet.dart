@@ -445,7 +445,7 @@ class _MissingRow extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(
-          dir.isEmpty ? '（没有目录信息）' : dir,
+          dir.isEmpty ? '没有目录信息' : dir,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 11),

@@ -71,8 +71,8 @@ void main() {
   check('time.negative', formatAbTime(-5) == '0:00');
   check('summary.empty', abSummary(null, null) == '未设置片段');
   check('summary.onlyA', abSummary(5000, null) == 'A 0:05 | 等待设置 B 点');
-  check('summary.full', abSummary(5000, 17500) == 'A 0:05 → B 0:17（12.5 秒）');
-  check('summary.oneSecond', abSummary(0, 1000) == 'A 0:00 → B 0:01（1.0 秒）');
+  check('summary.full', abSummary(5000, 17500) == 'A 0:05 → B 0:17 | 12.5 秒');
+  check('summary.oneSecond', abSummary(0, 1000) == 'A 0:00 → B 0:01 | 1.0 秒');
   check('consts', kAbRepeatMinGapMs == 1000 && kAbRepeatLoopGuardMs == 350);
 
   stdout.writeln(_fail == 0

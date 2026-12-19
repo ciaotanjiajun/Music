@@ -178,6 +178,10 @@ class HostMusicSource implements MusicSource {
       _require().subscribedPodcasts(limit: limit, offset: offset);
 
   @override
+  Future<List<SourcePodcastEpisode>> recentPodcastVoices({int limit = 50}) =>
+      _require().recentPodcastVoices(limit: limit);
+
+  @override
   Future<SourceAccount> account() => _require().account();
 
   @override

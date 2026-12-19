@@ -126,7 +126,7 @@ class LocalArtistPage extends StatelessWidget {
           ],
           Row(
             children: [
-              Text('歌曲（${songs.length} 首）', style: text.titleSmall),
+              Text('歌曲 | ${songs.length} 首', style: text.titleSmall),
             ],
           ),
           const SizedBox(height: 4),

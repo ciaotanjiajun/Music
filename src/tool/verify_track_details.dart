@@ -96,7 +96,7 @@ void main() {
   // 声道
   _check('channels 0', formatChannelCount(0) == '—');
   _check('channels 1', formatChannelCount(1) == '单声道');
-  _check('channels 2', formatChannelCount(2) == '立体声（2 声道）');
+  _check('channels 2', formatChannelCount(2) == '立体声 | 2 声道');
   _check('channels 6', formatChannelCount(6) == '6 声道');
 
   // 扩展名
@@ -147,7 +147,7 @@ void main() {
   _check('完整曲目格式', file[0].label == '格式' && file[0].value == 'FLAC');
   _check('完整曲目码率', file[1].label == '码率' && file[1].value == '890 kbps');
   _check('完整曲目采样率', file[2].value == '44.1 kHz');
-  _check('完整曲目声道', file[3].value == '立体声（2 声道）');
+  _check('完整曲目声道', file[3].value == '立体声 | 2 声道');
   _check('完整曲目大小', file[4].value == '4.6 MB');
   _check(
       '完整曲目修改时间',

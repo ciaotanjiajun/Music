@@ -527,6 +527,11 @@ abstract interface class MusicSource {
     int offset = 0,
   });
 
+  /// 当前登录账号最近听过的声音 / 有声书（「我的听书」）。
+  Future<List<SourcePodcastEpisode>> recentPodcastVoices({
+    int limit = 50,
+  });
+
   // ------------------------------------------------------------ 账号 / 社交
 
   /// 插件本地是否保存着登录会话（不联网）。

@@ -51,6 +51,7 @@ class _HomePageState extends State<HomePage> {
   static const _pluginPrefix = 'plugin:';
 
   String _tabKey = _localKey;
+  final PageController _page = PageController();
   final SwipeEdgeHandle _localTabs = SwipeEdgeHandle();
   int? _swipePointer;
   Offset? _swipeStart;
@@ -64,10 +65,37 @@ class _HomePageState extends State<HomePage> {
 
   StreamSubscription<List<PluginEntry>>? _pluginSub;
 
-  void _select(String key) => setState(() {
-        _tabKey = key;
-        _visited.add(key);
+  /// 与插件内二级页签一致的横滑过渡：点导航 / 横滑切大页签时，
+  /// PageView 用同一套 300ms、ease 曲线做水平推入，页面保活不重载。
+  void _select(String key) {
+    if (key == _tabKey) return;
+    final items = _buildNavItems(PluginHost.instance.ready);
+    final target = items.indexWhere((n) => n.key == key);
+    if (target < 0) return;
+    setState(() {
+      _tabKey = key;
+      _visited.add(key);
+    });
+    if (_page.hasClients) {
+      _page.animateToPage(
+        target,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.ease,
+      );
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _page.hasClients) _page.jumpToPage(target);
       });
+    }
+  }
+
+  void _syncPageToTab() {
+    if (!mounted || !_page.hasClients) return;
+    final items = _buildNavItems(PluginHost.instance.ready);
+    final target = items.indexWhere((n) => n.key == _tabKey);
+    if (target < 0) return;
+    if ((_page.page?.round() ?? 0) != target) _page.jumpToPage(target);
+  }
 
   void _selectRelative(int delta) {
     final items = _buildNavItems(PluginHost.instance.ready);
@@ -178,6 +206,7 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         if (!valid.contains(_tabKey)) _tabKey = _localKey;
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncPageToTab());
     });
   }
 
@@ -185,6 +214,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _pluginSub?.cancel();
     _updateTimer?.cancel();
+    _page.dispose();
     super.dispose();
   }
 
@@ -199,7 +229,7 @@ class _HomePageState extends State<HomePage> {
       if (seen == info.version) return;
       ProfileStore.instance.setString('app_update_seen', info.version);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        content: Text('发现新版本 ${info.version}（当前 ${AppVersion.full}）'),
+        content: Text('发现新版本 ${info.version} | 当前 ${AppVersion.full}'),
         duration: const Duration(seconds: 8),
         action: SnackBarAction(
           label: '查看',
@@ -314,8 +344,6 @@ class _HomePageState extends State<HomePage> {
   /// 内容区：顶栏 + 页面（+ 非紧凑布局里的迷你播放条）；页面受 maxWidth 约束居中留白。
   Widget _content(List<_NavItemData> navItems, List<PluginEntry> plugins,
       {bool showMiniPlayer = true}) {
-    final selected = navItems.indexWhere((n) => n.key == _tabKey);
-    final index = selected < 0 ? 0 : selected;
     return Column(
       children: [
         // 统一的顶栏：无侧栏时左侧给品牌标、右侧账号与定时入口。
@@ -349,15 +377,18 @@ class _HomePageState extends State<HomePage> {
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1080),
-                child: IndexedStack(
-                  index: index,
-                  children: [
-                    for (final item in navItems)
-                      KeyedSubtree(
-                        key: ValueKey('slot:${item.key}'),
-                        child: _pageFor(item, plugins),
-                      ),
-                  ],
+                child: ClipRect(
+                  child: PageView(
+                    controller: _page,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: [
+                      for (final item in navItems)
+                        KeepAlivePage(
+                          key: ValueKey('slot:${item.key}'),
+                          child: _pageFor(item, plugins),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -679,7 +710,7 @@ class _TopAccount extends StatelessWidget {
         final signInLabel = onlineName.isEmpty ? '登录账号' : '登录$onlineName账号';
         return Tooltip(
           message: phase == AuthPhase.offline
-              ? '离线（账号未确认）'
+              ? '离线 | 账号未确认'
               : (profile?.nickname ?? signInLabel),
           child: InkWell(
             customBorder: const CircleBorder(),

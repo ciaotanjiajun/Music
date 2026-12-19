@@ -734,7 +734,7 @@ class PluginHost {
   Future<void> _extract(File zip, Directory dest) async {
     final cmd = PlatformFacts.current().unzipCommand(zip.path, dest.path);
     if (cmd == null) {
-      throw StateError('当前平台没有内置解压能力（需要系统 unzip），无法安装插件包');
+      throw StateError('当前平台没有内置解压能力 | 需要系统 unzip，无法安装插件包');
     }
     final r = await Process.run(cmd.first, cmd.sublist(1));
     if (r.exitCode != 0) throw StateError('解压失败：${r.stderr}');

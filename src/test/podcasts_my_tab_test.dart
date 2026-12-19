@@ -12,6 +12,7 @@ import 'package:music/src/ui/podcasts_page.dart';
 class _PodcastSource implements MusicSource {
   bool loggedIn = false;
   int subscribedCalls = 0;
+  int recentVoiceCalls = 0;
 
   @override
   bool get hasSession => loggedIn;
@@ -59,6 +60,25 @@ class _PodcastSource implements MusicSource {
         name: '订阅的播客A',
         coverUrl: '',
         description: '每周聊点好玩的',
+      ),
+    ];
+  }
+
+  @override
+  Future<List<SourcePodcastEpisode>> recentPodcastVoices({int limit = 50}) async {
+    recentVoiceCalls += 1;
+    return const [
+      SourcePodcastEpisode(
+        song: Song(
+          id: 2001,
+          name: '第一章 听书继续',
+          artists: ['某主播'],
+          album: '我的听书A',
+          coverUrl: '',
+          durationMs: 1200000,
+        ),
+        showId: 88,
+        showName: '我的听书A',
       ),
     ];
   }
@@ -133,6 +153,45 @@ void main() {
     await tester.tap(find.text('订阅的播客A'));
     await tester.pumpAndSettle();
     expect(find.text('第一期节目'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('我的听书：未登录提示去登录，登录后展示最近听过的声音', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _PodcastSource();
+    final auth = AuthController(api);
+    final player = PlayerController(api);
+    addTearDown(auth.dispose);
+    addTearDown(player.dispose);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+          ChangeNotifierProvider<PlayerController>.value(value: player),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: PodcastsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('我的听书'), findsOneWidget);
+    await tester.tap(find.text('我的听书'));
+    await tester.pumpAndSettle();
+    expect(find.text('登录后查看我的听书'), findsOneWidget);
+    expect(api.recentVoiceCalls, 0);
+
+    api.loggedIn = true;
+    auth.profile =
+        const UserProfile(userId: 9, nickname: '我', avatarUrl: '', vipType: 0);
+    auth.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('第一章 听书继续'), findsOneWidget);
+    expect(find.textContaining('我的听书A'), findsOneWidget);
+    expect(api.recentVoiceCalls, greaterThanOrEqualTo(1));
     expect(tester.takeException(), isNull);
   });
 }

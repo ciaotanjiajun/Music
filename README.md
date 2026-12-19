@@ -23,7 +23,7 @@
     - [数据目录](#数据目录)
   - [下载与安装](#下载与安装)
     - [关于发布者与代码签名](#关于发布者与代码签名)
-  - [更新日志与版本通道](#更新日志与版本通道)
+  - [更新](#更新)
   - [编译与开发](#编译与开发)
     - [环境要求](#环境要求)
     - [常用命令](#常用命令)
@@ -45,7 +45,7 @@
 - **Material 3 Expressive 与莫奈取色**：按封面生成 Material 3 主题色，亮 / 暗双主题；统一的黑胶品牌标识（应用内 BrandMark、应用图标、Android 通知栏小图标三处同构）。
 - **Windows 系统集成**：系统媒体卡（SMTC）、全局媒体键、托盘常驻与关闭到托盘、单实例（第二次启动唤起窗口并转交音频文件）、桌面悬浮歌词（置顶、可拖动、悬停显示设置）、音频文件关联与默认播放器（`.mp3 .flac .wav .m4a .aac .ogg .opus .wma`）、键盘快捷键、媒体会话诊断页。
 - **Android 系统集成**：媒体会话 / 通知 / 前台服务、SAF 目录授权（`.js` 文件与音乐目录）、系统悬浮歌词（逐行卡拉 OK 高亮、可拖动）、「允许与其他应用同时播放」（音频焦点策略）、睡眠声音监测（智能关闭）。
-- **双通道更新（应用与插件共用）**：设置内可切换稳定版 / 测试版渠道；稳定版只接收正式 Release，测试版额外接收 Pre-release 预发布更新，应用与插件更新均遵循当前渠道。应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本，下载后按 `SHA256SUMS.txt` 校验再静默覆盖安装；启动 10 秒后静默检查一次，同一版本只提示一次。
+- **双通道更新（应用与插件共用）**：设置内可切换稳定版 | 测试版渠道；稳定版只接收正式版本，测试版可额外接收测试版更新，应用与插件更新均遵循当前渠道。应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本，下载后按 `SHA256SUMS.txt` 校验再静默覆盖安装；启动 10 秒后静默检查一次，同一版本只提示一次。
 
 ## 插件系统
 
@@ -62,7 +62,7 @@
 ### 安装与管理插件
 
 - 应用内插件页右上角「＋」：从 `.js` 文件导入（Android 走 SAF）、从网址安装；官方插件可在「官方插件」卡片一键安装 / 更新（源地址指向 `ciaotanjiajun/music-plugin-netease` 的最新 Release）；
-- 插件页支持禁用 / 启用、卸载、热更新与检查更新；插件更新同样遵守「设置 → 更新渠道」：稳定版只认正式 Release，测试版接收 Pre-release 预发布；
+- 插件页支持禁用 | 启用、卸载、热更新与检查更新；插件更新同样遵守「设置 → 更新渠道」：稳定版只接收正式版本，测试版可接收测试版更新；
 - 每个源独占 `<数据根>/plugins/<id>/` 文件夹（`plugin.js` / `manifest.json` / `state.json`），Windows 与 Android 完全同构；
 - 更新保留 `state.json`（登录态与插件数据）；卸载默认保留同目录状态，勾选清理数据才删除整个源目录；
 - 每个就绪插件在主导航（底部导航栏 / 侧栏 / 导航 rail）中独占一个一级入口，内部按能力生成页签；无插件时只有本地曲库与设置。
@@ -91,19 +91,14 @@
 ### 关于发布者与代码签名
 
 - **Windows**：安装包与 `music.exe` 的版本信息中，发布者（AppPublisher / CompanyName）为 `Rinagi`，版权为 `Copyright (C) 2026 Rinagi`。当前未购买商业 Authenticode 代码签名证书，安装包与 exe 均为未签名（NotSigned）状态——首次运行时 SmartScreen 会提示"Windows 已保护你的电脑"，点「更多信息 → 仍要运行」即可。
-- **Android**：release 构建使用正式 release keystore 签名（PKCS12，alias `music`，APK Signature Scheme v2），不使用 debug 签名兜底；`key.properties` 缺失时构建直接失败。证书主体：`CN=Rinagi, OU=Rinagi, O=Rinagi, L=Zhongshan, ST=Guangdong, C=CN`。
-- 2026-12-18 之前的历史版本曾使用 debug 签名或旧 `CN=Music` 证书签名，与当前证书不一致：已安装旧版的设备需**先卸载再安装**当前版本，之后即可直接覆盖升级。
-- 签名密钥、口令与 `key.properties` 备份在私有仓库 `ciaotanjiajun/music-secrets`，不随公开仓库分发。
+- **Android**：release 构建使用正式 keystore 签名（PKCS12，alias `music`，APK Signature Scheme v2），不使用 debug 签名兜底；`key.properties` 缺失时构建直接失败。
+- 早期版本曾使用不同签名证书，与当前证书不一致：已安装旧版的设备如需升级，建议先卸载再安装当前版本，之后即可直接覆盖升级。
 
-## 更新日志与版本通道
+## 更新
 
-各版本的详细更新说明见 GitHub [Releases](https://github.com/ciaotanjiajun/music/releases)，tag 即版本号。发布按稳定版 / 测试版分开：**正式版发普通 Release（Latest），测试版发 Pre-release**。
+各版本的更新内容与下载见 GitHub [Releases](https://github.com/ciaotanjiajun/music/releases)。
 
-- **正式版（稳定版渠道）**：版本号只有日期 `YYYY.MM.DD`（tag `vYYYY.MM.DD`），发布为普通 GitHub Release（非 prerelease，附安装包等资产，作为 Latest）；稳定版渠道的应用与插件更新只认正式 Release。
-- **测试版（debug）**：版本号在日期后加 `.N`（`YYYY.MM.DD.N`，tag `vYYYY.MM.DD.N`，N = 当天第几版，如 `.1` `.2`），发布为 **Pre-release**（`prerelease=true`，同样附构建资产，Releases 页带 Pre-release 标记，不影响 Latest）；测试版渠道的应用与插件更新会额外接收 Pre-release。
-- 关于页副标题直接标明当前通道，例如「版本 2026.12.19（正式版）」；「设置 → 更新渠道」可切换稳定版 / 测试版，应用与插件共用该设置。
-- Android versionCode = `YYYYMMDD × 100 + (debug ? N : 0)`：正式版 `2026121900`，同日测试版 `.1` = `2026121901`、`.10` = `2026121910`，两位序号也不与次日版本相撞，保证升级序号单调。
-- 更新检查只读取 GitHub Releases：稳定版渠道只认非 prerelease 的正式版；测试版渠道额外接收 Pre-release（含当天叠加的 `.N` 预发布）；正式版渠道忽略带 `.N` 的测试版 tag。
+「设置 → 更新渠道」可在稳定版与测试版之间切换，应用与插件共用该设置。稳定版仅接收正式版本；测试版可能包含尚未稳定的改动，会额外接收测试版更新。
 
 ## 编译与开发
 

@@ -85,7 +85,7 @@ String queueAppendNotice({
   bool started = false,
 }) {
   if (added <= 0) return '已在播放队列中';
-  final count = added == 1 ? '' : '（$added 首）';
+  final count = added == 1 ? '' : ' | $added 首';
   final skip = skipped > 0 ? '，$skipped 首已在队列中' : '';
   if (started) return '已加入播放队列并开始播放$count$skip';
   return '已添加到播放队列$count$skip';

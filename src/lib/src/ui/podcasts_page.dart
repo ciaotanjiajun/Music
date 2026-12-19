@@ -12,6 +12,7 @@ import 'playlist_detail_page.dart';
 
 /// 播客 / 听书页：
 /// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目；
+/// 「我的听书」= 当前登录账号最近听过的声音 / 有声书；
 /// 「我的播客」= 当前登录账号订阅的播客（官方播客页的订阅入口）。
 ///
 /// 2026-12-19：各二级页都保活（AutomaticKeepAliveClientMixin），来回横滑
@@ -28,7 +29,7 @@ class PodcastsPage extends StatefulWidget {
 
 class _PodcastsPageState extends State<PodcastsPage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tab = TabController(length: 3, vsync: this);
+  late final TabController _tab = TabController(length: 4, vsync: this);
 
   @override
   void initState() {
@@ -54,7 +55,7 @@ class _PodcastsPageState extends State<PodcastsPage>
           child: AnimatedBuilder(
             animation: _tab,
             builder: (context, _) => PageSubTabs(
-              labels: const ['播客', '听书', '我的播客'],
+              labels: const ['播客', '听书', '我的听书', '我的播客'],
               selected: _tab.index,
               onSelected: (i) => _tab.animateTo(i),
             ),
@@ -63,7 +64,12 @@ class _PodcastsPageState extends State<PodcastsPage>
         Expanded(
           child: TabBarView(
             controller: _tab,
-            children: const [_DjTab(), _AudiobookTab(), _MyPodcastsTab()],
+            children: [
+              const _DjTab(),
+              const _AudiobookTab(),
+              _MyBooksTab(onBrowse: () => _tab.animateTo(1)),
+              const _MyPodcastsTab(),
+            ],
           ),
         ),
       ],
@@ -570,6 +576,195 @@ class _PodcastSkeleton extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- 我的听书
+
+class _MyBooksTab extends StatefulWidget {
+  const _MyBooksTab({required this.onBrowse});
+
+  final VoidCallback onBrowse;
+
+  @override
+  State<_MyBooksTab> createState() => _MyBooksTabState();
+}
+
+class _MyBooksTabState extends State<_MyBooksTab>
+    with AutomaticKeepAliveClientMixin {
+  List<SourcePodcastEpisode> _items = [];
+  bool _loading = true;
+  bool _wasLoggedIn = false;
+  String? _error;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final loggedIn = Provider.of<AuthController>(context).isLoggedIn;
+    if (loggedIn == _wasLoggedIn) return;
+    _wasLoggedIn = loggedIn;
+    if (loggedIn) {
+      _loading = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    } else {
+      _items = [];
+      _error = null;
+      _loading = false;
+    }
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = _items.isEmpty;
+      _error = null;
+    });
+    try {
+      final list =
+          await context.read<MusicSource>().recentPodcastVoices(limit: 50);
+      if (mounted) setState(() => _items = list);
+    } catch (e) {
+      if (mounted && _items.isEmpty) {
+        setState(() => _error = '我的听书加载失败：$e');
+      }
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _openShow(int showId, String title) async {
+    if (showId == 0) return;
+    final api = context.read<MusicSource>();
+    List<SourcePodcastEpisode> episodes = [];
+    try {
+      episodes = await api.podcastEpisodes(showId,
+          limit: 50, offset: 0, asc: false, showName: title);
+    } catch (_) {}
+    if (!mounted) return;
+    showEpisodesSheet(context, title, episodes);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final scheme = Theme.of(context).colorScheme;
+    final loggedIn = context.watch<AuthController>().isLoggedIn;
+    if (!loggedIn) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.menu_book_rounded,
+                  size: 56, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              const Text('登录后查看我的听书', style: TextStyle(fontSize: 14)),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const LoginPage()),
+                ),
+                child: const Text('去登录'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_loading && _items.isEmpty) {
+      return _PodcastSkeleton(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      );
+    }
+    if (_error != null && _items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _load, child: const Text('重试')),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_items.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(vertical: 64, horizontal: 24),
+          children: [
+            const Center(
+              child: Text('还没有听书记录',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(height: 16),
+            Center(
+              child: OutlinedButton(
+                onPressed: widget.onBrowse,
+                child: const Text('去听书'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+        itemCount: _items.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 6),
+        itemBuilder: (context, i) {
+          final ep = _items[i];
+          final song = ep.song;
+          final showName = ep.showName.isEmpty ? '听书' : ep.showName;
+          return Card(
+            child: ListTile(
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: sourceImage(song.coverUrl,
+                    width: 64,
+                    height: 64,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.menu_book_rounded, size: 36)),
+              ),
+              title:
+                  Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                '$showName'
+                '${song.durationMs > 0 ? ' | ${(song.durationMs / 60000).toStringAsFixed(1)} 分钟' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: ep.showId == 0
+                  ? null
+                  : IconButton(
+                      tooltip: '该听书 / 节目的更多声音',
+                      icon: const Icon(Icons.queue_music_rounded),
+                      onPressed: () => _openShow(ep.showId, showName),
+                    ),
+              onTap: () =>
+                  context.read<PlayerController>().playQueue([song], 0),
+            ),
+          );
+        },
       ),
     );
   }
