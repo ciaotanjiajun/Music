@@ -611,6 +611,35 @@ class PluginHost {
     return pick?.version;
   }
 
+  /// 启动后静默同步官方插件：按当前更新渠道（稳定版只看正式发布，
+  /// 测试版含 Pre-release）检查并安装新版，避免主程序已更新而插件仍停在旧版。
+  /// 未安装官方插件、无更新或网络失败都静默返回 false。
+  Future<bool> syncOfficialPlugin() async {
+    PluginEntry? entry;
+    for (final e in _order) {
+      if (e.id == officialPluginId) {
+        entry = e;
+        break;
+      }
+    }
+    if (entry == null || !entry.manifest.isScript || !entry.manifest.canUpdate) {
+      return false;
+    }
+    final before = entry.manifest.version;
+    try {
+      final remote = await checkUpdate(entry);
+      if (remote == null) return false;
+      final updated = await updatePlugin(entry);
+      if (updated == null) return false;
+      _log('官方插件已自动同步 $before -> ${updated.manifest.version}（渠道 '
+          '${AppSettings.instance.updateChannel}）');
+      return true;
+    } catch (e) {
+      _log('官方插件自动同步失败：$e');
+      return false;
+    }
+  }
+
   /// 下载并安装插件更新（主程序不需要更新）。
   Future<PluginEntry?> updatePlugin(PluginEntry entry) async {
     final m = entry.manifest;

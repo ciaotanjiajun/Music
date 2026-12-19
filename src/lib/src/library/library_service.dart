@@ -82,11 +82,11 @@ class LibraryService extends ChangeNotifier {
 
   // ------------------------------------------------------------ 加载
 
-  /// 首次进页面调用：读索引 → 剪掉不再合法的条目 → 扫一遍。
+  /// 首次进页面调用：立刻用磁盘索引上屏 → 再后台增量扫描。
   ///
-  /// **每次启动都扫**：增量扫描对未变化文件只做 stat（不解析标签），几千首也就
-  /// 一两秒；换来的是「删掉的文件立刻消失、新丢进来的歌立刻出现」。索引只用来
-  /// 省掉重复解析，不作为事实来源。
+  /// 旧实现 `await scan()` 会把调用方（曲库页全屏转圈）卡到整个目录扫描结束；
+  /// 现在只等索引（毫秒级）就通知界面，扫描交给后台 isolate，扫完再
+  /// `notifyListeners()` 刷新——这就是本地播放器「秒进」的关键。
   Future<void> ensureLoaded() async {
     if (_loaded) return;
     _loaded = true;
@@ -104,7 +104,8 @@ class LibraryService extends ChangeNotifier {
     ResumeService.instance.bindDir(dir);
     _rev++;
     notifyListeners();
-    await scan();
+    // 后台增量扫描（不阻塞首屏）；扫完自己 notifyListeners。
+    unawaited(scan());
     startWatching();
   }
 

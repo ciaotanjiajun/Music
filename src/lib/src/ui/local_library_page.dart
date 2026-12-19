@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -80,26 +81,27 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   /// 切换页签、搜索词或进/出文件夹时退出并清空，避免隐藏路径串到别的视图）。
   LocalSelection _selection = LocalSelection.idle;
 
-  bool _booted = false;
-
   @override
   void initState() {
     super.initState();
     _boot();
   }
 
-  Future<void> _boot() async {
-    await Future.wait([
-      _lib.ensureLoaded(),
-      _lists.ensureLoaded(),
-    ]);
-    // 曲库扫完才有大小/时长，这时候给存量歌单补记快照才有意义（续51）。
-    // 没有可补的条目不落盘、不通知，每次进页面调一次没有代价。
-    await _lists.backfillSnapshots();
-    // 曲库 ensureLoaded 里会把统计目录 bind 上；顺序反了统计会以为没有数据文件。
-    await PlayStatsService.instance.ensureLoaded();
-    await ResumeService.instance.ensureLoaded();
-    if (mounted) setState(() => _booted = true);
+  /// 首帧即刻显示页面，不等任何 IO：索引/歌单/统计读完自己通知刷新。
+  ///
+  /// 旧实现要等曲库全量扫描 + 歌单 + 统计 + 续播全部完成才撤全屏转圈，
+  /// 启动会卡好几秒；现在全都后台加载，扫描进度只占顶部一条细进度条。
+  void _boot() {
+    // 曲库索引读完后再链式做三件依赖它的事：歌单快照（续51：需要曲库的
+    // 大小/时长）、播放统计（`ensureLoaded` 先 bind 统计目录，顺序不能反）、
+    // 续播记录。都必须挂在同一个 `libReady` 上，否则会在索引读完前抢跑。
+    final libReady = _lib.ensureLoaded();
+    unawaited(libReady.then((_) {
+      unawaited(_lists.backfillSnapshots());
+      unawaited(PlayStatsService.instance.ensureLoaded());
+      unawaited(ResumeService.instance.ensureLoaded());
+    }));
+    unawaited(_lists.ensureLoaded());
   }
 
   @override
@@ -456,25 +458,23 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         final searching = _query.trim().isNotEmpty;
         final emptyLibrary = _lib.count == 0 &&
             !searching &&
-            !(_lib.scanning && _lib.scanTotal > 0);
+            !_lib.scanning;
         final canSwipeTabs =
-            _booted && _folder == null && !searching && !_selection.active;
+            _folder == null && !searching && !_selection.active;
         widget.swipeHandle?.update(
           index: _tab,
           length: 6,
           active: canSwipeTabs,
         );
         Widget? overlay;
-        if (!_booted) {
-          overlay = const Center(child: CircularProgressIndicator());
-        } else if (_folder != null || searching) {
+        if (_folder != null || searching) {
           overlay = _content(context, scheme, currentPath);
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _header(context, scheme),
-            if (_lib.scanning && _lib.scanTotal > 0) _scanBar(scheme),
+            if (_lib.scanning) _scanBar(scheme),
             if (_lib.error != null) _errorBar(scheme, _lib.error!),
             // 与在线插件页保持一致：页头 → 页签 → 搜索框 → 内容。
             if (_folder == null) _tabsRow(),
@@ -724,7 +724,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         children: [
           LinearProgressIndicator(value: ratio, minHeight: 3),
           const SizedBox(height: 4),
-          Text('正在解析标签与封面 ${_lib.scannedCount}/${total == 0 ? '…' : total}',
+          Text(
+              total <= 0
+                  ? '正在扫描本地音乐…'
+                  : '正在解析标签与封面 ${_lib.scannedCount}/$total',
               style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
         ],
       ),

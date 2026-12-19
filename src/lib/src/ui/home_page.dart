@@ -188,7 +188,10 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     // 启动后延迟静默检查一次；失败不打扰用户。
-    _updateTimer = Timer(const Duration(seconds: 10), _silentUpdateCheck);
+    _updateTimer = Timer(const Duration(seconds: 10), () {
+      unawaited(_silentUpdateCheck());
+      unawaited(_silentPluginSync());
+    });
     // 插件启停/安装/卸载时立即重算主导航；每个插件一个入口。
     _pluginSub = PluginHost.instance.changes.listen((_) {
       if (!mounted) return;
@@ -210,6 +213,14 @@ class _HomePageState extends State<HomePage> {
     _updateTimer?.cancel();
     _page.dispose();
     super.dispose();
+  }
+
+  /// 主程序与插件同渠道自动同步：测试版渠道能收到官方插件的 Pre-release，
+  /// 稳定版只收正式发布；失败完全静默，不打断当前使用。
+  Future<void> _silentPluginSync() async {
+    try {
+      await PluginHost.instance.syncOfficialPlugin();
+    } catch (_) {}
   }
 
   Future<void> _silentUpdateCheck() async {
