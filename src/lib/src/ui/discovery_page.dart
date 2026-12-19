@@ -40,23 +40,32 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final api = context.read<MusicSource>();
     final loggedIn = context.read<AuthController>().isLoggedIn;
     const requestTimeout = Duration(seconds: 15);
-    if (loggedIn) {
+    // 每日推荐与推荐 / 热门歌单并行请求，首屏不再串行等两组网络。
+    Future<List<Song>> loadDaily() async {
+      if (!loggedIn) return const [];
       try {
-        _daily = await api.dailySongs().timeout(requestTimeout);
+        return await api.dailySongs().timeout(requestTimeout);
       } catch (e) {
         _error = '每日推荐加载失败：$e';
+        return const [];
       }
-    } else {
-      // 游客模式：无每日推荐，用热门歌单兜底。
-      _daily = [];
     }
-    try {
-      _recommend = loggedIn
-          ? await api.recommendPlaylists().timeout(requestTimeout)
-          : await api.hotPlaylists().timeout(requestTimeout);
-    } catch (_) {
-      // 推荐歌单失败不阻塞整体页面。
+
+    Future<List<Playlist>> loadRecommend() async {
+      try {
+        return loggedIn
+            ? await api.recommendPlaylists().timeout(requestTimeout)
+            : await api.hotPlaylists().timeout(requestTimeout);
+      } catch (_) {
+        // 推荐歌单失败不阻塞整体页面。
+        return const [];
+      }
     }
+
+    final dailyFuture = loadDaily();
+    final recommendFuture = loadRecommend();
+    _daily = await dailyFuture;
+    _recommend = await recommendFuture;
     if (mounted) setState(() => _loading = false);
   }
 

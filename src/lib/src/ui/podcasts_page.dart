@@ -12,8 +12,8 @@ import 'playlist_detail_page.dart';
 
 /// 播客 / 听书页：
 /// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目；
-/// 「我的听书」= 当前登录账号最近听过的声音 / 有声书；
-/// 「我的播客」= 当前登录账号订阅的播客（官方播客页的订阅入口）。
+/// 「我的播客」= 当前登录账号订阅的播客（官方播客页的订阅入口）；
+/// 「我的听书」= 当前登录账号最近听过的声音 / 有声书。
 ///
 /// 2026-12-19：各二级页都保活（AutomaticKeepAliveClientMixin），来回横滑
 /// 不再反复清空重建、每次重新请求；听书页的搜索框放进滚动内容顶部，随列表
@@ -55,7 +55,7 @@ class _PodcastsPageState extends State<PodcastsPage>
           child: AnimatedBuilder(
             animation: _tab,
             builder: (context, _) => PageSubTabs(
-              labels: const ['播客', '听书', '我的听书', '我的播客'],
+              labels: const ['播客', '听书', '我的播客', '我的听书'],
               selected: _tab.index,
               onSelected: (i) => _tab.animateTo(i),
             ),
@@ -67,8 +67,8 @@ class _PodcastsPageState extends State<PodcastsPage>
             children: [
               const _DjTab(),
               const _AudiobookTab(),
-              _MyBooksTab(onBrowse: () => _tab.animateTo(1)),
               const _MyPodcastsTab(),
+              _MyBooksTab(onBrowse: () => _tab.animateTo(1)),
             ],
           ),
         ),

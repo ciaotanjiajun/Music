@@ -52,6 +52,8 @@ class _PluginPageState extends State<PluginPage>
   int? _swipePointer;
   Offset? _swipeStart;
   bool _swipeNestedActive = false;
+  int _swipeSubIndex = 0;
+  int _swipeSubCount = 1;
 
   int get _index => _tab?.index ?? 0;
 
@@ -137,7 +139,15 @@ class _PluginPageState extends State<PluginPage>
     _swipePointer = e.pointer;
     _swipeStart = e.position;
     final nested = _tabs.isEmpty ? null : _tabs[_index].nested;
-    _swipeNestedActive = nested != null && nested.active;
+    if (nested != null && nested.active) {
+      _swipeNestedActive = true;
+      _swipeSubIndex = nested.index.clamp(0, nested.length - 1).toInt();
+      _swipeSubCount = nested.length;
+    } else {
+      _swipeNestedActive = false;
+      _swipeSubIndex = 0;
+      _swipeSubCount = 1;
+    }
   }
 
   void _onPointerUp(PointerUpEvent e) {
@@ -146,14 +156,18 @@ class _PluginPageState extends State<PluginPage>
     final start = _swipeStart;
     _swipeStart = null;
     if (start == null || _tabs.isEmpty) return;
-    // 当前一级页签带有二级横滑（歌单 / 播客）：横向手势全部归二级页签消费，
-    // 哪怕已经滑到二级首/尾也不能把外层切到相邻的一级页签（否则播客里
-    // 一滑就穿到歌单，听书入口也被带丢）。离开当前一级页签只能用顶部
-    // PageTabs 点击或底部主导航切换。
-    if (_swipeNestedActive) return;
     final dx = e.position.dx - start.dx;
     final dy = e.position.dy - start.dy;
     if (dx.abs() < 64 || dx.abs() < dy.abs() * 1.5) return;
+    // 当前一级页签带二级横滑（歌单 / 播客）时，二级在滑动方向还有下一给，
+    // 本次手势归二级页签，外层一级页签不动；只有已经滑到二级首/尾还继续
+    // 同向滑，才把这次滑动交给相邻的一级页签，保证每个一级页签都能横滑切换。
+    if (_swipeNestedActive) {
+      final hasInnerNext = dx < 0
+          ? _swipeSubIndex < _swipeSubCount - 1
+          : _swipeSubIndex > 0;
+      if (hasInnerNext) return;
+    }
     if (dx < 0) {
       if (_index < _tabs.length - 1) {
         _select(_index + 1);
