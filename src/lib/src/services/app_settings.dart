@@ -21,6 +21,7 @@ class AppSettings extends ChangeNotifier {
   static const _kFadeInOut = 'app_fade_in_out';
   static const _kFadeDuration = 'app_fade_duration';
   static const _kShowTranslation = 'app_show_translation';
+  static const _kShowRomaji = 'app_show_romaji';
   static const _kLyricFontSize = 'app_lyric_font_size';
   static const _kFloatLyric = 'app_float_lyric';
   static const _kFloatStyle = 'app_float_style';
@@ -49,6 +50,7 @@ class AppSettings extends ChangeNotifier {
   bool _fadeInOut = false;
   int _fadeDurationSeconds = 6;
   bool _showTranslation = true;
+  bool _showRomaji = true;
   double _lyricFontSize = kLyricFontSizeDefault;
   bool _floatLyric = false;
   int _floatStyle = 1;
@@ -83,6 +85,9 @@ class AppSettings extends ChangeNotifier {
 
   /// 歌词译文显示。
   bool get showTranslation => _showTranslation;
+
+  /// 歌词罗马音显示（日语/带 romalrc 的歌曲）。
+  bool get showRomaji => _showRomaji;
 
   /// 歌词基准字号（14–30 px，默认 17；播放页/竖屏歌词条/完整歌词页共用）。
   double get lyricFontSize => _lyricFontSize;
@@ -153,6 +158,7 @@ class AppSettings extends ChangeNotifier {
     if (_smartFade && _fadeInOut) _fadeInOut = false;
     _fadeDurationSeconds = (p.getInt(_kFadeDuration) ?? 6).clamp(1, 12).toInt();
     _showTranslation = p.getBool(_kShowTranslation) ?? true;
+    _showRomaji = p.getBool(_kShowRomaji) ?? true;
     _lyricFontSize = normalizeLyricFontSize(p.getDouble(_kLyricFontSize));
     _floatLyric = p.getBool(_kFloatLyric) ?? false;
     _floatStyle = p.getInt(_kFloatStyle) ?? 1;
@@ -209,6 +215,12 @@ class AppSettings extends ChangeNotifier {
   Future<void> setShowTranslation(bool v) async {
     _showTranslation = v;
     await ProfileStore.instance.setBool(_kShowTranslation, v);
+    notifyListeners();
+  }
+
+  Future<void> setShowRomaji(bool v) async {
+    _showRomaji = v;
+    await ProfileStore.instance.setBool(_kShowRomaji, v);
     notifyListeners();
   }
 

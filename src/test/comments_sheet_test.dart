@@ -9,14 +9,30 @@ import 'package:music/src/ui/comments_sheet.dart';
 
 class _CommentSource implements MusicSource {
   bool failPost = false;
+  bool failDelete = false;
   int nextId = 100;
+  final List<String> deleted = [];
   final List<SourceComment> hot = [
     const SourceComment(
-        userId: 1, nickname: '热评用户', content: '这是热门评论', likedCount: 99),
+        commentId: 'c-hot',
+        userId: 1,
+        nickname: '热评用户',
+        content: '这是热门评论',
+        likedCount: 99),
   ];
   final List<SourceComment> latest = [
     const SourceComment(
-        userId: 2, nickname: '最新用户', content: '这是最新评论', likedCount: 1),
+        commentId: 'c-other',
+        userId: 2,
+        nickname: '最新用户',
+        content: '这是最新评论',
+        likedCount: 1),
+    const SourceComment(
+        commentId: 'c-9',
+        userId: 9,
+        nickname: '我',
+        content: '我之前的评论',
+        likedCount: 0),
   ];
 
   @override
@@ -32,17 +48,25 @@ class _CommentSource implements MusicSource {
       );
 
   @override
-  Future<void> postComment(int songId, String content) async {
+  Future<SourceComment?> postComment(int songId, String content) async {
     if (failPost) throw Exception('模拟发送失败');
-    latest.insert(
-      0,
-      SourceComment(
-        userId: 9,
-        nickname: '我',
-        content: content,
-        timeMs: DateTime.now().millisecondsSinceEpoch,
-      ),
+    final created = SourceComment(
+      commentId: 'c${nextId++}',
+      userId: 9,
+      nickname: '我',
+      content: content,
+      timeMs: DateTime.now().millisecondsSinceEpoch,
     );
+    latest.insert(0, created);
+    return created;
+  }
+
+  @override
+  Future<void> deleteComment(int songId, String commentId) async {
+    if (failDelete) throw Exception('模拟撤回失败');
+    deleted.add(commentId);
+    latest.removeWhere((e) => e.commentId == commentId);
+    hot.removeWhere((e) => e.commentId == commentId);
   }
 
   @override
@@ -103,6 +127,32 @@ void main() {
     expect(find.text('失败的评论'), findsOneWidget); // 仍在输入框里，可重试
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
         '失败的评论');
+    expect(tester.takeException(), isNull);
+
+    // 只给自己的评论显示「撤回」；别人的评论没有撤回入口。
+    expect(find.byKey(const ValueKey('comment-withdraw-c-9')), findsOneWidget);
+    expect(find.byKey(const ValueKey('comment-withdraw-c-other')),
+        findsNothing);
+    expect(find.byKey(const ValueKey('comment-withdraw-c100')), findsOneWidget);
+
+    // 撤回成功：二次确认后调用 deleteComment，列表移除并显示「评论已撤回」。
+    await tester.tap(find.byKey(const ValueKey('comment-withdraw-c100')));
+    await tester.pumpAndSettle();
+    expect(find.text('撤回评论'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('comment-withdraw-confirm')));
+    await tester.pumpAndSettle();
+    expect(api.deleted, contains('c100'));
+    expect(find.text('新发的评论'), findsNothing);
+    expect(find.text('评论已撤回'), findsOneWidget);
+
+    // 撤回失败：评论保留，并在面板内显示错误提示。
+    api.failDelete = true;
+    await tester.tap(find.byKey(const ValueKey('comment-withdraw-c-9')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('comment-withdraw-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('模拟撤回失败'), findsOneWidget);
+    expect(find.text('我之前的评论'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

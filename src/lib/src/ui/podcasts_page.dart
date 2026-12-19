@@ -15,7 +15,9 @@ import 'playlist_detail_page.dart';
 /// 不再反复清空重建、每次重新请求；听书页的搜索框放进滚动内容顶部，随列表
 /// 一起滚走，不再悬浮压着列表第一张卡片、露出半截行。
 class PodcastsPage extends StatefulWidget {
-  const PodcastsPage({super.key});
+  const PodcastsPage({super.key, this.nestedTabs});
+
+  final NestedTabHandle? nestedTabs;
 
   @override
   State<PodcastsPage> createState() => _PodcastsPageState();
@@ -26,7 +28,14 @@ class _PodcastsPageState extends State<PodcastsPage>
   late final TabController _tab = TabController(length: 2, vsync: this);
 
   @override
+  void initState() {
+    super.initState();
+    widget.nestedTabs?.attach(_tab);
+  }
+
+  @override
   void dispose() {
+    widget.nestedTabs?.detach(_tab);
     _tab.dispose();
     super.dispose();
   }

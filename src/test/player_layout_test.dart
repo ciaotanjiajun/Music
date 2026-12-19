@@ -462,10 +462,12 @@ void main() {
     final playBefore = tester.getCenter(find.byIcon(Icons.play_arrow_rounded));
     final sliderBefore = tester.getRect(find.byType(Slider).first);
 
+    // 底部以上内容区必须一帧内直接切换完成，不能有推入/淡入过渡动画。
     await tester.tapAt(const Offset(20, 300));
-    await tester.pumpAndSettle();
+    await tester.pump();
 
-    expect(find.byTooltip('返回播放页'), findsOneWidget);
+    expect(find.byTooltip('返回播放页').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('添加到歌单'), findsNothing);
     expect(find.byTooltip('歌词设置'), findsOneWidget);
     // 底部进度条与三键播控和播放页完全同一位置（共享同一条播控，不重建第二套）。
     expect(tester.getCenter(find.byTooltip('下一首')), nextBefore);
@@ -489,7 +491,9 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.byTooltip('返回播放页'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(find.byTooltip('返回播放页'), findsNothing);
+    expect(find.byTooltip('添加到歌单').hitTestable(), findsOneWidget);
     expect(tester.getCenter(find.byTooltip('下一首')), nextBefore);
     expect(tester.getCenter(find.byIcon(Icons.play_arrow_rounded)), playBefore);
     expect(tester.takeException(), isNull);
@@ -618,5 +622,79 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byTooltip('返回播放页'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('完整歌词页：日文原文+译文+罗马音三行显示，可一键隐藏罗马音', (tester) async {
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    final timer = SleepTimerController(player);
+    final auth = AuthController(api);
+    final liked = LikedController(api);
+    addTearDown(player.dispose);
+    addTearDown(lyric.dispose);
+    addTearDown(timer.dispose);
+    addTearDown(auth.dispose);
+    addTearDown(liked.dispose);
+
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const song = Song(
+      id: 81,
+      name: 'One Last Kiss',
+      artists: ['宇多田ヒカル'],
+      album: 'One Last Kiss',
+      coverUrl: '',
+      durationMs: 180000,
+    );
+    player.queue = const [song];
+    player.index = 0;
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<PlayerController>.value(value: player),
+        ChangeNotifierProvider<LyricController>.value(value: lyric),
+        ChangeNotifierProvider<SleepTimerController>.value(value: timer),
+        ChangeNotifierProvider<AuthController>.value(value: auth),
+        ChangeNotifierProvider<LikedController>.value(value: liked),
+        ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+      ],
+      child: const MaterialApp(home: PlayerPage()),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    // 等 LyricController 对 fake 源的首次空加载落定后，再注入日文三行歌词。
+    lyric.lines = const [
+      LyricLine(
+          Duration.zero, '初めてのルーブルは', '第一次去卢浮宫时', 'ha ji me te no ruu bu ru wa'),
+      LyricLine(Duration(seconds: 4), 'なんてことはなかったわ', '并没有发生什么特别的事',
+          'na n te ko to wa na ka tta wa'),
+    ];
+    // ignore: invalid_use_of_protected_member
+    lyric.notifyListeners();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(20, 300));
+    await tester.pump();
+
+    expect(find.byTooltip('返回播放页'), findsOneWidget);
+    expect(find.text('初めてのルーブルは'), findsOneWidget);
+    expect(find.text('第一次去卢浮宫时'), findsOneWidget);
+    expect(find.text('ha ji me te no ruu bu ru wa'), findsOneWidget);
+    expect(find.byKey(const ValueKey('lyrics-romaji-toggle')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('lyrics-romaji-toggle')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
+    expect(find.text('第一次去卢浮宫时'), findsOneWidget);
+
+    // 还原开关，避免影响同进程内其他用例。
+    await tester.tap(find.byKey(const ValueKey('lyrics-romaji-toggle')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('ha ji me te no ruu bu ru wa'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
   });
 }

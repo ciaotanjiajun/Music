@@ -159,6 +159,7 @@ class PluginMusicSource implements MusicSource {
     return SourceLyric(
       lrc: (r['lrc'] ?? '').toString(),
       translated: (r['translated'] ?? '').toString(),
+      romaji: (r['romaji'] ?? '').toString(),
     );
   }
 
@@ -299,8 +300,22 @@ class PluginMusicSource implements MusicSource {
           'comments.get', {'id': songId, 'limit': limit, 'offset': offset})));
 
   @override
-  Future<void> postComment(int songId, String content) async {
-    await _call('comments.add', {'id': songId, 'content': content});
+  Future<SourceComment?> postComment(int songId, String content) async {
+    final raw =
+        _asMap(await _call('comments.add', {'id': songId, 'content': content}));
+    final c = raw['comment'];
+    if (c is Map) {
+      return SourceComment.fromJson(Map<String, dynamic>.from(c));
+    }
+    return null;
+  }
+
+  @override
+  Future<void> deleteComment(int songId, String commentId) async {
+    await _call('comments.delete', {
+      'id': songId,
+      'commentId': commentId,
+    });
   }
 
   // ------------------------------------------------------------ 播客

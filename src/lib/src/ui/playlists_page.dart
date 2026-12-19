@@ -20,7 +20,9 @@ bool _isLikedPlaylist(String name) =>
 /// “我的歌单”页（对齐官方）：我喜欢的 / 创建的歌单 / 收藏的歌单 / 我的收藏。
 /// 关注列表已移至账号信息页（个人主页体系），不再放在歌单区。
 class PlaylistsPage extends StatefulWidget {
-  const PlaylistsPage({super.key});
+  const PlaylistsPage({super.key, this.nestedTabs});
+
+  final NestedTabHandle? nestedTabs;
 
   @override
   State<PlaylistsPage> createState() => _PlaylistsPageState();
@@ -32,6 +34,7 @@ class _PlaylistsPageState extends State<PlaylistsPage>
 
   @override
   void dispose() {
+    widget.nestedTabs?.detach(_tab);
     _tab.dispose();
     super.dispose();
   }
@@ -40,6 +43,13 @@ class _PlaylistsPageState extends State<PlaylistsPage>
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
     final loggedIn = auth.isLoggedIn;
+    // 未登录时没有二级 TabBarView，二级页签槽位必须释放，否则外层横滑会被
+    // 误判成「二级页签还有下一给」而卡住。
+    if (loggedIn) {
+      widget.nestedTabs?.attach(_tab);
+    } else {
+      widget.nestedTabs?.detach(_tab);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

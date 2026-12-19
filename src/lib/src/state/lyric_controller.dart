@@ -234,6 +234,7 @@ class LyricController extends ChangeNotifier {
 
     String lrc = '';
     String tlyric = '';
+    String romaji = '';
     try {
       if (song.filePath != null) {
         // 本地歌曲：外部指定歌词优先，其次同名 .lrc，最后内嵌歌词。
@@ -245,12 +246,13 @@ class LyricController extends ChangeNotifier {
         final m = await api.lyric(song.id);
         lrc = m.lrc;
         tlyric = m.translated;
+        romaji = m.romaji;
       }
     } catch (e) {
       error = '歌词加载失败';
     }
     if (songId != song.id) return; // 已经切到别的歌
-    lines = LrcParser.parseWithTranslation(lrc, tlyric);
+    lines = LrcParser.parseWithTranslation(lrc, tlyric, romaji);
     // 有时间轴就逐行滚；没有时间轴（纯文本内嵌歌词）就整段静态展示，
     // 不编造时间戳——假时间轴会让逐句高亮乱跳，比不显示更糟。
     if (lines.isEmpty) plain = lrc.trim();
@@ -331,7 +333,9 @@ class LyricController extends ChangeNotifier {
       main = lines[index].text;
       sub = lines[index].translation.isNotEmpty
           ? lines[index].translation
-          : song.artistText;
+          : (lines[index].romaji.isNotEmpty
+              ? lines[index].romaji
+              : song.artistText);
       if (pos != null) {
         progress = LrcParser.lineProgress(
             lines, index, shiftedLyricPosition(pos, offsetMs));

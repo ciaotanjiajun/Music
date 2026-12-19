@@ -1,10 +1,14 @@
 import '../../models/models.dart';
 
-/// 歌词（原文 + 译文），与来源无关。
+/// 歌词（原文 + 译文 + 罗马音），与来源无关。
 class SourceLyric {
-  const SourceLyric({this.lrc = '', this.translated = ''});
+  const SourceLyric(
+      {this.lrc = '', this.translated = '', this.romaji = ''});
   final String lrc;
   final String translated;
+
+  /// 罗马音歌词（网易云 `romalrc`；英语歌一般为空，日语等有）。
+  final String romaji;
 
   bool get isEmpty => lrc.trim().isEmpty;
   static const SourceLyric empty = SourceLyric();
@@ -279,6 +283,7 @@ class SourceChart {
 
 class SourceComment {
   const SourceComment({
+    this.commentId = '',
     this.userId = 0,
     this.nickname = '匿名用户',
     this.avatarUrl = '',
@@ -288,6 +293,8 @@ class SourceComment {
     this.timeMs = 0,
   });
 
+  /// 评论 ID（字符串保存，避免大整数经过 JSON/JS 时丢精度）。
+  final String commentId;
   final int userId;
   final String nickname;
   final String avatarUrl;
@@ -297,6 +304,7 @@ class SourceComment {
   final int timeMs;
 
   factory SourceComment.fromJson(Map<String, dynamic> json) => SourceComment(
+        commentId: (json['commentId'] ?? '').toString().trim(),
         userId: (json['userId'] as num?)?.toInt() ?? 0,
         nickname: (json['nickname'] ?? '匿名用户').toString(),
         avatarUrl: (json['avatarUrl'] ?? '').toString(),
@@ -490,8 +498,11 @@ abstract interface class MusicSource {
   Future<SourceCommentsPage> comments(int songId,
       {int limit = 20, int offset = 0});
 
-  /// 发布一条歌曲评论（需当前在线源已登录）。
-  Future<void> postComment(int songId, String content);
+  /// 发布一条歌曲评论（需当前在线源已登录）；返回服务端创建的评论（含 commentId），旧插件可能返回 null。
+  Future<SourceComment?> postComment(int songId, String content);
+
+  /// 撤回自己的一条歌曲评论（需当前在线源已登录）。
+  Future<void> deleteComment(int songId, String commentId);
 
   // ------------------------------------------------------------ 播客
 

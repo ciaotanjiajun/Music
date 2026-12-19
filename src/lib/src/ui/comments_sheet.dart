@@ -43,6 +43,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _sending = false;
+  final Set<String> _withdrawing = <String>{};
   _CommentMode _mode = _CommentMode.latest;
   String? _feedback;
   bool _feedbackError = false;
@@ -119,14 +120,29 @@ class _CommentsSheetState extends State<CommentsSheet> {
       _feedback = null;
     });
     try {
-      await api.postComment(widget.songId, text);
+      final posted = await api.postComment(widget.songId, text);
       if (!mounted) return;
       final optimistic = SourceComment(
-        userId: profile?.userId ?? 0,
-        nickname: profile?.nickname ?? '我',
-        avatarUrl: profile?.avatarUrl ?? '',
-        content: text,
-        timeMs: DateTime.now().millisecondsSinceEpoch,
+        commentId: posted?.commentId ?? '',
+        userId: posted != null && posted.userId > 0
+            ? posted.userId
+            : (profile?.userId ?? 0),
+        nickname: posted != null &&
+                posted.nickname.isNotEmpty &&
+                posted.nickname != '匿名用户'
+            ? posted.nickname
+            : (profile?.nickname ?? '我'),
+        avatarUrl: posted != null && posted.avatarUrl.isNotEmpty
+            ? posted.avatarUrl
+            : (profile?.avatarUrl ?? ''),
+        content: posted != null && posted.content.isNotEmpty
+            ? posted.content
+            : text,
+        ipLocation: posted?.ipLocation ?? '',
+        likedCount: posted?.likedCount ?? 0,
+        timeMs: posted != null && posted.timeMs > 0
+            ? posted.timeMs
+            : DateTime.now().millisecondsSinceEpoch,
       );
       _input.clear();
       setState(() {
@@ -158,6 +174,61 @@ class _CommentsSheetState extends State<CommentsSheet> {
     }
     final text = e.toString().trim();
     return text.isEmpty ? '发布失败，请重试' : text;
+  }
+
+  String _deleteErrorText(Object e) {
+    if (e is RpcException) {
+      if (e.code == RpcErrorCode.methodNotFound ||
+          e.message.contains('comments.delete')) {
+        return '当前网易云插件版本过旧，暂不支持撤回评论，请先更新插件后重试';
+      }
+      if (e.isNotLoggedIn) return '请先登录网易云账号后再撤回评论';
+      if (e.code == RpcErrorCode.rateLimited) return '操作太频繁，请稍后再试';
+      if (e.message.trim().isNotEmpty) return e.message;
+    }
+    final text = e.toString().trim();
+    return text.isEmpty ? '撤回失败，请重试' : text;
+  }
+
+  Future<void> _withdraw(SourceComment c) async {
+    if (c.commentId.isEmpty || _withdrawing.contains(c.commentId)) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('撤回评论'),
+        content: const Text('撤回后这条评论会从歌曲下移除，且无法恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey('comment-withdraw-confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('撤回'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final api = context.read<MusicSource>();
+    setState(() => _withdrawing.add(c.commentId));
+    try {
+      await api.deleteComment(widget.songId, c.commentId);
+      if (!mounted) return;
+      setState(() {
+        _withdrawing.remove(c.commentId);
+        _comments.removeWhere((e) => e.commentId == c.commentId);
+        _hot.removeWhere((e) => e.commentId == c.commentId);
+        _total = math.max(0, _total - 1);
+        _offset = _comments.length;
+      });
+      _showFeedback('评论已撤回');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _withdrawing.remove(c.commentId));
+      _showFeedback(_deleteErrorText(e), error: true);
+    }
   }
 
   void _onScroll() {
@@ -214,7 +285,9 @@ class _CommentsSheetState extends State<CommentsSheet> {
     final inset = media.viewInsets.bottom;
     final sheetH =
         math.min(media.size.height * 0.82, (media.size.height - inset) * 0.95);
-    final loggedIn = context.watch<AuthController>().isLoggedIn;
+    final auth = context.watch<AuthController>();
+    final loggedIn = auth.isLoggedIn;
+    final myId = auth.profile?.userId ?? 0;
     final canSend = loggedIn && !_sending && _input.text.trim().isNotEmpty;
     return Padding(
       padding: EdgeInsets.only(bottom: inset),
@@ -270,7 +343,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
                             controller: _scroll,
                             padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
                             children: [
-                              for (final c in items) _commentTile(c),
+                              for (final c in items) _commentTile(c, myId),
                               if (_mode == _CommentMode.latest && _loadingMore)
                                 const Padding(
                                   padding: EdgeInsets.all(16),
@@ -467,7 +540,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
     );
   }
 
-  Widget _commentTile(SourceComment c) {
+  Widget _commentTile(SourceComment c, int myId) {
     final scheme = Theme.of(context).colorScheme;
     final nick = c.nickname;
     final avatar = c.avatarUrl;
@@ -476,6 +549,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
     final liked = c.likedCount;
     final timeMs = c.timeMs;
     final ipLoc = c.ipLocation;
+    final own = myId > 0 && userId == myId && c.commentId.isNotEmpty;
+    final withdrawing = _withdrawing.contains(c.commentId);
     final dt = timeMs > 0 ? DateTime.fromMillisecondsSinceEpoch(timeMs) : null;
     final timeText = dt == null
         ? ''
@@ -520,17 +595,48 @@ class _CommentsSheetState extends State<CommentsSheet> {
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    if (timeText.isNotEmpty)
-                      Text('$timeText${ipLoc.isNotEmpty ? ' · $ipLoc' : ''}',
-                          style: TextStyle(
-                              color: scheme.onSurfaceVariant, fontSize: 11)),
-                    const Spacer(),
+                    Expanded(
+                      child: timeText.isEmpty
+                          ? const SizedBox.shrink()
+                          : Text(
+                              '$timeText${ipLoc.isNotEmpty ? ' · $ipLoc' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 11)),
+                    ),
                     Icon(Icons.thumb_up_alt_outlined,
                         size: 14, color: scheme.onSurfaceVariant),
                     const SizedBox(width: 4),
                     Text(liked > 0 ? '$liked' : '',
                         style: TextStyle(
                             color: scheme.onSurfaceVariant, fontSize: 11)),
+                    if (own) ...[
+                      const SizedBox(width: 2),
+                      TextButton(
+                        key: ValueKey('comment-withdraw-${c.commentId}'),
+                        onPressed: withdrawing ? null : () => _withdraw(c),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 24),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: scheme.error,
+                          textStyle: const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w600),
+                        ),
+                        child: withdrawing
+                            ? SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 1.8,
+                                    color: scheme.onSurfaceVariant),
+                              )
+                            : const Text('撤回'),
+                      ),
+                    ],
                   ],
                 ),
               ],
