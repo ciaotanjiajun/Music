@@ -104,7 +104,6 @@
 - 关于页副标题直接标明当前通道，例如「版本 2026.12.19（正式版）」；「设置 → 更新渠道」可切换稳定版 / 测试版，应用与插件共用该设置。
 - Android versionCode = `YYYYMMDD × 100 + (debug ? N : 0)`：正式版 `2026121900`，同日测试版 `.1` = `2026121901`、`.10` = `2026121910`，两位序号也不与次日版本相撞，保证升级序号单调。
 - 更新检查只读取 GitHub Releases：稳定版渠道只认非 prerelease 的正式版；测试版渠道额外接收 Pre-release（含当天叠加的 `.N` 预发布）；正式版渠道忽略带 `.N` 的测试版 tag。
-- 升版使用 `_setup\set_version.ps1 -Channel release|debug [-Date yyyy.MM.dd] [-Pre N]`，一条命令同步六处版本源（`pubspec.yaml`、`app_version.dart`、`setup.iss`、`apply_exe_meta.ps1`、`do_aot.bat`、`build-windows.yml`）。
 
 ## 编译与开发
 
@@ -112,7 +111,7 @@
 
 - **Flutter** 3.50+（Dart 3.0+）
 - **Rust** 1.80+（`cargo`）
-- **Windows**：Visual Studio Build Tools（C++ 工作负载）；无 VS 环境时见 `_setup\` 的 lld-link 绕行链路
+- **Windows**：Visual Studio Build Tools（C++ 工作负载）
 - **Android**：Android SDK（compileSdk 36，minSdk 24）+ JDK 17（`JAVA_HOME`），并按 `src\android\key.properties.example` 填好 release keystore 配置
 
 ### 常用命令
@@ -132,8 +131,6 @@ flutter build windows --release   # 产物在 build\windows\x64\runner\Release\
 
 把 Rust 动态库 `music_core.dll` 放到 exe 同目录即可。
 
-> 本仓库的 Windows 打包脚本（`_setup\`）针对**无 VS 环境**做了特殊处理：用 lld-link + 合成导入库直接链接 Rust cdylib（`build_rust.ps1` / `do_aot.bat`），再用 rcedit 回写 exe 资源（`apply_exe_meta.ps1`），ISCC 编译安装包（`setup.iss`）。有完整 VS 工具链时不必使用这套绕行方案。
-
 #### Android 端
 
 ```powershell
@@ -151,8 +148,6 @@ dart run tool/verify_update_order.dart
 dart run tool/verify_plugin_release.dart
 ```
 
-- `.github\workflows\build-windows.yml` 提供 `workflow_dispatch` 的 Windows 构建（Rust DLL → Flutter Windows Release → rcedit → 冒烟 → 便携 zip artifact）。
-
 ### 源码结构
 
 ```
@@ -162,8 +157,6 @@ src/android|windows|linux|macos|ios/    平台壳与原生插件（Kotlin / C++�
 src/test/           widget / golden / 协议与工具自检
 src/tool/           纯 Dart 自检与端到端脚本
 docs/PLUGIN_PROTOCOL.md   插件协议与宿主 API
-_setup/             构建、图标、签名、打包脚本
-.github/workflows/  Windows CI
 ```
 
 ## 运行要求

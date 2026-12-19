@@ -20,6 +20,21 @@ Flutter/flutter_export_environment.sh
 /程序/
 /assets/*.zip
 
+# 打包 / 发布 / CI 脚本只留本机，不进源码仓库
+/_setup/
+/build_win.ps1
+/.github/workflows/build-windows.yml
+
+# 本地调试探针与编译产物（obj / lib 均由脚本重建）
+/src/rust/_aa_test.rs
+/src/rust/_probe_*.rs
+*.obj
+*.lib
+
+# pub 生成的包描述文件（每次 flutter pub get 自动重建）
+/src/package_config.json
+/src/package_graph.json
+
 # 证书与私钥：绝不入库
 /_setup/codesign/*.pfx
 /_setup/codesign/*.jks
