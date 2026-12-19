@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'source_image.dart';
@@ -42,6 +43,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _sending = false;
+  _CommentMode _mode = _CommentMode.latest;
+  String? _feedback;
+  bool _feedbackError = false;
+  Timer? _feedbackTimer;
 
   @override
   void initState() {
@@ -52,9 +57,47 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   @override
   void dispose() {
+    _feedbackTimer?.cancel();
     _scroll.dispose();
     _input.dispose();
     super.dispose();
+  }
+
+  void _showFeedback(String message, {bool error = false}) {
+    _feedbackTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _feedback = message;
+      _feedbackError = error;
+    });
+    _feedbackTimer = Timer(
+      Duration(milliseconds: error ? 4200 : 2800),
+      () {
+        if (mounted) setState(() => _feedback = null);
+      },
+    );
+  }
+
+  Future<void> _refreshAfterPost(SourceComment optimistic) async {
+    try {
+      final api = context.read<MusicSource>();
+      final page = await api.comments(widget.songId);
+      if (!mounted) return;
+      setState(() {
+        _hot = page.hot;
+        final merged = [...page.items];
+        final exists = merged.any((c) =>
+            c.userId == optimistic.userId && c.content == optimistic.content);
+        if (!exists) merged.insert(0, optimistic);
+        _comments
+          ..clear()
+          ..addAll(merged);
+        _offset = _comments.length;
+        if (page.total > 0) _total = page.total;
+      });
+    } catch (_) {
+      // 刷新失败保留本地乐观插入，不抹掉用户刚发出去的评论。
+    }
   }
 
   void _openLogin() {
@@ -70,51 +113,36 @@ class _CommentsSheetState extends State<CommentsSheet> {
     final api = context.read<MusicSource>();
     final profile = context.read<AuthController>().profile;
     FocusScope.of(context).unfocus();
-    setState(() => _sending = true);
+    _feedbackTimer?.cancel();
+    setState(() {
+      _sending = true;
+      _feedback = null;
+    });
     try {
       await api.postComment(widget.songId, text);
       if (!mounted) return;
+      final optimistic = SourceComment(
+        userId: profile?.userId ?? 0,
+        nickname: profile?.nickname ?? '我',
+        avatarUrl: profile?.avatarUrl ?? '',
+        content: text,
+        timeMs: DateTime.now().millisecondsSinceEpoch,
+      );
       _input.clear();
       setState(() {
         _sending = false;
+        _mode = _CommentMode.latest;
         _total += 1;
-        _comments.insert(
-          0,
-          SourceComment(
-            userId: profile?.userId ?? 0,
-            nickname: profile?.nickname ?? '我',
-            avatarUrl: profile?.avatarUrl ?? '',
-            content: text,
-            timeMs: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
+        _comments.insert(0, optimistic);
         _offset = _comments.length;
       });
-      // 再从服务端刷新一次，拿到真实楼层/时间与所在位置；失败则保留本地乐观插入。
-      try {
-        final page = await api.comments(widget.songId);
-        if (!mounted) return;
-        setState(() {
-          _hot = page.hot;
-          if (page.items.isNotEmpty) {
-            _comments
-              ..clear()
-              ..addAll(page.items);
-            _offset = _comments.length;
-          }
-          if (page.total > 0) _total = page.total;
-        });
-      } catch (_) {}
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('评论已发布')),
-      );
+      _showFeedback('评论发布成功');
+      // 服务端刷新放到后台：提示先出现，失败也不影响本地已发出的评论。
+      unawaited(_refreshAfterPost(optimistic));
     } catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_postErrorText(e))),
-      );
+      _showFeedback(_postErrorText(e), error: true);
     }
   }
 
@@ -133,7 +161,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
   }
 
   void _onScroll() {
-    if (_loadingMore ||
+    if (_mode != _CommentMode.latest ||
+        _loadingMore ||
         !_scroll.hasClients ||
         _scroll.position.pixels < _scroll.position.maxScrollExtent - 300) {
       return;
@@ -196,7 +225,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
+                padding: const EdgeInsets.fromLTRB(20, 8, 8, 4),
                 child: Row(
                   children: [
                     Expanded(
@@ -215,48 +244,91 @@ class _CommentsSheetState extends State<CommentsSheet> {
                   ],
                 ),
               ),
+              _modeToggle(scheme),
               Expanded(
                 child: _loading
                     ? const Center(child: CircularProgressIndicator())
-                    : ListView(
-                        controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-                        children: [
-                          if (_hot.isNotEmpty) ...[
-                            Text('热门评论',
-                                style: TextStyle(
-                                    color: scheme.primary,
-                                    fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 8),
-                            for (final c in _hot) _commentTile(c),
-                            const SizedBox(height: 20),
-                          ],
-                          Text('最新评论',
-                              style: TextStyle(
-                                  color: scheme.primary,
-                                  fontWeight: FontWeight.w700)),
-                          const SizedBox(height: 8),
-                          if (_comments.isEmpty && _hot.isEmpty)
-                            Padding(
-                              padding: const EdgeInsets.all(32),
-                              child: Center(
-                                child: Text('还没有评论，来抢沙发～',
-                                    style: TextStyle(
-                                        color: scheme.onSurfaceVariant)),
+                    : Builder(
+                        builder: (context) {
+                          final items =
+                              _mode == _CommentMode.hot ? _hot : _comments;
+                          if (items.isEmpty) {
+                            return Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Text(
+                                  _mode == _CommentMode.hot
+                                      ? '还没有热门评论'
+                                      : '还没有评论，来抢沙发～',
+                                  style:
+                                      TextStyle(color: scheme.onSurfaceVariant),
+                                ),
                               ),
-                            ),
-                          for (final c in _comments) _commentTile(c),
-                          if (_loadingMore)
-                            const Padding(
-                              padding: EdgeInsets.all(16),
-                              child: Center(
-                                  child: SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2))),
-                            ),
-                        ],
+                            );
+                          }
+                          return ListView(
+                            controller: _scroll,
+                            padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+                            children: [
+                              for (final c in items) _commentTile(c),
+                              if (_mode == _CommentMode.latest && _loadingMore)
+                                const Padding(
+                                  padding: EdgeInsets.all(16),
+                                  child: Center(
+                                      child: SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2))),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+              ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                child: _feedback == null
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 12, 0),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: _feedbackError
+                                ? scheme.errorContainer
+                                : scheme.secondaryContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                _feedbackError
+                                    ? Icons.error_outline_rounded
+                                    : Icons.check_circle_outline_rounded,
+                                size: 18,
+                                color: _feedbackError
+                                    ? scheme.onErrorContainer
+                                    : scheme.onSecondaryContainer,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _feedback!,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _feedbackError
+                                        ? scheme.onErrorContainer
+                                        : scheme.onSecondaryContainer,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
               ),
               Container(
@@ -332,6 +404,65 @@ class _CommentsSheetState extends State<CommentsSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _modeToggle(ColorScheme scheme) {
+    Widget pill(String label, _CommentMode mode, String keyName) {
+      final selected = _mode == mode;
+      return Expanded(
+        child: InkWell(
+          key: ValueKey(keyName),
+          borderRadius: BorderRadius.circular(999),
+          onTap: () {
+            if (_mode == mode) return;
+            setState(() => _mode = mode);
+            if (_scroll.hasClients) _scroll.jumpTo(0);
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected ? scheme.surface : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.08),
+                        blurRadius: 6,
+                        offset: const Offset(0, 1),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        children: [
+          pill('最新', _CommentMode.latest, 'comments-mode-latest'),
+          pill('热门', _CommentMode.hot, 'comments-mode-hot'),
+        ],
       ),
     );
   }
@@ -562,3 +693,5 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
     );
   }
 }
+
+enum _CommentMode { latest, hot }

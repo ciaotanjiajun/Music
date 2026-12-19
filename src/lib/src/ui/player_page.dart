@@ -304,7 +304,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     // 手机横屏（宽 > 高 且未到 PC 双栏阈值）：左封面 + 右信息/歌词/紧凑控制。
     final landscapeCompact = !wide && mqSize.width > mqSize.height;
     final compact = !wide;
-    final lyricsActive = _showLyrics && !wide;
+    final portrait = compact && !landscapeCompact;
+    final lyricsActive = _showLyrics && portrait;
     // 完整歌词页盖住播放页时，底层控件改听冻结通知器，不再跟着 60Hz 重建。
     final playerPos = lyricsActive ? _hiddenPos : _pos;
     // 播放页始终使用深色氛围底：由莫奈主色与深色基底调和出同色系蓝调渐变，
@@ -363,24 +364,41 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             AnimatedBuilder(
               animation: _lyricsAnim,
               builder: (context, _) {
-                final rawT = wide ? 0.0 : _lyricsAnim.value;
+                final rawT = portrait ? _lyricsAnim.value : 0.0;
                 final t = Curves.easeOutCubic.transform(rawT);
                 final playerFade = 1 - Curves.easeInCubic.transform(rawT);
+                if (portrait) {
+                  return _buildPortraitPage(
+                    context,
+                    player,
+                    lyric,
+                    song,
+                    scheme,
+                    settings,
+                    lines,
+                    coverRound: coverRound,
+                    coverSpin: coverSpin,
+                    isVip: isVip,
+                    rawT: rawT,
+                    t: t,
+                    playerFade: playerFade,
+                  );
+                }
                 return Stack(
                   fit: StackFit.expand,
                   children: [
                     // 动画完全收起后把播放页前景移出布局与语义树：
                     // 底层只留共享背景，避免前后两层播控/语义节点同时存在。
                     Offstage(
-                      offstage: _showLyrics && rawT >= 1.0,
+                      offstage: lyricsActive && rawT >= 1.0,
                       child: Opacity(
                         opacity: playerFade.clamp(0.0, 1.0),
                         child: Transform.translate(
                           offset: Offset(0, -40 * t),
                           child: IgnorePointer(
-                            ignoring: _showLyrics || rawT > 0,
+                            ignoring: lyricsActive || rawT > 0,
                             child: TickerMode(
-                              enabled: !_showLyrics,
+                              enabled: !lyricsActive,
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
@@ -394,172 +412,16 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                           padding: EdgeInsets.symmetric(
                                               horizontal: landscapeCompact
                                                   ? 12
-                                                  : (compact ? 16 : 24)),
+                                                  : (wide ? 24 : 20)),
                                           child: Column(
                                             children: [
-                                              AppBar(
-                                                backgroundColor:
-                                                    Colors.transparent,
-                                                surfaceTintColor:
-                                                    Colors.transparent,
-                                                scrolledUnderElevation: 0,
-                                                foregroundColor:
-                                                    scheme.onSurface,
-                                                toolbarHeight: compact
-                                                    ? 44
-                                                    : kToolbarHeight,
-                                                centerTitle: false,
-                                                automaticallyImplyLeading:
-                                                    false,
-                                                leadingWidth: 44,
-                                                titleSpacing: compact ? 4 : 8,
-                                                leading: IconButton(
-                                                  icon: Icon(compact
-                                                      ? Icons
-                                                          .expand_more_rounded
-                                                      : Icons
-                                                          .arrow_back_rounded),
-                                                  tooltip: '返回',
-                                                  padding: EdgeInsets.zero,
-                                                  constraints:
-                                                      const BoxConstraints
-                                                          .tightFor(
-                                                          width: 44,
-                                                          height: 44),
-                                                  onPressed: () =>
-                                                      Navigator.of(context)
-                                                          .maybePop(),
-                                                ),
-                                                title: compact
-                                                    ? Text(song.name,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: TextStyle(
-                                                            color: scheme
-                                                                .onSurface,
-                                                            fontSize: 15,
-                                                            fontWeight:
-                                                                FontWeight
-                                                                    .w500))
-                                                    : const Text('正在播放'),
-                                                actions: [
-                                                  Consumer<LyricController>(
-                                                    builder: (context, lyricCtl,
-                                                            _) =>
-                                                        ListenableBuilder(
-                                                      listenable:
-                                                          FloatLyricService
-                                                              .instance,
-                                                      builder: (context, _) {
-                                                        final floating =
-                                                            FloatLyricService
-                                                                .instance
-                                                                .isOpen;
-                                                        return IconButton(
-                                                          tooltip: '悬浮歌词',
-                                                          visualDensity: compact
-                                                              ? VisualDensity
-                                                                  .compact
-                                                              : null,
-                                                          icon: Icon(
-                                                            floating
-                                                                ? Icons
-                                                                    .picture_in_picture_alt_rounded
-                                                                : Icons
-                                                                    .picture_in_picture_alt_outlined,
-                                                            color: floating
-                                                                ? scheme.primary
-                                                                : null,
-                                                          ),
-                                                          onPressed: () async {
-                                                            final ok =
-                                                                await lyricCtl
-                                                                    .setFloating(
-                                                                        !floating);
-                                                            if (!ok &&
-                                                                context
-                                                                    .mounted) {
-                                                              ScaffoldMessenger
-                                                                      .of(context)
-                                                                  .showSnackBar(
-                                                                SnackBar(
-                                                                    content: Text(FloatLyricService
-                                                                            .instance
-                                                                            .lastError ??
-                                                                        '悬浮歌词创建失败，请重试')),
-                                                              );
-                                                            }
-                                                          },
-                                                        );
-                                                      },
-                                                    ),
-                                                  ),
-                                                  // 红心 + 添加到歌单：宽屏(PC)放在 AppBar；窄屏(手机竖版)放在歌名行。
-                                                  // 播放页只保留这一个「添加到歌单」入口，更多操作面板不再重复。
-                                                  if (song.filePath == null &&
-                                                      wide) ...[
-                                                    LikeButton(
-                                                        songId: song.id,
-                                                        size: 26),
-                                                    IconButton(
-                                                      tooltip: '添加到歌单',
-                                                      icon: const Icon(Icons
-                                                          .playlist_add_rounded),
-                                                      onPressed: () =>
-                                                          showAddToPlaylist(
-                                                              context, song),
-                                                    ),
-                                                  ],
-                                                  if (wide) ...[
-                                                    IconButton(
-                                                      tooltip: '音量',
-                                                      icon: Icon(volumeIconFor(
-                                                          player.volume,
-                                                          muted: player.muted)),
-                                                      onPressed: () =>
-                                                          showVolumeSheet(
-                                                              context, player),
-                                                    ),
-                                                    IconButton(
-                                                      tooltip: '评论',
-                                                      icon: const Icon(Icons
-                                                          .chat_bubble_outline_rounded),
-                                                      onPressed: () =>
-                                                          CommentsSheet.show(
-                                                              context,
-                                                              song.id,
-                                                              song.name),
-                                                    ),
-                                                  ],
-                                                  IconButton(
-                                                    tooltip: '播放列表',
-                                                    visualDensity: compact
-                                                        ? VisualDensity.compact
-                                                        : null,
-                                                    icon: const Icon(Icons
-                                                        .queue_music_rounded),
-                                                    onPressed: () =>
-                                                        showPlayQueue(context),
-                                                  ),
-                                                  IconButton(
-                                                    tooltip: '更多操作',
-                                                    visualDensity: compact
-                                                        ? VisualDensity.compact
-                                                        : null,
-                                                    icon: const Icon(Icons
-                                                        .more_vert_rounded),
-                                                    onPressed: () =>
-                                                        showSongActions(
-                                                      context,
-                                                      song,
-                                                      // 在线曲目在歌名行已有独立入口；本地曲目工具行
-                                                      // 没有该按钮，保留更多面板这一处入口。
-                                                      includeAddToPlaylist:
-                                                          song.filePath != null,
-                                                    ),
-                                                  ),
-                                                ],
+                                              _buildPlayerAppBar(
+                                                context,
+                                                player,
+                                                song,
+                                                scheme,
+                                                wide: wide,
+                                                compact: compact,
                                               ),
                                               // 主体：宽屏=PC 横版（左封面+右歌词），窄屏=手机竖版（封面+信息）。
                                               Expanded(
@@ -994,17 +856,16 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                           child: child,
                                                         );
                                                     if (landscapeCompact) {
-                                                      return tapToLyrics(
-                                                          _mobileLandscapeBody(
-                                                              player,
-                                                              lyric,
-                                                              scheme,
-                                                              lines,
-                                                              coverRound,
-                                                              coverSpin,
-                                                              settings,
-                                                              playerPos,
-                                                              isVip));
+                                                      return _mobileLandscapeBody(
+                                                          player,
+                                                          lyric,
+                                                          scheme,
+                                                          lines,
+                                                          coverRound,
+                                                          coverSpin,
+                                                          settings,
+                                                          playerPos,
+                                                          isVip);
                                                     }
                                                     return tapToLyrics(
                                                         _mobileBody(
@@ -1031,12 +892,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                         song.duration;
                                                     final bottom =
                                                         compact ? 10.0 : 28.0;
-                                                    final side =
-                                                        landscapeCompact
-                                                            ? 12.0
-                                                            : (compact
-                                                                ? 22.0
-                                                                : 32.0);
+                                                    const side = 0.0;
                                                     return Center(
                                                       child: ConstrainedBox(
                                                         constraints:
@@ -1231,28 +1087,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                         ),
                       ),
                     ),
-                    if (!wide && (_showLyrics || rawT > 0))
-                      Positioned.fill(
-                        child: Opacity(
-                          opacity: t,
-                          child: Transform.translate(
-                            offset: Offset(0, (1 - t) * 56),
-                            child: IgnorePointer(
-                              ignoring: !_showLyrics || rawT < 1,
-                              child: TickerMode(
-                                enabled: _showLyrics,
-                                child: _LyricsPage(
-                                  player: player,
-                                  lyric: lyric,
-                                  onExit: _exitLyrics,
-                                  position: _pos,
-                                  deepBase: deepBase,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
                   ],
                 );
               },
@@ -1368,12 +1202,26 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         onTap: pv.tappable ? () => player.next() : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          child: Text(
-            pv.tappable ? '$label  ›' : label,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                ),
+              ),
+              if (pv.tappable) ...[
+                const SizedBox(width: 2),
+                Icon(Icons.chevron_right_rounded,
+                    size: 15, color: scheme.onSurfaceVariant),
+              ],
+            ],
           ),
         ),
       ),
@@ -1595,7 +1443,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       children: [
         sliderTheme,
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 0),
           child: SizedBox(
             height: 20,
             child: Row(
@@ -1702,6 +1550,315 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     );
   }
 
+  Widget _buildPlayerAppBar(
+    BuildContext context,
+    PlayerController player,
+    Song song,
+    ColorScheme scheme, {
+    required bool wide,
+    required bool compact,
+  }) {
+    return AppBar(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      foregroundColor: scheme.onSurface,
+      toolbarHeight: compact ? 44 : kToolbarHeight,
+      centerTitle: false,
+      automaticallyImplyLeading: false,
+      leadingWidth: 44,
+      titleSpacing: compact ? 4 : 8,
+      leading: IconButton(
+        icon: Icon(
+            compact ? Icons.expand_more_rounded : Icons.arrow_back_rounded),
+        tooltip: '返回',
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+        onPressed: () => Navigator.of(context).maybePop(),
+      ),
+      title: compact
+          ? Text(song.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  color: scheme.onSurface,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500))
+          : const Text('正在播放'),
+      actions: [
+        Consumer<LyricController>(
+          builder: (context, lyricCtl, _) => ListenableBuilder(
+            listenable: FloatLyricService.instance,
+            builder: (context, _) {
+              final floating = FloatLyricService.instance.isOpen;
+              return IconButton(
+                tooltip: '悬浮歌词',
+                visualDensity: compact ? VisualDensity.compact : null,
+                icon: Icon(
+                  floating
+                      ? Icons.picture_in_picture_alt_rounded
+                      : Icons.picture_in_picture_alt_outlined,
+                  color: floating ? scheme.primary : null,
+                ),
+                onPressed: () async {
+                  final ok = await lyricCtl.setFloating(!floating);
+                  if (!ok && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                          content: Text(FloatLyricService.instance.lastError ??
+                              '悬浮歌词创建失败，请重试')),
+                    );
+                  }
+                },
+              );
+            },
+          ),
+        ),
+        // 红心 + 添加到歌单：宽屏(PC)放在 AppBar；窄屏(手机竖版)放在歌名行。
+        // 播放页只保留这一个「添加到歌单」入口，更多操作面板不再重复。
+        if (song.filePath == null && wide) ...[
+          LikeButton(songId: song.id, size: 26),
+          IconButton(
+            tooltip: '添加到歌单',
+            icon: const Icon(Icons.playlist_add_rounded),
+            onPressed: () => showAddToPlaylist(context, song),
+          ),
+        ],
+        if (wide) ...[
+          IconButton(
+            tooltip: '音量',
+            icon: Icon(volumeIconFor(player.volume, muted: player.muted)),
+            onPressed: () => showVolumeSheet(context, player),
+          ),
+          IconButton(
+            tooltip: '评论',
+            icon: const Icon(Icons.chat_bubble_outline_rounded),
+            onPressed: () => CommentsSheet.show(context, song.id, song.name),
+          ),
+        ],
+        IconButton(
+          tooltip: '播放列表',
+          visualDensity: compact ? VisualDensity.compact : null,
+          icon: const Icon(Icons.queue_music_rounded),
+          onPressed: () => showPlayQueue(context),
+        ),
+        IconButton(
+          tooltip: '更多操作',
+          visualDensity: compact ? VisualDensity.compact : null,
+          icon: const Icon(Icons.more_vert_rounded),
+          onPressed: () => showSongActions(
+            context,
+            song,
+            // 在线曲目在歌名行已有独立入口；本地曲目工具行
+            // 没有该按钮，保留更多面板这一处入口。
+            includeAddToPlaylist: song.filePath != null,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 手机竖屏主页面：顶部内容（封面/信息/歌词条 ↔ 完整歌词）做连续推入切换，
+  /// 底部进度与三键播控固定在同一个位置、同一份组件，切歌词时不会跳动或错位。
+  Widget _buildPortraitPage(
+    BuildContext context,
+    PlayerController player,
+    LyricController lyric,
+    Song song,
+    ColorScheme scheme,
+    AppSettings settings,
+    List<LyricLine> lines, {
+    required bool coverRound,
+    required bool coverSpin,
+    required bool isVip,
+    required double rawT,
+    required double t,
+    required double playerFade,
+  }) {
+    final playerPos = (_showLyrics ? _hiddenPos : _pos);
+    final playerTop = Column(
+      children: [
+        _buildPlayerAppBar(
+          context,
+          player,
+          song,
+          scheme,
+          wide: false,
+          compact: true,
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _enterLyrics,
+                onVerticalDragEnd: (d) {
+                  if ((d.primaryVelocity ?? 0) < -260) _enterLyrics();
+                },
+                child: _mobileBody(
+                  player,
+                  lyric,
+                  scheme,
+                  lines,
+                  coverRound,
+                  coverSpin,
+                  settings,
+                  playerPos,
+                  isVip,
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+    return SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 880),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Column(
+                  children: [
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Offstage(
+                            offstage: _showLyrics && rawT >= 1.0,
+                            child: IgnorePointer(
+                              ignoring: _showLyrics || rawT > 0,
+                              child: TickerMode(
+                                enabled: !_showLyrics,
+                                child: Opacity(
+                                  opacity: playerFade.clamp(0.0, 1.0),
+                                  child: Transform.translate(
+                                    offset: Offset(0, -24 * t),
+                                    child: playerTop,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (_showLyrics || rawT > 0)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                ignoring: !_showLyrics || rawT < 1,
+                                child: TickerMode(
+                                  enabled: _showLyrics,
+                                  child: Opacity(
+                                    opacity: t.clamp(0.0, 1.0),
+                                    child: Transform.translate(
+                                      offset: Offset(0, (1 - t) * 24),
+                                      child: _LyricsPage(
+                                        player: player,
+                                        lyric: lyric,
+                                        onExit: _exitLyrics,
+                                        position: _pos,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    _compactBottomControls(context, player, scheme),
+                  ],
+                ),
+                Positioned(
+                  top: 50,
+                  left: 0,
+                  right: 0,
+                  child: _sleepTimerCapsule(scheme),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 顶部居中的定时状态胶囊（播放页/歌词页共用；不参与布局、不压播控）。
+  Widget _sleepTimerCapsule(ColorScheme scheme) {
+    return Consumer<SleepTimerController>(
+      builder: (context, timer, _) {
+        if (!timer.active) return const SizedBox.shrink();
+        return IgnorePointer(
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.18),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Text(
+                timer.mode == SleepMode.countdown
+                    ? '${formatDuration(timer.remaining)} 后自动暂停'
+                    : timer.mode == SleepMode.afterCurrent
+                        ? '播完当前歌曲后自动暂停'
+                        : timer.smartStatusText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: scheme.onPrimaryContainer,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 播放页与完整歌词页共用的底部播控：位置、间距、组件完全一致。
+  Widget _compactBottomControls(
+      BuildContext context, PlayerController player, ColorScheme scheme) {
+    return ValueListenableBuilder<Duration>(
+      valueListenable: _pos,
+      builder: (context, pos, _) {
+        final total =
+            player.player.duration ?? player.current?.duration ?? Duration.zero;
+        return Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _progressRow(
+                player,
+                pos,
+                total,
+                scheme,
+                compact: true,
+                stacked: true,
+              ),
+              const SizedBox(height: 6),
+              _transportRow(
+                player,
+                scheme,
+                compact: true,
+                showAux: false,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   /// 手机竖版播放页主体（参考网易云官方播放页）：居中封面 + 柔和光环、
   /// 左对齐歌名/歌手与右侧收藏/评论/加歌单动作、单行动态歌词、低干扰工具行。
   /// 进度条与主控由外层共用，主控只保留三枚居中按钮。
@@ -1744,7 +1901,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             ),
             SizedBox(height: short ? 6 : 10),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 22),
+              padding: const EdgeInsets.symmetric(horizontal: 0),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -1824,8 +1981,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
               behavior: HitTestBehavior.opaque,
               onTap: _enterLyrics,
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
                 // 固定槽高：歌词行有无译文、是否当前行都不改变高度，
                 // 上方歌名/歌手信息不会因为切行或字号变化上下跳。
                 // 右侧小上箭头提示可点/上滑展开完整歌词。
@@ -2392,20 +2548,17 @@ class _SpinningCoverState extends State<_SpinningCover>
 ///
 /// 性能约定：外层播放页的模糊背景与歌词页共用，不在本页重复做全屏高斯模糊；
 /// 位置更新只驱动当前行的 `LyricText`，不再每帧重建整个 ListView。
+/// 底部进度/播控由外层 `_compactBottomControls` 固定提供，这里不再放第二套 dock，
+/// 也不再叠加额外的暗纱/渐变，整页背景与播放页保持同一层。
 class _LyricsPage extends StatefulWidget {
   const _LyricsPage({
     required this.player,
     required this.lyric,
     required this.onExit,
     required this.position,
-    required this.deepBase,
   });
   final PlayerController player;
   final LyricController lyric;
-
-  /// 与播放页一致的深色基底：歌词页只叠半透明暗纱，不再另铺一块纯黑底，
-  /// 切换前后背景保持同一张模糊封面与同色系渐变。
-  final Color deepBase;
 
   /// 点击顶部收起键或歌词页空白处，原地切回播放页，不操作路由栈。
   final VoidCallback onExit;
@@ -2501,14 +2654,30 @@ class _LyricsPageState extends State<_LyricsPage> {
         curve: AppCurve.decelerate);
   }
 
+  Widget _headerIcon({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    Color? color,
+    double size = 21,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon, size: size),
+      color: color,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      visualDensity: VisualDensity.compact,
+      onPressed: onTap,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final player = widget.player;
     final lyric = widget.lyric;
     final scheme = Theme.of(context).colorScheme;
     final settings = context.watch<AppSettings>();
-    final auth = context.watch<AuthController>();
-    final isVip = (auth.profile?.vipType ?? 0) != 0;
     final lyricSize = settings.lyricFontSize;
     final newExtent = lyricsPageLineExtent(lyricSize);
     if (newExtent != _lyricExtent) {
@@ -2517,485 +2686,227 @@ class _LyricsPageState extends State<_LyricsPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncPosition());
     }
     final song = player.current;
-    // 共用播放页的模糊封面与渐变压暗；这里只再罩一层 32% 暗纱，
-    // 既保住浅色封面上的白字对比度，又保留同一套背景色不跳变。
-    final deepBase = widget.deepBase;
-    final lyricBright = Colors.white;
-    final lyricDim = Colors.white.withValues(alpha: 0.68);
+    final lyricBright = scheme.onSurface;
+    final lyricDim = scheme.onSurface.withValues(alpha: 0.56);
     final lines = lyric.lines;
     final hasTranslation = lines.any((l) => l.translation.isNotEmpty);
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final hasOnlineActions = song != null && song.filePath == null;
     return Material(
       type: MaterialType.transparency,
-      child: Stack(
-        fit: StackFit.expand,
+      child: Column(
         children: [
-          // 背景模糊层与渐变压暗由外层播放页统一提供（只栅格化一次），
-          // 这里只叠半透明暗纱提高歌词对比度，不再盖成另一块纯色页面。
-          const Positioned.fill(
-            child: IgnorePointer(
-              child: ColoredBox(color: Color(0x52000000)),
+          AppBar(
+            toolbarHeight: 44,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            foregroundColor: lyricBright,
+            automaticallyImplyLeading: false,
+            leadingWidth: 44,
+            titleSpacing: 4,
+            leading: IconButton(
+              icon: const Icon(Icons.expand_more_rounded),
+              tooltip: '返回播放页',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+              onPressed: widget.onExit,
             ),
+            title: Text(
+              song?.name ?? '歌词',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                color: lyricBright.withValues(alpha: 0.90),
+              ),
+            ),
+            actions: [
+              if (hasOnlineActions)
+                LikeButton(
+                  songId: song.id,
+                  size: 21,
+                  color: lyricBright.withValues(alpha: 0.86),
+                ),
+              if (hasOnlineActions)
+                _headerIcon(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  tooltip: '评论',
+                  color: lyricBright.withValues(alpha: 0.82),
+                  size: 20,
+                  onTap: () => CommentsSheet.show(context, song.id, song.name),
+                ),
+              _headerIcon(
+                icon: Icons.tune_rounded,
+                tooltip: '歌词设置',
+                color: lyricBright.withValues(alpha: 0.82),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const LyricsSettingsPage(),
+                  ),
+                ),
+              ),
+            ],
           ),
-          SafeArea(
-            bottom: false,
-            child: Column(
+          Padding(
+            padding: const EdgeInsets.only(top: 2, bottom: 4),
+            child: Row(
               children: [
-                // 顶栏支持向下甩动收起歌词层，和收起箭头/点击空白处同一动作。
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragEnd: (d) {
-                    if ((d.primaryVelocity ?? 0) > 260) widget.onExit();
-                  },
-                  child: AppBar(
-                    backgroundColor: Colors.transparent,
-                    surfaceTintColor: Colors.transparent,
-                    scrolledUnderElevation: 0,
-                    foregroundColor: lyricBright,
-                    automaticallyImplyLeading: false,
-                    leading: IconButton(
-                      icon: const Icon(Icons.expand_more_rounded),
-                      tooltip: '返回播放页',
-                      onPressed: widget.onExit,
+                if (hasTranslation) ...[
+                  Tooltip(
+                    message: settings.showTranslation ? '隐藏译文' : '显示译文',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => settings
+                          .setShowTranslation(!settings.showTranslation),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: settings.showTranslation
+                              ? scheme.primaryContainer
+                              : Colors.transparent,
+                          border: Border.all(
+                            color: settings.showTranslation
+                                ? scheme.primary.withValues(alpha: 0.55)
+                                : scheme.onSurface.withValues(alpha: 0.24),
+                          ),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '译',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: settings.showTranslation
+                                ? scheme.onPrimaryContainer
+                                : lyricDim,
+                          ),
+                        ),
+                      ),
                     ),
-                    title: Text(song?.name ?? '歌词',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                          color: lyricBright.withValues(alpha: 0.90),
-                        )),
-                    actions: [
-                      ListenableBuilder(
-                        listenable: lyric,
-                        builder: (context, _) => TextButton(
-                          onPressed: () => showLyricOffsetSheet(context, lyric),
-                          style: TextButton.styleFrom(
-                            foregroundColor:
-                                lyricBright.withValues(alpha: 0.88),
-                            textStyle: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w500),
-                          ),
-                          child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '歌词设置',
-                        icon: const Icon(Icons.tune_rounded),
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const LyricsSettingsPage(),
-                          ),
-                        ),
-                      ),
-                    ],
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                ListenableBuilder(
+                  listenable: lyric,
+                  builder: (context, _) => TextButton(
+                    onPressed: () => showLyricOffsetSheet(context, lyric),
+                    style: TextButton.styleFrom(
+                      foregroundColor: lyricBright.withValues(alpha: 0.84),
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w500),
+                    ),
+                    child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
                   ),
                 ),
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onTap: widget.onExit,
-                        child: lines.isEmpty
-                            ? Center(
-                                child: Text(
-                                    lyric.loading
-                                        ? '歌词加载中…'
-                                        : (lyric.error ?? '暂无歌词，享受旋律吧'),
-                                    style: TextStyle(
-                                        color: scheme.onSurfaceVariant,
-                                        fontSize: 14)),
-                              )
-                            : ListView.builder(
-                                controller: _scroll,
-                                physics: const BouncingScrollPhysics(),
-                                padding:
-                                    const EdgeInsets.fromLTRB(20, 44, 20, 56),
-                                itemCount: lines.length,
-                                itemExtent: _lyricExtent,
-                                itemBuilder: (context, li) {
-                                  final line = lines[li];
-                                  final hasTrans =
-                                      line.translation.isNotEmpty &&
-                                          settings.showTranslation;
-                                  return ValueListenableBuilder<int>(
-                                    valueListenable: _activeIndex,
-                                    builder: (context, activeIndex, _) {
-                                      final active = activeIndex == li;
-                                      final text = active
-                                          ? ValueListenableBuilder<double>(
-                                              valueListenable: _progress,
-                                              builder: (context, p, _) =>
-                                                  LyricText(
-                                                text: line.text,
-                                                active: true,
-                                                progress: p,
-                                                baseSize:
-                                                    lyricsPageBaseFontSize(
-                                                        lyricSize),
-                                                activeSize:
-                                                    lyricsPageActiveFontSize(
-                                                        lyricSize),
-                                                brightColor: lyricBright,
-                                                dimColor: lyricDim,
-                                              ),
-                                            )
-                                          : LyricText(
-                                              text: line.text,
-                                              active: false,
-                                              progress: 0,
-                                              baseSize: lyricsPageBaseFontSize(
-                                                  lyricSize),
-                                              activeSize:
-                                                  lyricsPageActiveFontSize(
-                                                      lyricSize),
-                                              brightColor: lyricBright,
-                                              dimColor: lyricDim,
-                                            );
-                                      return GestureDetector(
-                                        onTap: () => player.seek(line.time),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 2),
-                                          child: Column(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              text,
-                                              if (hasTrans)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          top: 3),
-                                                  child: Text(line.translation,
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                          fontSize:
-                                                              lyricsPageTranslationFontSize(
-                                                                  lyricSize,
-                                                                  active:
-                                                                      active),
-                                                          height: 1.2,
-                                                          color: active
-                                                              ? lyricBright
-                                                                  .withValues(
-                                                                      alpha:
-                                                                          0.86)
-                                                              : lyricDim)),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  );
-                                },
-                              ),
-                      ),
-                      // 歌词滚到底部播控坞上方时渐隐进同色底，避免文字被播控区硬切。
-                      if (lines.isNotEmpty)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          height: 52,
-                          child: IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    deepBase.withValues(alpha: 0),
-                                    deepBase.withValues(alpha: 0.72),
-                                    deepBase.withValues(alpha: 0.94),
-                                  ],
-                                  stops: const [0.0, 0.58, 1.0],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                _lyricsDock(
-                  context,
-                  player,
-                  settings,
-                  isVip: isVip,
-                  deepBase: deepBase,
-                  lyricBright: lyricBright,
-                  lyricDim: lyricDim,
-                  showTranslateToggle: hasTranslation,
-                  bottomInset: bottomInset,
+                const Spacer(),
+                _headerIcon(
+                  icon: Icons.queue_music_rounded,
+                  tooltip: '播放列表',
+                  color: lyricBright.withValues(alpha: 0.80),
+                  size: 20,
+                  onTap: () => showPlayQueue(context),
                 ),
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _dockIcon({
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onTap,
-    double size = 22,
-    double touch = 44,
-    Color color = Colors.white,
-  }) {
-    return IconButton(
-      tooltip: tooltip,
-      icon: Icon(icon, size: size, color: color),
-      padding: EdgeInsets.zero,
-      constraints: BoxConstraints.tightFor(width: touch, height: touch),
-      visualDensity: VisualDensity.compact,
-      onPressed: onTap,
-    );
-  }
-
-  IconData _dockPlayModeIcon(PlayMode mode) => switch (mode) {
-        PlayMode.sequence => Icons.repeat_rounded,
-        PlayMode.loopOne => Icons.repeat_one_rounded,
-        PlayMode.shuffle => Icons.shuffle_rounded,
-      };
-
-  String _dockPlayModeLabel(PlayMode mode) => switch (mode) {
-        PlayMode.sequence => '顺序播放',
-        PlayMode.loopOne => '单曲循环',
-        PlayMode.shuffle => '随机播放',
-      };
-
-  Widget _lyricsDock(
-    BuildContext context,
-    PlayerController player,
-    AppSettings settings, {
-    required bool isVip,
-    required Color deepBase,
-    required Color lyricBright,
-    required Color lyricDim,
-    required bool showTranslateToggle,
-    required double bottomInset,
-  }) {
-    final song = player.current;
-    final hasOnlineActions = song != null && song.filePath == null;
-    final iconColor = lyricBright.withValues(alpha: 0.86);
-    final actionRow = SizedBox(
-      height: 40,
-      child: Row(
-        children: [
-          if (showTranslateToggle)
-            Tooltip(
-              message: settings.showTranslation ? '隐藏译文' : '显示译文',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: () =>
-                    settings.setShowTranslation(!settings.showTranslation),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: settings.showTranslation
-                        ? Colors.white.withValues(alpha: 0.16)
-                        : null,
-                    border: Border.all(
-                      color: Colors.white.withValues(
-                          alpha: settings.showTranslation ? 0.42 : 0.22),
-                    ),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '译',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: settings.showTranslation ? lyricBright : lyricDim,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          const Spacer(),
-          if (hasOnlineActions) ...[
-            LikeButton(
-              songId: song.id,
-              size: 23,
-              color: iconColor,
-            ),
-            _dockIcon(
-              icon: Icons.chat_bubble_outline_rounded,
-              tooltip: '评论',
-              color: iconColor,
-              size: 21,
-              onTap: () => CommentsSheet.show(context, song.id, song.name),
-            ),
-          ],
-        ],
-      ),
-    );
-    final progressRow = ValueListenableBuilder<Duration>(
-      valueListenable: widget.position,
-      builder: (context, pos, _) {
-        final total = song?.duration ?? Duration.zero;
-        final maxMs = total.inMilliseconds.toDouble();
-        final posMs = pos.inMilliseconds.clamp(0, maxMs > 0 ? maxMs : 1);
-        final timeStyle = TextStyle(
-          fontSize: 11,
-          color: lyricBright.withValues(alpha: 0.62),
-          fontFeatures: [ui.FontFeature.tabularFigures()],
-        );
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              height: 30,
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 2.5,
-                  activeTrackColor: lyricBright.withValues(alpha: 0.92),
-                  inactiveTrackColor: lyricBright.withValues(alpha: 0.22),
-                  thumbColor: lyricBright,
-                  overlayColor: lyricBright.withValues(alpha: 0.10),
-                  thumbShape:
-                      const RoundSliderThumbShape(enabledThumbRadius: 4.5),
-                  overlayShape:
-                      const RoundSliderOverlayShape(overlayRadius: 12),
-                  trackShape: const RoundedRectSliderTrackShape(),
-                ),
-                child: Slider(
-                  value: posMs.toDouble(),
-                  max: maxMs > 0 ? maxMs : 1,
-                  onChanged: (v) =>
-                      player.seek(Duration(milliseconds: v.round())),
-                ),
-              ),
-            ),
-            SizedBox(
-              height: 18,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 42,
-                    child: Text(formatDuration(pos), style: timeStyle),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: hasOnlineActions
-                          ? Text(
-                              qualityShortLabel(effectiveQualityBr(
-                                  settings.qualityBr,
-                                  isVip: isVip)),
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: widget.onExit,
+                  child: lines.isEmpty
+                      ? Center(
+                          child: Text(
+                              lyric.loading
+                                  ? '歌词加载中…'
+                                  : (lyric.error ?? '暂无歌词，享受旋律吧'),
                               style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                                color: lyricBright.withValues(alpha: 0.66),
-                              ),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 42,
-                    child: Text(formatDuration(total),
-                        textAlign: TextAlign.right, style: timeStyle),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
-    );
-    final transportRow = SizedBox(
-      height: 58,
-      child: Row(
-        children: [
-          _dockIcon(
-            icon: _dockPlayModeIcon(player.playMode),
-            tooltip: _dockPlayModeLabel(player.playMode),
-            size: 22,
-            color: iconColor,
-            onTap: player.cyclePlayMode,
-          ),
-          const Spacer(),
-          _dockIcon(
-            icon: Icons.skip_previous_rounded,
-            tooltip: '上一首',
-            size: 32,
-            onTap: player.previous,
-          ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: player.toggle,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: AppCurve.decelerate,
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.10),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.12),
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 14)),
+                        )
+                      : ListView.builder(
+                          controller: _scroll,
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(0, 20, 0, 20),
+                          itemCount: lines.length,
+                          itemExtent: _lyricExtent,
+                          itemBuilder: (context, li) {
+                            final line = lines[li];
+                            final hasTrans = line.translation.isNotEmpty &&
+                                settings.showTranslation;
+                            return ValueListenableBuilder<int>(
+                              valueListenable: _activeIndex,
+                              builder: (context, activeIndex, _) {
+                                final active = activeIndex == li;
+                                final text = active
+                                    ? ValueListenableBuilder<double>(
+                                        valueListenable: _progress,
+                                        builder: (context, p, _) => LyricText(
+                                          text: line.text,
+                                          active: true,
+                                          progress: p,
+                                          baseSize:
+                                              lyricsPageBaseFontSize(lyricSize),
+                                          activeSize: lyricsPageActiveFontSize(
+                                              lyricSize),
+                                          brightColor: lyricBright,
+                                          dimColor: lyricDim,
+                                        ),
+                                      )
+                                    : LyricText(
+                                        text: line.text,
+                                        active: false,
+                                        progress: 0,
+                                        baseSize:
+                                            lyricsPageBaseFontSize(lyricSize),
+                                        activeSize:
+                                            lyricsPageActiveFontSize(lyricSize),
+                                        brightColor: lyricBright,
+                                        dimColor: lyricDim,
+                                      );
+                                return GestureDetector(
+                                  onTap: () => player.seek(line.time),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      text,
+                                      if (hasTrans)
+                                        Padding(
+                                          padding:
+                                              const EdgeInsets.only(top: 3),
+                                          child: Text(line.translation,
+                                              textAlign: TextAlign.center,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                  fontSize:
+                                                      lyricsPageTranslationFontSize(
+                                                          lyricSize,
+                                                          active: active),
+                                                  height: 1.2,
+                                                  color: active
+                                                      ? lyricBright.withValues(
+                                                          alpha: 0.86)
+                                                      : lyricDim)),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
                 ),
-              ),
-              child: Icon(
-                player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 34,
-                color: lyricBright,
-              ),
+              ],
             ),
           ),
-          const SizedBox(width: 10),
-          _dockIcon(
-            icon: Icons.skip_next_rounded,
-            tooltip: '下一首',
-            size: 32,
-            onTap: player.next,
-          ),
-          const Spacer(),
-          _dockIcon(
-            icon: Icons.queue_music_rounded,
-            tooltip: '播放列表',
-            size: 22,
-            color: iconColor,
-            onTap: () => showPlayQueue(context),
-          ),
-        ],
-      ),
-    );
-    return Container(
-      decoration: BoxDecoration(
-        // 底部播控坞不再是一块纯色底：顶部与共享背景渐隐相接，
-        // 和上面的歌词区连成同一张页面。
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            deepBase.withValues(alpha: 0.0),
-            deepBase.withValues(alpha: 0.82),
-            deepBase.withValues(alpha: 0.94),
-          ],
-          stops: const [0.0, 0.28, 1.0],
-        ),
-      ),
-      padding: EdgeInsets.fromLTRB(16, 2, 16, 6 + bottomInset),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          actionRow,
-          progressRow,
-          transportRow,
         ],
       ),
     );

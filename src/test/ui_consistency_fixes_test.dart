@@ -228,7 +228,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('插件页一级页签：左右滑可切换发现 / 搜索，点页签也同步切换', (tester) async {
+  testWidgets('插件页一级页签：点页签立即同步切换内容与高亮，不依赖 PageView 异步滚动', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final api = _SwipeFakeSource();
@@ -261,27 +261,26 @@ void main() {
     expect(tabStyle('发现').fontWeight, FontWeight.w700);
     expect(tabStyle('搜索').fontWeight, FontWeight.w500);
 
-    // 向左滑：发现 → 搜索。
-    await tester.fling(find.byType(PageView), const Offset(-320, 0), 1200);
-    await tester.pumpAndSettle();
-    expect(find.text('搜索歌曲'), findsOneWidget);
-    expect(tabStyle('搜索').fontWeight, FontWeight.w700);
-    expect(tabStyle('发现').fontWeight, FontWeight.w500);
-
-    // 向右滑：搜索 → 发现。
-    await tester.fling(find.byType(PageView), const Offset(320, 0), 1200);
-    await tester.pumpAndSettle();
-    expect(find.text('每日推荐'), findsOneWidget);
-    expect(tabStyle('发现').fontWeight, FontWeight.w700);
-
-    // 点页签也能切走，且不残留中间页高亮。
+    // 一级页签不再使用 PageView 横滑容器，点击即同步切换。
+    expect(find.byType(PageView), findsNothing);
     await tester.tap(find.descendant(
       of: find.byType(PageTabs),
       matching: find.text('搜索'),
     ));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(find.text('搜索歌曲'), findsOneWidget);
+    expect(find.text('每日推荐'), findsNothing);
     expect(tabStyle('搜索').fontWeight, FontWeight.w700);
+    expect(tabStyle('发现').fontWeight, FontWeight.w500);
+
+    await tester.tap(find.descendant(
+      of: find.byType(PageTabs),
+      matching: find.text('发现'),
+    ));
+    await tester.pump();
+    expect(find.text('每日推荐'), findsOneWidget);
+    expect(find.text('搜索歌曲'), findsNothing);
+    expect(tabStyle('发现').fontWeight, FontWeight.w700);
     expect(tester.takeException(), isNull);
   });
 }

@@ -17,7 +17,7 @@ class AppVersion {
   static const String date = '2026.12.19';
 
   /// 当天版本序号（仅 debug 版生效）：`.1` = 当天第 1 版，`.2` = 当天第 2 版…
-  static const int pre = 10;
+  static const int pre = 11;
 
   /// 是否 debug 版
   static const bool isDebug = channel == 'debug';

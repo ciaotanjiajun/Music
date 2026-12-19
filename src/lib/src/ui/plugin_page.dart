@@ -26,25 +26,34 @@ class PluginPage extends StatefulWidget {
 }
 
 class _PluginTab {
-  const _PluginTab(this.label, this.builder, {this.nestedHorizontal = false});
+  const _PluginTab(this.label, this.builder);
+
   final String label;
   final WidgetBuilder builder;
-
-  /// 子页内部自带横向 TabBarView（歌单 / 播客）。此时关闭外层 PageView
-  /// 的横向拖动，否则内层滑到边界时外层也被拖动，会把左边一页带出来再弹回。
-  final bool nestedHorizontal;
 }
 
 class _PluginPageState extends State<PluginPage> {
-  late final List<_PluginTab> _tabs = _buildTabs(widget.source);
-  final PageController _page = PageController();
+  late List<_PluginTab> _tabs;
+  final Set<int> _built = <int>{};
   int _index = 0;
-  int? _animatingTo;
 
   @override
-  void dispose() {
-    _page.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _tabs = _buildTabs(widget.source);
+    if (_tabs.isNotEmpty) _built.add(0);
+  }
+
+  @override
+  void didUpdateWidget(covariant PluginPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.source, widget.source)) {
+      _tabs = _buildTabs(widget.source);
+      _index = 0;
+      _built
+        ..clear()
+        ..addAll([if (_tabs.isNotEmpty) 0]);
+    }
   }
 
   List<_PluginTab> _buildTabs(MusicSource source) {
@@ -53,12 +62,10 @@ class _PluginPageState extends State<PluginPage> {
       out.add(_PluginTab('发现', (_) => const DiscoveryPage()));
     }
     if (source.supports('auth') && source.supports('playlist')) {
-      out.add(_PluginTab('歌单', (_) => const PlaylistsPage(),
-          nestedHorizontal: true));
+      out.add(_PluginTab('歌单', (_) => const PlaylistsPage()));
     }
     if (source.supports('podcast')) {
-      out.add(_PluginTab('播客', (_) => const PodcastsPage(),
-          nestedHorizontal: true));
+      out.add(_PluginTab('播客', (_) => const PodcastsPage()));
     }
     if (source.supports('search')) {
       out.add(_PluginTab('搜索', (_) => const SearchPage()));
@@ -66,39 +73,24 @@ class _PluginPageState extends State<PluginPage> {
     return out;
   }
 
+  /// 一级页签用同步索引切换，不走 PageView 的异步滚动动画。
+  ///
+  /// 歌单 / 播客页内部本身有横向二级页签，外层 PageView 早已禁用拖动；
+  /// 保留 animateToPage 只会在快速连点、动画被取消或页面尺寸变化时让
+  /// PageController 的落点与 `_index` 短暂失步（点播客却停在歌单页）。
+  /// IndexedStack 让高亮与显示内容永远来自同一个 `_index`，并保留每页状态。
   void _select(int i) {
-    if (i == _index) return;
-    setState(() => _index = i);
-    if (_page.hasClients) {
-      _animatingTo = i;
-      _page
-          .animateToPage(
-        i,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      )
-          .whenComplete(() {
-        if (_animatingTo == i) _animatingTo = null;
-      });
-    }
-  }
-
-  void _onPageChanged(int i) {
-    // 点页签跨多页动画会途经中间页，不能让中间页回写 _index 造成高亮抖动。
-    if (_animatingTo != null) return;
-    if (i == _index) return;
-    setState(() => _index = i);
+    if (i < 0 || i >= _tabs.length || i == _index) return;
+    setState(() {
+      _index = i;
+      _built.add(i);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final labels = [for (final t in _tabs) t.label];
-    // 只要当前插件包含带横向二级页签的页面（歌单 / 播客），外层一级页签
-    // 全程禁用横向拖动：切到嵌套页后外层和内部 PageView 会抢手势，边界
-    // 处把相邻一级页（如歌单）整页带出来再弹回。一级页签仍可点击切换，
-    // 嵌套页内的二级横滑不受影响。
-    final hasNestedHorizontal = _tabs.any((t) => t.nestedHorizontal);
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -120,19 +112,29 @@ class _PluginPageState extends State<PluginPage> {
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 )
-              : PageView.builder(
-                  controller: _page,
-                  itemCount: _tabs.length,
-                  physics: hasNestedHorizontal
-                      ? const NeverScrollableScrollPhysics()
-                      : const PageScrollPhysics(),
-                  onPageChanged: _onPageChanged,
-                  itemBuilder: (context, i) => KeepAlivePage(
-                    child: KeyedSubtree(
-                      key: ValueKey('${widget.source.id}-sub-$i'),
-                      child: Builder(builder: _tabs[i].builder),
-                    ),
-                  ),
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (var i = 0; i < _tabs.length; i++)
+                      Offstage(
+                        offstage: i != _index,
+                        child: TickerMode(
+                          enabled: i == _index,
+                          child: ExcludeSemantics(
+                            excluding: i != _index,
+                            child: _built.contains(i)
+                                ? KeepAlivePage(
+                                    child: KeyedSubtree(
+                                      key: ValueKey(
+                                          '${widget.source.id}-sub-$i'),
+                                      child: Builder(builder: _tabs[i].builder),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
         ),
       ],
