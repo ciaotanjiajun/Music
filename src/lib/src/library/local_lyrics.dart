@@ -50,6 +50,38 @@ class LocalLyrics {
   }
 
   /// 只取内嵌歌词，忽略外部 / 同名 `.lrc`（自检与「查看文件里到底写了什么」时用）。
+  /// 读下载时旁挂的译文歌词（`<stem>.t.lrc`）；没有返回空串。
+  static Future<String> loadTranslation(String audioPath) async {
+    if (audioPath.isEmpty) return '';
+    return _readVariant(audioPath, 't');
+  }
+
+  /// 读下载时旁挂的罗马音歌词（`<stem>.r.lrc`）；没有返回空串。
+  static Future<String> loadRomaji(String audioPath) async {
+    if (audioPath.isEmpty) return '';
+    return _readVariant(audioPath, 'r');
+  }
+
+  static String _readVariant(String audioPath, String kind) {
+    final stem = _audioStem(audioPath);
+    if (stem == null) return '';
+    final path = '$stem.$kind.lrc';
+    try {
+      final f = File(path);
+      if (!f.existsSync()) return '';
+      return utf8.decode(f.readAsBytesSync(), allowMalformed: true);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static String? _audioStem(String path) {
+    final name = path.split(RegExp(r'[\\/]')).last;
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0) return null;
+    return path.substring(0, path.length - (name.length - dot));
+  }
+
   static Future<String> loadEmbedded(String audioPath) async {
     if (audioPath.isEmpty) return '';
     return _readEmbedded(audioPath);

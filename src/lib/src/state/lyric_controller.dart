@@ -304,6 +304,8 @@ class LyricController extends ChangeNotifier {
           song.filePath!,
           customPath: lyricFileFor(song),
         );
+        tlyric = await LocalLyrics.loadTranslation(song.filePath!);
+        romaji = await LocalLyrics.loadRomaji(song.filePath!);
       } else {
         // 首屏不带 rv：网易云带 rv=-1 会额外生成 romalrc，接口明显变慢。
         final m = await api.lyric(song.id, withRomaji: false);

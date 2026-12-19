@@ -323,3 +323,103 @@ Future<String?> pickSaveFile({
     calloc.free(fileBuf);
   }
 }
+
+/// `BROWSEINFOW`（shlobj.h）。x64 下 ABI 尺寸为 64 字节。
+final class _BrowseInfoW extends Struct {
+  external Pointer<Void> hwndOwner;
+  external Pointer<Void> pidlRoot;
+  external Pointer<Uint16> pszDisplayName;
+  external Pointer<Uint16> lpszTitle;
+  @Uint32()
+  external int ulFlags;
+  external Pointer<Void> lpfn;
+  @IntPtr()
+  external int lParam;
+  @Int32()
+  external int iImage;
+}
+
+int debugBrowseInfoSize() => sizeOf<_BrowseInfoW>();
+
+typedef _SHBrowseForFolderNative = Pointer<Void> Function(
+    Pointer<_BrowseInfoW>);
+typedef _SHBrowseForFolderDart = Pointer<Void> Function(
+    Pointer<_BrowseInfoW>);
+typedef _SHGetPathFromIDListNative = Int32 Function(
+    Pointer<Void>, Pointer<Uint16>);
+typedef _SHGetPathFromIDListDart = int Function(
+    Pointer<Void>, Pointer<Uint16>);
+typedef _CoTaskMemFreeNative = Void Function(Pointer<Void>);
+typedef _CoTaskMemFreeDart = void Function(Pointer<Void>);
+typedef _CoInitializeExNative = Int32 Function(Pointer<Void>, Uint32);
+typedef _CoInitializeExDart = int Function(Pointer<Void>, int);
+typedef _CoUninitializeNative = Void Function();
+typedef _CoUninitializeDart = void Function();
+
+const int _bifReturnOnlyFsDirs = 0x0001;
+const int _bifEditBox = 0x0010;
+const int _bifNewDialogStyle = 0x0040;
+
+/// 弹出系统原生「选择文件夹」对话框，返回绝对路径；取消或非 Windows 返回 null。
+///
+/// 走 `shell32!SHBrowseForFolderW` 的现代样式（可编辑路径框 + 树视图），
+/// 不依赖 PowerShell / COM 脚本，离线也能用。
+Future<String?> pickFolder({
+  String title = '选择文件夹',
+  String? initialDir,
+}) async {
+  if (!PlatformFacts.current().isWindows) return null;
+
+  final shell32 = DynamicLibrary.open('shell32.dll');
+  final ole32 = DynamicLibrary.open('ole32.dll');
+  final browse = shell32.lookupFunction<_SHBrowseForFolderNative,
+      _SHBrowseForFolderDart>('SHBrowseForFolderW');
+  final getPath = shell32.lookupFunction<_SHGetPathFromIDListNative,
+      _SHGetPathFromIDListDart>('SHGetPathFromIDListW');
+  final coTaskMemFree = ole32
+      .lookupFunction<_CoTaskMemFreeNative, _CoTaskMemFreeDart>(
+          'CoTaskMemFree');
+  final coInit = ole32.lookupFunction<_CoInitializeExNative,
+      _CoInitializeExDart>('CoInitializeEx');
+  final coUninit = ole32
+      .lookupFunction<_CoUninitializeNative, _CoUninitializeDart>(
+          'CoUninitialize');
+
+  final hr = coInit(nullptr, 0x2); // COINIT_APARTMENTTHREADED
+  final needUninit = hr == 0 || hr == 1;
+  final info = calloc<_BrowseInfoW>();
+  final displayBuf = calloc<Uint16>(260);
+  final pathBuf = calloc<Uint16>(4096);
+  final titleBuf = _utf16(title);
+  Pointer<Void> pidl = nullptr;
+  try {
+    info.ref
+      ..hwndOwner = nullptr
+      ..pidlRoot = nullptr
+      ..pszDisplayName = displayBuf
+      ..lpszTitle = titleBuf
+      ..ulFlags = _bifReturnOnlyFsDirs |
+          _bifEditBox |
+          _bifNewDialogStyle
+      ..lpfn = nullptr
+      ..lParam = 0
+      ..iImage = 0;
+    pidl = browse(info);
+    if (pidl == nullptr) return null;
+    final ok = getPath(pidl, pathBuf);
+    if (ok == 0) return null;
+    final buf = StringBuffer();
+    for (var i = 0; i < 4095 && pathBuf[i] != 0; i++) {
+      buf.writeCharCode(pathBuf[i]);
+    }
+    final path = buf.toString();
+    return path.isEmpty ? null : path;
+  } finally {
+    if (pidl != nullptr) coTaskMemFree(pidl);
+    calloc.free(info);
+    calloc.free(displayBuf);
+    calloc.free(pathBuf);
+    calloc.free(titleBuf);
+    if (needUninit) coUninit();
+  }
+}

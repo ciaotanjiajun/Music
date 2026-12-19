@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../services/rust_core.dart';
+import 'file_picker.dart';
 import 'platform_shell.dart';
 
 /// 这个平台能不能用 Rust 原生壳（当前只有 Windows 有 `music_core.dll`）。
@@ -33,6 +34,29 @@ class WindowsShell extends PlatformShell {
   // comdlg32 的 OpenFileNameW 是 Windows 独有；其它平台要原生对话框得有 GTK/Cocoa 实现。
   @override
   bool get hasNativeFileDialog => windowsShellSupported;
+
+  @override
+  bool get hasNativeDirectoryDialog => windowsShellSupported;
+
+  @override
+  Future<String?> pickDirectory({String? initial}) async {
+    if (!windowsShellSupported) return null;
+    return pickFolder(title: '选择文件夹');
+  }
+
+  @override
+  Future<bool> openDirectory(String path) async {
+    final dir = path.trim();
+    if (dir.isEmpty) return false;
+    try {
+      if (!await Directory(dir).exists()) return false;
+      await Process.start('explorer.exe', [dir],
+          mode: ProcessStartMode.detached);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   // user32!GetLastInputInfo 同样是 Windows 独有。
   @override

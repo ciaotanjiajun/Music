@@ -150,7 +150,11 @@ class LocalTrackTile extends StatelessWidget {
       dense: dense,
       selected: playing,
       selectedTileColor: scheme.secondaryContainer,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      // 选中底色跟随圆角，不再铺成一整条贴边直角矩形。
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      // 列表页统一由外层给 16dp 页边距（与标题、搜索框、卡片对齐），
+      // 行内不再额外缩进，选中圆角底色正好与页面栅格齐平。
+      contentPadding: EdgeInsets.zero,
       leading: leading,
       title: Text(
         track.title,

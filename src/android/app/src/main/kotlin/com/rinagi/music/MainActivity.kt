@@ -30,6 +30,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPluginFileResult: MethodChannel.Result? = null
     private var pendingSleepMicResult: MethodChannel.Result? = null
     private var pendingMvResult: MethodChannel.Result? = null
+    private var pendingAllFilesResult: MethodChannel.Result? = null
     private var pendingInstallPath: String? = null
     private var channel: MethodChannel? = null
 
@@ -66,6 +67,8 @@ class MainActivity : FlutterActivity() {
         pendingSleepMicResult = null
         pendingMvResult?.success(false)
         pendingMvResult = null
+        pendingAllFilesResult?.success(false)
+        pendingAllFilesResult = null
         SleepSoundMonitor.stop()
         pendingInstallPath = null
         super.onDestroy()
@@ -76,6 +79,9 @@ class MainActivity : FlutterActivity() {
             "requestAudioPermission" -> requestAudioPermission(result)
             "ensureOverlayPermission" -> ensureOverlayPermission(result)
             "pickDirectory" -> pickDirectory(result)
+            "openFolder" -> openFolder(call.argument<String>("path") ?: "", result)
+            "hasAllFilesAccess" -> result.success(hasAllFilesAccess())
+            "requestAllFilesAccess" -> requestAllFilesAccess(result)
             "pickPluginFile" -> pickPluginFile(result)
             "openUrl" -> openUrl(call.argument<String>("url") ?: "", result)
             "openMv" -> openMv(
@@ -259,6 +265,107 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun hasAllFilesAccess(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager()
+        }
+        return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestAllFilesAccess(result: MethodChannel.Result) {
+        if (hasAllFilesAccess()) {
+            result.success(true)
+            return
+        }
+        pendingAllFilesResult?.success(false)
+        pendingAllFilesResult = result
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQUEST_ALL_FILES)
+                return
+            } catch (_: Throwable) {
+            }
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(
+                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                    REQUEST_ALL_FILES
+                )
+                return
+            } catch (_: Throwable) {
+            }
+            pendingAllFilesResult = null
+            result.success(false)
+            return
+        }
+        requestPermissions(
+            arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+            REQUEST_ALL_FILES
+        )
+    }
+
+    /// 在系统文件管理器里定位到指定目录：优先 DocumentsUI 的目录文档 URI，
+    /// 失败再用 FileProvider 暴露目录。
+    private fun openFolder(path: String, result: MethodChannel.Result) {
+        val raw = File(path)
+        val dir = if (raw.isFile) (raw.parentFile ?: raw) else raw
+        if (!dir.exists()) {
+            result.success(false)
+            return
+        }
+        try {
+            val abs = dir.absolutePath.replace('\\', '/')
+            val primary = Environment.getExternalStorageDirectory()
+                .absolutePath.replace('\\', '/').trimEnd('/')
+            val docId = when {
+                abs == primary -> "primary:"
+                abs.startsWith("$primary/") -> "primary:" + abs.removePrefix("$primary/")
+                abs.startsWith("/storage/") -> {
+                    val rest = abs.removePrefix("/storage/")
+                    val slash = rest.indexOf('/')
+                    if (slash > 0) {
+                        rest.substring(0, slash) + ":" + rest.substring(slash + 1)
+                    } else {
+                        rest + ":"
+                    }
+                }
+                else -> null
+            }
+            if (docId != null) {
+                val uri = DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents", docId
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                result.success(true)
+                return
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", dir)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "resource/folder")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            result.success(true)
+        } catch (_: Throwable) {
+            result.success(false)
+        }
+    }
+
     /// 打开系统文件管理器（SAF）选择音乐目录，并把 tree URI 转回可扫描的本地路径。
     private fun pickDirectory(result: MethodChannel.Result) {
         pendingDirectoryResult?.success(null)
@@ -438,6 +545,10 @@ class MainActivity : FlutterActivity() {
             if (result != null) {
                 result.success(if (granted) startSleepMicNow() else false)
             }
+        } else if (requestCode == REQUEST_ALL_FILES) {
+            val result = pendingAllFilesResult
+            pendingAllFilesResult = null
+            result?.success(hasAllFilesAccess())
         }
     }
 
@@ -517,6 +628,10 @@ class MainActivity : FlutterActivity() {
             val result = pendingMvResult
             pendingMvResult = null
             result?.success(true)
+        } else if (requestCode == REQUEST_ALL_FILES) {
+            val result = pendingAllFilesResult
+            pendingAllFilesResult = null
+            result?.success(hasAllFilesAccess())
         }
     }
 
@@ -545,5 +660,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_PLUGIN_FILE = 9006
         private const val REQUEST_SLEEP_MIC_PERMISSION = 9007
         private const val REQUEST_MV_PLAYER = 9008
+        private const val REQUEST_ALL_FILES = 9009
     }
 }

@@ -9,6 +9,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -23,6 +24,15 @@ import 'local_track.dart';
 import 'play_stats_service.dart';
 import 'resume_service.dart';
 import 'tag_reader.dart';
+
+/// 删除本地曲目的结果：哪些路径已从磁盘与曲库移除，哪些删除失败。
+class LocalDeleteOutcome {
+  const LocalDeleteOutcome({required this.deleted, required this.failed});
+  final List<String> deleted;
+  final List<String> failed;
+
+  bool get ok => failed.isEmpty;
+}
 
 class LibraryService extends ChangeNotifier {
   LibraryService._();
@@ -45,6 +55,7 @@ class LibraryService extends ChangeNotifier {
 
   bool _loaded = false;
   bool _scanning = false;
+  bool _showProgress = false;
   bool _enriching = false;
   bool _enrichQueued = false;
   int _done = 0;
@@ -56,6 +67,9 @@ class LibraryService extends ChangeNotifier {
 
   bool get loaded => _loaded;
   bool get scanning => _scanning;
+
+  /// 只有用户主动触发的扫描才显示进度浮条；后台监听重扫保持安静。
+  bool get showScanProgress => _scanning && _showProgress;
   int get scannedCount => _done;
   int get scanTotal => _total;
   int get scanErrors => _errors;
@@ -305,6 +319,12 @@ class LibraryService extends ChangeNotifier {
     super.dispose();
   }
 
+  /// 外部（如下载管理器写完旁挂封面/歌词后）请求一次安静重扫。
+  /// 走与文件监听相同的 1.2s 合并计时器：正在扫描时不会丢事件。
+  void scheduleRefresh() {
+    _scheduleRescan();
+  }
+
   // ------------------------------------------------------------ 扫描
 
   /// 全量扫描（增量复用未变化的条目）。
@@ -314,6 +334,7 @@ class LibraryService extends ChangeNotifier {
   Future<void> scan({bool silent = false}) async {
     if (_scanning) return;
     _scanning = true;
+    _showProgress = !silent;
     _done = 0;
     _total = 0;
     _errors = 0;
@@ -331,6 +352,7 @@ class LibraryService extends ChangeNotifier {
       final scanRoots = roots;
       if (scanRoots.isEmpty) {
         _scanning = false;
+        _showProgress = false;
         _error = '没有可扫描的目录，请先添加一个音乐文件夹';
         notifyListeners();
         return;
@@ -349,13 +371,19 @@ class LibraryService extends ChangeNotifier {
       );
 
       final done = Completer<Map<String, Object?>>();
+      var lastNotifyMs = 0;
       final sub = port.listen((msg) {
         if (msg is! Map) return;
         if (msg['type'] == 'progress') {
           if (silent) return;
           _done = (msg['done'] as num?)?.toInt() ?? _done;
           _total = (msg['total'] as num?)?.toInt() ?? _total;
-          notifyListeners();
+          // 进度回传按 80ms 节流：扫几千首时每个文件都整页重建会掉帧。
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastNotifyMs >= 80) {
+            lastNotifyMs = now;
+            notifyListeners();
+          }
         } else if (msg['type'] == 'done') {
           if (!done.isCompleted) done.complete(msg.cast<String, Object?>());
         } else if (msg['type'] == 'error') {
@@ -393,6 +421,7 @@ class LibraryService extends ChangeNotifier {
       port?.close();
       isolate?.kill(priority: Isolate.immediate);
       _scanning = false;
+      _showProgress = false;
       notifyListeners();
       // 扫描阶段只做 stat + 明文标签，遇到加密音频先按文件名落占位条目；
       // 这里在扫描结束后另起 isolate 后台补齐加密音频标签，曲库立即显示不转圈。
@@ -608,6 +637,75 @@ class LibraryService extends ChangeNotifier {
   /// 取某首歌的当前记录（扫描后对象会换新，按 key 取）。
   LocalTrack? trackOf(String path) => _tracks[path.toLowerCase()];
 
+  /// 删除本地歌曲：删磁盘上的音频 + 同名歌词/译文/封面 + 索引里的记录。
+  ///
+  /// 删除失败（无权限/被占用）的文件保留在曲库里，交给调用方提示用户；
+  /// 成功后立即更新索引并通知界面，不等文件监听防抖 1.2s。
+  Future<LocalDeleteOutcome> deleteTracks(Iterable<LocalTrack> input) async {
+    final seen = <String>{};
+    final targets = <LocalTrack>[];
+    for (final raw in input) {
+      final t = _tracks[raw.key] ?? raw;
+      if (seen.add(t.key)) targets.add(t);
+    }
+    if (targets.isEmpty) {
+      return const LocalDeleteOutcome(deleted: [], failed: []);
+    }
+    final targetKeys = targets.map((t) => t.key).toSet();
+    final keepStems = <String>{
+      for (final t in _tracks.values)
+        if (!targetKeys.contains(t.key) && _pathStem(t.path) != null)
+          _pathStem(t.path)!.toLowerCase(),
+    };
+    final deleted = <String>[];
+    final failed = <String>[];
+    for (final t in targets) {
+      try {
+        final audio = File(t.path);
+        if (await audio.exists()) await audio.delete();
+      } catch (_) {
+        failed.add(t.path);
+        continue;
+      }
+      final stem = _pathStem(t.path);
+      if (stem != null && !keepStems.contains(stem.toLowerCase())) {
+        for (final suffix in const [
+          '.lrc',
+          '.t.lrc',
+          '.r.lrc',
+          '.jpg',
+          '.jpeg',
+          '.png',
+          '.webp',
+          '.music.json',
+        ]) {
+          try {
+            final side = File('$stem$suffix');
+            if (await side.exists()) await side.delete();
+          } catch (_) {}
+        }
+      }
+      final cover = t.coverPath.trim();
+      if (cover.isNotEmpty) {
+        try {
+          final f = File(cover);
+          final parent = f.parent.path.toLowerCase();
+          if (parent == coverDir.toLowerCase() && await f.exists()) {
+            await f.delete();
+          }
+        } catch (_) {}
+      }
+      _tracks.remove(t.key);
+      deleted.add(t.path);
+    }
+    if (deleted.isNotEmpty) {
+      _rev++;
+      await _saveIndex();
+      notifyListeners();
+    }
+    return LocalDeleteOutcome(deleted: deleted, failed: failed);
+  }
+
   /// 解析**单个文件**（文件关联 / 双击打开 / 拖放用）。
   ///
   /// 与扫描同一套规则，所以打开进来的歌与曲库里的那一条完全一致：同样的
@@ -785,6 +883,18 @@ Map<String, Object?>? _reuse(
   if (cover.isNotEmpty) {
     if (!File(cover).existsSync()) return null; // 缓存被清过，重解析
     usedCovers.add(cover.split(RegExp(r'[\\/]')).last);
+  } else if (_sidecarCoverPath(old['path']?.toString() ?? key) != null) {
+    // 下载完成后补写了同名封面：文件本身没变，也要重新解析一次把封面带出来。
+    return null;
+  }
+  if (old['hasLyrics'] != true &&
+      _hasSidecarLrc(old['path']?.toString() ?? key)) {
+    return null;
+  }
+  if ((old['album']?.toString().trim() ?? '').isEmpty &&
+      _readSidecarMeta(old['path']?.toString() ?? key) != null) {
+    // 下载完成后补写了同名元数据：旧索引缺少专辑/歌手时重新解析补全。
+    return null;
   }
   final t = LocalTrack.fromJson(old);
   if (t == null) return null;
@@ -815,6 +925,25 @@ Future<Map<String, Object?>> _buildTrack(
 
   var title = tag.title.trim();
   var artists = List<String>.from(tag.artists);
+  var album = tag.album.trim();
+  var albumArtist = tag.albumArtist.trim();
+  final sideMeta = _readSidecarMeta(path);
+  if (sideMeta != null) {
+    final t = sideMeta['title']?.toString().trim() ?? '';
+    if (t.isNotEmpty) title = t;
+    final rawArtists = sideMeta['artists'];
+    if (rawArtists is List) {
+      final parsed = [
+        for (final a in rawArtists)
+          if (a.toString().trim().isNotEmpty) a.toString().trim(),
+      ];
+      if (parsed.isNotEmpty) artists = parsed;
+    }
+    final al = sideMeta['album']?.toString().trim() ?? '';
+    if (al.isNotEmpty) album = al;
+    final aa = sideMeta['albumArtist']?.toString().trim() ?? '';
+    if (aa.isNotEmpty) albumArtist = aa;
+  }
   if (title.isEmpty) {
     final base = _baseName(path);
     final parts = base.split(' - ');
@@ -843,6 +972,11 @@ Future<Map<String, Object?>> _buildTrack(
       coverPath = '';
     }
   }
+  // 无内嵌封面时，认同名旁挂封面（下载时写入的 `<歌名>.jpg`，或用户自备）。
+  if (coverPath.isEmpty) {
+    final side = _sidecarCoverPath(path);
+    if (side != null) coverPath = side;
+  }
 
   var durationMs = tag.durationMs;
   var bitrate = tag.bitrate;
@@ -855,8 +989,8 @@ Future<Map<String, Object?>> _buildTrack(
     path: path,
     title: title,
     artists: artists,
-    album: tag.album.trim(),
-    albumArtist: tag.albumArtist.trim(),
+    album: album,
+    albumArtist: albumArtist,
     genre: tag.genre.trim(),
     trackNo: tag.trackNo,
     discNo: tag.discNo,
@@ -874,15 +1008,50 @@ Future<Map<String, Object?>> _buildTrack(
   return track.toJson();
 }
 
+/// 下载时写入的同名元数据（`<歌名>.music.json`），解析失败按无处理。
+Map<String, dynamic>? _readSidecarMeta(String path) {
+  final stem = _pathStem(path);
+  if (stem == null) return null;
+  try {
+    final f = File('$stem.music.json');
+    if (!f.existsSync()) return null;
+    final decoded = jsonDecode(f.readAsStringSync());
+    return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// 同名 `.lrc` 是否存在（只 stat，不读内容）。
 bool _hasSidecarLrc(String path) {
-  final dot = path.lastIndexOf('.');
-  if (dot <= 0) return false;
+  final stem = _pathStem(path);
+  if (stem == null) return false;
   try {
-    return File('${path.substring(0, dot)}.lrc').existsSync();
+    return File('$stem.lrc').existsSync();
   } catch (_) {
     return false;
   }
+}
+
+/// 与音频同名的旁挂封面：`<stem>.jpg/.jpeg/.png/.webp`。
+String? _sidecarCoverPath(String path) {
+  final stem = _pathStem(path);
+  if (stem == null) return null;
+  for (final ext in const ['.jpg', '.jpeg', '.png', '.webp']) {
+    final p = '$stem$ext';
+    try {
+      if (File(p).existsSync()) return p;
+    } catch (_) {}
+  }
+  return null;
+}
+
+/// 去掉扩展名的完整路径；没有扩展名或隐藏文件返回 null。
+String? _pathStem(String path) {
+  final name = path.split(RegExp(r'[\\/]')).last;
+  final dot = name.lastIndexOf('.');
+  if (dot <= 0) return null;
+  return path.substring(0, path.length - (name.length - dot));
 }
 
 String _extOf(String path) {

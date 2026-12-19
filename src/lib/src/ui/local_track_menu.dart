@@ -9,11 +9,14 @@ library;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../library/library_service.dart';
 import '../library/local_playlist.dart';
 import '../library/local_playlist_service.dart';
 import '../library/local_track.dart';
+import '../library/play_stats_service.dart';
 import '../library/queue_append.dart';
 import '../library/relink_flow.dart';
+import '../library/resume_service.dart';
 import '../state/player_controller.dart';
 import 'lyric_file_sheet.dart';
 import 'playlist_undo_snackbar.dart';
@@ -96,6 +99,18 @@ Future<void> showLocalTrackMenu(
                 subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
                 onTap: () => Navigator.of(sheetCtx).pop('info'),
               ),
+            ListTile(
+              key: const ValueKey('local-menu-delete'),
+              leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
+              title: Text('删除本地歌曲…',
+                  style: TextStyle(color: scheme.error)),
+              subtitle: Text(
+                tracks.length == 1
+                    ? '删除磁盘上的音频、同名歌词与封面'
+                    : '删除这 ${tracks.length} 首的音频、同名歌词与封面',
+              ),
+              onTap: () => Navigator.of(sheetCtx).pop('delete'),
+            ),
             const SizedBox(height: 8),
           ],
         ),
@@ -115,6 +130,15 @@ Future<void> showLocalTrackMenu(
     if (tracks.length == 1) {
       await showLocalTrackInfoSheet(context, tracks.first);
     }
+    return;
+  }
+
+  if (action == 'delete') {
+    final ok = await confirmDeleteLocalTracks(context, tracks);
+    if (!ok || !context.mounted) return;
+    final outcome = await deleteLocalTracksWithCleanup(tracks);
+    if (!context.mounted) return;
+    _toast(context, deleteLocalTracksNotice(outcome));
     return;
   }
 
@@ -161,6 +185,66 @@ Future<bool> showLocalTracksToPlaylistSheet(
   await svc.ensureLoaded();
   if (!context.mounted) return false;
   return _addToPlaylistFlow(context, svc, tracks);
+}
+
+/// 删除确认：明确告知会删磁盘文件且不可恢复，默认按钮是「取消」。
+Future<bool> confirmDeleteLocalTracks(
+  BuildContext context,
+  List<LocalTrack> tracks,
+) async {
+  if (tracks.isEmpty) return false;
+  final label = tracks.length == 1
+      ? '「${tracks.first.title}」'
+      : '这 ${tracks.length} 首歌曲';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      final scheme = Theme.of(ctx).colorScheme;
+      return AlertDialog(
+        title: Text('删除$label？'),
+        content: const Text('将删除磁盘上的音频文件、同名歌词与封面，且无法恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      );
+    },
+  );
+  return ok == true;
+}
+
+/// 删文件后顺手清掉歌单、播放统计、续播里对它的引用。
+Future<LocalDeleteOutcome> deleteLocalTracksWithCleanup(
+  List<LocalTrack> tracks,
+) async {
+  final outcome = await LibraryService.instance.deleteTracks(tracks);
+  if (outcome.deleted.isNotEmpty) {
+    await LocalPlaylistService.instance
+        .removeTracksEverywhere(outcome.deleted);
+    await PlayStatsService.instance.forgetPaths(outcome.deleted);
+    await ResumeService.instance.forgetPaths(outcome.deleted);
+  }
+  return outcome;
+}
+
+String deleteLocalTracksNotice(LocalDeleteOutcome outcome) {
+  if (outcome.deleted.isEmpty && outcome.failed.isNotEmpty) {
+    return '删除失败 | 文件可能被占用或没有写入权限';
+  }
+  if (outcome.failed.isNotEmpty) {
+    return '已删除 ${outcome.deleted.length} 首 | ${outcome.failed.length} 首删除失败';
+  }
+  return '已删除 ${outcome.deleted.length} 首本地歌曲';
 }
 
 Future<bool> _createPlaylistAndAdd(

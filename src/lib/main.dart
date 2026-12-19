@@ -107,8 +107,10 @@ Future<void> main(List<String> args) async {
   _openLog('start argc=${args.length} args=${args.join(' | ')}');
 
   // 在线源插件：扫描 %LOCALAPPDATA%\音乐\plugins 并拉起已启用的插件进程。
-  // 主程序不内置任何在线实现；没有插件就只有本地播放器。
-  final host = await _bootPlugins();
+  // 主程序不内置任何在线实现;没有插件就只有本地播放器。
+  // 进程拉起（尤其 Android JS 引擎冷启动）可能耗时几百毫秒到数秒，放到
+  // 首帧之后后台执行：本地曲库与播放功能不依赖插件，先让主界面秒开。
+  final host = PluginHost.instance;
 
   // 尽早吞掉主窗 WM_GETOBJECT，阻止 Flutter 创建 UIA 无障碍提供器——
   // 规避引擎在 UIA 查询（拖动悬浮窗 / 媒体控件等）时的 use-after-free 崩溃。
@@ -133,20 +135,25 @@ Future<void> main(List<String> args) async {
   SourceHub.instance.install(source);
   SourceHub.instance.setOnline(host.active != null);
   CoverResolver.instance.attach(source);
-  _openLog(
-      'plugins: active=${host.active?.id ?? '-'} online=${host.active != null}');
-
+  _openLog('plugins: pending boot');
+  late final AuthController auth;
+  var retriedAuthAfterPlugin = false;
   host.changes.listen((_) {
     final online = host.active != null;
     SourceHub.instance.setOnline(online);
     _openLog('plugins: active=${host.active?.id ?? '-'} online=$online');
+    // 首屏先起、插件后到：插件就绪后补一次账号确认（启动瞬间的 account
+    // 请求因无可用源会失败，不能一直停在未登录态）。
+    if (online && !retriedAuthAfterPlugin && auth.profile == null) {
+      retriedAuthAfterPlugin = true;
+      unawaited(auth.init());
+    }
   });
   await DownloadManager.instance.init(); // 下载目录设置。
-  if (io.Platform.isAndroid) {
-    // Android 下载保存在应用专属外部目录，作为本地曲库的平台内部扫描根，
-    // 下载完成后自动出现在本地曲库。
-    LibraryService.instance.addPlatformRoot(DownloadManager.instance.dir);
-  }
+  // 下载保存目录在所有平台都登记为平台内部扫描根：Android 默认在应用专属
+  // 外部目录，桌面/自定义目录可能在默认 Music 根之外，登记后下载完成的歌
+  // 才能自动出现在本地曲库。
+  LibraryService.instance.addPlatformRoot(DownloadManager.instance.dir);
   // 在线歌曲自动缓存索引改到首帧后后台加载（见 runApp 之后），不阻塞进入首页。
   // 桌面壳层：托盘图标 + 关闭到托盘（关窗后音乐继续播，媒体会话不消失）。
   PlatformShell.instance.start(closeToTray: AppSettings.instance.closeToTray);
@@ -154,7 +161,7 @@ Future<void> main(List<String> args) async {
   // 跟随系统当前字体，换过系统字体（含一键替换工具）也走对。失败静默走回退链。
   await _loadSystemFont();
   // 界面与状态层只依赖 MusicSource 接口。
-  final auth = AuthController(source);
+  auth = AuthController(source);
   final player = PlayerController(
     source,
     sourceFor: (id) => host.sourceById(id) ?? source,
@@ -217,6 +224,8 @@ Future<void> main(List<String> args) async {
   );
   // 首帧已提交后再加载在线歌曲缓存索引，避免缓存条目多时把进首页拖慢。
   unawaited(AudioCacheService.instance.init());
+  // 插件在首帧之后陆续扫描并启动；在线入口随 host.changes 自动出现。
+  unawaited(_bootPlugins());
   // 托盘菜单与系统媒体键：Rust 侧把动作写进单槽队列，这里定时取走执行。
   // 用轮询而不是原生回调，避免在 Win32 / COM 回调线程里碰 Dart isolate。
   Timer.periodic(const Duration(milliseconds: 250), (_) {

@@ -220,6 +220,23 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (done && mounted) setState(() => _selection = LocalSelection.idle);
   }
 
+  Future<void> _selectionDelete() async {
+    final tracks = _selection.resolve(_selectionPool());
+    if (tracks.isEmpty) return;
+    final ok = await confirmDeleteLocalTracks(context, tracks);
+    if (!ok || !mounted) return;
+    final outcome = await deleteLocalTracksWithCleanup(tracks);
+    if (!mounted) return;
+    setState(() => _selection = LocalSelection.idle);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(deleteLocalTracksNotice(outcome)),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
   Widget _selectionBar() {
     final pool = _selectionPool();
     return LocalSelectionBar(
@@ -229,6 +246,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       onPlayNext: _selectionPlayNext,
       onAddToQueue: _selectionAddToQueue,
       onAddToPlaylist: _selectionAddToPlaylist,
+      onDelete: _selectionDelete,
       onExit: _exitSelection,
       bottomInset: HomeFloatingMiniInset.of(context),
     );
@@ -456,9 +474,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         final currentPath = context
             .select<PlayerController, String?>((p) => p.current?.filePath);
         final searching = _query.trim().isNotEmpty;
-        final emptyLibrary = _lib.count == 0 &&
-            !searching &&
-            !_lib.scanning;
+        // 扫描中仍保留空态，避免闪成「没有匹配的曲目」；进度用悬浮条叠加显示。
+        final emptyLibrary = _lib.count == 0 && !searching;
         final canSwipeTabs =
             _folder == null && !searching && !_selection.active;
         widget.swipeHandle?.update(
@@ -474,7 +491,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _header(context, scheme),
-            if (_lib.scanning) _scanBar(scheme),
             if (_lib.error != null) _errorBar(scheme, _lib.error!),
             // 与在线插件页保持一致：页头 → 页签 → 搜索框 → 内容。
             if (_folder == null) _tabsRow(),
@@ -543,6 +559,15 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                         child: overlay,
                       ),
                     ),
+                  // 扫描进度悬浮在内容区顶部：不参与 Column 布局，出现/消失都
+                  // 不会把页签、搜索框和曲目列表上下顶一下。
+                  if (_lib.showScanProgress)
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      top: 6,
+                      child: IgnorePointer(child: _scanBar(scheme)),
+                    ),
                 ],
               ),
             ),
@@ -564,7 +589,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         !_selection.active && _canSelect && _selectionPool().isNotEmpty;
     if (!showSort && !showSelect) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 2),
       child: Row(
         children: [
           if (showSort) _sortButton(),
@@ -646,14 +671,17 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         onPressed: () => _shuffle(current),
         icon: Icons.shuffle_rounded,
       ));
-    } else if (_lib.count > 0) {
+    } else {
+      // 页头操作常驻（空库时播放/随机置灰）：布局高度不随曲库数量变化，
+      // 首次扫描完成时页面不会被突然长出来的一排按钮顶下去。
+      final hasTracks = _lib.count > 0;
       actions.add(PagePrimaryAction(
         label: '全部播放',
-        onPressed: () => _play(_lib.tracks, 0),
+        onPressed: hasTracks ? () => _play(_lib.tracks, 0) : null,
       ));
       actions.add(PageTonalAction(
         tooltip: '随机播放',
-        onPressed: () => _shuffle(_lib.tracks),
+        onPressed: hasTracks ? () => _shuffle(_lib.tracks) : null,
         icon: Icons.shuffle_rounded,
       ));
       actions.add(PageTonalAction(
@@ -667,14 +695,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         icon: Icons.refresh_rounded,
       ));
     }
-    // 歌单页签的两个入口合成**一个菜单按钮**：新建 / 导入。
-    // 不要拆成两个 IconButton——实测这一排的尾部控件在 release 下只画得出
-    // 第一个，第二个直接不见（与「Row + Spacer 尾部按钮不渲染」同源）。
-    // 空曲库时页头不放操作按钮：其他页签 actions 为空，单独给歌单页签加一个
-    // 44dp 圆钮会把桌面页头撑高、移动端多出一整行，切页签时整页内容跟着位移。
-    // 空态里已有「新建歌单 / 导入 M3U」入口，这里只在有曲目、页头本身已有
-    // 一排 44dp 操作按钮时，额外追加歌单操作菜单，不改变页头高度。
-    if (!drilled && _tab == 4 && _lib.count > 0) {
+    // 歌单页签的入口合成**一个菜单按钮**：新建 / 导入。
+    // 始终占同一个 44dp 位，不随曲库有无歌切换，切页签时页头高度稳定。
+    if (!drilled && _tab == 4) {
       actions.add(SizedBox(
         width: 44,
         height: 44,
@@ -717,19 +740,47 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     final total = _lib.scanTotal;
     final ratio =
         total <= 0 ? null : (_lib.scannedCount / total).clamp(0.0, 1.0);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          LinearProgressIndicator(value: ratio, minHeight: 3),
-          const SizedBox(height: 4),
-          Text(
-              total <= 0
-                  ? '正在扫描本地音乐…'
-                  : '正在解析标签与封面 ${_lib.scannedCount}/$total',
-              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
-        ],
+    final label = total <= 0
+        ? '正在扫描本地音乐…'
+        : '正在解析标签与封面 ${_lib.scannedCount}/$total';
+    return Material(
+      color: scheme.surfaceContainerHigh,
+      elevation: 3,
+      shadowColor: scheme.shadow.withValues(alpha: 0.32),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.55)),
+        ),
+        padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 7),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 4,
+                backgroundColor: scheme.surfaceContainerHighest,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -767,6 +818,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         labels: const ['歌曲', '专辑', '艺术家', '文件夹', '歌单', '最近'],
         selected: _tab,
         onSelected: _selectTab,
+        compact: true,
       ),
     );
   }
@@ -933,7 +985,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       );
     }
     return ListView.builder(
-      padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, homeScrollBottom(context, 24)),
       itemCount: tracks.length,
       itemBuilder: (context, i) {
         final t = tracks[i];
@@ -1083,7 +1135,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                       )
                     : ListView.builder(
                         padding: EdgeInsets.fromLTRB(
-                            8, 0, 8, homeScrollBottom(context, 24)),
+                            16, 0, 16, homeScrollBottom(context, 24)),
                         itemCount: list.length,
                         itemBuilder: (context, i) {
                           final t = list[i];
@@ -1212,7 +1264,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       );
     }
     return ListView.builder(
-      padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
+      padding: EdgeInsets.fromLTRB(0, 0, 0, homeScrollBottom(context, 24)),
       itemCount: artists.length,
       itemBuilder: (context, i) {
         final a = artists[i];
@@ -1498,7 +1550,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   Widget _folderList(BuildContext context, ColorScheme scheme) {
     return ListView.builder(
-      padding: EdgeInsets.fromLTRB(8, 0, 8, homeScrollBottom(context, 24)),
+      padding: EdgeInsets.fromLTRB(0, 0, 0, homeScrollBottom(context, 24)),
       itemCount: _lib.folders.length,
       itemBuilder: (context, i) {
         final f = _lib.folders[i];

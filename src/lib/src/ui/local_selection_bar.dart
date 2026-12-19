@@ -15,6 +15,7 @@ class LocalSelectionBar extends StatelessWidget {
     required this.onAddToQueue,
     required this.onAddToPlaylist,
     required this.onExit,
+    this.onDelete,
     this.bottomInset = 0,
   });
 
@@ -29,6 +30,9 @@ class LocalSelectionBar extends StatelessWidget {
   final VoidCallback onAddToQueue;
   final VoidCallback onAddToPlaylist;
   final VoidCallback onExit;
+
+  /// 删除所选本地歌曲（带确认）；为空时不显示删除入口。
+  final VoidCallback? onDelete;
 
   /// 紧凑首页里底部导航与悬浮迷你条占据的高度：把操作内容抬到悬浮控件
   /// 上方，底色继续铺到底，避免操作条本身被迷你播放条 / 导航胶囊遮住。
@@ -74,6 +78,18 @@ class LocalSelectionBar extends StatelessWidget {
                 ),
                 child: const Text('加入队列', style: TextStyle(fontSize: 12)),
               ),
+              if (onDelete != null)
+                IconButton(
+                  key: const ValueKey('local-selection-delete'),
+                  tooltip: '删除所选',
+                  onPressed: hasSelection ? onDelete : null,
+                  color: scheme.error,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                      width: 32, height: 32),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                ),
               TextButton(
                 key: const ValueKey('local-selection-toggle-all'),
                 onPressed: onToggleAll,

@@ -361,45 +361,48 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                   ),
                 )
               else
-                SliverReorderableList(
-                  itemCount: tracks.length,
-                  onReorder: (oldIndex, newIndex) =>
-                      _onReorder(tracks, oldIndex, newIndex),
-                  proxyDecorator: (child, index, animation) => Material(
-                    color: scheme.surfaceContainerHigh,
-                    elevation: 6,
-                    shadowColor: scheme.shadow,
-                    borderRadius: BorderRadius.circular(12),
-                    child: child,
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverReorderableList(
+                    itemCount: tracks.length,
+                    onReorder: (oldIndex, newIndex) =>
+                        _onReorder(tracks, oldIndex, newIndex),
+                    proxyDecorator: (child, index, animation) => Material(
+                      color: scheme.surfaceContainerHigh,
+                      elevation: 6,
+                      shadowColor: scheme.shadow,
+                      borderRadius: BorderRadius.circular(12),
+                      child: child,
+                    ),
+                    itemBuilder: (context, i) {
+                      final t = tracks[i];
+                      final key = ValueKey<String>(t.path.toLowerCase());
+                      final tile = LocalTrackTile(
+                        key: key,
+                        track: t,
+                        playing: currentPath != null &&
+                            currentPath.toLowerCase() == t.path.toLowerCase(),
+                        indexLabel: '${i + 1}',
+                        checked: _selecting
+                            ? _selected.contains(t.path.toLowerCase())
+                            : null,
+                        onTap: _selecting
+                            ? () => _toggle(t)
+                            : () => _play(context, tracks, i),
+                        onMenu: _selecting
+                            ? null
+                            : () => _trackMenu(context, p, tracks, i),
+                      );
+                      if (_selecting) return tile;
+                      // 整行长按拖动：不新增尾部按钮（release 下尾部并排控件会只剩
+                      // 第一个可见，见交接文档红线 22），序号的命中区顺手放大到整行。
+                      return ReorderableDelayedDragStartListener(
+                        key: key,
+                        index: i,
+                        child: tile,
+                      );
+                    },
                   ),
-                  itemBuilder: (context, i) {
-                    final t = tracks[i];
-                    final key = ValueKey<String>(t.path.toLowerCase());
-                    final tile = LocalTrackTile(
-                      key: key,
-                      track: t,
-                      playing: currentPath != null &&
-                          currentPath.toLowerCase() == t.path.toLowerCase(),
-                      indexLabel: '${i + 1}',
-                      checked: _selecting
-                          ? _selected.contains(t.path.toLowerCase())
-                          : null,
-                      onTap: _selecting
-                          ? () => _toggle(t)
-                          : () => _play(context, tracks, i),
-                      onMenu: _selecting
-                          ? null
-                          : () => _trackMenu(context, p, tracks, i),
-                    );
-                    if (_selecting) return tile;
-                    // 整行长按拖动：不新增尾部按钮（release 下尾部并排控件会只剩
-                    // 第一个可见，见交接文档红线 22），序号的命中区顺手放大到整行。
-                    return ReorderableDelayedDragStartListener(
-                      key: key,
-                      index: i,
-                      child: tile,
-                    );
-                  },
                 ),
               SliverToBoxAdapter(
                 child: SizedBox(height: pageBottomInset(context, 24)),

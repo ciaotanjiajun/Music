@@ -6,7 +6,9 @@ import 'package:path_provider/path_provider.dart';
 
 import '../framework/source/music_source.dart';
 import '../library/download_http.dart';
+import '../library/download_metadata.dart';
 import '../library/download_rules.dart';
+import '../library/library_service.dart';
 import '../models/models.dart';
 import 'app_settings.dart';
 import 'profile_store.dart';
@@ -116,18 +118,43 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 修改下载目录（把 / 与 \ 统一成当前平台分隔符）。
+  /// 修改下载保存目录：校验绝对路径、创建目录并做一次真实写入探测。
+  ///
+  /// 校验失败抛 [DownloadException]（消息可直接展示），不改动当前设置。
   Future<void> setDir(String v) async {
     final sep = Platform.pathSeparator;
     var p = v.trim();
-    if (p.isEmpty) return;
+    if (p.isEmpty) throw const DownloadException('保存位置不能为空');
     p = p.replaceAll(RegExp(r'[\\/]+'), sep);
     if (p.length > 1 && p.endsWith(sep)) {
       p = p.substring(0, p.length - 1);
     }
+    final absolute = Platform.isWindows
+        ? RegExp(r'^([a-zA-Z]:\\|\\\\)').hasMatch(p)
+        : p.startsWith('/');
+    if (!absolute) {
+      throw const DownloadException('请输入完整路径 | 例如 D:\\音乐 或 /storage/emulated/0/Music');
+    }
+    final dir = Directory(p);
+    try {
+      await dir.create(recursive: true);
+      if (!await dir.exists()) {
+        throw const DownloadException('无法创建保存目录');
+      }
+      final probe = File('$p$sep.doubao_write_probe_${DateTime.now().microsecondsSinceEpoch}');
+      await probe.writeAsString('ok', flush: true);
+      await probe.delete();
+    } on DownloadException {
+      rethrow;
+    } on FileSystemException catch (e) {
+      throw DownloadException('目录不可写 | ${e.osError?.message ?? e.message}');
+    } catch (e) {
+      throw DownloadException('目录不可写 | $e');
+    }
     _dir = p;
     final prefs = ProfileStore.instance;
     await prefs.setString(_prefsKey, p);
+    LibraryService.instance.addPlatformRoot(p);
     notifyListeners();
   }
 
@@ -249,11 +276,22 @@ class DownloadManager extends ChangeNotifier {
         },
       );
       if (token.isCanceled) throw const DownloadCanceled();
+      // 旁挂封面 / 歌词 / 元数据：失败不阻断音频下载成功，任意一项成功都
+      // 触发一次安静重扫把封面与歌词带进索引。
+      final meta = await const DownloadMetadataWriter().write(
+        audioPath: outcome.path,
+        song: t.song,
+        api: api,
+      );
+      if (token.isCanceled) throw const DownloadCanceled();
       t
         ..path = outcome.path
         ..progress = 1
         ..status = DownloadStatus.done
         ..error = null;
+      if (meta.anySaved || outcome.skippedExisting) {
+        LibraryService.instance.scheduleRefresh();
+      }
     } on DownloadCanceled {
       t
         ..status = DownloadStatus.canceled
