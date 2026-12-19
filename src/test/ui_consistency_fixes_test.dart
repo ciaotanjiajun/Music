@@ -269,6 +269,12 @@ void main() {
     ));
     await tester.pump();
     expect(find.text('搜索歌曲'), findsOneWidget);
+    expect(find.text('搜索歌曲').hitTestable(), findsOneWidget);
+    // 旧页立即失去点击能力，但在 240ms 过渡里继续淡出。
+    expect(find.text('每日推荐').hitTestable(), findsNothing);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('每日推荐'), findsOneWidget);
+    await tester.pumpAndSettle();
     expect(find.text('每日推荐'), findsNothing);
     expect(tabStyle('搜索').fontWeight, FontWeight.w700);
     expect(tabStyle('发现').fontWeight, FontWeight.w500);
@@ -278,6 +284,9 @@ void main() {
       matching: find.text('发现'),
     ));
     await tester.pump();
+    expect(find.text('每日推荐').hitTestable(), findsOneWidget);
+    expect(find.text('搜索歌曲').hitTestable(), findsNothing);
+    await tester.pumpAndSettle();
     expect(find.text('每日推荐'), findsOneWidget);
     expect(find.text('搜索歌曲'), findsNothing);
     expect(tabStyle('发现').fontWeight, FontWeight.w700);

@@ -217,7 +217,8 @@ void main() {
         ))
         .style!;
 
-    Future<void> swipeHorizontal({required double fromX, required double dx}) async {
+    Future<void> swipeHorizontal(
+        {required double fromX, required double dx}) async {
       final gesture = await tester.startGesture(Offset(fromX, 420));
       final step = dx / 6;
       for (var i = 0; i < 6; i++) {
@@ -242,16 +243,26 @@ void main() {
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
 
-    // 二级「听书」已是最后一页，再向左滑：切下一个大标签「搜索」。
+    // 「听书」不是最后一页：再向左滑先切第三个二级「我的播客」，大标签仍不动。
+    await swipeHorizontal(fromX: 320, dx: -240);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('登录后查看订阅的播客').hitTestable(), findsOneWidget);
+
+    // 二级「我的播客」已是最后一页，再向左滑：切下一个大标签「搜索」。
     await swipeHorizontal(fromX: 320, dx: -240);
     expect(tabStyle('搜索').fontWeight, FontWeight.w700);
 
-    // 搜索页（无二级页签）向右滑 → 回到播客；播客保留在「听书」。
+    // 搜索页（无二级页签）向右滑 → 回到播客；播客保留在最后一个二级「我的播客」。
+    await swipeHorizontal(fromX: 70, dx: 240);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('登录后查看订阅的播客').hitTestable(), findsOneWidget);
+
+    // 从「我的播客」向右滑回「听书」，大标签仍不动。
     await swipeHorizontal(fromX: 70, dx: 240);
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
 
-    // 「听书」是最后一页，向右滑回上一个二级「播客」，大标签仍不动。
+    // 从「听书」向右滑回第一个二级「播客」，大标签仍不动。
     await swipeHorizontal(fromX: 70, dx: 240);
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.byType(TextField).hitTestable(), findsNothing);

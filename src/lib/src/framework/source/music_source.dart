@@ -2,8 +2,7 @@ import '../../models/models.dart';
 
 /// 歌词（原文 + 译文 + 罗马音），与来源无关。
 class SourceLyric {
-  const SourceLyric(
-      {this.lrc = '', this.translated = '', this.romaji = ''});
+  const SourceLyric({this.lrc = '', this.translated = '', this.romaji = ''});
   final String lrc;
   final String translated;
 
@@ -443,8 +442,8 @@ abstract interface class MusicSource {
   /// 探测播放地址是否可拉流。
   Future<bool> probeStream(String url);
 
-  /// 歌词（原文 + 译文）。
-  Future<SourceLyric> lyric(int id);
+  /// 歌词（原文 + 译文）；[withRomaji] 为 true 时再按需拉取罗马音。
+  Future<SourceLyric> lyric(int id, {bool withRomaji = false});
 
   /// 私人 FM「不感兴趣」。
   Future<void> fmTrash(int id);
@@ -518,6 +517,12 @@ abstract interface class MusicSource {
 
   Future<SourcePage<SourcePodcastShow>> searchPodcastShows(
     String keyword, {
+    int limit = 30,
+    int offset = 0,
+  });
+
+  /// 当前登录账号订阅的播客（「我的播客」）。
+  Future<List<SourcePodcastShow>> subscribedPodcasts({
     int limit = 30,
     int offset = 0,
   });

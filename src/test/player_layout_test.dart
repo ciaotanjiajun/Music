@@ -624,7 +624,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('完整歌词页：日文原文+译文+罗马音三行显示，可一键隐藏罗马音', (tester) async {
+  testWidgets('完整歌词页：译文与罗马音互斥，译/音胶囊二选一', (tester) async {
     final api = _FakeSource();
     final player = PlayerController(api);
     final lyric = LyricController(api, player);
@@ -667,8 +667,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     // 等 LyricController 对 fake 源的首次空加载落定后，再注入日文三行歌词。
     lyric.lines = const [
-      LyricLine(
-          Duration.zero, '初めてのルーブルは', '第一次去卢浮宫时', 'ha ji me te no ruu bu ru wa'),
+      LyricLine(Duration.zero, '初めてのルーブルは', '第一次去卢浮宫时',
+          'ha ji me te no ruu bu ru wa'),
       LyricLine(Duration(seconds: 4), 'なんてことはなかったわ', '并没有发生什么特别的事',
           'na n te ko to wa na ka tta wa'),
     ];
@@ -680,19 +680,37 @@ void main() {
 
     expect(find.byTooltip('返回播放页'), findsOneWidget);
     expect(find.text('初めてのルーブルは'), findsOneWidget);
+    // 默认显示译文，不显示罗马音；两个官方胶囊都在。
     expect(find.text('第一次去卢浮宫时'), findsOneWidget);
-    expect(find.text('ha ji me te no ruu bu ru wa'), findsOneWidget);
+    expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
+    expect(find.byKey(const ValueKey('lyrics-translation-toggle')),
+        findsOneWidget);
     expect(find.byKey(const ValueKey('lyrics-romaji-toggle')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('lyrics-romaji-toggle')));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
-    expect(find.text('第一次去卢浮宫时'), findsOneWidget);
-
-    // 还原开关，避免影响同进程内其他用例。
+    // 开启罗马音：自动关闭译文，绝不两行同时显示。
     await tester.tap(find.byKey(const ValueKey('lyrics-romaji-toggle')));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('ha ji me te no ruu bu ru wa'), findsOneWidget);
+    expect(find.text('第一次去卢浮宫时'), findsNothing);
+
+    // 切回译文：罗马音同步关闭。
+    await tester.tap(find.byKey(const ValueKey('lyrics-translation-toggle')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('第一次去卢浮宫时'), findsOneWidget);
+    expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
+
+    // 再点一次译：副行全部隐藏，原文保留。
+    await tester.tap(find.byKey(const ValueKey('lyrics-translation-toggle')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('第一次去卢浮宫时'), findsNothing);
+    expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
+    expect(find.text('初めてのルーブルは'), findsOneWidget);
+
+    // 还原默认译文开启，避免影响同进程内其他用例。
+    await tester.tap(find.byKey(const ValueKey('lyrics-translation-toggle')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('第一次去卢浮宫时'), findsOneWidget);
+    expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));

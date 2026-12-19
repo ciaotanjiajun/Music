@@ -50,7 +50,7 @@ class AppSettings extends ChangeNotifier {
   bool _fadeInOut = false;
   int _fadeDurationSeconds = 6;
   bool _showTranslation = true;
-  bool _showRomaji = true;
+  bool _showRomaji = false;
   double _lyricFontSize = kLyricFontSizeDefault;
   bool _floatLyric = false;
   int _floatStyle = 1;
@@ -157,8 +157,10 @@ class AppSettings extends ChangeNotifier {
     // 旧版本允许两者同时打开；升级后统一按互斥处理，保留更完整的智能过渡。
     if (_smartFade && _fadeInOut) _fadeInOut = false;
     _fadeDurationSeconds = (p.getInt(_kFadeDuration) ?? 6).clamp(1, 12).toInt();
+    // 官方行为：歌词译文与罗马音二选一，不同时显示。旧缓存若两者皆开，保留译文。
     _showTranslation = p.getBool(_kShowTranslation) ?? true;
-    _showRomaji = p.getBool(_kShowRomaji) ?? true;
+    _showRomaji = p.getBool(_kShowRomaji) ?? false;
+    if (_showTranslation && _showRomaji) _showRomaji = false;
     _lyricFontSize = normalizeLyricFontSize(p.getDouble(_kLyricFontSize));
     _floatLyric = p.getBool(_kFloatLyric) ?? false;
     _floatStyle = p.getInt(_kFloatStyle) ?? 1;
@@ -212,15 +214,21 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 译文与罗马音互斥：打开译文会自动关闭罗马音。
   Future<void> setShowTranslation(bool v) async {
     _showTranslation = v;
-    await ProfileStore.instance.setBool(_kShowTranslation, v);
+    if (v && _showRomaji) _showRomaji = false;
+    await ProfileStore.instance.setBool(_kShowTranslation, _showTranslation);
+    await ProfileStore.instance.setBool(_kShowRomaji, _showRomaji);
     notifyListeners();
   }
 
+  /// 译文与罗马音互斥：打开罗马音会自动关闭译文。
   Future<void> setShowRomaji(bool v) async {
     _showRomaji = v;
-    await ProfileStore.instance.setBool(_kShowRomaji, v);
+    if (v && _showTranslation) _showTranslation = false;
+    await ProfileStore.instance.setBool(_kShowRomaji, _showRomaji);
+    await ProfileStore.instance.setBool(_kShowTranslation, _showTranslation);
     notifyListeners();
   }
 

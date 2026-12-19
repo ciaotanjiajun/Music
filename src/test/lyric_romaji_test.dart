@@ -1,7 +1,9 @@
 // 歌词解析：原文 + 译文 + 罗马音（网易云 romalrc）按时间戳合并。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:music/src/library/lyric_font_size.dart';
+import 'package:music/src/services/app_settings.dart';
 import 'package:music/src/utils/lrc_parser.dart';
 
 void main() {
@@ -33,9 +35,31 @@ void main() {
 
   test('带罗马音时行高增加，避免三行文字在大字号下挤压溢出', () {
     for (final base in [14.0, 17.0, 24.0, 30.0]) {
-      expect(lyricLineExtentWithRomaji(base), greaterThan(lyricLineExtent(base)));
+      expect(
+          lyricLineExtentWithRomaji(base), greaterThan(lyricLineExtent(base)));
       expect(lyricsPageLineExtentWithRomaji(base),
           greaterThan(lyricsPageLineExtent(base)));
     }
+  });
+
+  test('设置项：译文与罗马音互斥，打开一个会自动关闭另一个', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final s = AppSettings.instance;
+    await s.load();
+    expect(s.showTranslation, isTrue);
+    expect(s.showRomaji, isFalse);
+
+    await s.setShowRomaji(true);
+    expect(s.showRomaji, isTrue);
+    expect(s.showTranslation, isFalse);
+
+    await s.setShowTranslation(true);
+    expect(s.showTranslation, isTrue);
+    expect(s.showRomaji, isFalse);
+
+    await s.setShowTranslation(false);
+    expect(s.showTranslation, isFalse);
+    expect(s.showRomaji, isFalse);
   });
 }

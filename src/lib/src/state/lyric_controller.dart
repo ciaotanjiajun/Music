@@ -43,6 +43,11 @@ class LyricController extends ChangeNotifier {
   StreamSubscription<Duration>? _posSub;
   Duration _lastPos = Duration.zero;
 
+  // 罗马音按需加载：首屏先不带 rv 快速拿原文+译文；用户切到「音」时再补拉，
+  // 命中缓存后同一首歌不再重复请求。均按歌曲 id 校验，防止切换歌曲后串词。
+  int? _romajiLoadedFor;
+  int? _romajiLoadingFor;
+
   // 悬浮歌词高刷外推：just_audio 的 positionStream 在普通歌曲上约 5Hz
   // 才 emit 一次，只靠它驱动悬浮窗会一顿一顿。播放中用 16ms 墙钟定时器
   // 在最近一次真实进度上外推，把进度以 ~30Hz 推给悬浮窗，由 Android 侧
@@ -180,6 +185,7 @@ class LyricController extends ChangeNotifier {
   LyricController(this.api, this.player) {
     _loadOffsets();
     _loadLyricFiles();
+    AppSettings.instance.addListener(_onSettingsChanged);
     player.addListener(_onPlayerChanged);
     _posSub = player.positionStream.listen(_onPosition);
     if (AppSettings.instance.floatLyric) {
@@ -197,6 +203,58 @@ class LyricController extends ChangeNotifier {
   double lineProgress(Duration pos) =>
       LrcParser.lineProgress(lines, index, shiftedLyricPosition(pos, offsetMs));
 
+  void _onSettingsChanged() {
+    // 译文/罗马音互斥开关在设置页或歌词页胶囊触发；切到「音」时补拉罗马音。
+    if (AppSettings.instance.showRomaji && mightHaveRomaji) {
+      unawaited(_loadRomajiForCurrent());
+    }
+  }
+
+  static final RegExp _kanaRe = RegExp(r'[\u3040-\u30ff]');
+
+  /// 当前在线歌词是否可能带罗马音（日语假名）。首屏不拉 romaji 时用它
+  /// 提前显示「音」胶囊，并在打开完整歌词页时后台预取，避免按钮缺失或卡顿。
+  bool get mightHaveRomaji {
+    final song = current;
+    if (song == null || song.filePath != null) return false;
+    return lines.any((l) => _kanaRe.hasMatch(l.text));
+  }
+
+  /// 打开完整歌词页时调用：日文歌后台补拉罗马音，不阻塞首屏歌词展示。
+  void prefetchRomaji() {
+    if (!mightHaveRomaji) return;
+    unawaited(_loadRomajiForCurrent());
+  }
+
+  Future<void> _loadRomajiForCurrent() async {
+    final song = current;
+    if (song == null || song.filePath != null) return;
+    if (songId != song.id || loading) return;
+    if (_romajiLoadedFor == song.id || _romajiLoadingFor == song.id) return;
+    _romajiLoadingFor = song.id;
+    try {
+      final m = await api.lyric(song.id, withRomaji: true);
+      if (songId != song.id) return;
+      if (m.romaji.trim().isEmpty) {
+        _romajiLoadedFor = song.id;
+        return;
+      }
+      final parsed =
+          LrcParser.parseWithTranslation(m.lrc, m.translated, m.romaji);
+      if (parsed.isEmpty) return;
+      lines = parsed;
+      _romajiLoadedFor = song.id;
+      index = LrcParser.indexAt(
+          lines, shiftedLyricPosition(_lastPos, offsetMs));
+      notifyListeners();
+      _pushFloat(_lastPos);
+    } catch (_) {
+      // 罗马音是副行增强，失败不报错、不打断主歌词展示。
+    } finally {
+      if (_romajiLoadingFor == song.id) _romajiLoadingFor = null;
+    }
+  }
+
   void _onPlayerChanged() {
     _syncFloatTicker();
     final song = player.current;
@@ -207,6 +265,8 @@ class LyricController extends ChangeNotifier {
         plain = '';
         index = -1;
         offsetMs = 0;
+        _romajiLoadedFor = null;
+        _romajiLoadingFor = null;
         notifyListeners();
         _pushFloat();
       }
@@ -226,6 +286,8 @@ class LyricController extends ChangeNotifier {
     lines = [];
     plain = '';
     index = -1;
+    _romajiLoadedFor = null;
+    _romajiLoadingFor = null;
     _lastPos = Duration.zero;
     _tickAnchorPos = Duration.zero;
     _tickAnchorWall = DateTime.now();
@@ -243,10 +305,11 @@ class LyricController extends ChangeNotifier {
           customPath: lyricFileFor(song),
         );
       } else {
-        final m = await api.lyric(song.id);
+        // 首屏不带 rv：网易云带 rv=-1 会额外生成 romalrc，接口明显变慢。
+        final m = await api.lyric(song.id, withRomaji: false);
         lrc = m.lrc;
         tlyric = m.translated;
-        romaji = m.romaji;
+        romaji = '';
       }
     } catch (e) {
       error = '歌词加载失败';
@@ -259,6 +322,11 @@ class LyricController extends ChangeNotifier {
     loading = false;
     notifyListeners();
     _pushFloat();
+    if (song.filePath == null &&
+        AppSettings.instance.showRomaji &&
+        mightHaveRomaji) {
+      unawaited(_loadRomajiForCurrent());
+    }
   }
 
   DateTime _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
@@ -369,6 +437,7 @@ class LyricController extends ChangeNotifier {
     _floatTick?.cancel();
     _floatTick = null;
     _posSub?.cancel();
+    AppSettings.instance.removeListener(_onSettingsChanged);
     player.removeListener(_onPlayerChanged);
     super.dispose();
   }

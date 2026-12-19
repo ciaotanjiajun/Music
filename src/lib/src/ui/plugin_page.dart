@@ -33,12 +33,20 @@ class _PluginTab {
   final NestedTabHandle? nested;
 }
 
-class _PluginPageState extends State<PluginPage> {
+class _PluginPageState extends State<PluginPage>
+    with SingleTickerProviderStateMixin {
   late List<_PluginTab> _tabs;
   final Set<int> _built = <int>{};
   final _playlistsNested = NestedTabHandle();
   final _podcastsNested = NestedTabHandle();
   int _index = 0;
+  int? _leavingIndex;
+  int _transitionDir = 1;
+  late final AnimationController _tabTransition = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+    value: 1,
+  );
   int? _swipePointer;
   Offset? _swipeStart;
   int _swipeSubIndex = 0;
@@ -49,6 +57,19 @@ class _PluginPageState extends State<PluginPage> {
     super.initState();
     _tabs = _buildTabs(widget.source);
     if (_tabs.isNotEmpty) _built.add(0);
+    _tabTransition.addStatusListener((status) {
+      if (status == AnimationStatus.completed &&
+          mounted &&
+          _leavingIndex != null) {
+        setState(() => _leavingIndex = null);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabTransition.dispose();
+    super.dispose();
   }
 
   @override
@@ -57,6 +78,9 @@ class _PluginPageState extends State<PluginPage> {
     if (!identical(oldWidget.source, widget.source)) {
       _tabs = _buildTabs(widget.source);
       _index = 0;
+      _leavingIndex = null;
+      _tabTransition.stop();
+      _tabTransition.value = 1;
       _swipePointer = null;
       _swipeStart = null;
       _built
@@ -90,18 +114,20 @@ class _PluginPageState extends State<PluginPage> {
     return out;
   }
 
-  /// 一级页签用同步索引切换，不走 PageView 的异步滚动动画。
-  ///
-  /// 歌单 / 播客页内部本身有横向二级页签，外层 PageView 早已禁用拖动；
-  /// 保留 animateToPage 只会在快速连点、动画被取消或页面尺寸变化时让
-  /// PageController 的落点与 `_index` 短暂失步（点播客却停在歌单页）。
-  /// IndexedStack 让高亮与显示内容永远来自同一个 `_index`，并保留每页状态。
+  /// 一级页签：高亮和内容始终来自同一个 `_index`（同步生效，不依赖
+  /// PageView 的异步落点），切换时由 `_tabTransition` 驱动方向滑入 +
+  /// 淡入淡出；旧页在 240ms 内淡出后立即 Offstage，快速连点只保留最后
+  /// 一次目标页，不串页、不丢每页保活状态。
   void _select(int i) {
     if (i < 0 || i >= _tabs.length || i == _index) return;
+    final dir = i > _index ? 1 : -1;
     setState(() {
+      _leavingIndex = _index;
+      _transitionDir = dir;
       _index = i;
       _built.add(i);
     });
+    _tabTransition.forward(from: 0);
   }
 
   // 左右滑切一级页签。
@@ -148,6 +174,61 @@ class _PluginPageState extends State<PluginPage> {
     _swipeStart = null;
   }
 
+  Widget _buildTabSlot(int i) {
+    final active = i == _index;
+    final leaving = i == _leavingIndex && !active;
+    final visible = active || leaving;
+    return Offstage(
+      offstage: !visible,
+      child: TickerMode(
+        enabled: active,
+        child: ExcludeSemantics(
+          excluding: !active,
+          child: IgnorePointer(
+            ignoring: !active,
+            child: AnimatedBuilder(
+              animation: _tabTransition,
+              child: _built.contains(i)
+                  ? KeepAlivePage(
+                      child: KeyedSubtree(
+                        key: ValueKey('${widget.source.id}-sub-$i'),
+                        child: Builder(builder: _tabs[i].builder),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+              builder: (context, child) {
+                final raw = _tabTransition.value.clamp(0.0, 1.0).toDouble();
+                final t = Curves.easeOutCubic.transform(raw);
+                // 结构始终保持 Opacity → FractionalTranslation → child，
+                // 不能在不同状态间改用「直接返回 child」，否则子树会被卸载，
+                // 播客/歌单页的二级页签与滚动位置都会丢。
+                double opacity;
+                double dx;
+                if (active) {
+                  opacity = t;
+                  dx = (1 - t) * 0.08 * _transitionDir;
+                } else if (leaving) {
+                  opacity = (1 - t).clamp(0.0, 1.0).toDouble();
+                  dx = -t * 0.045 * _transitionDir;
+                } else {
+                  opacity = 1;
+                  dx = 0;
+                }
+                return Opacity(
+                  opacity: opacity,
+                  child: FractionalTranslation(
+                    translation: Offset(dx, 0),
+                    child: child,
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -178,29 +259,13 @@ class _PluginPageState extends State<PluginPage> {
                       style: TextStyle(color: scheme.onSurfaceVariant),
                     ),
                   )
-                : Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      for (var i = 0; i < _tabs.length; i++)
-                        Offstage(
-                          offstage: i != _index,
-                          child: TickerMode(
-                            enabled: i == _index,
-                            child: ExcludeSemantics(
-                              excluding: i != _index,
-                              child: _built.contains(i)
-                                  ? KeepAlivePage(
-                                      child: KeyedSubtree(
-                                        key: ValueKey(
-                                            '${widget.source.id}-sub-$i'),
-                                        child: Builder(builder: _tabs[i].builder),
-                                      ),
-                                    )
-                                  : const SizedBox.shrink(),
-                            ),
-                          ),
-                        ),
-                    ],
+                : ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        for (var i = 0; i < _tabs.length; i++) _buildTabSlot(i),
+                      ],
+                    ),
                   ),
           ),
         ),

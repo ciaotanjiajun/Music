@@ -4,14 +4,17 @@ import 'package:provider/provider.dart';
 import 'source_image.dart';
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
+import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
+import 'login_page.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 
 /// 播客 / 听书页：
-/// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目。
+/// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目；
+/// 「我的播客」= 当前登录账号订阅的播客（官方播客页的订阅入口）。
 ///
-/// 2026-12-19：两个二级页都保活（AutomaticKeepAliveClientMixin），来回横滑
+/// 2026-12-19：各二级页都保活（AutomaticKeepAliveClientMixin），来回横滑
 /// 不再反复清空重建、每次重新请求；听书页的搜索框放进滚动内容顶部，随列表
 /// 一起滚走，不再悬浮压着列表第一张卡片、露出半截行。
 class PodcastsPage extends StatefulWidget {
@@ -25,7 +28,7 @@ class PodcastsPage extends StatefulWidget {
 
 class _PodcastsPageState extends State<PodcastsPage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tab = TabController(length: 2, vsync: this);
+  late final TabController _tab = TabController(length: 3, vsync: this);
 
   @override
   void initState() {
@@ -51,7 +54,7 @@ class _PodcastsPageState extends State<PodcastsPage>
           child: AnimatedBuilder(
             animation: _tab,
             builder: (context, _) => PageSubTabs(
-              labels: const ['播客', '听书'],
+              labels: const ['播客', '听书', '我的播客'],
               selected: _tab.index,
               onSelected: (i) => _tab.animateTo(i),
             ),
@@ -60,7 +63,7 @@ class _PodcastsPageState extends State<PodcastsPage>
         Expanded(
           child: TabBarView(
             controller: _tab,
-            children: const [_DjTab(), _AudiobookTab()],
+            children: const [_DjTab(), _AudiobookTab(), _MyPodcastsTab()],
           ),
         ),
       ],
@@ -567,6 +570,176 @@ class _PodcastSkeleton extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- 我的播客
+
+class _MyPodcastsTab extends StatefulWidget {
+  const _MyPodcastsTab();
+
+  @override
+  State<_MyPodcastsTab> createState() => _MyPodcastsTabState();
+}
+
+class _MyPodcastsTabState extends State<_MyPodcastsTab>
+    with AutomaticKeepAliveClientMixin {
+  List<SourcePodcastShow> _items = [];
+  bool _loading = true;
+  bool _wasLoggedIn = false;
+  String? _error;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final loggedIn = Provider.of<AuthController>(context).isLoggedIn;
+    if (loggedIn == _wasLoggedIn) return;
+    _wasLoggedIn = loggedIn;
+    if (loggedIn) {
+      _loading = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    } else {
+      _items = [];
+      _error = null;
+      _loading = false;
+    }
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = _items.isEmpty;
+      _error = null;
+    });
+    try {
+      final list =
+          await context.read<MusicSource>().subscribedPodcasts(limit: 50);
+      if (mounted) setState(() => _items = list);
+    } catch (e) {
+      if (mounted && _items.isEmpty) {
+        setState(() => _error = '我的播客加载失败：$e');
+      }
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _openShow(SourcePodcastShow show) async {
+    if (show.id == 0) return;
+    final api = context.read<MusicSource>();
+    List<SourcePodcastEpisode> episodes = [];
+    try {
+      episodes = await api.podcastEpisodes(show.id,
+          limit: 50, offset: 0, asc: false, showName: show.name);
+    } catch (_) {}
+    if (!mounted) return;
+    showEpisodesSheet(context, show.name, episodes);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final scheme = Theme.of(context).colorScheme;
+    final loggedIn = context.watch<AuthController>().isLoggedIn;
+    if (!loggedIn) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.lock_person_rounded,
+                  size: 56, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              const Text('登录后查看订阅的播客', style: TextStyle(fontSize: 14)),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const LoginPage()),
+                ),
+                child: const Text('去登录'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_loading && _items.isEmpty) {
+      return _PodcastSkeleton(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      );
+    }
+    if (_error != null && _items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _load, child: const Text('重试')),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_items.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(vertical: 64, horizontal: 24),
+          children: const [
+            Center(
+              child: Text('还没有订阅播客',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+        itemCount: _items.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 6),
+        itemBuilder: (context, i) {
+          final show = _items[i];
+          return Card(
+            child: ListTile(
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: sourceImage(show.coverUrl,
+                    width: 64,
+                    height: 64,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.podcasts_rounded, size: 36)),
+              ),
+              title:
+                  Text(show.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                show.description.isEmpty ? '订阅的播客' : show.description,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => _openShow(show),
+            ),
+          );
+        },
       ),
     );
   }

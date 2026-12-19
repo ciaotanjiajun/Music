@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'source_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../framework/ipc/json_rpc.dart';
@@ -36,6 +38,7 @@ class CommentsSheet extends StatefulWidget {
 class _CommentsSheetState extends State<CommentsSheet> {
   final _scroll = ScrollController();
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   final List<SourceComment> _comments = [];
   List<SourceComment> _hot = [];
   int _total = 0;
@@ -61,6 +64,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
     _feedbackTimer?.cancel();
     _scroll.dispose();
     _input.dispose();
+    _inputFocus.dispose();
     super.dispose();
   }
 
@@ -135,9 +139,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
         avatarUrl: posted != null && posted.avatarUrl.isNotEmpty
             ? posted.avatarUrl
             : (profile?.avatarUrl ?? ''),
-        content: posted != null && posted.content.isNotEmpty
-            ? posted.content
-            : text,
+        content:
+            posted != null && posted.content.isNotEmpty ? posted.content : text,
         ipLocation: posted?.ipLocation ?? '',
         likedCount: posted?.likedCount ?? 0,
         timeMs: posted != null && posted.timeMs > 0
@@ -195,8 +198,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('撤回评论'),
-        content: const Text('撤回后这条评论会从歌曲下移除，且无法恢复。'),
+        title: const Text('删除评论'),
+        content: const Text('删除后这条评论会从歌曲下移除，且无法恢复。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -205,7 +208,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
           FilledButton(
             key: const ValueKey('comment-withdraw-confirm'),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('撤回'),
+            child: const Text('删除'),
           ),
         ],
       ),
@@ -223,12 +226,130 @@ class _CommentsSheetState extends State<CommentsSheet> {
         _total = math.max(0, _total - 1);
         _offset = _comments.length;
       });
-      _showFeedback('评论已撤回');
+      _showFeedback('评论已删除');
     } catch (e) {
       if (!mounted) return;
       setState(() => _withdrawing.remove(c.commentId));
       _showFeedback(_deleteErrorText(e), error: true);
     }
+  }
+
+  /// 长按评论弹出官方样式操作卡：复制 / 分享 / 回复 / 删除（仅自己）。
+  Future<void> _showCommentActions(SourceComment c, bool own) async {
+    final scheme = Theme.of(context).colorScheme;
+    final busy = _withdrawing.contains(c.commentId);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      builder: (ctx) {
+        Widget item(String id, IconData icon, String label,
+            {bool destructive = false, bool enabled = true}) {
+          final color = destructive ? scheme.error : scheme.onSurface;
+          return Expanded(
+            child: InkWell(
+              key: ValueKey('comment-action-$id'),
+              borderRadius: BorderRadius.circular(16),
+              onTap: enabled ? () => Navigator.of(ctx).pop(id) : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon,
+                        size: 24,
+                        color: enabled ? color : color.withValues(alpha: 0.35)),
+                    const SizedBox(height: 6),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: enabled ? color : color.withValues(alpha: 0.35),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 18),
+            child: Material(
+              color: scheme.surfaceContainerHigh,
+              elevation: 2,
+              shadowColor: Colors.black.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Row(
+                  children: [
+                    item('copy', Icons.copy_rounded, '复制'),
+                    item('share', Icons.ios_share_rounded, '分享'),
+                    item('reply', Icons.reply_rounded, '回复'),
+                    if (own)
+                      item('delete', Icons.delete_outline_rounded, '删除',
+                          destructive: true, enabled: !busy),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted || action == null) return;
+    if (action == 'copy') {
+      await Clipboard.setData(ClipboardData(text: c.content));
+      if (mounted) _showFeedback('已复制评论内容');
+    } else if (action == 'share') {
+      final text = '《${widget.title}》 - ${c.nickname}：${c.content}';
+      var shared = false;
+      if (Platform.isAndroid) {
+        try {
+          const channel = MethodChannel('music/platform');
+          shared = await channel
+                  .invokeMethod<bool>('shareText', {'text': text}) ??
+              false;
+        } catch (_) {
+          shared = false;
+        }
+      }
+      if (!shared) {
+        await Clipboard.setData(ClipboardData(text: text));
+      }
+      if (mounted) {
+        _showFeedback(shared ? '已打开系统分享' : '分享内容已复制，可粘贴发送');
+      }
+    } else if (action == 'reply') {
+      _startReply(c);
+    } else if (action == 'delete') {
+      await _withdraw(c);
+    }
+  }
+
+  void _startReply(SourceComment c) {
+    if (!context.read<AuthController>().isLoggedIn) {
+      _openLogin();
+      return;
+    }
+    final prefix = '回复 @${c.nickname}：';
+    var rest = _input.text;
+    if (rest.startsWith('回复 @')) {
+      final idx = rest.indexOf('：');
+      if (idx >= 0 && idx + 1 <= rest.length) rest = rest.substring(idx + 1);
+    }
+    final next = '$prefix$rest';
+    _input.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    _inputFocus.requestFocus();
+    setState(() {});
   }
 
   void _onScroll() {
@@ -419,6 +540,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
                     Expanded(
                       child: TextField(
                         controller: _input,
+                        focusNode: _inputFocus,
                         readOnly: !loggedIn || _sending,
                         minLines: 1,
                         maxLines: 4,
@@ -550,99 +672,77 @@ class _CommentsSheetState extends State<CommentsSheet> {
     final timeMs = c.timeMs;
     final ipLoc = c.ipLocation;
     final own = myId > 0 && userId == myId && c.commentId.isNotEmpty;
-    final withdrawing = _withdrawing.contains(c.commentId);
     final dt = timeMs > 0 ? DateTime.fromMillisecondsSinceEpoch(timeMs) : null;
     final timeText = dt == null
         ? ''
         : '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
     void openUser() => showUserInfo(context,
         userId: userId, nickname: nick, avatarUrl: avatar);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          GestureDetector(
-            onTap: openUser,
-            child: CircleAvatar(
-              radius: 18,
-              backgroundColor: scheme.surfaceContainerHighest,
-              foregroundImage:
-                  avatar.isNotEmpty ? sourceImageProvider(avatar) : null,
-              child:
-                  Icon(Icons.person, size: 20, color: scheme.onSurfaceVariant),
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPress: () => _showCommentActions(c, own),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            GestureDetector(
+              onTap: openUser,
+              child: CircleAvatar(
+                radius: 18,
+                backgroundColor: scheme.surfaceContainerHighest,
+                foregroundImage:
+                    avatar.isNotEmpty ? sourceImageProvider(avatar) : null,
+                child: Icon(Icons.person,
+                    size: 20, color: scheme.onSurfaceVariant),
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                GestureDetector(
-                  onTap: openUser,
-                  child: Text(nick,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600)),
-                ),
-                const SizedBox(height: 4),
-                Text(content,
-                    style: TextStyle(
-                        color: scheme.onSurface, fontSize: 14, height: 1.5)),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: timeText.isEmpty
-                          ? const SizedBox.shrink()
-                          : Text(
-                              '$timeText${ipLoc.isNotEmpty ? ' · $ipLoc' : ''}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  color: scheme.onSurfaceVariant,
-                                  fontSize: 11)),
-                    ),
-                    Icon(Icons.thumb_up_alt_outlined,
-                        size: 14, color: scheme.onSurfaceVariant),
-                    const SizedBox(width: 4),
-                    Text(liked > 0 ? '$liked' : '',
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  GestureDetector(
+                    onTap: openUser,
+                    child: Text(nick,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            color: scheme.onSurfaceVariant, fontSize: 11)),
-                    if (own) ...[
-                      const SizedBox(width: 2),
-                      TextButton(
-                        key: ValueKey('comment-withdraw-${c.commentId}'),
-                        onPressed: withdrawing ? null : () => _withdraw(c),
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(0, 24),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          visualDensity: VisualDensity.compact,
-                          foregroundColor: scheme.error,
-                          textStyle: const TextStyle(
-                              fontSize: 11, fontWeight: FontWeight.w600),
-                        ),
-                        child: withdrawing
-                            ? SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 1.8,
-                                    color: scheme.onSurfaceVariant),
-                              )
-                            : const Text('撤回'),
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(content,
+                      style: TextStyle(
+                          color: scheme.onSurface, fontSize: 14, height: 1.5)),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: timeText.isEmpty
+                            ? const SizedBox.shrink()
+                            : Text(
+                                '$timeText${ipLoc.isNotEmpty ? ' · $ipLoc' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: scheme.onSurfaceVariant,
+                                    fontSize: 11)),
                       ),
+                      Icon(Icons.thumb_up_alt_outlined,
+                          size: 14, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 4),
+                      Text(liked > 0 ? '$liked' : '',
+                          style: TextStyle(
+                              color: scheme.onSurfaceVariant, fontSize: 11)),
                     ],
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
