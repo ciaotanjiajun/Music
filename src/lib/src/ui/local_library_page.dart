@@ -515,27 +515,22 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
             Expanded(
               child: Stack(
                 children: [
-                  PageView.builder(
-                    controller: _page,
-                    physics: canSwipeTabs
-                        ? const PageScrollPhysics()
-                        : const NeverScrollableScrollPhysics(),
-                    itemCount: 6,
-                    onPageChanged: _onTabPageChanged,
-                    itemBuilder: (context, i) => KeepAlivePage(
-                      child: KeyedSubtree(
-                        key: ValueKey('local-tab-$i'),
-                        child: _tabContent(context, scheme, currentPath, i),
+                  Positioned.fill(
+                    child: withTopFade(PageView.builder(
+                      controller: _page,
+                      physics: canSwipeTabs
+                          ? const PageScrollPhysics()
+                          : const NeverScrollableScrollPhysics(),
+                      itemCount: 6,
+                      onPageChanged: _onTabPageChanged,
+                      itemBuilder: (context, i) => KeepAlivePage(
+                        child: KeyedSubtree(
+                          key: ValueKey('local-tab-$i'),
+                          child: _tabContent(context, scheme, currentPath, i),
+                        ),
                       ),
-                    ),
+                    )),
                   ),
-                  if (overlay == null)
-                    const Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: TopFadeScrim(),
-                    ),
                   if (overlay != null)
                     Positioned.fill(
                       child: ColoredBox(

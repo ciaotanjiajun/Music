@@ -32,6 +32,7 @@ import '../library/fade_envelope.dart';
 import '../library/first_sound.dart';
 import '../library/resume_service.dart';
 import '../ui/source_image.dart';
+import '../utils/quality_labels.dart';
 import '../framework/platform/platform_shell.dart';
 
 // 播放模式搬到纯文件里了（S1.13 起自检脚本要 import 它）。这里 re-export，
@@ -70,6 +71,9 @@ class PlayerController extends ChangeNotifier {
   /// 多插件并存时按歌曲的 [Song.sourceId] 找到真正产出它的源；缺省一直用
   /// 全局在线源门面（单插件 / 测试场景）。
   final MusicSource Function(String sourceId)? _sourceResolver;
+
+  /// 当前账号是否会员；用于非会员把「无损」自动降一档到「极高 320K」。
+  final bool Function() _isVip;
   AudioPlayer _player = AudioPlayer();
   AudioPlayer _preload = AudioPlayer(); // 预载下一首，供无缝接续（gapless）
   final _rand = Random();
@@ -84,8 +88,11 @@ class PlayerController extends ChangeNotifier {
   StreamSubscription<ProcessingState>? _procSub;
   StreamSubscription<Duration>? _fadeSub;
 
-  PlayerController(this.api, {MusicSource Function(String sourceId)? sourceFor})
-      : _sourceResolver = sourceFor {
+  PlayerController(this.api,
+      {MusicSource Function(String sourceId)? sourceFor,
+      bool Function()? isVip})
+      : _sourceResolver = sourceFor,
+        _isVip = isVip ?? (() => true) {
     PlatformShell.instance.mediaInit(); // 注册 Windows SMTC 媒体会话（识别为媒体软件）
     _wireActive();
     _restorePlayMode();
@@ -1244,15 +1251,14 @@ class PlayerController extends ChangeNotifier {
 
   int _skipCount = 0;
 
-  /// 按优先级依次尝试清晰度：用户选的音质拿不到地址时（例如无损需要会员），
-  /// 自动降到标准/较高/极高，而不是直接把歌判成不可播。
+  /// 按优先级依次尝试清晰度：非会员把无损自动降一档到极高 320K；
+  /// 某一档拿不到地址时再按 320K→192K→128K 逐级向下，而不是直接掉到标准。
   Future<SourceStream?> _resolveStreamOnline(
       Song song, MusicSource source, int epoch) async {
-    final preferred = AppSettings.instance.qualityBr;
-    final qualities = <int>[preferred];
-    for (final q in const [128000, 192000, 320000, 999000]) {
-      if (!qualities.contains(q)) qualities.add(q);
-    }
+    final qualities = qualityFallbackOrder(
+      AppSettings.instance.qualityBr,
+      isVip: _isVip(),
+    );
     for (final br in qualities) {
       final urls = await source.songUrls([song.id], br: br);
       if (epoch != _playEpoch) return null;

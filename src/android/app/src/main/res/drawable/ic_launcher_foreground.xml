@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Adaptive icon foreground + Android 13 monochrome layer.
      参考 QQ 音乐 / SPlayer 的图标思路：单一音符主体，去掉拥挤的双符干；
-     整组按 0.60 缩进 66dp 安全区（比 0.70 再收一圈），圆形/圆角/主题图标不裁切。
+     整组按 0.60 缩进 66dp 安全区（比 0.70 再收一圈），圆形/圆角不裁切。
+     前景固定白色，不再走 Android 12+ 系统莫奈取色，三端统一品牌紫底白音符。
      音符几何与 Dart brandNotePath 保持同一套 1024 坐标，外接框中心对准 512,512。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"

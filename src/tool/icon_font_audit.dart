@@ -134,9 +134,22 @@ Map<String, int> parseIconsDart(String source) {
   return out;
 }
 
-/// 源码里出现的图标名（去重）。
+/// Flutter Material 组件内部隐式使用、不会以 `Icons.xxx` 出现在业务源码里的图标。
+/// 少这些不会让代码报错，但运行时会画空白（例如 AppBar 默认返回键、PopupMenuButton
+/// 默认的 more 图标）。`_setup\make_icon_font.ps1` 的 `$extra` 必须与这里保持同步。
+const List<String> sdkImplicitIconNames = <String>[
+  'arrow_back', 'arrow_back_ios_new_rounded', 'arrow_back_ios', 'arrow_back_rounded',
+  'arrow_forward', 'arrow_forward_ios', 'arrow_drop_down', 'arrow_drop_up',
+  'more_vert', 'more_horiz', 'more_vert_rounded', 'more_horiz_rounded',
+  'close', 'menu', 'done', 'check', 'cancel', 'clear', 'expand_more',
+  'chevron_left', 'chevron_right', 'drag_handle', 'edit', 'favorite',
+  'search', 'share', 'ios_share', 'add_circle', 'person', 'question_mark',
+  'support', 'keyboard_outlined', 'skip_next', 'skip_previous', 'delete', 'refresh',
+];
+
+/// 源码里出现的图标名（去重）；含 [sdkImplicitIconNames]。
 Set<String> usedIconNames(String libDir) {
-  final names = <String>{};
+  final names = <String>{...sdkImplicitIconNames};
   final re = RegExp(r'Icons\.([a-z0-9_]+)');
   final dir = Directory(libDir);
   if (!dir.existsSync()) throw StateError('找不到源码目录：$libDir');

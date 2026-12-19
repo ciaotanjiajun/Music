@@ -16,6 +16,32 @@ const List<(int, String, String)> kQualityTiers = <(int, String, String)>[
 /// 默认档位（极高 320K），未知码率时兜底到它。
 const int kDefaultQualityBr = 320000;
 
+/// 无损 FLAC（最高档，需要会员账号）。
+const int kLosslessQualityBr = 999000;
+
+/// 非会员选择最高档（无损）时，自动降一个挡位到极高 320K。
+int effectiveQualityBr(int br, {required bool isVip}) {
+  if (isVip) return br;
+  final tiers = kQualityTiers.map((e) => e.$1).toList(); // 升序
+  final idx = tiers.indexOf(br);
+  if (idx > 0 && br == kLosslessQualityBr) return tiers[idx - 1];
+  return br;
+}
+
+/// 在线取流优先级：从「当前有效档位」开始逐级向下退（无损→极高→较高→标准），
+/// 而不是拿不到地址就直接掉到标准 128K。非会员从极高 320K 开始。
+List<int> qualityFallbackOrder(int preferredBr, {required bool isVip}) {
+  final effective = effectiveQualityBr(preferredBr, isVip: isVip);
+  final tiers = kQualityTiers.map((e) => e.$1).toList()
+    ..sort((a, b) => b.compareTo(a)); // 降序
+  final out = <int>[];
+  for (final t in tiers) {
+    if (t <= effective) out.add(t);
+  }
+  if (out.isEmpty) out.add(tiers.last);
+  return out;
+}
+
 /// 码率上限 → 显示名。未知值按最接近的档位取，绝不返回空串。
 String qualityLabel(int br) {
   for (final (value, label, _) in kQualityTiers) {
@@ -30,4 +56,11 @@ String qualityLabel(int br) {
     if (value == best) return label;
   }
   return '极高 320K';
+}
+
+/// 工具行用两字短标签（标准 / 较高 / 极高 / 无损），与随机/倍速/定时等宽。
+String qualityShortLabel(int br) {
+  final full = qualityLabel(br);
+  final gap = full.indexOf(' ');
+  return gap > 0 ? full.substring(0, gap) : full;
 }

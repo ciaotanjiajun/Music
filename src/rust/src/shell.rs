@@ -610,8 +610,32 @@ fn run() {
     }
     TRAY_HWND.store(hwnd, Ordering::SeqCst);
 
-    // 托盘图标直接取 exe 资源里的第一个图标组（与窗口/任务栏同一个，保证一致）。
-    let mut hicon = unsafe { LoadImageW(instance, 1 as *const u16, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE) };
+    // 托盘图标直接取 exe 资源里的图标组（与窗口/任务栏同一个，保证一致）。
+    // apply_exe_meta.ps1 用 rcedit 写入的 RT_GROUP_ICON 资源 ID 是 101（不是 1）；
+    // 之前只按 ID 1 取会失败并退回系统默认图标 IDI_APPLICATION，托盘里就看不到应用图标。
+    // 先取 101，再兼容 ID 1，最后才回退系统默认图标。
+    let mut hicon = unsafe {
+        LoadImageW(
+            instance,
+        101 as *const u16,
+            IMAGE_ICON,
+            0,
+            0,
+            LR_DEFAULTSIZE,
+        )
+    };
+    if hicon == 0 {
+        hicon = unsafe {
+            LoadImageW(
+                instance,
+                1 as *const u16,
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTSIZE,
+            )
+        };
+    }
     if hicon == 0 {
         hicon = unsafe { LoadIconW(0, IDI_APPLICATION as *const u16) };
     }
