@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'font_paths.dart';
 import 'package:music/src/library/lyric_file.dart';
 import 'package:music/src/ui/lyric_file_sheet.dart';
 
@@ -34,10 +36,7 @@ Widget _host(Widget child) => MaterialApp(
 void main() {
   setUpAll(() async {
     await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
-    await _loadFont(
-      'MaterialIcons',
-      r'D:\music\程序\data\flutter_assets\fonts\MaterialIcons-Regular.otf',
-    );
+    await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
   testWidgets('自定义歌词：展示来源与路径，更换后反馈并刷新状态', (tester) async {

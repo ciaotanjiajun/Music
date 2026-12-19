@@ -19,6 +19,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'font_paths.dart';
 import 'package:music/src/models/models.dart';
 import 'package:music/src/ui/queue_sheet.dart';
 
@@ -68,10 +70,7 @@ QueueRow _row(Song s, {required bool current, required bool playing}) =>
 void main() {
   setUpAll(() async {
     await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
-    await _loadFont(
-      'MaterialIcons',
-      r'D:\music\程序\data\flutter_assets\fonts\MaterialIcons-Regular.otf',
-    );
+    await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
   testWidgets('队列行：按钮按角色出现', (tester) async {

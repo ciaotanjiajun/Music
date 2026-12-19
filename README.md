@@ -153,7 +153,7 @@ dart run tool/verify_plugin_release.dart
 ```
 src/lib/            Dart 层：UI、状态、插件宿主 / QuickJS 运行时、Rust FFI 绑定
 src/rust/           Rust 核心：weapi 加密、悬浮歌词窗口、托盘 / 单实例、SMTC 媒体卡、系统字体
-src/android|windows|linux|macos|ios/    平台壳与原生插件（Kotlin / C++）
+src/android|windows/    平台壳与原生插件（Kotlin / C++）
 src/test/           widget / golden / 协议与工具自检
 src/tool/           纯 Dart 自检与端到端脚本
 docs/PLUGIN_PROTOCOL.md   插件协议与宿主 API
@@ -165,8 +165,6 @@ docs/PLUGIN_PROTOCOL.md   插件协议与宿主 API
 | --- | --- | --- |
 | **Windows** | Windows 10 x64 | Windows 10 / 11 x64 |
 | **Android** | Android 7.0 (API 24) 以上，arm64-v8a | Android 12+ |
-| **Linux** | 🚧 平台骨架就绪，未出包（计划：MPRIS + StatusNotifier） | — |
-| **macOS** | 🚧 平台骨架就绪，未出包（计划：MPNowPlayingInfoCenter + NSStatusItem） | — |
 
 Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体键、悬浮歌词这类能力必须逐平台实现，因此上表按「系统集成是否可用」而非「能不能编译」标注。
 

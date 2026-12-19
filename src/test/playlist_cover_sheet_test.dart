@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'font_paths.dart';
 import 'package:music/src/ui/playlist_cover_sheet.dart';
 
 Future<void> _loadFont(String family, String path) async {
@@ -33,10 +35,7 @@ Widget _host(PlaylistCoverPanel panel) => MaterialApp(
 void main() {
   setUpAll(() async {
     await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
-    await _loadFont(
-      'MaterialIcons',
-      r'D:\music\程序\data\flutter_assets\fonts\MaterialIcons-Regular.otf',
-    );
+    await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
   testWidgets('默认状态：只有选图，没有恢复默认；三个回调都能触发', (tester) async {

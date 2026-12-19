@@ -10,6 +10,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'font_paths.dart';
 import 'package:music/src/library/equalizer.dart';
 import 'package:music/src/ui/equalizer_sheet.dart';
 
@@ -27,10 +29,7 @@ Future<void> _loadFont(String family, String path) async {
 void main() {
   setUpAll(() async {
     await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
-    await _loadFont(
-      'MaterialIcons',
-      r'D:\music\程序\data\flutter_assets\fonts\MaterialIcons-Regular.otf',
-    );
+    await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
   testWidgets('golden：均衡器面板（摇滚预设）', (tester) async {

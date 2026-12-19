@@ -13,7 +13,14 @@ Flutter/flutter_export_environment.sh
 
 # Rust
 /src/rust/target/
-!/src/rust/vendor/
+/src/rust/.cargo/
+/src/rust/vendor/
+
+# 未使用的平台模板（工程只维护 Windows 与 Android）
+/src/ios/
+/src/macos/
+/src/linux/
+/src/version
 
 # 发布物（走 GitHub Releases，不进库）
 /发布/
