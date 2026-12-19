@@ -2796,26 +2796,19 @@ class _LyricsPageState extends State<_LyricsPage> {
             key: ValueKey('$keyName-$keySuffix'),
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOut,
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            constraints: const BoxConstraints(minWidth: 26, minHeight: 24),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
             decoration: BoxDecoration(
               color: active ? scheme.primary : Colors.transparent,
               borderRadius: BorderRadius.circular(999),
-              boxShadow: active
-                  ? [
-                      BoxShadow(
-                        color: scheme.primary.withValues(alpha: 0.24),
-                        blurRadius: 5,
-                        offset: const Offset(0, 1),
-                      ),
-                    ]
-                  : null,
             ),
             child: Text(
               text,
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.05,
-                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                 color: active ? scheme.onPrimary : lyricDim,
               ),
             ),
@@ -2958,13 +2951,37 @@ class _LyricsPageState extends State<_LyricsPage> {
               ),
             ],
           ),
-          // 官方布局：译/音胶囊独立居中一行，歌词偏移在左、播放列表在右，
-          // 三者互不挤占；没有译文/音译时中间留白，两侧控件仍保持对称。
+          // 第二行采用标准工具栏布局：左侧歌词偏移，右侧「译/音」胶囊与
+          // 播放列表图标成组贴边。胶囊不再浮在屏幕正中，避免两侧控件宽度
+          // 不同造成视觉重心偏左；两段等宽等高，激活态只换底色不改变体量。
           SizedBox(
             height: 40,
-            child: Stack(
-              alignment: Alignment.center,
+            child: Row(
               children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: ListenableBuilder(
+                        listenable: lyric,
+                        builder: (context, _) => TextButton(
+                          onPressed: () => showLyricOffsetSheet(context, lyric),
+                          style: TextButton.styleFrom(
+                            foregroundColor: lyricBright.withValues(alpha: 0.84),
+                            minimumSize: const Size(0, 32),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            textStyle: const TextStyle(
+                                fontSize: 12.5, fontWeight: FontWeight.w500),
+                          ),
+                          child: Text(
+                              '歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 if (hasTranslation || hasAnyRomaji)
                   _lyricModePill(
                     scheme: scheme,
@@ -2981,38 +2998,15 @@ class _LyricsPageState extends State<_LyricsPage> {
                       settings.setShowRomaji(!roOn);
                     },
                   ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: ListenableBuilder(
-                      listenable: lyric,
-                      builder: (context, _) => TextButton(
-                        onPressed: () => showLyricOffsetSheet(context, lyric),
-                        style: TextButton.styleFrom(
-                          foregroundColor: lyricBright.withValues(alpha: 0.84),
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          textStyle: const TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w500),
-                        ),
-                        child: Text('歌词 ${lyricOffsetLabel(lyric.offsetMs)}'),
-                      ),
-                    ),
-                  ),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: _headerIcon(
-                      icon: Icons.queue_music_rounded,
-                      tooltip: '播放列表',
-                      color: lyricBright.withValues(alpha: 0.80),
-                      size: 20,
-                      onTap: () => showPlayQueue(context),
-                    ),
+                if (hasTranslation || hasAnyRomaji) const SizedBox(width: 2),
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: _headerIcon(
+                    icon: Icons.queue_music_rounded,
+                    tooltip: '播放列表',
+                    color: lyricBright.withValues(alpha: 0.80),
+                    size: 20,
+                    onTap: () => showPlayQueue(context),
                   ),
                 ),
               ],

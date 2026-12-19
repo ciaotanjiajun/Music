@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../framework/source/source_exception.dart';
 import 'auth_phase.dart';
+import 'mv_availability.dart';
 
 export 'auth_phase.dart';
 
@@ -16,15 +15,6 @@ class AuthController extends ChangeNotifier {
   final MusicSource api;
 
   AuthController(this.api);
-
-  /// 启动时最多等账号接口这么久，超时就先放行界面。
-  ///
-  /// 为什么必须有这个上限：`api.account()` 走插件进程 + 外网，网络抽风时
-  /// 它能挂几分钟不返回；而 `main.dart` 在 `initialized` 为 false 时**只画一个
-  /// 转圈**（连侧边栏都没有）。本应用的主体是本地播放，在线账号只是附加能力——
-  /// 一个挂住的在线请求不该让本地曲库开不了门。2026-12-14 实测：外网卡住时
-  /// 应用一直停在转圈页，等到超时值才自己好。
-  static const Duration kInitTimeout = Duration(seconds: 5);
 
   UserProfile? profile;
   bool initialized = false;
@@ -48,30 +38,21 @@ class AuthController extends ChangeNotifier {
 
   /// 启动时恢复登录态。
   ///
-  /// 会话（cookie）由源自己持久化，这里只问「当前是谁」——
-  /// 不再需要"先 loadCookies 再判断 hasLoginCookie"这套本地先验条件。
-  ///
-  /// 两条路径：
-  /// - 5 秒内问到 → 照旧，`profile` 就位后开门；
-  /// - 超时 / 网络异常 → 先开门（未登录态），**请求继续在后台跑**，
-  ///   真回来了再把 `profile` 补上并通知界面，不需要用户重启。
+  /// 会话（cookie）由源自己持久化，`hasSession` 在插件启动时已同步到本地，
+  /// 所以不等网络：立即放行首屏，再在后台确认「当前是谁」；拿到资料后
+  /// 通过 `notifyListeners` 把顶部头像从「离线 / 未登录」补成在线昵称。
   Future<void> init() async {
-    final pending = _resolveProfile();
-    try {
-      await pending.timeout(kInitTimeout);
-    } catch (_) {
-      // 超时或异常：先把界面放出来，别让用户对着转圈等网络。
+    if (!initialized) {
+      initialized = true;
+      notifyListeners();
     }
-    initialized = true;
-    notifyListeners();
-    // 迟到的结果仍然要落到界面（`_resolveProfile` 自己会 notify）。
-    unawaited(pending);
+    await _resolveProfile();
   }
 
   /// 手动重试账号确认。
   ///
   /// 离线态下界面给的是「重试」而不是「去登录」：会话还在，用户不需要重新扫码，
-  /// 只需要再问一次接口。复用 [init] 即可（它自带 5 s 闸门，不会卡住界面）。
+  /// 只需要再问一次接口。复用 [init] 即可（它立即放行，资料在后台补齐）。
   Future<void> retry() => init();
 
   Future<void> _resolveProfile() async {
@@ -99,6 +80,7 @@ class AuthController extends ChangeNotifier {
       if (a.loggedIn) {
         profile = _toProfile(a);
         error = null;
+        MvAvailability.instance.clear();
         notifyListeners();
         return true;
       }
@@ -189,6 +171,7 @@ class AuthController extends ChangeNotifier {
   Future<void> logout() async {
     await api.logout();
     profile = null;
+    MvAvailability.instance.clear();
     notifyListeners();
   }
 }

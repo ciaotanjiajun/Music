@@ -92,8 +92,17 @@ class DownloadManager extends ChangeNotifier {
   Future<void> init() async {
     final prefs = ProfileStore.instance;
     final saved = prefs.getString(_prefsKey)?.trim();
-    final resolvedDefault = await resolveDefaultDir();
     final legacy = defaultDir();
+    // 已保存有效目录就零等待直接用：Android 的 path_provider 是平台通道，
+    // 每次启动都 await 会让首屏多等一拍；只有首次启动或需迁移旧路径才解析。
+    if (saved != null &&
+        saved.isNotEmpty &&
+        !(Platform.isAndroid && saved == legacy)) {
+      _dir = saved;
+      notifyListeners();
+      return;
+    }
+    final resolvedDefault = await resolveDefaultDir();
     var target = (saved == null || saved.isEmpty) ? resolvedDefault : saved;
     // Android 旧版本把 HOME/当前目录拼成不可写路径（如 /Music/音乐下载），
     // 历史保存值直接迁移到新的应用专属目录。

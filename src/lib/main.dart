@@ -172,9 +172,7 @@ Future<void> main(List<String> args) async {
   // 「cookie 没读到」与「cookie 读到了但账号接口拒绝」。
   _openLog('profile root=${ProfileStore.instance.rootPath} '
       'keys=${ProfileStore.instance.snapshot.keys.join(",")}');
-  // `init()` 现在最多等 5 秒（`AuthController.kInitTimeout`）：网络抽风时先开门，
-  // 账号信息迟到了再补。所以这里分两条日志——`init done` 是「启动闸门已开」，
-  // `late` 只记**真的晚于闸门**才到的账号结果（别把快速路径也写成 late）。
+  // `init()` 现在立即返回并放行首屏，账号资料在后台补齐，不阻塞本地播放。
   var initDone = false;
   var loggedLate = false;
   auth.init().then((_) {
@@ -527,21 +525,14 @@ Future<void> _loadSystemFont() async {
   } catch (_) {}
 }
 
-/// 未初始化 → 启动页；否则直接进主页（游客模式：不登录也能用）。
+/// 首屏直接进主页（游客模式：不登录也能用）。
+///
+/// 不再等账号网络确认才放行——`api.account()` 挂起时以前会转 5 秒圈；
+/// 现在本地播放、本地曲库与页面骨架立即出现，账号资料在后台补齐后通过
+/// [AuthController] 通知顶部头像刷新。
 class RootGate extends StatelessWidget {
   const RootGate({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Consumer<AuthController>(
-      builder: (context, auth, _) {
-        if (!auth.initialized) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
-        }
-        return const HomePage();
-      },
-    );
-  }
+  Widget build(BuildContext context) => const HomePage();
 }

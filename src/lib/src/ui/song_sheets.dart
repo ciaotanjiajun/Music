@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -10,6 +12,7 @@ import '../library/lyric_file.dart';
 import '../library/lyric_offset.dart';
 import '../services/download_manager.dart';
 import '../state/auth_controller.dart';
+import '../state/mv_availability.dart';
 import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
 import 'ab_repeat_sheet.dart';
@@ -43,6 +46,13 @@ void showSongActions(BuildContext context, Song song,
   final cur = lyric.current;
   final isCurrentSong =
       cur != null && cur.id == song.id && cur.filePath == song.filePath;
+  MusicSource? mvSource;
+  try {
+    mvSource = context.read<MusicSource>();
+  } catch (_) {}
+  if (mvSource != null && song.mvId > 0) {
+    unawaited(MvAvailability.instance.ensure(mvSource, song.mvId));
+  }
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -72,12 +82,22 @@ void showSongActions(BuildContext context, Song song,
             ),
             const Divider(height: 1),
             if (song.mvId > 0)
-              ListTile(
-                leading: const Icon(Icons.smart_display_rounded),
-                title: const Text('观看 MV'),
-                onTap: () {
-                  Navigator.of(sheetCtx).pop();
-                  playSongMv(context, song);
+              AnimatedBuilder(
+                animation: MvAvailability.instance,
+                builder: (_, __) {
+                  final src = mvSource;
+                  if (src == null ||
+                      !MvAvailability.instance.isPlayable(src.id, song.mvId)) {
+                    return const SizedBox.shrink();
+                  }
+                  return ListTile(
+                    leading: const Icon(Icons.smart_display_rounded),
+                    title: const Text('观看 MV'),
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      playSongMv(context, song);
+                    },
+                  );
                 },
               ),
             if (includeAddToPlaylist)

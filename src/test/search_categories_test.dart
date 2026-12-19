@@ -4,11 +4,40 @@ import 'package:provider/provider.dart';
 
 import 'package:music/src/framework/source/music_source.dart';
 import 'package:music/src/models/models.dart';
+import 'package:music/src/state/mv_availability.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/ui/search_page.dart';
-import 'package:music/src/ui/song_tags.dart';
 
 class _SearchFake implements MusicSource {
+  @override
+  String get id => 'fake-search';
+
+  @override
+  String get displayName => '测试源';
+
+  @override
+  String get version => '1.0.0';
+
+  @override
+  Set<String> get capabilities => const {'search', 'mv'};
+
+  @override
+  bool supports(String capability) => capabilities.contains(capability);
+
+  @override
+  Future<SourceMv> mvDetail(int id) async {
+    if (id == 5393150) {
+      return const SourceMv(
+        id: 5393150,
+        name: '幹物女',
+        artistName: '七里Smile',
+        url: 'https://example.com/mv.mp4',
+        urls: {'720': 'https://example.com/mv.mp4'},
+      );
+    }
+    throw Exception('该歌曲暂无可用 MV');
+  }
+
   @override
   Future<SourcePage<Song>> searchTracks(
     String keyword, {
@@ -41,6 +70,15 @@ class _SearchFake implements MusicSource {
           coverUrl: '',
           durationMs: 180000,
           mvId: 5393150,
+        ),
+        Song(
+          id: 3,
+          name: '无源MV歌曲',
+          artists: ['洛天依'],
+          album: '',
+          coverUrl: '',
+          durationMs: 180000,
+          mvId: 14292027,
         ),
       ],
       total: 70,
@@ -126,6 +164,7 @@ void main() {
   });
 
   testWidgets('搜索页：综合分区展示歌曲/歌手/用户，分类切换与分页加载更多', (tester) async {
+    MvAvailability.instance.clear();
     await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final api = _SearchFake();
@@ -157,7 +196,11 @@ void main() {
     expect(find.text('23 张专辑 | 5 个 MV'), findsOneWidget);
     expect(find.text('洛天依'), findsWidgets);
     expect(find.text('第一页歌曲'), findsOneWidget);
-    expect(find.byType(MvBadge), findsOneWidget);
+    // 只有 mv.detail 真能拿到直链的《第一页歌曲》显示 MV 徽标；
+    // 《无源MV歌曲》虽有 mvid，但详情里没有可用直链，徽标不能出现。
+    expect(find.byKey(const ValueKey('mv-badge-5393150')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mv-badge-14292027')), findsNothing);
+    expect(find.text('MV'), findsOneWidget);
 
     // 切到「用户」并加载第二页。
     await tester.tap(find.text('用户 35'));

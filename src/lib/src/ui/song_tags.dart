@@ -1,6 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../framework/source/music_source.dart';
 import '../models/models.dart';
+import '../state/mv_availability.dart';
 import 'mv_player.dart';
 
 /// 曲目标签（原曲 / VIP / SQ / Hi-Res）——参考网易云在歌名旁挂的小标。
@@ -82,48 +87,103 @@ class SongTags extends StatelessWidget {
   }
 }
 
-/// 歌名旁的小「MV」徽标：可点击直接打开该曲 MV。
-class MvBadge extends StatelessWidget {
+/// 歌名旁的小「MV」徽标：只在 `mv.detail` 确认能取到 mp4 直链后展示，
+/// 点击直接打开该曲 MV。仅带 `mvid` 但无播放源的歌曲不会出现徽标。
+class MvBadge extends StatefulWidget {
   const MvBadge({super.key, required this.song});
 
   final Song song;
 
   @override
+  State<MvBadge> createState() => _MvBadgeState();
+}
+
+class _MvBadgeState extends State<MvBadge> {
+  MusicSource? _source;
+  String? _probeKey;
+
+  MusicSource? _readSource() {
+    try {
+      return context.read<MusicSource>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _source = _readSource();
+    _ensureProbe();
+  }
+
+  @override
+  void didUpdateWidget(covariant MvBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.song.mvId != widget.song.mvId) {
+      _probeKey = null;
+      _ensureProbe();
+    }
+  }
+
+  void _ensureProbe() {
+    final source = _source;
+    final mvId = widget.song.mvId;
+    if (source == null || source.id.isEmpty || mvId <= 0) return;
+    final key = '${source.id}#$mvId';
+    if (_probeKey == key) return;
+    _probeKey = key;
+    unawaited(MvAvailability.instance.ensure(source, mvId));
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(left: 6),
-      child: Tooltip(
-        message: '观看 MV',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => playSongMv(context, song),
-          child: Container(
-            height: 16,
-            padding: const EdgeInsets.symmetric(horizontal: 5),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: scheme.primaryContainer,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              'MV',
-              maxLines: 1,
-              textAlign: TextAlign.center,
-              textHeightBehavior: const TextHeightBehavior(
-                leadingDistribution: TextLeadingDistribution.even,
-              ),
-              style: TextStyle(
-                fontSize: 9.5,
-                height: 1.0,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.2,
-                color: scheme.onPrimaryContainer,
+    final source = _source;
+    final mvId = widget.song.mvId;
+    if (source == null || mvId <= 0) return const SizedBox.shrink();
+    return AnimatedBuilder(
+      animation: MvAvailability.instance,
+      builder: (context, _) {
+        if (!MvAvailability.instance.isPlayable(source.id, mvId)) {
+          return const SizedBox.shrink();
+        }
+        final scheme = Theme.of(context).colorScheme;
+        return Padding(
+          key: ValueKey('mv-badge-$mvId'),
+          padding: const EdgeInsets.only(left: 6),
+          child: Tooltip(
+            message: '观看 MV',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => playSongMv(context, widget.song),
+              child: Container(
+                height: 16,
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  'MV',
+                  maxLines: 1,
+                  textAlign: TextAlign.center,
+                  textHeightBehavior: const TextHeightBehavior(
+                    leadingDistribution: TextLeadingDistribution.even,
+                  ),
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    height: 1.0,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.2,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
