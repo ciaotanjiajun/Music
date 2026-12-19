@@ -299,7 +299,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('返回播放页'), findsOneWidget);
     expect(find.byTooltip('歌词设置'), findsOneWidget);
-    expect(find.byTooltip('下一首'), findsNothing);
+    // 完整歌词页底部常驻播控坞：上一首 / 播放 / 下一首与进度条同屏。
+    expect(find.byTooltip('下一首'), findsOneWidget);
+    expect(find.byTooltip('上一首'), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.byType(Scaffold), findsOneWidget);
 
     // 点顶部收起键原地切回播控。

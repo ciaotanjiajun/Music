@@ -453,17 +453,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         final emptyLibrary = _lib.count == 0 &&
             !searching &&
             !(_lib.scanning && _lib.scanTotal > 0);
-        final canSwipeTabs = _booted &&
-            !emptyLibrary &&
-            _folder == null &&
-            !searching &&
-            !_selection.active;
+        final canSwipeTabs =
+            _booted && _folder == null && !searching && !_selection.active;
         Widget? overlay;
         if (!_booted) {
           overlay = const Center(child: CircularProgressIndicator());
-        } else if (emptyLibrary) {
-          // 静默重扫（文件监听触发）没有进度可报，不要拿它去顶掉空态。
-          overlay = _empty();
         } else if (_folder != null || searching) {
           overlay = _content(context, scheme, currentPath);
         }
@@ -516,7 +510,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               child: Stack(
                 children: [
                   Positioned.fill(
-                    child: withTopFade(PageView.builder(
+                    child: PageView.builder(
                       controller: _page,
                       physics: canSwipeTabs
                           ? const PageScrollPhysics()
@@ -526,10 +520,12 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                       itemBuilder: (context, i) => KeepAlivePage(
                         child: KeyedSubtree(
                           key: ValueKey('local-tab-$i'),
-                          child: _tabContent(context, scheme, currentPath, i),
+                          child: emptyLibrary
+                              ? _empty()
+                              : _tabContent(context, scheme, currentPath, i),
                         ),
                       ),
-                    )),
+                    ),
                   ),
                   if (overlay != null)
                     Positioned.fill(
@@ -663,7 +659,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     // 歌单页签的两个入口合成**一个菜单按钮**：新建 / 导入。
     // 不要拆成两个 IconButton——实测这一排的尾部控件在 release 下只画得出
     // 第一个，第二个直接不见（与「Row + Spacer 尾部按钮不渲染」同源）。
-    if (!drilled && _tab == 4) {
+    // 空曲库时页头不放操作按钮：其他页签 actions 为空，单独给歌单页签加一个
+    // 44dp 圆钮会把桌面页头撑高、移动端多出一整行，切页签时整页内容跟着位移。
+    // 空态里已有「新建歌单 / 导入 M3U」入口，这里只在有曲目、页头本身已有
+    // 一排 44dp 操作按钮时，额外追加歌单操作菜单，不改变页头高度。
+    if (!drilled && _tab == 4 && _lib.count > 0) {
       actions.add(SizedBox(
         width: 44,
         height: 44,
@@ -1235,6 +1235,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                       onPressed: () => _newPlaylist(context),
                       icon: const Icon(Icons.add_rounded, size: 18),
                       label: const Text('新建歌单'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _importM3u(context),
+                      icon: const Icon(Icons.playlist_add_rounded, size: 18),
+                      label: const Text('导入 M3U'),
                     ),
                   ],
                 )

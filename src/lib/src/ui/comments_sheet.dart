@@ -4,6 +4,7 @@ import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../framework/ipc/json_rpc.dart';
 import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import 'login_page.dart';
@@ -112,9 +113,23 @@ class _CommentsSheetState extends State<CommentsSheet> {
       if (!mounted) return;
       setState(() => _sending = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().trim().isEmpty ? '发布失败，请重试' : e.toString())),
+        SnackBar(content: Text(_postErrorText(e))),
       );
     }
+  }
+
+  String _postErrorText(Object e) {
+    if (e is RpcException) {
+      if (e.code == RpcErrorCode.methodNotFound ||
+          e.message.contains('comments.add')) {
+        return '当前网易云插件版本过旧，暂不支持发表评论，请先更新插件后重试';
+      }
+      if (e.isNotLoggedIn) return '请先登录网易云账号后再发表评论';
+      if (e.code == RpcErrorCode.rateLimited) return '操作太频繁，请稍后再试';
+      if (e.message.trim().isNotEmpty) return e.message;
+    }
+    final text = e.toString().trim();
+    return text.isEmpty ? '发布失败，请重试' : text;
   }
 
   void _onScroll() {
@@ -168,8 +183,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
     final scheme = Theme.of(context).colorScheme;
     final media = MediaQuery.of(context);
     final inset = media.viewInsets.bottom;
-    final sheetH = math.min(media.size.height * 0.82,
-        (media.size.height - inset) * 0.95);
+    final sheetH =
+        math.min(media.size.height * 0.82, (media.size.height - inset) * 0.95);
     final loggedIn = context.watch<AuthController>().isLoggedIn;
     final canSend = loggedIn && !_sending && _input.text.trim().isNotEmpty;
     return Padding(
@@ -180,146 +195,145 @@ class _CommentsSheetState extends State<CommentsSheet> {
           top: false,
           child: Column(
             children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _total > 0 ? '评论（$_total）' : '评论 · ${widget.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 18, fontWeight: FontWeight.w800),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _total > 0 ? '评论（$_total）' : '评论 · ${widget.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w800),
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
+                    IconButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : ListView(
-                      controller: _scroll,
-                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-                      children: [
-                        if (_hot.isNotEmpty) ...[
-                          Text('热门评论',
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ListView(
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+                        children: [
+                          if (_hot.isNotEmpty) ...[
+                            Text('热门评论',
+                                style: TextStyle(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 8),
+                            for (final c in _hot) _commentTile(c),
+                            const SizedBox(height: 20),
+                          ],
+                          Text('最新评论',
                               style: TextStyle(
                                   color: scheme.primary,
                                   fontWeight: FontWeight.w700)),
                           const SizedBox(height: 8),
-                          for (final c in _hot) _commentTile(c),
-                          const SizedBox(height: 20),
-                        ],
-                        Text('最新评论',
-                            style: TextStyle(
-                                color: scheme.primary,
-                                fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 8),
-                        if (_comments.isEmpty && _hot.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Center(
-                              child: Text('还没有评论，来抢沙发～',
-                                  style: TextStyle(
-                                      color: scheme.onSurfaceVariant)),
+                          if (_comments.isEmpty && _hot.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.all(32),
+                              child: Center(
+                                child: Text('还没有评论，来抢沙发～',
+                                    style: TextStyle(
+                                        color: scheme.onSurfaceVariant)),
+                              ),
                             ),
-                          ),
-                        for (final c in _comments) _commentTile(c),
-                        if (_loadingMore)
-                          const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(
-                                child: SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2))),
-                          ),
-                      ],
+                          for (final c in _comments) _commentTile(c),
+                          if (_loadingMore)
+                            const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Center(
+                                  child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2))),
+                            ),
+                        ],
+                      ),
+              ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.45),
                     ),
-            ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(
-                    color: scheme.outlineVariant.withValues(alpha: 0.45),
                   ),
                 ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      readOnly: !loggedIn || _sending,
-                      minLines: 1,
-                      maxLines: 4,
-                      maxLength: 140,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      onTap: () {
-                        if (!loggedIn) _openLogin();
-                      },
-                      onChanged: (_) => setState(() {}),
-                      buildCounter: (
-                        context, {
-                        required int currentLength,
-                        required bool isFocused,
-                        int? maxLength,
-                      }) =>
-                          currentLength >= 120
-                              ? Text(
-                                  '$currentLength/140',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                )
-                              : null,
-                      style: const TextStyle(fontSize: 14, height: 1.35),
-                      decoration: InputDecoration(
-                        hintText: loggedIn ? '说点什么…' : '登录后发表评论',
-                        isDense: true,
-                        filled: true,
-                        fillColor: scheme.surfaceContainerHighest,
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(20),
-                          borderSide: BorderSide.none,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _input,
+                        readOnly: !loggedIn || _sending,
+                        minLines: 1,
+                        maxLines: 4,
+                        maxLength: 140,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
+                        onTap: () {
+                          if (!loggedIn) _openLogin();
+                        },
+                        onChanged: (_) => setState(() {}),
+                        buildCounter: (
+                          context, {
+                          required int currentLength,
+                          required bool isFocused,
+                          int? maxLength,
+                        }) =>
+                            currentLength >= 120
+                                ? Text(
+                                    '$currentLength/140',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  )
+                                : null,
+                        style: const TextStyle(fontSize: 14, height: 1.35),
+                        decoration: InputDecoration(
+                          hintText: loggedIn ? '说点什么…' : '登录后发表评论',
+                          isDense: true,
+                          filled: true,
+                          fillColor: scheme.surfaceContainerHighest,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            borderSide: BorderSide.none,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    tooltip: '发布评论',
-                    onPressed: canSend ? _submit : null,
-                    icon: _sending
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.send_rounded, size: 20),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      tooltip: '发布评论',
+                      onPressed: canSend ? _submit : null,
+                      icon: _sending
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send_rounded, size: 20),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
-  );
-
+    );
   }
 
   Widget _commentTile(SourceComment c) {

@@ -211,7 +211,7 @@ class _SettingsPageState extends State<SettingsPage> {
         // 与本地曲库 / 插件页同一套页头：同一字号、同一左基线、同一上下留白。
         const PageHeader(title: '设置'),
         Expanded(
-          child: withTopFade(ListView(
+          child: ListView(
             padding: EdgeInsets.fromLTRB(
                 kPageGutter, 4, kPageGutter, homeScrollBottom(context, 32)),
             children: [
@@ -429,7 +429,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ],
-          )),
+          ),
         ),
       ],
     );

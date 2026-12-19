@@ -44,8 +44,7 @@ class _PlaylistsPageState extends State<PlaylistsPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 页面内二级分段：与插件页顶部的 PageTabs 同一族但小一号，
-        // 不抢一级分段的视觉重量。顶部留出 16dp，避开 PageView 顶部 16dp
-        // 的滚动渐隐遮罩，避免二级分段上沿被压暗。
+        // 不抢一级分段的视觉重量。
         Padding(
           padding: const EdgeInsets.fromLTRB(kPageGutter, 16, kPageGutter, 8),
           child: AnimatedBuilder(

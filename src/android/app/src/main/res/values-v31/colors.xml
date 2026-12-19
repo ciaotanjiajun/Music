@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 12+ 不再引用系统动态取色：与桌面端保持一致（品牌紫底 + 白音符）。 -->
-    <color name="ic_launcher_background">#FF7057E8</color>
-    <color name="ic_launcher_foreground">#FFFFFFFF</color>
+    <!-- Android 12+ 日间：自适应图标直接引用系统 Material You 取色，
+         桌面图标随壁纸/系统主题变色（与 PiliPlus 同一套做法）。 -->
+    <color name="ic_launcher_background">@android:color/system_accent1_100</color>
+    <color name="ic_launcher_foreground">@android:color/system_neutral2_700</color>
 </resources>
