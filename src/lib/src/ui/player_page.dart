@@ -2766,16 +2766,38 @@ class _LyricsPageState extends State<_LyricsPage> {
     );
   }
 
-  /// 官方歌词副行开关胶囊：「译/音」单颗胶囊，按 译文 → 音译 → 关闭 循环。
+  /// 官方歌词副行开关胶囊：「译/音」单颗胶囊，按 译文 → 音译 → 关闭 循环；
+  /// 胶囊内「译」「音」各自独立高亮当前选中的一项，都未选中时两项都不高亮。
   Widget _lyricModePill({
     required ColorScheme scheme,
     required String keyName,
-    required String label,
-    required bool active,
+    required bool translationActive,
+    required bool romajiActive,
     required String tooltip,
     required Color lyricDim,
     required VoidCallback onTap,
   }) {
+    Widget glyph(String keySuffix, String text, bool active) {
+      return AnimatedContainer(
+        key: ValueKey('$keyName-$keySuffix'),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+        decoration: BoxDecoration(
+          color: active ? scheme.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            color: active ? scheme.onPrimaryContainer : lyricDim,
+          ),
+        ),
+      );
+    }
+
     return Tooltip(
       message: tooltip,
       child: InkWell(
@@ -2783,23 +2805,31 @@ class _LyricsPageState extends State<_LyricsPage> {
         borderRadius: BorderRadius.circular(999),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
           decoration: BoxDecoration(
-            color: active ? scheme.primaryContainer : Colors.transparent,
+            color: Colors.transparent,
             border: Border.all(
-              color: active
-                  ? scheme.primary.withValues(alpha: 0.55)
-                  : scheme.onSurface.withValues(alpha: 0.24),
+              color: scheme.onSurface.withValues(alpha: 0.24),
             ),
             borderRadius: BorderRadius.circular(999),
           ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: active ? scheme.onPrimaryContainer : lyricDim,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              glyph('translation', '译', translationActive),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1),
+                child: Text(
+                  '/',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: lyricDim.withValues(alpha: 0.72),
+                  ),
+                ),
+              ),
+              glyph('romaji', '音', romajiActive),
+            ],
           ),
         ),
       ),
@@ -2899,8 +2929,8 @@ class _LyricsPageState extends State<_LyricsPage> {
                   _lyricModePill(
                     scheme: scheme,
                     keyName: 'lyrics-yinyi-toggle',
-                    label: '译/音',
-                    active: trOn || roOn,
+                    translationActive: trOn,
+                    romajiActive: roOn,
                     tooltip: (trOn || roOn) ? '切换译/音显示' : '显示译/音',
                     lyricDim: lyricDim,
                     onTap: () {

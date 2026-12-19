@@ -82,7 +82,7 @@ String relinkOutcomeMessage(RelinkResult r) {
     case RelinkOutcome.cancelled:
       return '';
     case RelinkOutcome.noMatch:
-      return '没对上：选中的文件名和失效条目不匹配（同名多份或扩展名不同时需逐条指定）';
+      return '没对上：选中的文件名和失效条目不匹配 | 同名多份或扩展名不同时需逐条指定';
     case RelinkOutcome.unsupported:
       return '这个平台暂不支持一次选多个文件，请逐条重新定位';
     case RelinkOutcome.applied:
@@ -91,7 +91,7 @@ String relinkOutcomeMessage(RelinkResult r) {
       }
       return r.skipped == 0
           ? '已重新定位 ${r.fixed.length} 首'
-          : '已重新定位 ${r.fixed.length} 首，${r.skipped} 首被跳过（会与歌单里已有条目重复）';
+          : '已重新定位 ${r.fixed.length} 首，${r.skipped} 首被跳过 | 会与歌单里已有条目重复';
   }
 }
 

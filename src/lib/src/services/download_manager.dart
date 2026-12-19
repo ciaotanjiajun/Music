@@ -180,12 +180,12 @@ class DownloadManager extends ChangeNotifier {
       final urls = await api
           .songUrls([t.song.id], br: AppSettings.instance.qualityBr).timeout(
         _urlResolveTimeout,
-        onTimeout: () => throw const DownloadException('获取下载地址超时（20 秒）'),
+        onTimeout: () => throw const DownloadException('获取下载地址超时 | 20 秒'),
       );
       if (token.isCanceled) throw const DownloadCanceled();
       final stream = urls[t.song.id];
       if (stream == null || stream.url.isEmpty) {
-        throw const DownloadException('无可用音源（无版权或需要会员）');
+        throw const DownloadException('无可用音源 | 无版权或需要会员');
       }
       final outcome = await const HttpFileDownloader().download(
         url: stream.url,
@@ -223,7 +223,7 @@ class DownloadManager extends ChangeNotifier {
     } on TimeoutException {
       t
         ..status = DownloadStatus.error
-        ..error = '获取下载地址超时（20 秒）'
+        ..error = '获取下载地址超时 | 20 秒'
         ..path = null
         ..progress = 0;
     } catch (e) {

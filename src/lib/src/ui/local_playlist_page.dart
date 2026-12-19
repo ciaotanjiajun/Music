@@ -352,7 +352,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                     padding: const EdgeInsets.symmetric(vertical: 32),
                     child: Center(
                       child: Text(
-                        '$missing 首曲目暂时找不到文件（可能在未挂载的磁盘上）',
+                        '$missing 首曲目暂时找不到文件 | 可能在未挂载的磁盘上',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                             fontSize: 12, color: scheme.onSurfaceVariant),
@@ -518,7 +518,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                   const Icon(Icons.queue_music_rounded, size: 20),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text('${o.name}（${o.count} 首）',
+                    child: Text('${o.name} | ${o.count} 首',
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ],
@@ -806,7 +806,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     }
     final flow = RelinkFlow(
       pick: (initialDir) => pickFiles(
-        title: '选中这些歌的新位置（按文件名自动配对）',
+        title: '选中这些歌的新位置 | 按文件名自动配对',
         filter: filter,
         pattern: pattern,
         initialDir: initialDir,

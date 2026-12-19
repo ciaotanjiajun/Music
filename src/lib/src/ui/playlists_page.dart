@@ -560,7 +560,7 @@ class _SubsTabState extends State<_SubsTab> {
       child: ListView(
         padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
         children: [
-          Text('收藏的歌手（${_artists.length}）',
+          Text('收藏的歌手 | ${_artists.length}',
               style:
                   const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
@@ -573,7 +573,7 @@ class _SubsTabState extends State<_SubsTab> {
               Icons.person_rounded,
             ),
           const SizedBox(height: 16),
-          Text('收藏的专辑（${_albums.length}）',
+          Text('收藏的专辑 | ${_albums.length}',
               style:
                   const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),

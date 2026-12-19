@@ -161,8 +161,8 @@ class _ArtistPageState extends State<ArtistPage> {
                         Expanded(
                           child: Text(
                             _showAll
-                                ? '全部歌曲（$_allTotal 首）'
-                                : '热门歌曲（${_hotSongs.length} 首）',
+                                ? '全部歌曲 | $_allTotal 首'
+                                : '热门歌曲 | ${_hotSongs.length} 首',
                             style: text.titleSmall,
                           ),
                         ),
@@ -234,7 +234,7 @@ class _ArtistPageState extends State<ArtistPage> {
                                 : const Icon(Icons.expand_more_rounded),
                             label: Text(_loadingMore
                                 ? '加载中…'
-                                : '加载更多（已加载 ${_allSongs.length} / $_allTotal 首）'),
+                                : '加载更多 | 已加载 ${_allSongs.length} / $_allTotal 首'),
                           ),
                         ),
                       ),

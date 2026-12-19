@@ -79,15 +79,15 @@ String buildMediaDiagReport({
     ..writeln('主窗可见: ${_yesNo(mainVisible)}')
     ..writeln('')
     ..writeln('[当前曲目]')
-    ..writeln('歌名: ${(songName ?? '').isEmpty ? '（无）' : songName}')
-    ..writeln('歌手: ${(songArtist ?? '').isEmpty ? '（无）' : songArtist}')
-    ..writeln('专辑: ${(songAlbum ?? '').isEmpty ? '（无）' : songAlbum}')
-    ..writeln('时长: ${durationMs == null ? '（无）' : '${(durationMs / 1000).round()} s'}')
-    ..writeln('封面地址: ${(coverUrl ?? '').isEmpty ? '（无）' : coverUrl}')
+    ..writeln('歌名: ${(songName ?? '').isEmpty ? '无' : songName}')
+    ..writeln('歌手: ${(songArtist ?? '').isEmpty ? '无' : songArtist}')
+    ..writeln('专辑: ${(songAlbum ?? '').isEmpty ? '无' : songAlbum}')
+    ..writeln('时长: ${durationMs == null ? '无' : '${(durationMs / 1000).round()} s'}')
+    ..writeln('封面地址: ${(coverUrl ?? '').isEmpty ? '无' : coverUrl}')
     ..writeln('')
     ..writeln('[smtc.log 尾部 ${tail.length} 行]');
   if (tail.isEmpty) {
-    b.writeln('（无日志）');
+    b.writeln('无日志');
   } else {
     for (final line in tail) {
       b.writeln(line);

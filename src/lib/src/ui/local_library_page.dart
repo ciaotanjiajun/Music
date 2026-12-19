@@ -177,7 +177,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
           content: Text(ok
               ? (tracks.length == 1
                   ? '已设为下一首'
-                  : '已按顺序设为下一首（${tracks.length} 首）')
+                  : '已按顺序设为下一首 | ${tracks.length} 首')
               : '所选歌曲只有当前正在播放的这一首'),
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 2),
@@ -1416,10 +1416,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       final String msg;
       if (r.playlist == null) {
         msg =
-            '没有可导入的曲目${r.skipped > 0 ? '（${r.skipped} 首不在曲库，先把目录加进扫描根）' : ''}';
+            '没有可导入的曲目${r.skipped > 0 ? ' | ${r.skipped} 首不在曲库，先把目录加进扫描根' : ''}';
       } else {
         msg = '已导入「${r.playlist!.name}」 | ${r.playlist!.count} 首'
-            '${r.skipped > 0 ? '，跳过 ${r.skipped} 首（不在曲库）' : ''}';
+            '${r.skipped > 0 ? '，跳过 ${r.skipped} 首 | 不在曲库' : ''}';
       }
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()

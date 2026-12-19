@@ -201,7 +201,7 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
               _kv(context, '主窗口句柄',
                   _hwnd == 0 ? '未绑定' : _hwnd.toRadixString(16)),
               _kv(context, '最近上报结果',
-                  lastHr == 0 ? '无失败记录（0x00000000）' : _hr(lastHr)),
+                  lastHr == 0 ? '无失败记录 | 0x00000000' : _hr(lastHr)),
               _kv(context, '上报成功 / 失败', '$ok / $fail'),
               _kv(context, '媒体键事件', '$buttons 次'),
               _kv(context, '托盘图标', _tray ? '已创建' : '未创建'),
@@ -213,17 +213,17 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
             context,
             title: '当前曲目字段',
             children: [
-              _kv(context, '歌名', song?.name ?? '（无）'),
-              _kv(context, '歌手', song?.artists.join(' / ') ?? '（无）'),
-              _kv(context, '专辑', song?.album ?? '（无）'),
+              _kv(context, '歌名', song?.name ?? '无'),
+              _kv(context, '歌手', song?.artists.join(' / ') ?? '无'),
+              _kv(context, '专辑', song?.album ?? '无'),
               _kv(
                   context,
                   '时长',
                   song == null
-                      ? '（无）'
+                      ? '无'
                       : '${(song.durationMs / 1000).round()} s'),
               _kv(context, '封面地址',
-                  (song?.coverUrl ?? '').isEmpty ? '（无）' : song!.coverUrl),
+                  (song?.coverUrl ?? '').isEmpty ? '无' : song!.coverUrl),
             ],
           ),
           const SizedBox(height: 16),
@@ -266,10 +266,10 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
           const SizedBox(height: 16),
           _card(
             context,
-            title: '日志尾部（smtc.log）',
+            title: '日志尾部 | smtc.log',
             children: [
               if (_log.isEmpty)
-                Text('暂无日志（会话从未初始化，或日志文件不可读）',
+                Text('暂无日志 | 会话从未初始化，或日志文件不可读',
                     style:
                         TextStyle(fontSize: 12, color: scheme.onSurfaceVariant))
               else

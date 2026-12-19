@@ -40,7 +40,7 @@ String lyricFileIssueMessage(LyricFileIssue issue) {
     case LyricFileIssue.emptyAudio:
       return '这首歌没有本地文件，无法关联歌词';
     case LyricFileIssue.emptyPath:
-      return '请选择歌词文件（.lrc 或 .txt）';
+      return '请选择歌词文件 | .lrc 或 .txt';
     case LyricFileIssue.unsupportedFormat:
       return '只支持 .lrc 或 .txt 歌词文件';
     case LyricFileIssue.missingFile:
@@ -50,9 +50,9 @@ String lyricFileIssueMessage(LyricFileIssue issue) {
     case LyricFileIssue.emptyFile:
       return '这个歌词文件是空的';
     case LyricFileIssue.tooLarge:
-      return '歌词文件太大（不能超过 2 MB）';
+      return '歌词文件太大 | 不能超过 2 MB';
     case LyricFileIssue.unreadable:
-      return '读不到这个歌词文件（请检查权限）';
+      return '读不到这个歌词文件 | 请检查权限';
     case LyricFileIssue.blankText:
       return '这个歌词文件里没有可显示的歌词';
   }

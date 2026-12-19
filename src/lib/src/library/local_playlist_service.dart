@@ -529,10 +529,10 @@ class LocalPlaylistService extends ChangeNotifier {
     final names = _items.map((e) => e.name).toSet();
     if (!names.contains(base)) return base;
     for (var i = 2; i < 1000; i++) {
-      final n = '$base（$i）';
+      final n = '$base | $i';
       if (!names.contains(n)) return n;
     }
-    return '$base（${DateTime.now().millisecondsSinceEpoch}）';
+    return '$base | ${DateTime.now().millisecondsSinceEpoch}';
   }
 
   String _baseNameOf(String path) {

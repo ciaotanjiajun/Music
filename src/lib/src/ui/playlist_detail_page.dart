@@ -94,7 +94,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
           else ...[
             if (_own && _songs.isNotEmpty)
               IconButton(
-                tooltip: '排序（拖动调整顺序）',
+                tooltip: '排序 | 拖动调整顺序',
                 icon: const Icon(Icons.swap_vert_rounded),
                 onPressed: () => setState(() => _mode = 1),
               ),

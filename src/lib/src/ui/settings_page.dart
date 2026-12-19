@@ -198,9 +198,9 @@ class _SettingsPageState extends State<SettingsPage> {
             ? info
             : null;
         if (info == null) {
-          _updateError = '已是最新版本（${AppVersion.full}）';
+          _updateError = '已是最新版本 | ${AppVersion.full}';
         } else if (_latest == null) {
-          _updateError = '已是最新版本（${AppVersion.full}）';
+          _updateError = '已是最新版本 | ${AppVersion.full}';
         }
       });
     } catch (e) {
@@ -255,7 +255,7 @@ class _SettingsPageState extends State<SettingsPage> {
         setState(() {
           _verifying = false;
           _downloading = false;
-          _updateError = '安装包校验失败，已中止（请到 Release 页手动下载）';
+          _updateError = '安装包校验失败，已中止 | 请到 Release 页手动下载';
         });
         return;
       }
@@ -617,7 +617,7 @@ class _SettingsPageState extends State<SettingsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('更新渠道（应用与插件）',
+                Text('更新渠道 | 应用与插件',
                     style: Theme.of(sheetContext)
                         .textTheme
                         .titleMedium
@@ -638,7 +638,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 option(
                   value: AppSettings.updateChannelBeta,
                   title: '测试版',
-                  desc: '应用与插件提前接收预发布（Pre-release）更新',
+                  desc: '应用与插件提前接收预发布「Pre-release」更新',
                 ),
               ],
             ),

@@ -98,11 +98,11 @@ class PluginProcess implements PluginProcessHandle {
         .listen((l) => _log('[${manifest.id}] $l')));
 
     unawaited(_proc!.exitCode.then((code) {
-      _failAllPending('插件进程退出（code=$code）');
+      _failAllPending('插件进程退出 | code=$code');
       _proc = null;
       if (_state != PluginState.stopped) {
         _state = PluginState.failed;
-        _lastError = '进程异常退出（code=$code）';
+        _lastError = '进程异常退出 | code=$code';
       }
       _log('exit code=$code');
     }));

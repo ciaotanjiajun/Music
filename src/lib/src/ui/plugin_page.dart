@@ -51,8 +51,7 @@ class _PluginPageState extends State<PluginPage>
   final _podcastsNested = NestedTabHandle();
   int? _swipePointer;
   Offset? _swipeStart;
-  int _swipeSubIndex = 0;
-  int _swipeSubCount = 1;
+  bool _swipeNestedActive = false;
 
   int get _index => _tab?.index ?? 0;
 
@@ -87,6 +86,7 @@ class _PluginPageState extends State<PluginPage>
       _initTabs();
       _swipePointer = null;
       _swipeStart = null;
+      _swipeNestedActive = false;
     }
   }
 
@@ -137,13 +137,7 @@ class _PluginPageState extends State<PluginPage>
     _swipePointer = e.pointer;
     _swipeStart = e.position;
     final nested = _tabs.isEmpty ? null : _tabs[_index].nested;
-    if (nested != null && nested.active) {
-      _swipeSubIndex = nested.index;
-      _swipeSubCount = nested.length;
-    } else {
-      _swipeSubIndex = 0;
-      _swipeSubCount = 1;
-    }
+    _swipeNestedActive = nested != null && nested.active;
   }
 
   void _onPointerUp(PointerUpEvent e) {
@@ -152,20 +146,21 @@ class _PluginPageState extends State<PluginPage>
     final start = _swipeStart;
     _swipeStart = null;
     if (start == null || _tabs.isEmpty) return;
+    // 当前一级页签带有二级横滑（歌单 / 播客）：横向手势全部归二级页签消费，
+    // 哪怕已经滑到二级首/尾也不能把外层切到相邻的一级页签（否则播客里
+    // 一滑就穿到歌单，听书入口也被带丢）。离开当前一级页签只能用顶部
+    // PageTabs 点击或底部主导航切换。
+    if (_swipeNestedActive) return;
     final dx = e.position.dx - start.dx;
     final dy = e.position.dy - start.dy;
     if (dx.abs() < 64 || dx.abs() < dy.abs() * 1.5) return;
     if (dx < 0) {
-      // 向左滑：先看二级能不能继续往右一页，否则切下一个一级页签。
-      if (_swipeSubIndex < _swipeSubCount - 1) return;
       if (_index < _tabs.length - 1) {
         _select(_index + 1);
       } else {
         widget.onSwipeNext?.call();
       }
     } else {
-      // 向右滑：先看二级能不能继续往左一页，否则切上一个一级页签。
-      if (_swipeSubIndex > 0) return;
       if (_index > 0) {
         _select(_index - 1);
       } else {

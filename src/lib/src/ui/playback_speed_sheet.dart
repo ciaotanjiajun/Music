@@ -38,7 +38,7 @@ Future<void> showPlaybackSpeedSheet(
                 ListTile(
                   title: Text(
                     speed == kPlaybackSpeedDefault
-                        ? '${playbackSpeedLabel(speed)}（原速）'
+                        ? '${playbackSpeedLabel(speed)} | 原速'
                         : playbackSpeedLabel(speed),
                     style: TextStyle(
                       fontWeight: speed == current

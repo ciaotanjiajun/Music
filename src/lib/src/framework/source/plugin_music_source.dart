@@ -374,6 +374,15 @@ class PluginMusicSource implements MusicSource {
     ];
   }
 
+  @override
+  Future<List<SourcePodcastEpisode>> recentPodcastVoices({int limit = 50}) async {
+    final raw = await _call('podcast.recentVoices', {'limit': limit});
+    final list = raw is Map ? (raw['items'] ?? raw['list'] ?? raw) : raw;
+    return [
+      for (final m in _asMapList(list)) SourcePodcastEpisode.fromJson(m),
+    ];
+  }
+
   // ------------------------------------------------------------ 账号
 
   @override

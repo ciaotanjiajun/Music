@@ -193,7 +193,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('左右滑切一级页签：二级滑到头后继续同向滑，才切大标签页', (tester) async {
+  testWidgets('带二级页签的一级页签横滑归二级消费，不穿到歌单/搜索', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final api = _NestedSource();
@@ -247,21 +247,39 @@ void main() {
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
 
-    // 「听书」不是最后一页：再向左滑先切第三个二级「我的播客」，大标签仍不动。
+    // 「听书」不是最后一页：再向左滑先切第三个二级「我的听书」，大标签仍不动。
+    await swipeHorizontal(fromX: 320, dx: -240);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('登录后查看我的听书').hitTestable(), findsOneWidget);
+
+    // 再向左滑切第四个二级「我的播客」，大标签仍不动。
     await swipeHorizontal(fromX: 320, dx: -240);
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.text('登录后查看订阅的播客').hitTestable(), findsOneWidget);
 
-    // 二级「我的播客」已是最后一页，再向左滑：切下一个大标签「搜索」。
+    // 二级「我的播客」已是最后一页，再向左滑：留在播客，绝不切到下一个大标签「搜索」。
     await swipeHorizontal(fromX: 320, dx: -240);
-    expect(tabStyle('搜索').fontWeight, FontWeight.w700);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('登录后查看订阅的播客').hitTestable(), findsOneWidget);
+    expect(tabStyle('搜索').fontWeight, isNot(FontWeight.w700));
 
-    // 搜索页（无二级页签）向右滑 → 回到播客；播客保留在最后一个二级「我的播客」。
+    // 点击顶部「搜索」切走，再在搜索页向右滑回播客；播客保留在最后一个二级「我的播客」。
+    await tester.tap(find.descendant(
+      of: find.byType(PageTabs),
+      matching: find.text('搜索'),
+    ));
+    await tester.pumpAndSettle();
+    expect(tabStyle('搜索').fontWeight, FontWeight.w700);
     await swipeHorizontal(fromX: 70, dx: 240);
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.text('登录后查看订阅的播客').hitTestable(), findsOneWidget);
 
-    // 从「我的播客」向右滑回「听书」，大标签仍不动。
+    // 从「我的播客」向右滑回「我的听书」，大标签仍不动。
+    await swipeHorizontal(fromX: 70, dx: 240);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('登录后查看我的听书').hitTestable(), findsOneWidget);
+
+    // 从「我的听书」向右滑回「听书」，大标签仍不动。
     await swipeHorizontal(fromX: 70, dx: 240);
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
@@ -271,9 +289,11 @@ void main() {
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.byType(TextField).hitTestable(), findsNothing);
 
-    // 已在播客页第 1 个二级「播客」，再向右滑：切上一个一级「歌单」。
+    // 已在播客页第一个二级「播客」，再向右滑：留在播客，不能滑回上一个一级「歌单」。
     await swipeHorizontal(fromX: 70, dx: 240);
-    expect(tabStyle('歌单').fontWeight, FontWeight.w700);
+    expect(tabStyle('播客').fontWeight, FontWeight.w700);
+    expect(find.text('听书').hitTestable(), findsOneWidget);
+    expect(tabStyle('歌单').fontWeight, isNot(FontWeight.w700));
     expect(tester.takeException(), isNull);
   });
 }

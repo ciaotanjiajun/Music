@@ -300,7 +300,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
         // 源侧风控：触发人机验证，打开验证页面完成后继续轮询即可。
         setState(() {
           _captchaUrl = e.verificationUrl;
-          _error = '触发人机验证，请在浏览器完成验证后回来（或改用「验证码」登录）';
+          _error = '触发人机验证，请在浏览器完成验证后回来，或改用「验证码」登录';
           _status = e.message;
         });
       } else if (mounted && _failCount >= 3) {
@@ -517,7 +517,7 @@ class _SmsLoginTabState extends State<SmsLoginTab> {
           ),
           const SizedBox(height: 12),
           Text(
-            '提示：扫码被风控（8821）时，用短信验证码登录最稳',
+            '提示：扫码被风控「8821」时，用短信验证码登录最稳',
             style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontSize: 12),
@@ -586,7 +586,7 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    '填写 Cookie 中的 MUSIC_U 值即可（也可以粘贴整串 Cookie）',
+                    '填写 Cookie 中的 MUSIC_U 值即可 | 也可以粘贴整串 Cookie',
                     style: TextStyle(
                         color: scheme.onSecondaryContainer,
                         fontSize: 13,

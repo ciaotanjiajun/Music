@@ -99,7 +99,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _installOfficial() async {
     setState(() {
       _busy = true;
-      _notice = '正在下载官方插件（网易云音乐 .js）…';
+      _notice = '正在下载官方插件「网易云音乐 .js」…';
     });
     try {
       final entry = await PluginHost.instance.installOfficialPlugin();
@@ -135,7 +135,7 @@ class _PluginsPageState extends State<PluginsPage> {
       final v = await PluginHost.instance.checkUpdate(e);
       if (!mounted) return;
       setState(() => _notice = v == null
-          ? '${e.manifest.name} 已是最新（${e.manifest.version}）'
+          ? '${e.manifest.name} 已是最新 | ${e.manifest.version}'
           : '发现 ${e.manifest.name} $v');
     } catch (err) {
       if (mounted) setState(() => _notice = '检查失败：$err');
@@ -153,7 +153,7 @@ class _PluginsPageState extends State<PluginsPage> {
       final updated = await PluginHost.instance.updatePlugin(e);
       if (!mounted) return;
       setState(() => _notice = updated == null
-          ? '${e.manifest.name} 更新没装成（下载或校验失败，已保持原版）'
+          ? '${e.manifest.name} 更新没装成 | 下载或校验失败，已保持原版'
           : '已更新 ${updated.manifest.name} 到 ${updated.manifest.version}');
     } catch (err) {
       if (mounted) setState(() => _notice = '更新失败：$err');
@@ -270,7 +270,7 @@ class _PluginsPageState extends State<PluginsPage> {
       }
       try {
         if (file.lengthSync() > PluginHost.maxScriptBytes) {
-          setState(() => _notice = '脚本文件过大（超过 2MB）');
+          setState(() => _notice = '脚本文件过大 | 超过 2MB');
           return;
         }
         script = await file.readAsString();

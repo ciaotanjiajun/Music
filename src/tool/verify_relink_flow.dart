@@ -190,7 +190,7 @@ Future<void> main() async {
               outcome: RelinkOutcome.applied,
               pairs: {'a': 'b', 'c': 'd'},
               fixed: ['a'])) ==
-          '已重新定位 1 首，1 首被跳过（会与歌单里已有条目重复）');
+          '已重新定位 1 首，1 首被跳过 | 会与歌单里已有条目重复');
 
   final undo = appliedPairsOf(const RelinkResult(
     outcome: RelinkOutcome.applied,

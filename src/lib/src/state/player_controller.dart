@@ -1415,7 +1415,7 @@ class PlayerController extends ChangeNotifier {
         // 「未登录」，会把人赶去重扫码（本地播放其实完好无损）。
         final hasSession = source.hasSession;
         error = loggedIn
-            ? '「${song.name}」暂时无法播放（无版权或需要会员）'
+            ? '「${song.name}」暂时无法播放 | 无版权或需要会员'
             : hasSession
                 ? '「${song.name}」需要联网确认账号后才能播放；本地曲库不受影响'
                 : '未登录只能播放少部分歌曲，登录后可正常播放';

@@ -131,7 +131,7 @@ class HttpFileDownloader {
     final extension = audioExtensionFromUrl(url);
     if (extension == null) {
       throw DownloadException(
-        '下载地址缺少受支持的音频扩展名（${kSupportedAudioExtensions.join(' / ')}）',
+        '下载地址缺少受支持的音频扩展名 | ${kSupportedAudioExtensions.join(' / ')}',
       );
     }
     final uri = Uri.parse(url.trim());
@@ -181,7 +181,7 @@ class HttpFileDownloader {
       } catch (_) {
         // 总超时触发后先让 _run 的 finally 关流并删掉 .part，再改成超时文案。
         if (totalExpired) {
-          throw DownloadException('下载超时（${_formatTimeout(timeouts.total)}）');
+          throw DownloadException('下载超时 | ${_formatTimeout(timeouts.total)}');
         }
         rethrow;
       }
@@ -211,7 +211,7 @@ class HttpFileDownloader {
       try {
         request = await client.getUrl(uri).timeout(timeouts.connect);
       } on TimeoutException {
-        throw DownloadException('连接超时（${_formatTimeout(timeouts.connect)}）');
+        throw DownloadException('连接超时 | ${_formatTimeout(timeouts.connect)}');
       }
       if (cancelToken.isCanceled) throw const DownloadCanceled();
       request.headers.set(HttpHeaders.userAgentHeader, userAgent);
@@ -224,10 +224,10 @@ class HttpFileDownloader {
       try {
         response = await request.close().timeout(timeouts.response);
       } on TimeoutException {
-        throw DownloadException('等待响应超时（${_formatTimeout(timeouts.response)}）');
+        throw DownloadException('等待响应超时 | ${_formatTimeout(timeouts.response)}');
       }
       if (!isAcceptableDownloadStatus(response.statusCode)) {
-        throw DownloadException('下载失败（HTTP ${response.statusCode}）');
+        throw DownloadException('下载失败 | HTTP ${response.statusCode}');
       }
 
       final totalBytes = response.contentLength;
@@ -241,7 +241,7 @@ class HttpFileDownloader {
           onProgress(received, totalBytes);
         }
       } on TimeoutException {
-        throw DownloadException('读取超时（${_formatTimeout(timeouts.read)}无数据）');
+        throw DownloadException('读取超时 | ${_formatTimeout(timeouts.read)} 无数据');
       }
       await sink.flush();
       await sink.close();
@@ -269,7 +269,7 @@ class HttpFileDownloader {
         throw DownloadException(
           detail == null || detail.isEmpty
               ? '网络错误：${e.message}'
-              : '网络错误：${e.message}（$detail）',
+              : '网络错误：${e.message} | $detail',
         );
       }
       if (e is HttpException) throw DownloadException('网络错误：${e.message}');

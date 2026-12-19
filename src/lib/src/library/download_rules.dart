@@ -126,10 +126,10 @@ String? contentLengthError({
   if (contentLength == 0) return '下载内容为空';
   if (contentLength > 0) {
     if (receivedBytes < contentLength) {
-      return '下载不完整（$receivedBytes/$contentLength 字节）';
+      return '下载不完整 | $receivedBytes/$contentLength 字节';
     }
     if (receivedBytes > contentLength) {
-      return '响应长度异常（$receivedBytes/$contentLength 字节）';
+      return '响应长度异常 | $receivedBytes/$contentLength 字节';
     }
   }
   return null;
