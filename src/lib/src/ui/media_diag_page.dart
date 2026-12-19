@@ -11,6 +11,7 @@ import '../library/media_diag_report.dart';
 import '../services/rust_core.dart';
 import '../state/player_controller.dart';
 import 'path_prompt.dart';
+import 'page_chrome.dart';
 
 /// 媒体会话诊断页。
 ///
@@ -163,7 +164,7 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        padding: EdgeInsets.fromLTRB(20, 12, 20, pageBottomInset(context, 32)),
         children: [
           _card(
             context,
@@ -197,7 +198,8 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
                 ],
               ),
               const Divider(height: 24),
-              _kv(context, '主窗口句柄', _hwnd == 0 ? '未绑定' : _hwnd.toRadixString(16)),
+              _kv(context, '主窗口句柄',
+                  _hwnd == 0 ? '未绑定' : _hwnd.toRadixString(16)),
               _kv(context, '最近上报结果',
                   lastHr == 0 ? '无失败记录（0x00000000）' : _hr(lastHr)),
               _kv(context, '上报成功 / 失败', '$ok / $fail'),
@@ -214,8 +216,12 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
               _kv(context, '歌名', song?.name ?? '（无）'),
               _kv(context, '歌手', song?.artists.join(' / ') ?? '（无）'),
               _kv(context, '专辑', song?.album ?? '（无）'),
-              _kv(context, '时长',
-                  song == null ? '（无）' : '${(song.durationMs / 1000).round()} s'),
+              _kv(
+                  context,
+                  '时长',
+                  song == null
+                      ? '（无）'
+                      : '${(song.durationMs / 1000).round()} s'),
               _kv(context, '封面地址',
                   (song?.coverUrl ?? '').isEmpty ? '（无）' : song!.coverUrl),
             ],
@@ -264,8 +270,8 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
             children: [
               if (_log.isEmpty)
                 Text('暂无日志（会话从未初始化，或日志文件不可读）',
-                    style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant))
+                    style:
+                        TextStyle(fontSize: 12, color: scheme.onSurfaceVariant))
               else
                 Container(
                   width: double.infinity,
@@ -305,7 +311,8 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
           children: [
             if (title != null) ...[
               Text(title,
-                  style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  style:
+                      text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
               const SizedBox(height: 12),
             ],
             ...children,
@@ -325,8 +332,8 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
           SizedBox(
             width: 118,
             child: Text(k,
-                style: TextStyle(
-                    fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                style:
+                    TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
           ),
           Expanded(
             child: SelectableText(v,

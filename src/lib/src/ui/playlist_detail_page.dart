@@ -9,6 +9,7 @@ import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
 import 'song_tags.dart';
+import 'page_chrome.dart';
 
 /// 歌单详情页：曲目列表 + 播放全部。
 /// 自有歌单支持「排序」（拖动调序，实时保存）与「批量管理」（多选下载/加歌单/移除）。
@@ -62,9 +63,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
       _songs.insert(newIndex, s);
     });
     try {
-      await context
-          .read<MusicSource>()
-          .playlistReorder(widget.playlist.id, _songs.map((s) => s.id).toList());
+      await context.read<MusicSource>().playlistReorder(
+          widget.playlist.id, _songs.map((s) => s.id).toList());
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -162,7 +162,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                     Expanded(
                       child: _mode == 1
                           ? ReorderableListView.builder(
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                              padding: EdgeInsets.fromLTRB(
+                                  16, 4, 16, pageBottomInset(context, 24)),
                               itemCount: _songs.length,
                               onReorder: _reorder,
                               itemBuilder: (_, i) {
@@ -170,7 +171,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                 return ListTile(
                                   key: ValueKey('${song.id}-$i'),
                                   contentPadding: EdgeInsets.zero,
-                                  leading: const Icon(Icons.drag_handle_rounded),
+                                  leading:
+                                      const Icon(Icons.drag_handle_rounded),
                                   title: SongTitle(song: song),
                                   subtitle: Text(song.artistText,
                                       maxLines: 1,
@@ -183,7 +185,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                               },
                             )
                           : ListView(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                              padding: EdgeInsets.fromLTRB(
+                                  16, 8, 16, pageBottomInset(context, 24)),
                               children: [
                                 ..._songs.asMap().entries.map((entry) {
                                   final i = entry.key;
@@ -194,8 +197,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                     leading: _mode == 2
                                         ? Checkbox(
                                             value: checked,
-                                            onChanged: (_) =>
-                                                _toggle(song.id),
+                                            onChanged: (_) => _toggle(song.id),
                                           )
                                         : SizedBox(
                                             width: 32,
@@ -264,7 +266,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
           ClipRRect(
             borderRadius: BorderRadius.circular(20),
             child: sourceImage(p.coverUrl,
-                width: 110, height: 110, fit: BoxFit.cover,
+                width: 110,
+                height: 110,
+                fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Container(
                       width: 110,
                       height: 110,
@@ -285,7 +289,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 FilledButton.icon(
                   onPressed: _songs.isEmpty
                       ? null
-                      : () => context.read<PlayerController>().playQueue(_songs, 0),
+                      : () =>
+                          context.read<PlayerController>().playQueue(_songs, 0),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: const Text('播放全部'),
                 ),
@@ -345,9 +350,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
           children: [
             Expanded(
               child: TextButton.icon(
-                onPressed: has
-                    ? () => showAddToPlaylistSongs(context, picked)
-                    : null,
+                onPressed:
+                    has ? () => showAddToPlaylistSongs(context, picked) : null,
                 icon: const Icon(Icons.playlist_add_rounded, size: 20),
                 label: const Text('加入歌单'),
               ),
@@ -361,8 +365,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                           DownloadManager.instance.enqueue(s, api);
                         }
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content:
-                                Text('已加入下载队列 ${picked.length} 首')));
+                            content: Text('已加入下载队列 ${picked.length} 首')));
                       }
                     : null,
                 icon: const Icon(Icons.download_rounded, size: 20),
@@ -380,9 +383,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                 picked.map((s) => s.id).toList(),
                                 add: false);
                             if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                                  content: Text(
-                                      '已移除 ${picked.length} 首')));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                      content: Text('已移除 ${picked.length} 首')));
                               _selected.clear();
                               await _load();
                             }
@@ -397,8 +400,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                   icon: Icon(Icons.remove_circle_outline_rounded,
                       size: 20, color: scheme.error),
                   label: Text('移除',
-                      style: TextStyle(
-                          color: has ? scheme.error : null)),
+                      style: TextStyle(color: has ? scheme.error : null)),
                 ),
               ),
           ],

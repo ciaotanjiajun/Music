@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import 'playlist_detail_page.dart';
+import 'page_chrome.dart';
 
 /// 排行榜页：官方榜 / 特色榜 / 场景榜，点进任意榜单就是歌单详情（可直接播放）。
 class ChartsPage extends StatefulWidget {
@@ -33,7 +34,10 @@ class _ChartsPageState extends State<ChartsPage> {
     });
     try {
       final charts = await context.read<MusicSource>().charts();
-      _charts = [for (final c in charts) if (c.playlist.id != 0) c.playlist];
+      _charts = [
+        for (final c in charts)
+          if (c.playlist.id != 0) c.playlist
+      ];
       _freq = [for (final c in charts) c.updateFrequency];
     } catch (e) {
       _error = '排行榜加载失败：$e';
@@ -63,7 +67,8 @@ class _ChartsPageState extends State<ChartsPage> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                    padding: EdgeInsets.fromLTRB(
+                        16, 12, 16, pageBottomInset(context, 24)),
                     gridDelegate:
                         const SliverGridDelegateWithMaxCrossAxisExtent(
                       maxCrossAxisExtent: 180,

@@ -33,6 +33,7 @@ import 'playlist_undo_snackbar.dart';
 import 'relink_preview_sheet.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover_sheet.dart';
+import 'page_chrome.dart';
 
 class LocalPlaylistPage extends StatefulWidget {
   const LocalPlaylistPage({super.key, required this.playlistId});
@@ -75,7 +76,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
           // 自动退回上一页，不停在「这个歌单已被删除」的占位页。别的原因删掉
           // 的歌单（行菜单删除等）仍显示占位页，不乱退。
           if (!_leavingAfterUndoCreate &&
-              shouldLeaveMissingPlaylist(svc.undoneCreateId, widget.playlistId)) {
+              shouldLeaveMissingPlaylist(
+                  svc.undoneCreateId, widget.playlistId)) {
             _leavingAfterUndoCreate = true;
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) Navigator.of(context).maybePop();
@@ -91,16 +93,17 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
         }
         final tracks = svc.tracksOf(p);
         final missing = svc.missingOf(p);
-        final currentPath =
-            context.select<PlayerController, String?>((pl) => pl.current?.filePath);
+        final currentPath = context
+            .select<PlayerController, String?>((pl) => pl.current?.filePath);
         final total = localTotalDuration(tracks);
         final meta = [
           '${p.count} 首',
           if (total.isNotEmpty) total,
           if (missing > 0) '$missing 首暂不可用',
         ].join(' · ');
-        final selectedCount =
-            tracks.where((t) => _selected.contains(t.path.toLowerCase())).length;
+        final selectedCount = tracks
+            .where((t) => _selected.contains(t.path.toLowerCase()))
+            .length;
         final allSelected = tracks.isNotEmpty && selectedCount == tracks.length;
 
         return Scaffold(
@@ -123,7 +126,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                   ],
                 )
               : AppBar(
-                  title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text(p.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
                   actions: [
                     PopupMenuButton<String>(
                       tooltip: '歌单操作',
@@ -142,7 +146,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                         } else if (v == 'export') {
                           await _export(context, p);
                         } else if (v == 'delete') {
-                          final ok = await confirmDeletePlaylist(context, p.name);
+                          final ok =
+                              await confirmDeletePlaylist(context, p.name);
                           if (!ok || !context.mounted) return;
                           // 续62：删整张歌单也能撤销。提示挂在 App 级 ScaffoldMessenger
                           // 上——本页马上 pop 掉，SnackBar 会跟着回到上一页继续显示。
@@ -183,7 +188,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                             onPressed: selectedCount == 0
                                 ? null
                                 : () => _batchAddToPlaylist(p),
-                            icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                            icon: const Icon(Icons.playlist_add_rounded,
+                                size: 20),
                             label: const Text('加入其他歌单'),
                           ),
                         ),
@@ -197,7 +203,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                             onPressed: selectedCount == 0
                                 ? null
                                 : () => _batchRemove(p, selectedCount),
-                            icon: const Icon(Icons.remove_circle_outline_rounded,
+                            icon: const Icon(
+                                Icons.remove_circle_outline_rounded,
                                 size: 20),
                             label: const Text('从歌单移除'),
                           ),
@@ -280,7 +287,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                                       onPressed: tracks.isEmpty
                                           ? null
                                           : () => _play(context, tracks, 0),
-                                      icon: const Icon(Icons.play_arrow_rounded),
+                                      icon:
+                                          const Icon(Icons.play_arrow_rounded),
                                       label: const Text('播放全部'),
                                     ),
                                     OutlinedButton.icon(
@@ -331,7 +339,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                           const SizedBox(height: 4),
                           Text('在曲库任意曲目行尾点「⋯」→ 添加到歌单',
                               style: TextStyle(
-                                  fontSize: 12, color: scheme.onSurfaceVariant)),
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant)),
                         ],
                       ),
                     ),
@@ -372,8 +381,9 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                       playing: currentPath != null &&
                           currentPath.toLowerCase() == t.path.toLowerCase(),
                       indexLabel: '${i + 1}',
-                      checked:
-                          _selecting ? _selected.contains(t.path.toLowerCase()) : null,
+                      checked: _selecting
+                          ? _selected.contains(t.path.toLowerCase())
+                          : null,
                       onTap: _selecting
                           ? () => _toggle(t)
                           : () => _play(context, tracks, i),
@@ -391,7 +401,9 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                     );
                   },
                 ),
-              const SliverToBoxAdapter(child: SizedBox(height: 24)),
+              SliverToBoxAdapter(
+                child: SizedBox(height: pageBottomInset(context, 24)),
+              ),
             ],
           ),
         );
@@ -528,7 +540,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     if (target == null || !mounted) return;
 
     if (target == '#new') {
-      final name = await askPlaylistName(context, '', title: '新建歌单', confirmLabel: '创建');
+      final name =
+          await askPlaylistName(context, '', title: '新建歌单', confirmLabel: '创建');
       if (name == null || !mounted) return;
       // 续65：新建歌单并加入也能撤销——一步建好（与曲目行菜单同一条
       // createDetailed），拿回新建存根，点「撤销」把整张歌单删掉。
@@ -598,8 +611,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     final paths = [for (final t in tracks) t.path];
     final moved = paths.removeAt(oldIndex);
     paths.insert(newIndex, moved);
-    final ok =
-        await LocalPlaylistService.instance.reorderVisible(widget.playlistId, paths);
+    final ok = await LocalPlaylistService.instance
+        .reorderVisible(widget.playlistId, paths);
     if (!mounted) return;
     if (!ok) {
       _toast('顺序没保存成功，已还原');
@@ -620,8 +633,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     // 注意：界面列表按下标算，但数据层的下标要对应到原始 tracks。
     // 解析时跳过了缺失条目，所以这里用路径反查原始下标，避免移除错歌。
     final path = resolved[shownIndex].path;
-    final rawIndex = p.tracks.indexWhere(
-        (e) => e.toLowerCase() == path.toLowerCase());
+    final rawIndex =
+        p.tracks.indexWhere((e) => e.toLowerCase() == path.toLowerCase());
     if (rawIndex < 0) return;
 
     final svc = LocalPlaylistService.instance;
@@ -642,9 +655,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
               leading: const Icon(Icons.arrow_upward_rounded),
               title: const Text('上移'),
               enabled: rawIndex > 0,
-              onTap: rawIndex > 0
-                  ? () => Navigator.of(sheetCtx).pop('up')
-                  : null,
+              onTap:
+                  rawIndex > 0 ? () => Navigator.of(sheetCtx).pop('up') : null,
             ),
             ListTile(
               leading: const Icon(Icons.arrow_downward_rounded),
@@ -666,23 +678,25 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     );
     switch (action) {
       case 'up':
-      case 'down': {
-        // 续61：上移 / 下移与拖拽共用同一套「撤销排序」——记住改动前整表顺序。
-        final before = List<String>.from(p.tracks);
-        final to = action == 'up' ? rawIndex - 1 : rawIndex + 1;
-        final ok = await svc.moveTrack(p.id, rawIndex, to);
-        if (ok && mounted) {
-          _showNotice(reorderNoticeFor(),
-              onUndo: () => _undoReorder(p, before));
+      case 'down':
+        {
+          // 续61：上移 / 下移与拖拽共用同一套「撤销排序」——记住改动前整表顺序。
+          final before = List<String>.from(p.tracks);
+          final to = action == 'up' ? rawIndex - 1 : rawIndex + 1;
+          final ok = await svc.moveTrack(p.id, rawIndex, to);
+          if (ok && mounted) {
+            _showNotice(reorderNoticeFor(),
+                onUndo: () => _undoReorder(p, before));
+          }
         }
-      }
-      case 'remove': {
-        // 续60：单条移除也给「撤销」——拿回带原下标 + 快照的明细，按原位置放回。
-        final removed = await svc.removeTrackAtDetailed(p.id, rawIndex);
-        if (removed == null || !mounted) return;
-        _showNotice(removeNoticeFor(1),
-            onUndo: () => _undoRemove(p, [removed]));
-      }
+      case 'remove':
+        {
+          // 续60：单条移除也给「撤销」——拿回带原下标 + 快照的明细，按原位置放回。
+          final removed = await svc.removeTrackAtDetailed(p.id, rawIndex);
+          if (removed == null || !mounted) return;
+          _showNotice(removeNoticeFor(1),
+              onUndo: () => _undoRemove(p, [removed]));
+        }
     }
   }
 
@@ -741,11 +755,9 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   /// 续57：只回**结局**，不再在这里弹 SnackBar——它会被失效清单（modal sheet）
   /// 挡住；提示与「撤销」统一由清单顶部那条给。成功时把新路径带回去，清单据此
   /// 记下「旧 → 新」用于撤销回填。
-  Future<SingleRelinkResult> _relinkOne(
-      LocalPlaylist p, String oldPath) async {
+  Future<SingleRelinkResult> _relinkOne(LocalPlaylist p, String oldPath) async {
     final svc = LocalPlaylistService.instance;
-    const filter =
-        '音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma)';
+    const filter = '音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma)';
     const pattern = '*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma';
     final String? picked;
     if (PlatformShell.instance.hasNativeFileDialog) {
@@ -785,9 +797,9 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   /// 顺序约束（没配上不弹确认、没确认不落库）由流程层守，`verify_relink_flow` 钉住。
   /// 续57：结局原样交回清单，由清单顶部的提示条出文案与「撤销」（SnackBar 在
   /// modal sheet 下面看不见）；平台不支持多选也走同一条路（`unsupported`）。
-  Future<RelinkResult> _relinkMany(LocalPlaylist p, List<String> missing) async {
-    const filter =
-        '音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma)';
+  Future<RelinkResult> _relinkMany(
+      LocalPlaylist p, List<String> missing) async {
+    const filter = '音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma)';
     const pattern = '*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma';
     if (!PlatformShell.instance.hasNativeFileDialog) {
       return const RelinkResult(outcome: RelinkOutcome.unsupported);
@@ -807,8 +819,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
         }
       },
       snapshotOf: (oldPath) => snapshotOf(p, oldPath),
-      confirm: (items) async =>
-          await showRelinkPreview(context, items) == true,
+      confirm: (items) async => await showRelinkPreview(context, items) == true,
       apply: (pairs) => LocalPlaylistService.instance.relinkTracks(p.id, pairs),
     );
     final r = await flow.run(missing: missing, existing: p.tracks);
@@ -858,7 +869,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
             '如果只是想等外置盘插回来，选取消。'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('取消')),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(c).colorScheme.error,
@@ -880,9 +892,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   Future<void> _export(BuildContext context, LocalPlaylist p) async {
     final svc = LocalPlaylistService.instance;
     final home = PlatformFacts.current().homeDir;
-    final musicDir = home.isEmpty
-        ? null
-        : '${home}${Platform.pathSeparator}Music';
+    final musicDir =
+        home.isEmpty ? null : '${home}${Platform.pathSeparator}Music';
     // 没有原生另存为对话框的平台（macOS/Linux）：手动给目标路径，导出照常成立。
     final String? target;
     if (PlatformShell.instance.hasNativeFileDialog) {

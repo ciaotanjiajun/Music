@@ -54,6 +54,13 @@ class HomeFloatingMiniInset extends InheritedWidget {
 double homeScrollBottom(BuildContext context, double base) =>
     base + HomeFloatingMiniInset.of(context);
 
+/// 独立压栈页面（带 AppBar 的详情 / 设置 / 插件管理等）的列表底部 padding。
+///
+/// Android 15+ 强制 edge-to-edge 后，Scaffold.body 会一直画到系统手势条背后；
+/// 统一把 `MediaQuery.padding.bottom` 叠进滚动列表尾部留白，最后一行不会被手势条压住。
+double pageBottomInset(BuildContext context, [double base = 24]) =>
+    base + MediaQuery.paddingOf(context).bottom;
+
 /// 页面标题字号（手机 / 宽屏）。
 const double kPageTitleCompact = 28;
 const double kPageTitleWide = 22;

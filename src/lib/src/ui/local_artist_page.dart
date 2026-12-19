@@ -11,6 +11,7 @@ import '../state/player_controller.dart';
 import 'local_album_page.dart';
 import 'local_track_menu.dart';
 import 'local_widgets.dart';
+import 'page_chrome.dart';
 
 class LocalArtistPage extends StatelessWidget {
   const LocalArtistPage({super.key, required this.artist});
@@ -20,18 +21,18 @@ class LocalArtistPage extends StatelessWidget {
   void _playAll(BuildContext context) {
     if (artist.tracks.isEmpty) return;
     context.read<PlayerController>().playQueue(
-          [for (final t in artist.tracks) t.toSong()],
-          0,
-        );
+      [for (final t in artist.tracks) t.toSong()],
+      0,
+    );
   }
 
   void _shuffle(BuildContext context) {
     if (artist.tracks.isEmpty) return;
     final list = List<LocalTrack>.from(artist.tracks)..shuffle();
     context.read<PlayerController>().playQueue(
-          [for (final t in list) t.toSong()],
-          0,
-        );
+      [for (final t in list) t.toSong()],
+      0,
+    );
   }
 
   @override
@@ -44,7 +45,8 @@ class LocalArtistPage extends StatelessWidget {
     // 歌手页的「歌曲」按专辑顺序排（专辑名 → 碟号 → 音轨号），跟专辑页的读法一致；
     // 直接拿聚合里的原始列表会按磁盘枚举顺序跳来跳去。
     final songs = [...artist.tracks]..sort((a, b) {
-        final byAlbum = a.albumKey.toLowerCase().compareTo(b.albumKey.toLowerCase());
+        final byAlbum =
+            a.albumKey.toLowerCase().compareTo(b.albumKey.toLowerCase());
         if (byAlbum != 0) return byAlbum;
         if (a.discNo != b.discNo) return a.discNo.compareTo(b.discNo);
         if (a.trackNo != b.trackNo) return a.trackNo.compareTo(b.trackNo);
@@ -56,13 +58,12 @@ class LocalArtistPage extends StatelessWidget {
         title: Text(artist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, pageBottomInset(context, 24)),
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              LocalCover(
-                  path: artist.coverPath, size: 130, circular: true),
+              LocalCover(path: artist.coverPath, size: 130, circular: true),
               const SizedBox(width: 20),
               Expanded(
                 child: Column(
@@ -106,14 +107,15 @@ class LocalArtistPage extends StatelessWidget {
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                 leading: LocalCover(path: a.coverPath, size: 52, radius: 10),
-                title: Text(a.name,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                title:
+                    Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(
                   [
                     if (a.year > 0) '${a.year}',
                     '${a.tracks.length} 首',
                   ].join(' · '),
-                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
@@ -136,9 +138,9 @@ class LocalArtistPage extends StatelessWidget {
               indexLabel: '${i + 1}',
               onTap: () {
                 context.read<PlayerController>().playQueue(
-                      [for (final t in songs) t.toSong()],
-                      i,
-                    );
+                  [for (final t in songs) t.toSong()],
+                  i,
+                );
               },
               onMenu: () => showLocalTrackMenu(context, [songs[i]]),
             ),

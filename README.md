@@ -102,7 +102,7 @@
 - **正式版（稳定版渠道）**：版本号只有日期 `YYYY.MM.DD`（tag `vYYYY.MM.DD`），发布为普通 GitHub Release（非 prerelease，附安装包等资产，作为 Latest）；稳定版渠道的应用与插件更新只认正式 Release。
 - **测试版（debug）**：版本号在日期后加 `.N`（`YYYY.MM.DD.N`，tag `vYYYY.MM.DD.N`，N = 当天第几版，如 `.1` `.2`），发布为 **Pre-release**（`prerelease=true`，同样附构建资产，Releases 页带 Pre-release 标记，不影响 Latest）；测试版渠道的应用与插件更新会额外接收 Pre-release。
 - 关于页副标题直接标明当前通道，例如「版本 2026.12.19（正式版）」；「设置 → 更新渠道」可切换稳定版 / 测试版，应用与插件共用该设置。
-- Android versionCode = `YYYYMMDD × 10 + (debug ? N : 0)`：正式版 `202612190`，同日测试版 `.1` = `202612191`、`.2` = `202612192`，保证升级序号单调。
+- Android versionCode = `YYYYMMDD × 100 + (debug ? N : 0)`：正式版 `2026121900`，同日测试版 `.1` = `2026121901`、`.10` = `2026121910`，两位序号也不与次日版本相撞，保证升级序号单调。
 - 更新检查只读取 GitHub Releases：稳定版渠道只认非 prerelease 的正式版；测试版渠道额外接收 Pre-release（含当天叠加的 `.N` 预发布）；正式版渠道忽略带 `.N` 的测试版 tag。
 - 升版使用 `_setup\set_version.ps1 -Channel release|debug [-Date yyyy.MM.dd] [-Pre N]`，一条命令同步六处版本源（`pubspec.yaml`、`app_version.dart`、`setup.iss`、`apply_exe_meta.ps1`、`do_aot.bat`、`build-windows.yml`）。
 

@@ -7,6 +7,7 @@ import '../framework/source/music_source.dart';
 import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
+import 'page_chrome.dart';
 
 /// 专辑信息页：专辑简介 + 曲目列表。
 class AlbumPage extends StatefulWidget {
@@ -49,19 +50,20 @@ class _AlbumPageState extends State<AlbumPage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final name = (_album?.name.isNotEmpty ?? false)
-        ? _album!.name
-        : widget.albumName;
+    final name =
+        (_album?.name.isNotEmpty ?? false) ? _album!.name : widget.albumName;
     final cover = _album?.coverUrl ?? '';
     final artistName = _album?.artistName ?? '';
     final publishTime = _album?.publishTimeMs ?? 0;
     String date = '';
     if (publishTime > 0) {
       final d = DateTime.fromMillisecondsSinceEpoch(publishTime);
-      date = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      date =
+          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
     }
     return Scaffold(
-      appBar: AppBar(title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(
+          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
@@ -76,7 +78,8 @@ class _AlbumPageState extends State<AlbumPage> {
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  padding: EdgeInsets.fromLTRB(
+                      16, 8, 16, pageBottomInset(context, 24)),
                   children: [
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -84,7 +87,9 @@ class _AlbumPageState extends State<AlbumPage> {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(20),
                           child: sourceImage(cover,
-                              width: 110, height: 110, fit: BoxFit.cover,
+                              width: 110,
+                              height: 110,
+                              fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => Container(
                                     width: 110,
                                     height: 110,
@@ -102,18 +107,21 @@ class _AlbumPageState extends State<AlbumPage> {
                               Text(name, style: text.titleMedium, maxLines: 2),
                               const SizedBox(height: 6),
                               Text(
-                                [if (artistName.isNotEmpty) artistName, if (date.isNotEmpty) '发行 $date']
-                                    .join(' · '),
+                                [
+                                  if (artistName.isNotEmpty) artistName,
+                                  if (date.isNotEmpty) '发行 $date'
+                                ].join(' · '),
                                 style: text.bodySmall,
                               ),
                               const SizedBox(height: 12),
                               FilledButton.icon(
-                                onPressed: _songs.isEmpty
-                                    ? null
-                                    : () =>
-                                        context.read<PlayerController>().playQueue(_songs, 0),
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: const Text('播放专辑')),
+                                  onPressed: _songs.isEmpty
+                                      ? null
+                                      : () => context
+                                          .read<PlayerController>()
+                                          .playQueue(_songs, 0),
+                                  icon: const Icon(Icons.play_arrow_rounded),
+                                  label: const Text('播放专辑')),
                             ],
                           ),
                         ),
@@ -127,22 +135,28 @@ class _AlbumPageState extends State<AlbumPage> {
                         contentPadding: EdgeInsets.zero,
                         leading: SizedBox(
                           width: 32,
-                          child: Center(child: Text('${i + 1}', style: text.bodyMedium)),
+                          child: Center(
+                              child: Text('${i + 1}', style: text.bodyMedium)),
                         ),
-                        title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(song.artistText, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: Text(song.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(song.artistText,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             LikeButton(songId: song.id, size: 22),
                             IconButton(
-                              icon: const Icon(Icons.more_vert_rounded, size: 20),
+                              icon:
+                                  const Icon(Icons.more_vert_rounded, size: 20),
                               tooltip: '更多操作',
                               onPressed: () => showSongActions(context, song),
                             ),
                           ],
                         ),
-                        onTap: () => context.read<PlayerController>().playQueue(_songs, i),
+                        onTap: () => context
+                            .read<PlayerController>()
+                            .playQueue(_songs, i),
                       );
                     }),
                   ],

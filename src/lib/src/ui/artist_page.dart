@@ -7,12 +7,14 @@ import '../framework/source/music_source.dart';
 import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
+import 'page_chrome.dart';
 
 /// 歌手信息页：歌手简介 + 热门歌曲 / 全部歌曲（分页加载）。
 class ArtistPage extends StatefulWidget {
   final int artistId;
   final String artistName;
-  const ArtistPage({super.key, required this.artistId, required this.artistName});
+  const ArtistPage(
+      {super.key, required this.artistId, required this.artistName});
 
   @override
   State<ArtistPage> createState() => _ArtistPageState();
@@ -83,12 +85,14 @@ class _ArtistPageState extends State<ArtistPage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final name = (_artist?.name.isNotEmpty ?? false) ? _artist!.name : widget.artistName;
+    final name =
+        (_artist?.name.isNotEmpty ?? false) ? _artist!.name : widget.artistName;
     final cover = _artist?.avatarUrl ?? '';
     final brief = _artist?.briefDesc ?? '';
     final songs = _songs;
     return Scaffold(
-      appBar: AppBar(title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(
+          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
@@ -103,7 +107,8 @@ class _ArtistPageState extends State<ArtistPage> {
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  padding: EdgeInsets.fromLTRB(
+                      16, 8, 16, pageBottomInset(context, 24)),
                   children: [
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -111,7 +116,9 @@ class _ArtistPageState extends State<ArtistPage> {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(20),
                           child: sourceImage(cover,
-                              width: 110, height: 110, fit: BoxFit.cover,
+                              width: 110,
+                              height: 110,
+                              fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => Container(
                                     width: 110,
                                     height: 110,
@@ -129,16 +136,19 @@ class _ArtistPageState extends State<ArtistPage> {
                               Text(name, style: text.titleMedium, maxLines: 2),
                               const SizedBox(height: 12),
                               FilledButton.icon(
-                                onPressed: songs.isEmpty
-                                    ? null
-                                    : () =>
-                                        context.read<PlayerController>().playQueue(songs, 0),
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: Text(_showAll ? '播放全部歌曲' : '播放热门歌曲')),
+                                  onPressed: songs.isEmpty
+                                      ? null
+                                      : () => context
+                                          .read<PlayerController>()
+                                          .playQueue(songs, 0),
+                                  icon: const Icon(Icons.play_arrow_rounded),
+                                  label: Text(_showAll ? '播放全部歌曲' : '播放热门歌曲')),
                               if (brief.trim().isNotEmpty) ...[
                                 const SizedBox(height: 12),
                                 Text(brief.trim(),
-                                    style: text.bodySmall, maxLines: 6, overflow: TextOverflow.ellipsis),
+                                    style: text.bodySmall,
+                                    maxLines: 6,
+                                    overflow: TextOverflow.ellipsis),
                               ],
                             ],
                           ),
@@ -175,8 +185,8 @@ class _ArtistPageState extends State<ArtistPage> {
                     if (songs.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 24),
-                        child: Center(
-                            child: Text('暂无歌曲', style: text.bodyMedium)),
+                        child:
+                            Center(child: Text('暂无歌曲', style: text.bodyMedium)),
                       ),
                     ...songs.asMap().entries.map((entry) {
                       final i = entry.key;
@@ -185,22 +195,28 @@ class _ArtistPageState extends State<ArtistPage> {
                         contentPadding: EdgeInsets.zero,
                         leading: SizedBox(
                           width: 32,
-                          child: Center(child: Text('${i + 1}', style: text.bodyMedium)),
+                          child: Center(
+                              child: Text('${i + 1}', style: text.bodyMedium)),
                         ),
-                        title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(song.artistText, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: Text(song.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(song.artistText,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             LikeButton(songId: song.id, size: 22),
                             IconButton(
-                              icon: const Icon(Icons.more_vert_rounded, size: 20),
+                              icon:
+                                  const Icon(Icons.more_vert_rounded, size: 20),
                               tooltip: '更多操作',
                               onPressed: () => showSongActions(context, song),
                             ),
                           ],
                         ),
-                        onTap: () => context.read<PlayerController>().playQueue(songs, i),
+                        onTap: () => context
+                            .read<PlayerController>()
+                            .playQueue(songs, i),
                       );
                     }),
                     if (_showAll && _allMore)
@@ -213,8 +229,8 @@ class _ArtistPageState extends State<ArtistPage> {
                                 ? const SizedBox(
                                     width: 16,
                                     height: 16,
-                                    child:
-                                        CircularProgressIndicator(strokeWidth: 2))
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))
                                 : const Icon(Icons.expand_more_rounded),
                             label: Text(_loadingMore
                                 ? '加载中…'
