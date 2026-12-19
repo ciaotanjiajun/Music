@@ -21,6 +21,7 @@ import 'song_tags.dart';
 void showPlayQueue(BuildContext context) {
   showModalBottomSheet<void>(
     context: context,
+    useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (_) => FractionallySizedBox(

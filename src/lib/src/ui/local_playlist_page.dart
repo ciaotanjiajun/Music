@@ -643,6 +643,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     final svc = LocalPlaylistService.instance;
     final action = await showModalBottomSheet<String>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (sheetCtx) => SafeArea(
         child: Column(

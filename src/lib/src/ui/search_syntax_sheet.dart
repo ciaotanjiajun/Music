@@ -14,6 +14,7 @@ Future<String?> showSearchSyntaxSheet(BuildContext context) {
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: true,
     builder: (ctx) => SearchSyntaxSheet(
       onPick: (query) => Navigator.of(ctx).pop(query),

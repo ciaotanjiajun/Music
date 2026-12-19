@@ -330,6 +330,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     final scheme = Theme.of(context).colorScheme;
     final picked = await showModalBottomSheet<ResumePoint>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: PeriodicRebuild(
@@ -1347,6 +1348,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     final scheme = Theme.of(context).colorScheme;
     final action = await showModalBottomSheet<String>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (sheetCtx) => SafeArea(
         child: Column(

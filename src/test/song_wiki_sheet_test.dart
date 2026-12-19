@@ -111,4 +111,44 @@ void main() {
     expect(find.text('该歌曲暂无百科资料'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('歌曲百科面板避开顶部状态栏：拖拽把手落进安全区下方', (tester) async {
+    tester.view.physicalSize = const Size(392, 873);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 48);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    const song = Song(
+      id: 1330348068,
+      name: '晴天',
+      artists: ['周杰伦'],
+      album: '叶惠美',
+      albumId: 18905,
+      coverUrl: '',
+      durationMs: 269000,
+    );
+    final api = _FakeWikiSource(const SourceSongWiki());
+    await tester.pumpWidget(MultiProvider(
+      providers: [Provider<MusicSource>.value(value: api)],
+      child: MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showSongInfo(context, song),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    final top = tester.getTopLeft(find.byType(BottomSheet)).dy;
+    expect(top, greaterThanOrEqualTo(48));
+    expect(tester.takeException(), isNull);
+  });
 }

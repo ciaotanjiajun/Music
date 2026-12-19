@@ -359,8 +359,18 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
             Expanded(
               child: TextButton.icon(
                 onPressed: has
-                    ? () {
+                    ? () async {
                         final api = context.read<MusicSource>();
+                        final ok = await DownloadManager.instance
+                            .ensureWritableAccess();
+                        if (!mounted) return;
+                        if (!ok) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      '未授予「所有文件访问权限」| 无法保存到系统 Music 文件夹，请授权后重试或在设置里更改下载位置')));
+                          return;
+                        }
                         for (final s in picked) {
                           DownloadManager.instance.enqueue(s, api);
                         }

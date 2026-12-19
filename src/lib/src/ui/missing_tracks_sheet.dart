@@ -68,6 +68,7 @@ Future<void> showMissingTracksSheet(
 }) {
   return showModalBottomSheet<void>(
     context: context,
+    useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (_) => MissingTracksSheet(
