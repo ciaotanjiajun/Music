@@ -51,6 +51,12 @@ class _HomePageState extends State<HomePage> {
   static const _pluginPrefix = 'plugin:';
 
   String _tabKey = _localKey;
+  final SwipeEdgeHandle _localTabs = SwipeEdgeHandle();
+  int? _swipePointer;
+  Offset? _swipeStart;
+  int _swipeSubIndex = 0;
+  int _swipeSubCount = 1;
+  bool _swipeNestedActive = false;
 
   /// 已访问过的页签 key。`IndexedStack` 会构建全部子页，导致启动瞬间所有插件
   /// 页面一起发请求；改成懒构建：没进去过的槽先放空盒。
@@ -62,6 +68,58 @@ class _HomePageState extends State<HomePage> {
         _tabKey = key;
         _visited.add(key);
       });
+
+  void _selectRelative(int delta) {
+    final items = _buildNavItems(PluginHost.instance.ready);
+    final cur = items.indexWhere((n) => n.key == _tabKey);
+    if (cur < 0) return;
+    final next = (cur + delta).clamp(0, items.length - 1);
+    if (next == cur) return;
+    _select(items[next].key);
+  }
+
+  void _onTopPointerDown(PointerDownEvent e) {
+    // 插件页内部的一级/二级页签有自己的边界手势，滑到边界后通过回调
+    // onSwipePrevious/onSwipeNext 通知首页，这里不重复处理。
+    if (_tabKey.startsWith(_pluginPrefix)) return;
+    if (_swipePointer != null) return;
+    _swipePointer = e.pointer;
+    _swipeStart = e.position;
+    if (_tabKey == _localKey) {
+      _swipeNestedActive = _localTabs.active;
+      _swipeSubIndex = _localTabs.index;
+      _swipeSubCount = _localTabs.length;
+    } else {
+      _swipeNestedActive = false;
+      _swipeSubIndex = 0;
+      _swipeSubCount = 1;
+    }
+  }
+
+  void _onTopPointerUp(PointerUpEvent e) {
+    if (e.pointer != _swipePointer) return;
+    _swipePointer = null;
+    final start = _swipeStart;
+    _swipeStart = null;
+    if (start == null || _tabKey.startsWith(_pluginPrefix)) return;
+    final dx = e.position.dx - start.dx;
+    final dy = e.position.dy - start.dy;
+    if (dx.abs() < 64 || dx.abs() < dy.abs() * 1.5) return;
+    if (dx < 0) {
+      // 本地曲库内部横向 PageView 还没滑到最后一页时归内部消费。
+      if (_swipeNestedActive && _swipeSubIndex < _swipeSubCount - 1) return;
+      _selectRelative(1);
+    } else {
+      if (_swipeNestedActive && _swipeSubIndex > 0) return;
+      _selectRelative(-1);
+    }
+  }
+
+  void _onTopPointerCancel(PointerCancelEvent e) {
+    if (e.pointer != _swipePointer) return;
+    _swipePointer = null;
+    _swipeStart = null;
+  }
 
   static String _pluginKey(PluginEntry e) => '$_pluginPrefix${e.id}';
 
@@ -83,7 +141,9 @@ class _HomePageState extends State<HomePage> {
 
   Widget _pageFor(_NavItemData item, List<PluginEntry> plugins) {
     if (!_visited.contains(item.key)) return const SizedBox.shrink();
-    if (item.key == _localKey) return const LocalLibraryPage();
+    if (item.key == _localKey) {
+      return LocalLibraryPage(swipeHandle: _localTabs);
+    }
     if (item.key == _settingsKey) return const SettingsPage();
     final id = item.key.substring(_pluginPrefix.length);
     for (final e in plugins) {
@@ -93,6 +153,8 @@ class _HomePageState extends State<HomePage> {
         key: ValueKey(
             'page:${e.id}:${e.manifest.version}:${identityHashCode(source)}'),
         source: source,
+        onSwipePrevious: () => _selectRelative(-1),
+        onSwipeNext: () => _selectRelative(1),
       );
     }
     return const SizedBox.shrink();
@@ -278,19 +340,25 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1080),
-              child: IndexedStack(
-                index: index,
-                children: [
-                  for (final item in navItems)
-                    KeyedSubtree(
-                      key: ValueKey('slot:${item.key}'),
-                      child: _pageFor(item, plugins),
-                    ),
-                ],
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _onTopPointerDown,
+            onPointerUp: _onTopPointerUp,
+            onPointerCancel: _onTopPointerCancel,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1080),
+                child: IndexedStack(
+                  index: index,
+                  children: [
+                    for (final item in navItems)
+                      KeyedSubtree(
+                        key: ValueKey('slot:${item.key}'),
+                        child: _pageFor(item, plugins),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

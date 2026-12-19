@@ -41,6 +41,26 @@ class NestedTabHandle {
   int get length => _controller?.length ?? 1;
 }
 
+/// 一级主页页签和页面内部横向 PageView 之间共享的边界手势快照。
+///
+/// 本地曲库自己用 PageView 横滑切 6 个页签；首页外层监听横滑时先看这个
+/// 快照：内部还有下一给时让内部消费，已经到首/尾才切换一级大页签。
+class SwipeEdgeHandle {
+  int index = 0;
+  int length = 1;
+  bool active = false;
+
+  void update({
+    required int index,
+    required int length,
+    required bool active,
+  }) {
+    this.index = index;
+    this.length = length;
+    this.active = active;
+  }
+}
+
 /// 紧凑布局（<600dp）里悬浮迷你播放条 + 底部导航胶囊压住内容时，滚动列表
 /// 底部要额外让出的高度。迷你条自身高度约 77dp（44 封面 + 上下 8 + 3 进度 +
 /// 外上 4 / 外下 10），再多留 15dp 呼吸位；底部导航高度由首页按安全区另加。

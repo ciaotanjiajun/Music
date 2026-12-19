@@ -154,12 +154,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    Future<void> tapTab(String label) async {
+    Future<void> tapTab(String label, {bool settle = true}) async {
       await tester.tap(find.descendant(
         of: find.byType(PageTabs),
         matching: find.text(label),
       ));
-      await tester.pump();
+      if (settle) {
+        await tester.pumpAndSettle();
+      } else {
+        await tester.pump();
+      }
     }
 
     TextStyle tabStyle(String label) => tester
@@ -179,7 +183,7 @@ void main() {
 
     // 模拟连续快速点四个一级标签（每 10ms 一次，不等动画），最终停在播客。
     for (final label in const ['歌单', '搜索', '发现', '歌单', '播客', '搜索', '播客']) {
-      await tapTab(label);
+      await tapTab(label, settle: false);
       await tester.pump(const Duration(milliseconds: 10));
     }
     await tester.pumpAndSettle();

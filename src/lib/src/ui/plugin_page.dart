@@ -17,9 +17,18 @@ import 'search_page.dart';
 /// 页面骨骼与本地曲库、设置页一致：`PageHeader`（插件名 + 能力说明）
 /// → `PageTabs`（能力分段）→ 内容。切页签时标题、字号、边距都不跳。
 class PluginPage extends StatefulWidget {
-  const PluginPage({super.key, required this.source});
+  const PluginPage({
+    super.key,
+    required this.source,
+    this.onSwipePrevious,
+    this.onSwipeNext,
+  });
 
   final MusicSource source;
+
+  /// 一级页签已滑到最左/最右且继续同向滑动时，交给外层切上一个/下一个大页签。
+  final VoidCallback? onSwipePrevious;
+  final VoidCallback? onSwipeNext;
 
   @override
   State<PluginPage> createState() => _PluginPageState();
@@ -36,39 +45,38 @@ class _PluginTab {
 class _PluginPageState extends State<PluginPage>
     with SingleTickerProviderStateMixin {
   late List<_PluginTab> _tabs;
+  TabController? _tab;
   final Set<int> _built = <int>{};
   final _playlistsNested = NestedTabHandle();
   final _podcastsNested = NestedTabHandle();
-  int _index = 0;
-  int? _leavingIndex;
-  int _transitionDir = 1;
-  late final AnimationController _tabTransition = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 240),
-    value: 1,
-  );
   int? _swipePointer;
   Offset? _swipeStart;
   int _swipeSubIndex = 0;
   int _swipeSubCount = 1;
 
+  int get _index => _tab?.index ?? 0;
+
+  void _initTabs() {
+    _tabs = _buildTabs(widget.source);
+    _built
+      ..clear()
+      ..addAll([if (_tabs.isNotEmpty) 0]);
+    _tab?.dispose();
+    _tab = TabController(
+      length: _tabs.isEmpty ? 1 : _tabs.length,
+      vsync: this,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
-    _tabs = _buildTabs(widget.source);
-    if (_tabs.isNotEmpty) _built.add(0);
-    _tabTransition.addStatusListener((status) {
-      if (status == AnimationStatus.completed &&
-          mounted &&
-          _leavingIndex != null) {
-        setState(() => _leavingIndex = null);
-      }
-    });
+    _initTabs();
   }
 
   @override
   void dispose() {
-    _tabTransition.dispose();
+    _tab?.dispose();
     super.dispose();
   }
 
@@ -76,16 +84,9 @@ class _PluginPageState extends State<PluginPage>
   void didUpdateWidget(covariant PluginPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.source, widget.source)) {
-      _tabs = _buildTabs(widget.source);
-      _index = 0;
-      _leavingIndex = null;
-      _tabTransition.stop();
-      _tabTransition.value = 1;
+      _initTabs();
       _swipePointer = null;
       _swipeStart = null;
-      _built
-        ..clear()
-        ..addAll([if (_tabs.isNotEmpty) 0]);
     }
   }
 
@@ -114,20 +115,17 @@ class _PluginPageState extends State<PluginPage>
     return out;
   }
 
-  /// 一级页签：高亮和内容始终来自同一个 `_index`（同步生效，不依赖
-  /// PageView 的异步落点），切换时由 `_tabTransition` 驱动方向滑入 +
-  /// 淡入淡出；旧页在 240ms 内淡出后立即 Offstage，快速连点只保留最后
-  /// 一次目标页，不串页、不丢每页保活状态。
+  /// 一级页签复用二级页签同一套 TabBarView 横滑过渡。外层 TabBarView 禁用
+  /// 直接拖动，由底层 Listener 统一协调与二级页签的边界手势：二级还能滑时
+  /// 归二级，滑到头才切一级或交给首页。高亮与内容来自同一个 TabController，
+  /// 快速连点不串页、每页保活。
   void _select(int i) {
-    if (i < 0 || i >= _tabs.length || i == _index) return;
-    final dir = i > _index ? 1 : -1;
-    setState(() {
-      _leavingIndex = _index;
-      _transitionDir = dir;
-      _index = i;
-      _built.add(i);
-    });
-    _tabTransition.forward(from: 0);
+    final tab = _tab;
+    if (tab == null || i < 0 || i >= _tabs.length || i == tab.index) return;
+    if (!_built.contains(i)) {
+      setState(() => _built.add(i));
+    }
+    tab.animateTo(i);
   }
 
   // 左右滑切一级页签。
@@ -160,11 +158,19 @@ class _PluginPageState extends State<PluginPage>
     if (dx < 0) {
       // 向左滑：先看二级能不能继续往右一页，否则切下一个一级页签。
       if (_swipeSubIndex < _swipeSubCount - 1) return;
-      if (_index < _tabs.length - 1) _select(_index + 1);
+      if (_index < _tabs.length - 1) {
+        _select(_index + 1);
+      } else {
+        widget.onSwipeNext?.call();
+      }
     } else {
       // 向右滑：先看二级能不能继续往左一页，否则切上一个一级页签。
       if (_swipeSubIndex > 0) return;
-      if (_index > 0) _select(_index - 1);
+      if (_index > 0) {
+        _select(_index - 1);
+      } else {
+        widget.onSwipePrevious?.call();
+      }
     }
   }
 
@@ -174,65 +180,11 @@ class _PluginPageState extends State<PluginPage>
     _swipeStart = null;
   }
 
-  Widget _buildTabSlot(int i) {
-    final active = i == _index;
-    final leaving = i == _leavingIndex && !active;
-    final visible = active || leaving;
-    return Offstage(
-      offstage: !visible,
-      child: TickerMode(
-        enabled: active,
-        child: ExcludeSemantics(
-          excluding: !active,
-          child: IgnorePointer(
-            ignoring: !active,
-            child: AnimatedBuilder(
-              animation: _tabTransition,
-              child: _built.contains(i)
-                  ? KeepAlivePage(
-                      child: KeyedSubtree(
-                        key: ValueKey('${widget.source.id}-sub-$i'),
-                        child: Builder(builder: _tabs[i].builder),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-              builder: (context, child) {
-                final raw = _tabTransition.value.clamp(0.0, 1.0).toDouble();
-                final t = Curves.easeOutCubic.transform(raw);
-                // 结构始终保持 Opacity → FractionalTranslation → child，
-                // 不能在不同状态间改用「直接返回 child」，否则子树会被卸载，
-                // 播客/歌单页的二级页签与滚动位置都会丢。
-                double opacity;
-                double dx;
-                if (active) {
-                  opacity = t;
-                  dx = (1 - t) * 0.08 * _transitionDir;
-                } else if (leaving) {
-                  opacity = (1 - t).clamp(0.0, 1.0).toDouble();
-                  dx = -t * 0.045 * _transitionDir;
-                } else {
-                  opacity = 1;
-                  dx = 0;
-                }
-                return Opacity(
-                  opacity: opacity,
-                  child: FractionalTranslation(
-                    translation: Offset(dx, 0),
-                    child: child,
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final labels = [for (final t in _tabs) t.label];
+    final tab = _tab!;
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -240,10 +192,13 @@ class _PluginPageState extends State<PluginPage>
         if (_tabs.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(kPageGutter, 2, kPageGutter, 10),
-            child: PageTabs(
-              labels: labels,
-              selected: _index,
-              onSelected: _select,
+            child: AnimatedBuilder(
+              animation: tab,
+              builder: (context, _) => PageTabs(
+                labels: labels,
+                selected: tab.index,
+                onSelected: _select,
+              ),
             ),
           ),
         Expanded(
@@ -260,10 +215,19 @@ class _PluginPageState extends State<PluginPage>
                     ),
                   )
                 : ClipRect(
-                    child: Stack(
-                      fit: StackFit.expand,
+                    child: TabBarView(
+                      controller: tab,
+                      physics: const NeverScrollableScrollPhysics(),
                       children: [
-                        for (var i = 0; i < _tabs.length; i++) _buildTabSlot(i),
+                        for (var i = 0; i < _tabs.length; i++)
+                          _built.contains(i)
+                              ? KeepAlivePage(
+                                  child: KeyedSubtree(
+                                    key: ValueKey('${widget.source.id}-sub-$i'),
+                                    child: Builder(builder: _tabs[i].builder),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
                       ],
                     ),
                   ),

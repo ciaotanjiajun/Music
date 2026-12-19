@@ -586,18 +586,24 @@ class _SubsTabState extends State<_SubsTab> {
   }
 
   Widget _card(String pic, String title, String sub, IconData icon) {
-    return Card(
-      child: ListTile(
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: sourceImage(pic,
-              width: 52,
-              height: 52,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Icon(icon, size: 30)),
+    // 卡片之间留出 8dp 间距，避免圆角卡片上下贴在一起像连成一整块。
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          leading: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: sourceImage(pic,
+                width: 52,
+                height: 52,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Icon(icon, size: 30)),
+          ),
+          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     );
   }

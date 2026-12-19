@@ -11,6 +11,8 @@ import 'source_image.dart';
 import 'package:provider/provider.dart';
 
 import '../library/ab_repeat.dart';
+import '../library/library_service.dart';
+import '../library/local_track.dart';
 import '../library/lyric_font_size.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
@@ -27,10 +29,12 @@ import '../state/player_controller.dart';
 import '../state/sleep_timer_controller.dart';
 import '../utils/lrc_parser.dart';
 import '../utils/quality_labels.dart';
+import 'album_page.dart';
 import 'comments_sheet.dart';
 import 'ab_repeat_sheet.dart';
 import 'lyric_text.dart';
 import 'like_button.dart';
+import 'local_album_page.dart';
 import 'lyric_offset_sheet.dart';
 import 'playback_speed_sheet.dart';
 import 'volume_sheet.dart';
@@ -43,6 +47,48 @@ import 'settings_subpages.dart';
 import 'sleep_timer_sheet.dart';
 import 'theme.dart' show AppCurve;
 import 'tick.dart';
+
+/// 打开当前歌曲的专辑页：本地歌曲进本地专辑页，在线歌曲按 albumId 进在线专辑页。
+void _openAlbumForSong(BuildContext context, Song song) {
+  if (song.filePath != null) {
+    final track = LibraryService.instance.trackOf(song.filePath!);
+    if (track != null) {
+      AlbumBucket? bucket;
+      for (final b in LibraryService.instance.albums) {
+        if (b.key.toLowerCase() == track.albumKey.toLowerCase()) {
+          bucket = b;
+          break;
+        }
+      }
+      if (bucket == null) {
+        for (final b in LibraryService.instance.albums) {
+          if (b.tracks.any((t) => t.key == track.key)) {
+            bucket = b;
+            break;
+          }
+        }
+      }
+      final album = bucket ??
+          AlbumBucket(
+            name: track.album.isEmpty ? '未知专辑' : track.album,
+            artist: track.sortArtist,
+            tracks: <LocalTrack>[track],
+          );
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => LocalAlbumPage(album: album),
+      ));
+      return;
+    }
+  }
+  if (song.albumId != 0) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) =>
+          AlbumPage(albumId: song.albumId, albumName: song.album),
+    ));
+  }
+}
+
+bool _canOpenAlbum(Song song) => song.filePath != null || song.albumId != 0;
 
 /// 封面兜底：部分接口的曲目不带封面（al.picUrl 为空），按 id 用
 /// song/detail 补全并缓存；补全完成后 coverResolver 会触发界面重建。
@@ -611,38 +657,57 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                       ),
                                                     ],
                                                   ),
-                                                  if (song
-                                                      .album.isNotEmpty) ...[
+                                                  if (song.album.isNotEmpty) ...[
                                                     const SizedBox(height: 6),
-                                                    Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      mainAxisAlignment:
-                                                          MainAxisAlignment
-                                                              .center,
-                                                      children: [
-                                                        Icon(
-                                                            Icons
-                                                                .album_outlined,
-                                                            size: 15,
-                                                            color: scheme
-                                                                .onSurfaceVariant),
-                                                        const SizedBox(
-                                                            width: 5),
-                                                        Flexible(
-                                                          child: Text(
-                                                              song.album,
-                                                              maxLines: 1,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                              style: TextStyle(
-                                                                  color: scheme
-                                                                      .onSurfaceVariant,
-                                                                  fontSize:
-                                                                      12)),
+                                                    MouseRegion(
+                                                      cursor: _canOpenAlbum(song)
+                                                          ? SystemMouseCursors
+                                                              .click
+                                                          : MouseCursor
+                                                              .defer,
+                                                      child: GestureDetector(
+                                                        key: const ValueKey(
+                                                            'player-album-link'),
+                                                        behavior:
+                                                            HitTestBehavior
+                                                                .opaque,
+                                                        onTap: _canOpenAlbum(song)
+                                                            ? () =>
+                                                                _openAlbumForSong(
+                                                                    context,
+                                                                    song)
+                                                            : null,
+                                                        child: Row(
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          mainAxisAlignment:
+                                                              MainAxisAlignment
+                                                                  .center,
+                                                          children: [
+                                                            Icon(
+                                                                Icons
+                                                                    .album_outlined,
+                                                                size: 15,
+                                                                color: scheme
+                                                                    .onSurfaceVariant),
+                                                            const SizedBox(
+                                                                width: 5),
+                                                            Flexible(
+                                                              child: Text(
+                                                                  song.album,
+                                                                  maxLines: 1,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style: TextStyle(
+                                                                      color: scheme
+                                                                          .onSurfaceVariant,
+                                                                      fontSize:
+                                                                          12)),
+                                                            ),
+                                                          ],
                                                         ),
-                                                      ],
+                                                      ),
                                                     ),
                                                   ],
                                                   if (myPlays > 0) ...[
@@ -1925,16 +1990,37 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                             ),
                             if (song.album.isNotEmpty)
                               Flexible(
-                                child: Text(
-                                  ' · ${song.album}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: scheme.onSurface
-                                        .withValues(alpha: 0.58),
-                                    fontSize: 12.5,
-                                  ),
-                                ),
+                                child: _canOpenAlbum(song)
+                                    ? MouseRegion(
+                                        cursor: SystemMouseCursors.click,
+                                        child: GestureDetector(
+                                          key: const ValueKey(
+                                              'player-album-inline'),
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () =>
+                                              _openAlbumForSong(context, song),
+                                          child: Text(
+                                            ' · ${song.album}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: scheme.onSurface
+                                                  .withValues(alpha: 0.58),
+                                              fontSize: 12.5,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    : Text(
+                                        ' · ${song.album}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: scheme.onSurface
+                                              .withValues(alpha: 0.58),
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
                               ),
                           ],
                         ),
@@ -1972,21 +2058,13 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                 padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
                 // 固定槽高：歌词行有无译文、是否当前行都不改变高度，
                 // 上方歌名/歌手信息不会因为切行或字号变化上下跳。
-                // 右侧小上箭头提示可点/上滑展开完整歌词。
+                // 点击空白区域或歌词条进入完整歌词页（不显示展开箭头）。
                 child: SizedBox(
                   height: 38,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _mobileLyricStrip(
-                            player, lyric, lines, scheme, position),
-                      ),
-                      Icon(
-                        Icons.keyboard_arrow_up_rounded,
-                        size: 18,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
-                      ),
-                    ],
+                  width: double.infinity,
+                  child: Center(
+                    child: _mobileLyricStrip(
+                        player, lyric, lines, scheme, position),
                   ),
                 ),
               ),
@@ -2688,7 +2766,7 @@ class _LyricsPageState extends State<_LyricsPage> {
     );
   }
 
-  /// 官方歌词副行开关胶囊：「译」/「音」二选一，再点一次隐藏副行。
+  /// 官方歌词副行开关胶囊：「译/音」单颗胶囊，按 译文 → 音译 → 关闭 循环。
   Widget _lyricModePill({
     required ColorScheme scheme,
     required String keyName,
@@ -2745,6 +2823,8 @@ class _LyricsPageState extends State<_LyricsPage> {
             (lines.isNotEmpty && widget.lyric.mightHaveRomaji);
     final hasRomajiVisible =
         hasAnyRomaji && settings.showRomaji && !settings.showTranslation;
+    final trOn = hasTranslation && settings.showTranslation && !settings.showRomaji;
+    final roOn = hasAnyRomaji && settings.showRomaji && !settings.showTranslation;
     final newExtent = hasRomajiVisible
         ? lyricsPageLineExtentWithRomaji(lyricSize)
         : lyricsPageLineExtent(lyricSize);
@@ -2815,38 +2895,36 @@ class _LyricsPageState extends State<_LyricsPage> {
             padding: const EdgeInsets.only(top: 2, bottom: 4),
             child: Row(
               children: [
-                if (hasTranslation) ...[
+                if (hasTranslation || hasAnyRomaji) ...[
                   _lyricModePill(
                     scheme: scheme,
-                    keyName: 'lyrics-translation-toggle',
-                    label: '译',
-                    active: settings.showTranslation && !settings.showRomaji,
-                    tooltip: settings.showTranslation && !settings.showRomaji
-                        ? '隐藏译文'
-                        : '显示译文',
+                    keyName: 'lyrics-yinyi-toggle',
+                    label: '译/音',
+                    active: trOn || roOn,
+                    tooltip: (trOn || roOn) ? '切换译/音显示' : '显示译/音',
                     lyricDim: lyricDim,
                     onTap: () {
-                      final on =
-                          settings.showTranslation && !settings.showRomaji;
-                      settings.setShowTranslation(!on);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                if (hasAnyRomaji) ...[
-                  _lyricModePill(
-                    scheme: scheme,
-                    keyName: 'lyrics-romaji-toggle',
-                    label: '音',
-                    active: settings.showRomaji && !settings.showTranslation,
-                    tooltip: settings.showRomaji && !settings.showTranslation
-                        ? '隐藏罗马音'
-                        : '显示罗马音',
-                    lyricDim: lyricDim,
-                    onTap: () {
-                      final on =
-                          settings.showRomaji && !settings.showTranslation;
-                      settings.setShowRomaji(!on);
+                      if (hasTranslation && hasAnyRomaji) {
+                        if (trOn) {
+                          settings.setShowRomaji(true);
+                        } else if (roOn) {
+                          settings.setShowRomaji(false);
+                        } else {
+                          settings.setShowTranslation(true);
+                        }
+                      } else if (hasTranslation) {
+                        if (trOn) {
+                          settings.setShowTranslation(false);
+                        } else {
+                          settings.setShowTranslation(true);
+                        }
+                      } else {
+                        if (roOn) {
+                          settings.setShowRomaji(false);
+                        } else {
+                          settings.setShowRomaji(true);
+                        }
+                      }
                     },
                   ),
                   const SizedBox(width: 8),

@@ -24,6 +24,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'encrypted_audio.dart';
+
 /// 从文件里读到的标签与音频参数。
 class AudioTag {
   const AudioTag({
@@ -98,6 +100,7 @@ class AudioTagReader {
     '.oga',
     '.opus',
     '.wma',
+    ...EncryptedAudio.extensions,
   };
 
   /// 头部读取上限：绝大多数封面都在 2 MB 内，再大就只当无封面处理，
@@ -106,7 +109,47 @@ class AudioTagReader {
 
   /// 读取一个文件的标签。任何解析异常都不抛出——返回空标签，
   /// 由调用方回落文件名。这是「不能因为一个坏文件中断整盘扫描」的要求。
-  static Future<AudioTag> read(String path) async {
+  ///
+  /// 加密格式（NCM/QMC/KWM/KGM/VPR/XM/TM）：
+  /// - NCM 优先只读文件头元数据 + 封面，不整首解码；
+  /// - 其余格式解码到 [decodeCacheDir] 后按普通音频读标签（解码缓存与播放共用）。
+  static Future<AudioTag> read(
+    String path, {
+    String? decodeCacheDir,
+    String? kgmMaskPath,
+  }) async {
+    final outerExt = _ext(path);
+    if (EncryptedAudio.isEncryptedExtension(path)) {
+      if (outerExt == '.ncm') {
+        final meta = await EncryptedAudio.readNcmMeta(path);
+        if (meta != null &&
+            (meta.title.isNotEmpty || meta.artists.isNotEmpty)) {
+          return AudioTag(
+            title: meta.title,
+            artists: meta.artists,
+            album: meta.album,
+            durationMs: meta.durationMs,
+            bitrate: meta.bitrate,
+            cover: meta.cover,
+            coverMime: meta.cover == null ? '' : _guessImageMime(meta.cover!),
+          );
+        }
+      }
+      if (decodeCacheDir == null || decodeCacheDir.isEmpty) {
+        return AudioTag.empty;
+      }
+      try {
+        final decoded = await EncryptedAudio.ensureDecoded(
+          path,
+          cacheDir: decodeCacheDir,
+          kgmMaskPath: kgmMaskPath,
+        );
+        return await read(decoded,
+            decodeCacheDir: decodeCacheDir, kgmMaskPath: kgmMaskPath);
+      } catch (_) {
+        return AudioTag.empty;
+      }
+    }
     RandomAccessFile? raf;
     try {
       final f = File(path);

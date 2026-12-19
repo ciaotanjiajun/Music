@@ -10,6 +10,7 @@ import '../library/lyric_font_size.dart';
 import '../library/playback_speed.dart';
 import '../library/playback_volume.dart';
 import '../services/app_settings.dart';
+import '../services/audio_cache_service.dart';
 import '../services/download_manager.dart';
 import '../services/source_hub.dart';
 import '../services/update_service.dart';
@@ -34,6 +35,113 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  static String _formatCacheSize(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    final mb = bytes / (1024 * 1024);
+    if (mb >= 1024) return '${(mb / 1024).toStringAsFixed(2)} GB';
+    if (mb >= 10) return '${mb.toStringAsFixed(0)} MB';
+    return '${mb.toStringAsFixed(1)} MB';
+  }
+
+  void _showAudioCacheSheet(BuildContext context, AppSettings api) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: AudioCacheService.instance,
+        builder: (sheetCtx, _) {
+          final cache = AudioCacheService.instance;
+          final scheme = Theme.of(sheetCtx).colorScheme;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('歌曲自动缓存',
+                      style: Theme.of(sheetCtx).textTheme.titleLarge),
+                  const SizedBox(height: 8),
+                  Text(
+                    '在线歌曲播放时自动在后台存一份，下次播放直接本地秒开。'
+                    '已缓存 ${cache.count} 首 · ${_formatCacheSize(cache.totalBytes)}，'
+                    '上限 ${cache.limitMb} MB；超出后自动淘汰最久未播放的歌曲。',
+                    style: Theme.of(sheetCtx).textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant, height: 1.4),
+                  ),
+                  const SizedBox(height: 14),
+                  Text('容量上限',
+                      style: Theme.of(sheetCtx).textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final mb in const <int>[
+                        512,
+                        1024,
+                        2048,
+                        4096,
+                        8192
+                      ])
+                        ChoiceChip(
+                          label: Text(mb >= 1024
+                              ? '${mb ~/ 1024} GB'
+                              : '$mb MB'),
+                          selected: cache.limitMb == mb,
+                          onSelected: (_) async {
+                            await api.setAudioCacheLimitMb(mb);
+                            await cache.applyLimitChange();
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: cache.count == 0 &&
+                                  cache.activeDownloads == 0
+                              ? null
+                              : () async {
+                                  await cache.clearAll();
+                                  if (sheetCtx.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                            content: Text('已清除在线歌曲缓存')));
+                                  }
+                                },
+                          icon: const Icon(Icons.delete_sweep_rounded),
+                          label: const Text('清除在线缓存'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await cache.clearDecodedCache();
+                            if (sheetCtx.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content: Text('已清除加密歌曲解码缓存')));
+                            }
+                          },
+                          icon: const Icon(Icons.cleaning_services_rounded),
+                          label: const Text('清除解码缓存'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   String _qualityLabel(int br) => qualityLabel(br);
 
   // ---- 更新检查状态 ----
@@ -231,6 +339,31 @@ class _SettingsPageState extends State<SettingsPage> {
                         icon: Icons.download_rounded,
                         title: '下载任务',
                         onTap: () => _showDownloads(context),
+                      ),
+                      ListenableBuilder(
+                        listenable: AudioCacheService.instance,
+                        builder: (context, _) {
+                          final cache = AudioCacheService.instance;
+                          return Column(
+                            children: [
+                              SettingsSwitchRow(
+                                icon: Icons.auto_awesome_motion_rounded,
+                                title: '自动缓存歌曲',
+                                value: api.audioCacheEnabled,
+                                onChanged: (v) =>
+                                    api.setAudioCacheEnabled(v),
+                              ),
+                              SettingsNavRow(
+                                icon: Icons.cached_rounded,
+                                title: '歌曲缓存',
+                                value:
+                                    '${cache.count} 首 · ${_formatCacheSize(cache.totalBytes)}',
+                                onTap: () =>
+                                    _showAudioCacheSheet(context, api),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ],
                   ),

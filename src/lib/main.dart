@@ -11,10 +11,12 @@ import 'src/framework/plugin/plugin_host.dart';
 import 'src/framework/platform/android_permissions.dart';
 import 'src/framework/source/music_source.dart';
 import 'src/framework/source/host_music_source.dart';
+import 'src/library/encrypted_audio.dart';
 import 'src/library/keyboard_shortcuts.dart';
 import 'src/library/open_paths.dart';
 import 'src/library/play_mode.dart';
 import 'src/services/app_settings.dart';
+import 'src/services/audio_cache_service.dart';
 import 'src/services/cover_resolver.dart';
 import 'src/services/download_manager.dart';
 import 'src/services/idle_detector.dart';
@@ -31,6 +33,44 @@ import 'src/ui/app_shortcuts.dart';
 import 'src/ui/home_page.dart';
 import 'src/ui/theme.dart';
 import 'src/framework/platform/platform_shell.dart';
+
+Future<void> _initEncryptedAudio() async {
+  try {
+    final cacheRoot =
+        '${ProfileStore.instance.rootPath}${io.Platform.pathSeparator}cache';
+    final dir = io.Directory(cacheRoot);
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    final decodedDir =
+        io.Directory('$cacheRoot${io.Platform.pathSeparator}decoded');
+    if (!decodedDir.existsSync()) decodedDir.createSync(recursive: true);
+    final maskFile = io.File('$cacheRoot${io.Platform.pathSeparator}kgm.mask');
+    var needExtract = true;
+    try {
+      if (maskFile.existsSync() && maskFile.lengthSync() == 4194304) {
+        needExtract = false;
+      }
+    } catch (_) {}
+    if (needExtract) {
+      final data = await rootBundle.load('assets/kgm.mask');
+      final bytes =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final tmp = io.File('${maskFile.path}.part');
+      await tmp.writeAsBytes(bytes, flush: true);
+      try {
+        await tmp.rename(maskFile.path);
+      } catch (_) {
+        await maskFile.writeAsBytes(bytes, flush: true);
+        try {
+          await tmp.delete();
+        } catch (_) {}
+      }
+    }
+    EncryptedAudio.playbackCacheDir = decodedDir.path;
+    EncryptedAudio.playbackKgmMaskPath = maskFile.path;
+  } catch (e) {
+    _openLog('encrypted audio init failed: $e');
+  }
+}
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -60,6 +100,7 @@ Future<void> main(List<String> args) async {
   // 完全解耦（以前路径随 exe 版本资源变化，改名就丢登录态）。
   // 首次启动会把历史 shared_preferences.json 归并进来并清理旧目录。
   await ProfileStore.instance.init();
+  await _initEncryptedAudio();
 
   // 文件关联诊断日志：记录启动时收到的命令行参数与解析结果（%TEMP%\音乐_open.log）。
   _openLog('start argc=${args.length} args=${args.join(' | ')}');
@@ -100,6 +141,7 @@ Future<void> main(List<String> args) async {
     _openLog('plugins: active=${host.active?.id ?? '-'} online=$online');
   });
   await DownloadManager.instance.init(); // 下载目录设置。
+  await AudioCacheService.instance.init(); // 在线歌曲自动缓存索引。
   // 桌面壳层：托盘图标 + 关闭到托盘（关窗后音乐继续播，媒体会话不消失）。
   PlatformShell.instance.start(closeToTray: AppSettings.instance.closeToTray);
   // 把「系统当前字体」装进引擎字体族（kWinSysFontFamily）：全部文字（含歌词）

@@ -300,7 +300,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
         // 源侧风控：触发人机验证，打开验证页面完成后继续轮询即可。
         setState(() {
           _captchaUrl = e.verificationUrl;
-          _error = '触发人机验证，请在浏览器完成验证后回来（或改用“验证码”登录）';
+          _error = '触发人机验证，请在浏览器完成验证后回来（或改用「验证码」登录）';
           _status = e.message;
         });
       } else if (mounted && _failCount >= 3) {
