@@ -30,6 +30,14 @@ class LibraryService extends ChangeNotifier {
 
   static const _rootsPrefKey = 'local_scan_paths';
 
+  /// 加密格式解码缓存目录（扫描读标签与播放共用，同一文件只解一次）。
+  String get decodeCacheDir =>
+      '${ProfileStore.instance.rootPath}${Platform.pathSeparator}cache${Platform.pathSeparator}decoded';
+
+  /// 酷狗 KGM 的 4 MB mask 资源（启动时从 assets 落到数据目录）。
+  String get kgmMaskPath =>
+      '${ProfileStore.instance.rootPath}${Platform.pathSeparator}cache${Platform.pathSeparator}kgm.mask';
+
   final Map<String, LocalTrack> _tracks = <String, LocalTrack>{};
   final List<String> _customRoots = <String>[];
 
@@ -297,6 +305,8 @@ class LibraryService extends ChangeNotifier {
           'roots': scanRoots,
           'existing': existing,
           'coverDir': coverDir,
+          'decodeDir': decodeCacheDir,
+          'kgmMaskPath': kgmMaskPath,
           'reply': port.sendPort,
         },
         debugName: 'library-scan',
@@ -492,7 +502,8 @@ class LibraryService extends ChangeNotifier {
     Directory(openCoverDir).createSync(recursive: true);
     final st = f.statSync();
     final json = await _buildTrack(path, st.size,
-        st.modified.millisecondsSinceEpoch, openCoverDir, <String>{});
+        st.modified.millisecondsSinceEpoch, openCoverDir, <String>{},
+        decodeDir: decodeCacheDir, kgmMaskPath: kgmMaskPath);
     return LocalTrack.fromJson(json);
   }
 
@@ -513,6 +524,8 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
     final roots = (msg['roots'] as List).cast<String>();
     final existing = (msg['existing'] as Map).cast<String, Object?>();
     final coverDir = msg['coverDir'] as String;
+    final decodeDir = msg['decodeDir'] as String? ?? '';
+    final kgmMaskPath = msg['kgmMaskPath'] as String? ?? '';
 
     final files = <String, List<int>>{}; // path -> [size, mtimeMs]
     for (final root in roots) {
@@ -551,7 +564,8 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
       var track = _reuse(existing[key], key, size, mtime, usedCovers);
       if (track == null) {
         try {
-          track = await _buildTrack(key, size, mtime, coverDir, usedCovers);
+          track = await _buildTrack(key, size, mtime, coverDir, usedCovers,
+              decodeDir: decodeDir, kgmMaskPath: kgmMaskPath);
         } catch (_) {
           errors++;
         }
@@ -611,9 +625,15 @@ Future<Map<String, Object?>> _buildTrack(
   int size,
   int mtime,
   String coverDir,
-  Set<String> usedCovers,
-) async {
-  final tag = await AudioTagReader.read(path);
+  Set<String> usedCovers, {
+  String decodeDir = '',
+  String kgmMaskPath = '',
+}) async {
+  final tag = await AudioTagReader.read(
+    path,
+    decodeCacheDir: decodeDir.isEmpty ? null : decodeDir,
+    kgmMaskPath: kgmMaskPath.isEmpty ? null : kgmMaskPath,
+  );
 
   var title = tag.title.trim();
   var artists = List<String>.from(tag.artists);

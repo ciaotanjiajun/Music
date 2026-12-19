@@ -228,7 +228,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('插件页一级页签：点页签立即同步切换内容与高亮，不依赖 PageView 异步滚动', (tester) async {
+  testWidgets('插件页一级页签：复用二级页签的 TabBarView 横滑过渡', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final api = _SwipeFakeSource();
@@ -261,21 +261,16 @@ void main() {
     expect(tabStyle('发现').fontWeight, FontWeight.w700);
     expect(tabStyle('搜索').fontWeight, FontWeight.w500);
 
-    // 一级页签不再使用 PageView 横滑容器，点击即同步切换。
-    expect(find.byType(PageView), findsNothing);
+    // 一级页签复用小标签页同款 TabBarView（拖动由底层 Listener 统一协调）。
+    expect(find.byType(TabBarView), findsOneWidget);
+
     await tester.tap(find.descendant(
       of: find.byType(PageTabs),
       matching: find.text('搜索'),
     ));
-    await tester.pump();
-    expect(find.text('搜索歌曲'), findsOneWidget);
-    expect(find.text('搜索歌曲').hitTestable(), findsOneWidget);
-    // 旧页立即失去点击能力，但在 240ms 过渡里继续淡出。
-    expect(find.text('每日推荐').hitTestable(), findsNothing);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('每日推荐'), findsOneWidget);
     await tester.pumpAndSettle();
-    expect(find.text('每日推荐'), findsNothing);
+    expect(find.text('搜索歌曲').hitTestable(), findsOneWidget);
+    expect(find.text('每日推荐').hitTestable(), findsNothing);
     expect(tabStyle('搜索').fontWeight, FontWeight.w700);
     expect(tabStyle('发现').fontWeight, FontWeight.w500);
 
@@ -283,12 +278,9 @@ void main() {
       of: find.byType(PageTabs),
       matching: find.text('发现'),
     ));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('每日推荐').hitTestable(), findsOneWidget);
     expect(find.text('搜索歌曲').hitTestable(), findsNothing);
-    await tester.pumpAndSettle();
-    expect(find.text('每日推荐'), findsOneWidget);
-    expect(find.text('搜索歌曲'), findsNothing);
     expect(tabStyle('发现').fontWeight, FontWeight.w700);
     expect(tester.takeException(), isNull);
   });

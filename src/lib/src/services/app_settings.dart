@@ -40,6 +40,8 @@ class AppSettings extends ChangeNotifier {
   static const _kLocalSearchHistory = 'app_local_search_history';
   static const _kMixAudio = 'app_mix_audio';
   static const _kUpdateChannel = 'app_update_channel';
+  static const _kAudioCacheEnabled = 'app_audio_cache_enabled';
+  static const _kAudioCacheLimitMb = 'app_audio_cache_limit_mb';
 
   /// 更新渠道取值：稳定版只认正式 Release；测试版同时接收 Pre-release。
   static const String updateChannelStable = 'stable';
@@ -70,6 +72,8 @@ class AppSettings extends ChangeNotifier {
   bool _mixAudio = false;
   String _updateChannel =
       AppVersion.isDebug ? updateChannelBeta : updateChannelStable;
+  bool _audioCacheEnabled = true;
+  int _audioCacheLimitMb = 2048;
 
   /// 播放音质（码率上限，无损 = 999000）。
   int get qualityBr => _qualityBr;
@@ -149,6 +153,12 @@ class AppSettings extends ChangeNotifier {
 
   bool get isBetaUpdateChannel => updateChannel == updateChannelBeta;
 
+  /// 在线歌曲自动缓存：边播边在后台存一份到本地，下次播放秒开。
+  bool get audioCacheEnabled => _audioCacheEnabled;
+
+  /// 自动缓存容量上限（MB），默认 2048；超出按最近最少使用淘汰。
+  int get audioCacheLimitMb => _audioCacheLimitMb;
+
   Future<void> load() async {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
@@ -184,6 +194,8 @@ class AppSettings extends ChangeNotifier {
         : updateChannelStable;
     _localSearchHistory = search_history
         .decodeLocalSearchHistory(p.getString(_kLocalSearchHistory));
+    _audioCacheEnabled = p.getBool(_kAudioCacheEnabled) ?? true;
+    _audioCacheLimitMb = (p.getInt(_kAudioCacheLimitMb) ?? 2048).clamp(128, 16384).toInt();
   }
 
   Future<void> setQualityBr(int v) async {
@@ -328,6 +340,21 @@ class AppSettings extends ChangeNotifier {
     if (_mixAudio == v) return;
     _mixAudio = v;
     await ProfileStore.instance.setBool(_kMixAudio, v);
+    notifyListeners();
+  }
+
+  Future<void> setAudioCacheEnabled(bool v) async {
+    if (_audioCacheEnabled == v) return;
+    _audioCacheEnabled = v;
+    await ProfileStore.instance.setBool(_kAudioCacheEnabled, v);
+    notifyListeners();
+  }
+
+  Future<void> setAudioCacheLimitMb(int v) async {
+    final next = v.clamp(128, 16384).toInt();
+    if (_audioCacheLimitMb == next) return;
+    _audioCacheLimitMb = next;
+    await ProfileStore.instance.setInt(_kAudioCacheLimitMb, next);
     notifyListeners();
   }
 

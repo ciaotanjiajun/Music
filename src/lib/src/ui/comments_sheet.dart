@@ -307,7 +307,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
       await Clipboard.setData(ClipboardData(text: c.content));
       if (mounted) _showFeedback('已复制评论内容');
     } else if (action == 'share') {
-      final text = '《${widget.title}》 - ${c.nickname}：${c.content}';
+      final text = '「${widget.title}」 · ${c.nickname}：${c.content}';
       var shared = false;
       if (Platform.isAndroid) {
         try {

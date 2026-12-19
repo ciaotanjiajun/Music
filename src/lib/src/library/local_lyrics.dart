@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'lyric_file.dart';
+import 'encrypted_audio.dart';
 import 'tag_reader.dart';
 
 class LocalLyrics {
@@ -43,13 +44,7 @@ class LocalLyrics {
       }
     }
     if (text.trim().isEmpty) text = _readSidecar(audioPath);
-    if (text.trim().isEmpty) {
-      try {
-        text = (await AudioTagReader.read(audioPath)).lyrics;
-      } catch (_) {
-        text = '';
-      }
-    }
+    if (text.trim().isEmpty) text = await _readEmbedded(audioPath);
     _remember(key, text);
     return text;
   }
@@ -57,8 +52,18 @@ class LocalLyrics {
   /// 只取内嵌歌词，忽略外部 / 同名 `.lrc`（自检与「查看文件里到底写了什么」时用）。
   static Future<String> loadEmbedded(String audioPath) async {
     if (audioPath.isEmpty) return '';
+    return _readEmbedded(audioPath);
+  }
+
+  /// 加密格式先经统一解码缓存拿到普通音频，再读内嵌歌词。
+  static Future<String> _readEmbedded(String audioPath) async {
     try {
-      return (await AudioTagReader.read(audioPath)).lyrics;
+      var path = audioPath;
+      if (EncryptedAudio.isEncryptedExtension(audioPath) &&
+          EncryptedAudio.playbackCacheDir.isNotEmpty) {
+        path = await EncryptedAudio.resolveForPlayback(audioPath);
+      }
+      return (await AudioTagReader.read(path)).lyrics;
     } catch (_) {
       return '';
     }

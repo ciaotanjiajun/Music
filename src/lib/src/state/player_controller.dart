@@ -15,6 +15,8 @@ import '../framework/source/music_source.dart';
 import '../services/app_settings.dart';
 import '../framework/source/source_exception.dart';
 import '../library/ab_repeat.dart';
+import '../library/encrypted_audio.dart';
+import '../services/audio_cache_service.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
 import '../library/queue_append.dart';
@@ -65,6 +67,12 @@ void _log(String m) {
 }
 
 /// 播放队列与播放控制。
+class _ResolvedOnlineStream {
+  const _ResolvedOnlineStream(this.br, this.stream);
+  final int br;
+  final SourceStream stream;
+}
+
 class PlayerController extends ChangeNotifier {
   final MusicSource api;
 
@@ -1253,7 +1261,7 @@ class PlayerController extends ChangeNotifier {
 
   /// 按优先级依次尝试清晰度：非会员把无损自动降一档到极高 320K；
   /// 某一档拿不到地址时再按 320K→192K→128K 逐级向下，而不是直接掉到标准。
-  Future<SourceStream?> _resolveStreamOnline(
+  Future<_ResolvedOnlineStream?> _resolveStreamOnline(
       Song song, MusicSource source, int epoch) async {
     final qualities = qualityFallbackOrder(
       AppSettings.instance.qualityBr,
@@ -1263,7 +1271,20 @@ class PlayerController extends ChangeNotifier {
       final urls = await source.songUrls([song.id], br: br);
       if (epoch != _playEpoch) return null;
       final s = urls[song.id];
-      if (s != null && s.url.isNotEmpty) return s;
+      if (s != null && s.url.isNotEmpty) return _ResolvedOnlineStream(br, s);
+    }
+    return null;
+  }
+
+  AudioCacheHit? _lookupAudioCache(Song song) {
+    if (!AppSettings.instance.audioCacheEnabled) return null;
+    final qualities = qualityFallbackOrder(
+      AppSettings.instance.qualityBr,
+      isVip: _isVip(),
+    );
+    for (final br in qualities) {
+      final hit = AudioCacheService.instance.lookup(song, br);
+      if (hit != null) return hit;
     }
     return null;
   }
@@ -1307,7 +1328,21 @@ class PlayerController extends ChangeNotifier {
       if (song.filePath != null) {
         _skipCount = 0;
         _retriedOnce = false;
-        await _player.setUrl(Uri.file(song.filePath!).toString(), headers: {});
+        var playPath = song.filePath!;
+        if (EncryptedAudio.isEncryptedExtension(playPath)) {
+          try {
+            playPath = await EncryptedAudio.resolveForPlayback(playPath);
+          } catch (e) {
+            _log('play: decrypt failed $playPath -> $e');
+            if (epoch != _playEpoch) return;
+            error = '「${song.name}」无法解密播放：$e';
+            notifyListeners();
+            return;
+          }
+          if (epoch != _playEpoch) return;
+          _log('play: decrypted to $playPath');
+        }
+        await _player.setUrl(Uri.file(playPath).toString(), headers: {});
         if (epoch != _playEpoch) return;
         await _player.setSpeed(_playbackSpeed); // 新装载媒体后重申倍速
         // 媒体已装好，再把均衡器滤镜重申一遍：启动时恢复的滤镜发生在播放器创建前，
@@ -1328,11 +1363,37 @@ class PlayerController extends ChangeNotifier {
         return;
       }
       final source = _apiFor(song);
+      // 自动缓存命中：直接本地秒开，不请求在线地址。
+      final cacheHit = _lookupAudioCache(song);
+      if (cacheHit != null) {
+        try {
+          _skipCount = 0;
+          _retriedOnce = false;
+          _log('play: cache hit -> ${cacheHit.path}');
+          await _player.setUrl(Uri.file(cacheHit.path).toString(), headers: {});
+          if (epoch != _playEpoch) return;
+          await _player.setSpeed(_playbackSpeed);
+          if (_eqEnabled && !isFlatEq(_eqGains)) await _applyEqualizer();
+          _loadingMedia = false;
+          _beginPlayback(song: song, epoch: epoch);
+          _startFadeIn();
+          _smtcAnnounce(song);
+          _log('play: started (cache)');
+          notifyListeners();
+          unawaited(_ensurePreloaded());
+          return;
+        } catch (e) {
+          _log('play: cache file unplayable -> $e');
+          AudioCacheService.instance.removeByKey(cacheHit.key);
+          if (epoch != _playEpoch) return;
+        }
+      }
       // 有地址就直接交给播放器装载：不再先用 Dart HTTP 预探测。
       // 预探测既多一轮网络往返，1500ms 超时在移动网络下还会把完全可播的歌误判成坏链。
       // 地址真失效时 setUrl 会抛错，由下面的重试逻辑换新地址。
-      final stream = await _resolveStreamOnline(song, source, epoch);
+      final resolved = await _resolveStreamOnline(song, source, epoch);
       if (epoch != _playEpoch) return;
+      final stream = resolved?.stream;
       if (stream == null) {
         _log('play: no playable url, skip/error');
         _skipCount++;
@@ -1354,9 +1415,9 @@ class PlayerController extends ChangeNotifier {
         // 「未登录」，会把人赶去重扫码（本地播放其实完好无损）。
         final hasSession = source.hasSession;
         error = loggedIn
-            ? '《${song.name}》暂时无法播放（无版权或需要会员）'
+            ? '「${song.name}」暂时无法播放（无版权或需要会员）'
             : hasSession
-                ? '《${song.name}》需要联网确认账号后才能播放；本地曲库不受影响'
+                ? '「${song.name}」需要联网确认账号后才能播放；本地曲库不受影响'
                 : '未登录只能播放少部分歌曲，登录后可正常播放';
         notifyListeners();
         return;
@@ -1375,6 +1436,13 @@ class PlayerController extends ChangeNotifier {
       _startFadeIn();
       _smtcAnnounce(song);
       _log('play: started (net)');
+      // 边播边缓存：不阻塞首播，后台写好 .part 再原子改名。
+      AudioCacheService.instance.cacheSong(
+        song: song,
+        br: resolved!.br,
+        url: stream.url,
+        headers: stream.headers,
+      );
       unawaited(_ensurePreloaded()); // 后台预载下一首（取流 + 装载），切歌更快
     } on SourceException catch (e) {
       _log('play: SourceException $e');
@@ -1693,18 +1761,36 @@ class PlayerController extends ChangeNotifier {
       _preloadLevel = 0.0;
       if (gen != _loadGen) return;
       if (song.filePath != null) {
-        await target.setUrl(Uri.file(song.filePath!).toString(), headers: {});
-      } else {
-        final source = _apiFor(song);
-        final stream = await _resolveStreamOnline(song, source, _playEpoch);
-        if (gen != _loadGen) return;
-        if (stream == null) {
-          _preloadReady = false;
-          _preloadForIndex = -2;
-          _preloadForId = -2;
-          return; // 无版权/需会员：不预载，交回常规切歌处理
+        var playPath = song.filePath!;
+        if (EncryptedAudio.isEncryptedExtension(playPath)) {
+          playPath = await EncryptedAudio.resolveForPlayback(playPath);
+          if (gen != _loadGen) return;
         }
-        await target.setUrl(stream.url, headers: stream.headers);
+        await target.setUrl(Uri.file(playPath).toString(), headers: {});
+      } else {
+        final hit = _lookupAudioCache(song);
+        if (hit != null) {
+          await target.setUrl(Uri.file(hit.path).toString(), headers: {});
+        } else {
+          final source = _apiFor(song);
+          final resolved = await _resolveStreamOnline(song, source, _playEpoch);
+          if (gen != _loadGen) return;
+          if (resolved == null) {
+            _preloadReady = false;
+            _preloadForIndex = -2;
+            _preloadForId = -2;
+            return; // 无版权/需会员：不预载，交回常规切歌处理
+          }
+          await target.setUrl(resolved.stream.url,
+              headers: resolved.stream.headers);
+          // 预载下一首时也顺手缓存，无缝接棒后不漏掉自动缓存。
+          AudioCacheService.instance.cacheSong(
+            song: song,
+            br: resolved.br,
+            url: resolved.stream.url,
+            headers: resolved.stream.headers,
+          );
+        }
       }
       if (gen != _loadGen) return;
       await target.setVolume(0.0); // 装入后再静音一次（setUrl 可能重置音量）

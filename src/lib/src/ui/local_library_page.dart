@@ -42,7 +42,10 @@ import 'tick.dart';
 /// 没有标签/封面/专辑/艺术家维度。现在数据来自 [LibraryService]：
 /// 增量索引 + 真标签 + 内嵌封面 + 四维浏览，断网与无插件时完全可用。
 class LocalLibraryPage extends StatefulWidget {
-  const LocalLibraryPage({super.key});
+  const LocalLibraryPage({super.key, this.swipeHandle});
+
+  /// 与首页共享的内部页签位置快照（首页据此判断横滑是否已到边界）。
+  final SwipeEdgeHandle? swipeHandle;
 
   @override
   State<LocalLibraryPage> createState() => _LocalLibraryPageState();
@@ -456,6 +459,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
             !(_lib.scanning && _lib.scanTotal > 0);
         final canSwipeTabs =
             _booted && _folder == null && !searching && !_selection.active;
+        widget.swipeHandle?.update(
+          index: _tab,
+          length: 6,
+          active: canSwipeTabs,
+        );
         Widget? overlay;
         if (!_booted) {
           overlay = const Center(child: CircularProgressIndicator());
