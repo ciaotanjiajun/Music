@@ -403,6 +403,56 @@ class SourcePodcastShow {
       );
 }
 
+/// 在线 MV 详情（含可直接播放的 mp4 地址）。
+class SourceMv {
+  const SourceMv({
+    this.id = 0,
+    this.name = '',
+    this.artistName = '',
+    this.artistId = 0,
+    this.coverUrl = '',
+    this.durationMs = 0,
+    this.playCount = 0,
+    this.publishTime = '',
+    this.url = '',
+    this.urls = const {},
+  });
+
+  final int id;
+  final String name;
+  final String artistName;
+  final int artistId;
+  final String coverUrl;
+  final int durationMs;
+  final int playCount;
+  final String publishTime;
+  final String url;
+  final Map<String, String> urls;
+
+  factory SourceMv.fromJson(Map<String, dynamic> json) {
+    final rawUrls = json['urls'];
+    final urls = <String, String>{};
+    if (rawUrls is Map) {
+      rawUrls.forEach((k, v) {
+        final s = (v ?? '').toString();
+        if (s.isNotEmpty) urls[k.toString()] = s;
+      });
+    }
+    return SourceMv(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: (json['name'] ?? '').toString(),
+      artistName: (json['artistName'] ?? '').toString(),
+      artistId: (json['artistId'] as num?)?.toInt() ?? 0,
+      coverUrl: (json['coverUrl'] ?? '').toString(),
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      playCount: (json['playCount'] as num?)?.toInt() ?? 0,
+      publishTime: (json['publishTime'] ?? '').toString(),
+      url: (json['url'] ?? '').toString(),
+      urls: urls,
+    );
+  }
+}
+
 /// 一个在线音乐源必须提供的能力。
 ///
 /// 界面只依赖这个接口，不认识任何具体实现与上游协议；
@@ -429,6 +479,21 @@ abstract interface class MusicSource {
     int limit = 30,
     int offset = 0,
   });
+
+  Future<SourcePage<SourceArtist>> searchArtists(
+    String keyword, {
+    int limit = 30,
+    int offset = 0,
+  });
+
+  Future<SourcePage<SourceUserInfo>> searchUsers(
+    String keyword, {
+    int limit = 30,
+    int offset = 0,
+  });
+
+  /// 取 MV 详情与可播放 mp4 直链；无 MV 时抛异常。
+  Future<SourceMv> mvDetail(int id);
 
   Future<List<Song>> dailySongs();
 

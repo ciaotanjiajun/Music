@@ -21,6 +21,7 @@ import 'local_album_page.dart';
 import 'local_artist_page.dart';
 import 'lyric_file_sheet.dart';
 import 'lyric_offset_sheet.dart';
+import 'mv_player.dart';
 import 'track_info_sheet.dart';
 
 /// 「我喜欢的音乐」特殊歌单判定（与歌单页同口径）。
@@ -70,6 +71,15 @@ void showSongActions(BuildContext context, Song song,
                   maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
             const Divider(height: 1),
+            if (song.mvId > 0)
+              ListTile(
+                leading: const Icon(Icons.smart_display_rounded),
+                title: const Text('观看 MV'),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  playSongMv(context, song);
+                },
+              ),
             if (includeAddToPlaylist)
               ListTile(
                 leading: const Icon(Icons.playlist_add_rounded),

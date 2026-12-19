@@ -137,23 +137,35 @@ class HttpFileDownloader {
     final uri = Uri.parse(url.trim());
     final fileName = downloadFileName(stem: stem, extension: extension);
     final dir = Directory(directory);
-    await dir.create(recursive: true);
+    try {
+      await dir.create(recursive: true);
+    } on FileSystemException catch (e) {
+      throw DownloadException(
+        '无法创建下载目录 | ${e.osError?.message ?? e.message}',
+      );
+    }
     final sep = Platform.pathSeparator;
     final trimmedDir = dir.path.replaceAll(RegExp(r'[\\/]+$'), '');
     final finalPath =
         trimmedDir.isEmpty ? fileName : '$trimmedDir$sep$fileName';
     final finalFile = File(finalPath);
 
-    if (await finalFile.exists()) {
-      final existingBytes = await finalFile.length();
-      if (existingBytes > 0) {
-        return DownloadOutcome(
-          path: finalPath,
-          bytes: existingBytes,
-          skippedExisting: true,
-        );
+    try {
+      if (await finalFile.exists()) {
+        final existingBytes = await finalFile.length();
+        if (existingBytes > 0) {
+          return DownloadOutcome(
+            path: finalPath,
+            bytes: existingBytes,
+            skippedExisting: true,
+          );
+        }
+        await finalFile.delete();
       }
-      await finalFile.delete();
+    } on FileSystemException catch (e) {
+      throw DownloadException(
+        '写入文件失败 | ${e.osError?.message ?? e.message}',
+      );
     }
 
     final partFile = File(partialPathFor(finalPath));

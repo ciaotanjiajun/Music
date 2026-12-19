@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../framework/source/music_source.dart';
 import '../library/download_http.dart';
@@ -36,7 +37,8 @@ class DownloadTask {
       status == DownloadStatus.error || status == DownloadStatus.canceled;
 }
 
-/// 下载管理：把在线歌曲保存到本地目录（默认「用户\音乐\音乐下载」，
+/// 下载管理：把在线歌曲保存到本地目录（桌面默认「用户\音乐\音乐下载」，
+/// Android 默认应用专属外部目录 Android/data/<包名>/files/Music/音乐下载），
 /// 该目录在本地曲库默认扫描范围内，下载完成自动出现在本地曲库）。
 ///
 /// 续91：底层走 [HttpFileDownloader]（`.part` 原子落盘、四道超时、取消、
@@ -64,9 +66,44 @@ class DownloadManager extends ChangeNotifier {
     return [home, 'Music', '音乐下载'].join(sep);
   }
 
+  /// 当前平台默认下载目录。
+  ///
+  /// Android 的 HOME / 当前目录不是可写目录，必须走 path_provider 的应用专属
+  /// 外部目录（无需存储写权限）；桌面仍沿用 `[defaultDir]`。
+  static Future<String> resolveDefaultDir() async {
+    final sep = Platform.pathSeparator;
+    if (Platform.isAndroid) {
+      try {
+        final ext = await getExternalStorageDirectory();
+        if (ext != null && ext.path.isNotEmpty) {
+          return [ext.path, 'Music', '音乐下载'].join(sep);
+        }
+      } catch (_) {}
+      try {
+        final docs = await getApplicationDocumentsDirectory();
+        if (docs.path.isNotEmpty) {
+          return [docs.path, '音乐下载'].join(sep);
+        }
+      } catch (_) {}
+    }
+    return defaultDir();
+  }
+
   Future<void> init() async {
     final prefs = ProfileStore.instance;
-    _dir = prefs.getString(_prefsKey) ?? defaultDir();
+    final saved = prefs.getString(_prefsKey)?.trim();
+    final resolvedDefault = await resolveDefaultDir();
+    final legacy = defaultDir();
+    var target = (saved == null || saved.isEmpty) ? resolvedDefault : saved;
+    // Android 旧版本把 HOME/当前目录拼成不可写路径（如 /Music/音乐下载），
+    // 历史保存值直接迁移到新的应用专属目录。
+    if (Platform.isAndroid && target == legacy) {
+      target = resolvedDefault;
+    }
+    _dir = target;
+    if (saved != target) {
+      await prefs.setString(_prefsKey, target);
+    }
     notifyListeners();
   }
 

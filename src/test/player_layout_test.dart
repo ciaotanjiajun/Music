@@ -651,6 +651,8 @@ void main() {
     );
     player.queue = const [song];
     player.index = 0;
+    await AppSettings.instance.setShowTranslation(false);
+    await AppSettings.instance.setShowRomaji(false);
 
     await tester.pumpWidget(MultiProvider(
       providers: [
@@ -679,9 +681,8 @@ void main() {
 
     expect(find.byTooltip('返回播放页'), findsOneWidget);
     expect(find.text('初めてのルーブルは'), findsOneWidget);
-    // 默认显示译文，不显示罗马音；官方样式为单颗「译/音」胶囊，
-    // 胶囊内只有当前选中的「译」或「音」单独高亮。
-    expect(find.text('第一次去卢浮宫时'), findsOneWidget);
+    // 默认所有副行效果关闭：译文 / 罗马音都不显示，胶囊两项均不高亮。
+    expect(find.text('第一次去卢浮宫时'), findsNothing);
     expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
     expect(find.byKey(const ValueKey('lyrics-yinyi-toggle')), findsOneWidget);
     expect(find.byKey(const ValueKey('lyrics-translation-toggle')), findsNothing);
@@ -691,6 +692,15 @@ void main() {
       return (box.decoration as BoxDecoration?)?.color;
     }
 
+    expect(pillBg('lyrics-yinyi-toggle-translation'), Colors.transparent);
+    expect(pillBg('lyrics-yinyi-toggle-romaji'), Colors.transparent);
+
+    // 点「译」开启译文：官方样式为单颗「译/音」胶囊，仅当前项高亮。
+    await tester.tap(
+        find.byKey(const ValueKey('lyrics-yinyi-toggle-translation')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('第一次去卢浮宫时'), findsOneWidget);
+    expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
     expect(pillBg('lyrics-yinyi-toggle-translation'), isNot(Colors.transparent));
     expect(pillBg('lyrics-yinyi-toggle-romaji'), Colors.transparent);
 

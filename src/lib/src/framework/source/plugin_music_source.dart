@@ -108,6 +108,44 @@ class PluginMusicSource implements MusicSource {
   }
 
   @override
+  Future<SourcePage<SourceArtist>> searchArtists(String keyword,
+      {int limit = 30, int offset = 0}) async {
+    final r = _asMap(await _call(
+        'search.artists', {'q': keyword, 'limit': limit, 'offset': offset}));
+    return SourcePage<SourceArtist>(
+      items: [
+        for (final m in _asMapList(r['items'])) SourceArtist.fromJson(m),
+      ],
+      total: (r['total'] as num?)?.toInt() ?? 0,
+      hasMore: r['hasMore'] == true,
+    );
+  }
+
+  @override
+  Future<SourcePage<SourceUserInfo>> searchUsers(String keyword,
+      {int limit = 30, int offset = 0}) async {
+    final r = _asMap(await _call(
+        'search.users', {'q': keyword, 'limit': limit, 'offset': offset}));
+    return SourcePage<SourceUserInfo>(
+      items: [
+        for (final m in _asMapList(r['items'])) SourceUserInfo.fromJson(m),
+      ],
+      total: (r['total'] as num?)?.toInt() ?? 0,
+      hasMore: r['hasMore'] == true,
+    );
+  }
+
+  @override
+  Future<SourceMv> mvDetail(int id) async {
+    final r = _asMap(await _call('mv.detail', {'id': id}));
+    final mv = SourceMv.fromJson(r);
+    if (mv.url.isEmpty) {
+      throw Exception('该歌曲暂无可用 MV');
+    }
+    return mv;
+  }
+
+  @override
   Future<List<Song>> dailySongs() async =>
       _songs(await _call('recommend.daily'), sourceId: manifestId);
 

@@ -29,6 +29,7 @@ class MainActivity : FlutterActivity() {
     private var pendingDirectoryResult: MethodChannel.Result? = null
     private var pendingPluginFileResult: MethodChannel.Result? = null
     private var pendingSleepMicResult: MethodChannel.Result? = null
+    private var pendingMvResult: MethodChannel.Result? = null
     private var pendingInstallPath: String? = null
     private var channel: MethodChannel? = null
 
@@ -63,6 +64,8 @@ class MainActivity : FlutterActivity() {
         pendingPluginFileResult = null
         pendingSleepMicResult?.success(false)
         pendingSleepMicResult = null
+        pendingMvResult?.success(false)
+        pendingMvResult = null
         SleepSoundMonitor.stop()
         pendingInstallPath = null
         super.onDestroy()
@@ -75,6 +78,11 @@ class MainActivity : FlutterActivity() {
             "pickDirectory" -> pickDirectory(result)
             "pickPluginFile" -> pickPluginFile(result)
             "openUrl" -> openUrl(call.argument<String>("url") ?: "", result)
+            "openMv" -> openMv(
+                call.argument<String>("url") ?: "",
+                call.argument<String>("title") ?: "",
+                result
+            )
             "shareText" -> shareText(call.argument<String>("text") ?: "", result)
             "installApk" -> installApk(call.argument<String>("path") ?: "", result)
 
@@ -320,6 +328,27 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // 打开全屏原生 MV 播放页；关闭返回后回调结果，便于 Dart 恢复原歌曲播放。
+    private fun openMv(url: String, title: String, result: MethodChannel.Result) {
+        if (url.isBlank()) {
+            result.success(false)
+            return
+        }
+        pendingMvResult?.success(false)
+        pendingMvResult = result
+        try {
+            val intent = Intent(this, MvActivity::class.java).apply {
+                putExtra(MvActivity.EXTRA_URL, url)
+                putExtra(MvActivity.EXTRA_TITLE, title)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_MV_PLAYER)
+        } catch (_: Throwable) {
+            pendingMvResult = null
+            result.success(false)
+        }
+    }
+
     // 调起系统分享面板（评论长按菜单的「分享」）。
     private fun shareText(text: String, result: MethodChannel.Result) {
         if (text.isBlank()) {
@@ -484,6 +513,10 @@ class MainActivity : FlutterActivity() {
             ) {
                 launchApkInstaller(path)
             }
+        } else if (requestCode == REQUEST_MV_PLAYER) {
+            val result = pendingMvResult
+            pendingMvResult = null
+            result?.success(true)
         }
     }
 
@@ -511,5 +544,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_INSTALL_PERMISSION = 9005
         private const val REQUEST_PLUGIN_FILE = 9006
         private const val REQUEST_SLEEP_MIC_PERMISSION = 9007
+        private const val REQUEST_MV_PLAYER = 9008
     }
 }

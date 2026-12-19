@@ -48,31 +48,31 @@ class AppSettings extends ChangeNotifier {
   static const String updateChannelBeta = 'beta';
 
   int _qualityBr = 320000;
-  bool _smartFade = true;
+  bool _smartFade = false;
   bool _fadeInOut = false;
   int _fadeDurationSeconds = 6;
-  bool _showTranslation = true;
+  bool _showTranslation = false;
   bool _showRomaji = false;
   double _lyricFontSize = kLyricFontSizeDefault;
   bool _floatLyric = false;
   int _floatStyle = 1;
   double _floatFontSize = 22;
-  bool _floatShowSub = true;
+  bool _floatShowSub = false;
   double _floatOpacity = 1.0;
-  bool _floatOnTop = true;
+  bool _floatOnTop = false;
   int _floatWeight = 2;
   bool _floatLocked = false;
   int? _floatPosX;
   int? _floatPosY;
-  bool _monet = true;
+  bool _monet = false;
   String _coverStyle = 'square';
-  bool _coverSpin = true;
-  bool _closeToTray = true;
+  bool _coverSpin = false;
+  bool _closeToTray = false;
   List<String> _localSearchHistory = const <String>[];
   bool _mixAudio = false;
   String _updateChannel =
       AppVersion.isDebug ? updateChannelBeta : updateChannelStable;
-  bool _audioCacheEnabled = true;
+  bool _audioCacheEnabled = false;
   int _audioCacheLimitMb = 2048;
 
   /// 播放音质（码率上限，无损 = 999000）。
@@ -162,30 +162,30 @@ class AppSettings extends ChangeNotifier {
   Future<void> load() async {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
-    _smartFade = p.getBool(_kSmartFade) ?? true;
+    _smartFade = p.getBool(_kSmartFade) ?? false;
     _fadeInOut = p.getBool(_kFadeInOut) ?? false;
     // 旧版本允许两者同时打开；升级后统一按互斥处理，保留更完整的智能过渡。
     if (_smartFade && _fadeInOut) _fadeInOut = false;
     _fadeDurationSeconds = (p.getInt(_kFadeDuration) ?? 6).clamp(1, 12).toInt();
     // 官方行为：歌词译文与罗马音二选一，不同时显示。旧缓存若两者皆开，保留译文。
-    _showTranslation = p.getBool(_kShowTranslation) ?? true;
+    _showTranslation = p.getBool(_kShowTranslation) ?? false;
     _showRomaji = p.getBool(_kShowRomaji) ?? false;
     if (_showTranslation && _showRomaji) _showRomaji = false;
     _lyricFontSize = normalizeLyricFontSize(p.getDouble(_kLyricFontSize));
     _floatLyric = p.getBool(_kFloatLyric) ?? false;
     _floatStyle = p.getInt(_kFloatStyle) ?? 1;
     _floatFontSize = p.getDouble(_kFloatFontSize) ?? 22;
-    _floatShowSub = p.getBool(_kFloatShowSub) ?? true;
+    _floatShowSub = p.getBool(_kFloatShowSub) ?? false;
     _floatOpacity = p.getDouble(_kFloatOpacity) ?? 1.0;
-    _floatOnTop = p.getBool(_kFloatOnTop) ?? true;
+    _floatOnTop = p.getBool(_kFloatOnTop) ?? false;
     _floatWeight = p.getInt(_kFloatWeight) ?? 2;
     _floatLocked = p.getBool(_kFloatLocked) ?? false;
     _floatPosX = p.getInt(_kFloatX);
     _floatPosY = p.getInt(_kFloatY);
-    _monet = p.getBool(_kMonet) ?? true;
+    _monet = p.getBool(_kMonet) ?? false;
     _coverStyle = p.getString(_kCoverStyle) ?? 'square';
-    _coverSpin = p.getBool(_kCoverSpin) ?? true;
-    _closeToTray = p.getBool(_kCloseToTray) ?? true;
+    _coverSpin = p.getBool(_kCoverSpin) ?? false;
+    _closeToTray = p.getBool(_kCloseToTray) ?? false;
     _mixAudio = p.getBool(_kMixAudio) ?? false;
     final savedChannel = p.getString(_kUpdateChannel);
     _updateChannel = savedChannel == updateChannelBeta ||
@@ -194,7 +194,7 @@ class AppSettings extends ChangeNotifier {
         : updateChannelStable;
     _localSearchHistory = search_history
         .decodeLocalSearchHistory(p.getString(_kLocalSearchHistory));
-    _audioCacheEnabled = p.getBool(_kAudioCacheEnabled) ?? true;
+    _audioCacheEnabled = p.getBool(_kAudioCacheEnabled) ?? false;
     _audioCacheLimitMb = (p.getInt(_kAudioCacheLimitMb) ?? 2048).clamp(128, 16384).toInt();
   }
 

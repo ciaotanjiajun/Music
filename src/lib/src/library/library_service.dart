@@ -41,6 +41,7 @@ class LibraryService extends ChangeNotifier {
 
   final Map<String, LocalTrack> _tracks = <String, LocalTrack>{};
   final List<String> _customRoots = <String>[];
+  final List<String> _platformRoots = <String>[];
 
   bool _loaded = false;
   bool _scanning = false;
@@ -143,12 +144,42 @@ class LibraryService extends ChangeNotifier {
     startWatching();
   }
 
-  /// 参与扫描的根目录：自定义优先，其后是各平台默认目录。
-  List<String> get roots => <String>[
-        ..._customRoots,
-        ...defaultRoots().where((d) => !_customRoots.any(
-            (c) => c.toLowerCase() == d.toLowerCase())),
-      ];
+  /// 平台内部扫描根（如 Android 下载目录）：只参与扫描，不写入用户自定义列表。
+  void addPlatformRoot(String path) {
+    final p = path.trim();
+    if (p.isEmpty) return;
+    if (_platformRoots.any((e) => e.toLowerCase() == p.toLowerCase())) return;
+    _platformRoots.add(p);
+    if (_loaded) {
+      unawaited(scan());
+      startWatching();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// 参与扫描的根目录：自定义优先，其后是平台内部目录与各平台默认目录。
+  List<String> get roots {
+    final out = <String>[];
+    final seen = <String>{};
+    void add(String p) {
+      if (p.isEmpty) return;
+      final key = p.toLowerCase();
+      if (!seen.add(key)) return;
+      out.add(p);
+    }
+
+    for (final p in _customRoots) {
+      add(p);
+    }
+    for (final p in _platformRoots) {
+      add(p);
+    }
+    for (final p in defaultRoots()) {
+      add(p);
+    }
+    return out;
+  }
 
   /// 平台默认目录。
   ///
