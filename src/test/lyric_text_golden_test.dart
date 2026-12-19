@@ -84,6 +84,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('可选字重/颜色覆盖：播放页单行歌词条使用 w500', (tester) async {
+    await tester.pumpWidget(_harness([
+      const LyricText(
+        text: '单行歌词条',
+        active: true,
+        progress: 0.5,
+        baseSize: 15,
+        activeSize: 16,
+        activeWeight: FontWeight.w500,
+        brightColor: Colors.white,
+        dimColor: Color(0xB8FFFFFF),
+      ),
+    ]));
+    await tester.pumpAndSettle();
+    final style = tester
+        .widget<AnimatedDefaultTextStyle>(find.descendant(
+          of: find.byType(LyricText),
+          matching: find.byType(AnimatedDefaultTextStyle),
+        ))
+        .style;
+    expect(style.fontSize, 16);
+    expect(style.fontWeight, FontWeight.w500);
+  });
+
   testWidgets('进度越界不抛异常（会被 clamp）', (tester) async {
     await tester.pumpWidget(_harness([
       const LyricText(text: '进度为负', active: true, progress: -0.4),

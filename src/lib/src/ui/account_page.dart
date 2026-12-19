@@ -478,9 +478,18 @@ class _AccountPageState extends State<AccountPage> {
                 if (tappable)
                   Positioned(
                     right: -15,
-                    child: Icon(Icons.chevron_right_rounded,
-                        size: 14,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant),
+                    top: 0,
+                    bottom: 0,
+                    child: Transform.translate(
+                      // Material chevron 字形光学中心略偏上：下移 1dp 对齐汉字视觉中线。
+                      offset: const Offset(0, 1),
+                      child: Center(
+                        child: Icon(Icons.chevron_right_rounded,
+                            size: 14,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
+                    ),
                   ),
               ],
             ),

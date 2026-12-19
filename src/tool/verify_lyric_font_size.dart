@@ -55,8 +55,14 @@ void main() {
   check('active.default', near(activeLyricFontSize(17), 20.0));
   check('active.min', near(activeLyricFontSize(14), 14 * 20 / 17));
   check('active.max', near(activeLyricFontSize(30), 30 * 20 / 17));
-  check('mobile.default', near(mobileActiveLyricFontSize(17), 18.0));
-  check('mobile.min', near(mobileActiveLyricFontSize(14), 14 * 18 / 17));
+  check('mobileStrip.base', kMobileLyricStripBaseFontSize == 15);
+  check('mobileStrip.active', kMobileLyricStripActiveFontSize == 16);
+  check(
+      'mobileStrip.translation', kMobileLyricStripTranslationFontSize == 11.5);
+  check(
+      'mobileStrip.subordinateToTitle',
+      kMobileLyricStripActiveFontSize < 17 &&
+          kMobileLyricStripBaseFontSize < kMobileLyricStripActiveFontSize);
   check('trans.activeDefault',
       near(lyricTranslationFontSize(17, active: true), 13.0));
   check('trans.inactiveDefault',
@@ -85,6 +91,22 @@ void main() {
   check('extent.monotonic', extMonotonic);
   check('extent.fitsActive',
       lyricLineExtent(30) >= activeLyricFontSize(30) * 1.8);
+
+  // ------------------------------------------------ 完整歌词页排版（0.88 权重）
+  check('page.scale', near(kLyricsPageFontScale, 0.88));
+  check('page.baseDefault', near(lyricsPageBaseFontSize(17), 17 * 0.88));
+  check('page.activeDefault', near(lyricsPageActiveFontSize(17), 17.6));
+  check('page.transActiveDefault',
+      near(lyricsPageTranslationFontSize(17, active: true), 11.44));
+  check('page.transInactiveDefault',
+      near(lyricsPageTranslationFontSize(17, active: false), 10.12));
+  check('page.extentDefault', lyricsPageLineExtent(17) == 68);
+  check('page.extentMin', lyricsPageLineExtent(14) == 68);
+  check('page.extentMax', lyricsPageLineExtent(30) == 74);
+  check(
+      'page.smallerThanStrip',
+      lyricsPageBaseFontSize(17) < kLyricFontSizeDefault &&
+          lyricsPageActiveFontSize(17) < activeLyricFontSize(17));
 
   // ------------------------------------------------ 文案与默认判定
   check('label.default', lyricFontSizeLabel(17) == '17 px');

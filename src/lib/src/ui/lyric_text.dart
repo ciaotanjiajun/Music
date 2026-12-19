@@ -15,12 +15,25 @@ class LyricText extends StatelessWidget {
     required this.progress,
     this.activeSize,
     this.baseSize = kLyricFontSizeDefault,
+    this.brightColor,
+    this.dimColor,
+    this.activeWeight = FontWeight.w600,
+    this.baseWeight = FontWeight.w400,
   });
 
   final String text;
   final bool active;
   final double progress;
   final double? activeSize;
+
+  /// 可选的亮/暗歌词色。完整歌词页叠在压暗模糊封面上时固定传白色系，
+  /// 避免浅色主题下 scheme.onSurface 变深色后与暗背景混在一起。
+  final Color? brightColor;
+  final Color? dimColor;
+
+  /// 可选字重：播放页单行歌词条用 w500 更克制，完整歌词页保持 w600/w400。
+  final FontWeight activeWeight;
+  final FontWeight baseWeight;
 
   /// 未唱行字号（基准），默认 17 与历史观感一致；设置页可调 14–30。
   final double baseSize;
@@ -37,12 +50,12 @@ class LyricText extends StatelessWidget {
       height: 1.2,
       // 对齐网易云/QQ音乐：当前行只比邻行略大并加半粗，不再用 25px 特大号
       // + w800 压出过重的视觉重心。
-      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+      fontWeight: active ? activeWeight : baseWeight,
     );
     final scheme = Theme.of(context).colorScheme;
-    final dim = scheme.onSurfaceVariant;
+    final dim = dimColor ?? scheme.onSurfaceVariant;
     // SPlayer 式简洁纯色：已唱亮、未唱暗，无描边。
-    final bright = scheme.onSurface;
+    final bright = brightColor ?? scheme.onSurface;
     // 单层歌词：用 ShaderMask 渐变做「逐句填充」，取代旧的「底色行 + 裁剪填充行」
     // 双层 Stack——双层文字在某些缩放下会错位重影，导致歌词乱码错位。
     Widget line = Text(
