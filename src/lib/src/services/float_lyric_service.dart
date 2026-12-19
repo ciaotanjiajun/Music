@@ -80,6 +80,10 @@ class FloatLyricService extends ChangeNotifier {
     }
     if (c['style'] != s.floatStyle) s.setFloatStyle(c['style']!);
     if (c['weight'] != s.floatWeight) s.setFloatWeight(c['weight']!);
+    if ((c['locked'] == 1) != s.floatLocked) {
+      s.setFloatLocked(c['locked'] == 1);
+      notifyListeners();
+    }
     if (c['x'] != s.floatPosX || c['y'] != s.floatPosY) {
       s.setFloatPos(c['x']!, c['y']!);
     }

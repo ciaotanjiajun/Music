@@ -17,8 +17,7 @@ typedef _WeapiEncryptDart = int Function(Pointer<Utf8> json,
 
 typedef _FloatStartNative = Int32 Function(Int32, Int32, Int32, Int32);
 typedef _FloatStartDart = int Function(int, int, int, int);
-typedef _FloatUpdateNative = Int32 Function(
-    Pointer<Utf8>, Pointer<Utf8>);
+typedef _FloatUpdateNative = Int32 Function(Pointer<Utf8>, Pointer<Utf8>);
 typedef _FloatUpdateDart = int Function(Pointer<Utf8>, Pointer<Utf8>);
 typedef _FloatPosNative = Int32 Function(Int32, Int32);
 typedef _FloatPosDart = int Function(int, int);
@@ -28,14 +27,28 @@ typedef _FloatUpdateExNative = Int32 Function(
     Pointer<Utf8>, Pointer<Utf8>, Float);
 typedef _FloatUpdateExDart = int Function(Pointer<Utf8>, Pointer<Utf8>, double);
 typedef _FloatSetConfigNative = Int32 Function(
-    Int32, Int32, Int32, Int32, Int32, Int32);
-typedef _FloatSetConfigDart = int Function(int, int, int, int, int, int);
+    Int32, Int32, Int32, Int32, Int32, Int32, Int32);
+typedef _FloatSetConfigDart = int Function(int, int, int, int, int, int, int);
 typedef _FloatGetConfigNative = Int32 Function(
-    Pointer<Int32>, Pointer<Int32>, Pointer<Int32>, Pointer<Int32>,
-    Pointer<Int32>, Pointer<Int32>, Pointer<Int32>, Pointer<Int32>);
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>);
 typedef _FloatGetConfigDart = int Function(
-    Pointer<Int32>, Pointer<Int32>, Pointer<Int32>, Pointer<Int32>,
-    Pointer<Int32>, Pointer<Int32>, Pointer<Int32>, Pointer<Int32>);
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Pointer<Int32>);
 typedef _FloatSetColorsNative = Int32 Function(Int32, Int32, Int32);
 typedef _FloatSetColorsDart = int Function(int, int, int);
 
@@ -126,8 +139,9 @@ class RustCore {
     _tried = true;
     try {
       final lib = _open();
-      _weapiEncrypt = lib.lookupFunction<_WeapiEncryptNative, _WeapiEncryptDart>(
-          'weapi_encrypt');
+      _weapiEncrypt =
+          lib.lookupFunction<_WeapiEncryptNative, _WeapiEncryptDart>(
+              'weapi_encrypt');
     } catch (_) {
       _weapiEncrypt = null;
     }
@@ -139,8 +153,8 @@ class RustCore {
           'float_lyric_update');
       _floatSetPos = lib.lookupFunction<_FloatPosNative, _FloatPosDart>(
           'float_lyric_set_pos');
-      _floatStop = lib.lookupFunction<_FloatVoidNative, _FloatVoidDart>(
-          'float_lyric_stop');
+      _floatStop = lib
+          .lookupFunction<_FloatVoidNative, _FloatVoidDart>('float_lyric_stop');
       _floatAlive = lib.lookupFunction<_FloatVoidNative, _FloatVoidDart>(
           'float_lyric_alive');
     } catch (_) {
@@ -182,7 +196,8 @@ class RustCore {
     }
     try {
       final lib = _open();
-      _smtcInit = lib.lookupFunction<_SmtcInitNative, _SmtcInitDart>('smtc_init');
+      _smtcInit =
+          lib.lookupFunction<_SmtcInitNative, _SmtcInitDart>('smtc_init');
       _smtcUpdate =
           lib.lookupFunction<_SmtcUpdateNative, _SmtcUpdateDart>('smtc_update');
       _smtcStatus =
@@ -196,15 +211,17 @@ class RustCore {
     }
     try {
       final lib = _open();
-      _smtcSetThumb = lib.lookupFunction<_SmtcSetThumbNative, _SmtcSetThumbDart>(
-          'smtc_set_thumb');
+      _smtcSetThumb =
+          lib.lookupFunction<_SmtcSetThumbNative, _SmtcSetThumbDart>(
+              'smtc_set_thumb');
     } catch (_) {
       _smtcSetThumb = null;
     }
     try {
       final lib = _open();
-      _winQuietA11y = lib.lookupFunction<_WinQuietA11yNative, _WinQuietA11yDart>(
-          'win_quiet_a11y');
+      _winQuietA11y =
+          lib.lookupFunction<_WinQuietA11yNative, _WinQuietA11yDart>(
+              'win_quiet_a11y');
     } catch (_) {
       _winQuietA11y = null;
     }
@@ -220,18 +237,18 @@ class RustCore {
     }
     try {
       final lib = _open();
-      _shellSingle =
-          lib.lookupFunction<_ShellVoidNative, _ShellVoidDart>('shell_single_instance');
+      _shellSingle = lib.lookupFunction<_ShellVoidNative, _ShellVoidDart>(
+          'shell_single_instance');
       _shellStart =
           lib.lookupFunction<_ShellI32Native, _ShellI32Dart>('shell_start');
       _shellSetCloseToTray = lib.lookupFunction<_ShellI32Native, _ShellI32Dart>(
           'shell_set_close_to_tray');
-      _shellTrayAlive =
-          lib.lookupFunction<_ShellVoidNative, _ShellVoidDart>('shell_tray_alive');
+      _shellTrayAlive = lib
+          .lookupFunction<_ShellVoidNative, _ShellVoidDart>('shell_tray_alive');
       _shellMainVisible = lib.lookupFunction<_ShellVoidNative, _ShellVoidDart>(
           'shell_main_visible');
-      _shellShowMain =
-          lib.lookupFunction<_ShellVoidNative, _ShellVoidDart>('shell_show_main');
+      _shellShowMain = lib
+          .lookupFunction<_ShellVoidNative, _ShellVoidDart>('shell_show_main');
       _shellSetTip =
           lib.lookupFunction<_ShellBufNative, _ShellBufDart>('shell_set_tip');
       _shellTakeOpenPath = lib.lookupFunction<_ShellBufNative, _ShellBufDart>(
@@ -242,13 +259,14 @@ class RustCore {
     }
     try {
       final lib = _open();
-      _smtcTakeAction = lib.lookupFunction<_ShellVoidNative, _ShellVoidDart>(
-          'smtc_take_action');
+      _smtcTakeAction = lib
+          .lookupFunction<_ShellVoidNative, _ShellVoidDart>('smtc_take_action');
       _smtcDiagHwnd =
           lib.lookupFunction<_SmtcHwndNative, _SmtcHwndDart>('smtc_diag_hwnd');
       _smtcLogPath =
           lib.lookupFunction<_ShellBufNative, _ShellBufDart>('smtc_log_path');
-      _smtcDiag = lib.lookupFunction<_SmtcDiagNative, _SmtcDiagDart>('smtc_diag');
+      _smtcDiag =
+          lib.lookupFunction<_SmtcDiagNative, _SmtcDiagDart>('smtc_diag');
     } catch (_) {
       _smtcTakeAction = null;
       _smtcDiag = null;
@@ -295,7 +313,8 @@ class RustCore {
   // ---------------------------------------------------------------- 悬浮歌词窗
 
   /// 创建悬浮歌词窗；x/y 负值表示水平居中、屏幕上方。
-  static bool floatLyricStart({int x = -1, int y = -1, int w = 860, int h = 120}) {
+  static bool floatLyricStart(
+      {int x = -1, int y = -1, int w = 860, int h = 120}) {
     _ensure();
     final fn = _floatStart;
     if (fn == null) return false;
@@ -341,7 +360,7 @@ class RustCore {
     }
   }
 
-  /// 配置悬浮歌词窗：字号 / 透明度(10-100) / 显示译文 / 置顶 / 样式(0单行 1双行 2大字) / 粗细(0-4)。
+  /// 配置悬浮歌词窗：字号 / 透明度(10-100) / 显示译文 / 置顶 / 样式(0单行 1双行 2大字) / 粗细(0-4) / 锁定（鼠标穿透）。
   static void floatLyricSetConfig({
     int fontSize = 22,
     int opacity = 100,
@@ -349,12 +368,14 @@ class RustCore {
     bool onTop = true,
     int style = 1,
     int weight = 2,
+    bool locked = false,
   }) {
     _ensure();
     final fn = _floatSetConfig;
     if (fn == null) return;
     try {
-      fn(fontSize, opacity, showSub ? 1 : 0, onTop ? 1 : 0, style, weight);
+      fn(fontSize, opacity, showSub ? 1 : 0, onTop ? 1 : 0, style, weight,
+          locked ? 1 : 0);
     } catch (_) {}
   }
 
@@ -364,9 +385,10 @@ class RustCore {
     _ensure();
     final fn = _floatGetConfig;
     if (fn == null) return null;
-    final p = calloc<Int32>(8);
+    final p = calloc<Int32>(9);
     try {
-      final alive = fn(p, p + 1, p + 2, p + 3, p + 4, p + 5, p + 6, p + 7);
+      final alive =
+          fn(p, p + 1, p + 2, p + 3, p + 4, p + 5, p + 6, p + 7, p + 8);
       if (alive != 1) return null;
       return {
         'fontSize': p[0],
@@ -375,8 +397,9 @@ class RustCore {
         'onTop': p[3],
         'style': p[4],
         'weight': p[5],
-        'x': p[6],
-        'y': p[7],
+        'locked': p[6],
+        'x': p[7],
+        'y': p[8],
       };
     } catch (_) {
       return null;
@@ -611,7 +634,8 @@ class RustCore {
     _ensure();
     final fn = _shellSetTip;
     if (fn == null || text.isEmpty) return;
-    final bytes = utf8.encode(text.length > 100 ? text.substring(0, 100) : text);
+    final bytes =
+        utf8.encode(text.length > 100 ? text.substring(0, 100) : text);
     final p = malloc<Uint8>(bytes.length + 1);
     try {
       p.asTypedList(bytes.length).setAll(0, bytes);

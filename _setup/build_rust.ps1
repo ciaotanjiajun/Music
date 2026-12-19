@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $crate = Join-Path $root 'src\rust'
-$rust = 'C:\Users\Admin\Downloads\rust'
+$rust = 'C:\Users\Admin\Downloads\rust\1.100.1'
 $lld = Join-Path $rust 'lib\rustlib\x86_64-pc-windows-msvc\bin\gcc-ld\lld-link.exe'
 $stubLibs = Join-Path $crate 'vendor\msvc_stub_libs'
 

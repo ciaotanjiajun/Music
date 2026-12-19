@@ -125,6 +125,7 @@ class WindowsShell extends PlatformShell {
         onTop: onTop,
         style: style,
         weight: weight,
+        locked: locked,
       );
 
   @override

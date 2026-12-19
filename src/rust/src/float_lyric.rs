@@ -353,6 +353,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_TIMER: u32 = 0x0113;
 const TIMER_HOVER: usize = 100;
 const HTCLIENT: LRESULT = 1;
+const HTTRANSPARENT: LRESULT = -1;
 const TME_LEAVE: u32 = 0x00000002;
 const TME_NONCLIENT: u32 = 0x00000010;
 // 整窗是 HTCAPTION（可拖动）→ 鼠标在歌词上时系统发的是非客户区消息
@@ -413,6 +414,7 @@ struct Config {
     base_color: u32,  // 未唱文字色（同步播放页歌词底色）
     hi_color: u32,    // 已唱/卡拉OK 高亮色（同步播放页歌词进度色）
     sub_color: u32,   // 译文色
+    locked: c_int,    // 锁定歌词：0/1（锁定后歌词主体鼠标穿透，仅工具条可点）
 }
 
 static TEXTS: Mutex<Texts> = Mutex::new(Texts {
@@ -429,6 +431,7 @@ static CONFIG: Mutex<Config> = Mutex::new(Config {
     base_color: rgb(85, 85, 95),     // 未唱：干净深灰（浅底可读；深色主题由 set_colors 覆盖为白）
     hi_color: rgb(245, 243, 250),    // 已唱：白（莫奈色由 set_colors 动态覆盖）
     sub_color: rgb(142, 142, 152),   // 译文：中灰
+    locked: 0,
 });
 static PROGRESS: AtomicU32 = AtomicU32::new(0); // f32 bits, 0..1
 static HWND_CELL: AtomicIsize = AtomicIsize::new(0);
@@ -460,10 +463,12 @@ const ACT_ONTOP: u32 = 7;
 const ACT_BACK: u32 = 8;
 const ACT_W_MINUS: u32 = 9;
 const ACT_W_PLUS: u32 = 10;
+const ACT_LOCK: u32 = 11;
 
 static SETTINGS_PAGE: AtomicU32 = AtomicU32::new(0); // 0 quick / 1 settings
 
-fn toolbar_buttons(page: u32) -> Vec<(u32, &'static str)> {
+fn toolbar_buttons(page: u32, locked: bool) -> Vec<(u32, &'static str)> {
+    let lock_label = if locked { "解锁" } else { "锁定" };
     if page == 0 {
         vec![
             (ACT_FONT_MINUS, "A-"),
@@ -472,6 +477,7 @@ fn toolbar_buttons(page: u32) -> Vec<(u32, &'static str)> {
             (ACT_W_PLUS, "粗+"),
             (ACT_STYLE, "样式"),
             (ACT_SETTINGS, "设置"),
+            (ACT_LOCK, lock_label),
         ]
     } else {
         vec![
@@ -484,13 +490,14 @@ fn toolbar_buttons(page: u32) -> Vec<(u32, &'static str)> {
             (ACT_OP_MINUS, "透明-"),
             (ACT_OP_PLUS, "透明+"),
             (ACT_ONTOP, "置顶"),
+            (ACT_LOCK, lock_label),
             (ACT_BACK, "返回"),
         ]
     }
 }
 
-fn toolbar_rects(width: c_int) -> Vec<(RECT, u32, &'static str)> {
-    let btns = toolbar_buttons(SETTINGS_PAGE.load(Ordering::SeqCst));
+fn toolbar_rects(width: c_int, locked: bool) -> Vec<(RECT, u32, &'static str)> {
+    let btns = toolbar_buttons(SETTINGS_PAGE.load(Ordering::SeqCst), locked);
     let n = btns.len() as i32;
     let total = n * TB_BTN_W + (n - 1) * TB_GAP;
     let x0 = ((width - total) / 2).max(4);
@@ -796,9 +803,18 @@ unsafe fn draw_scene(hdc: HDC, rc: &RECT, white: bool, cfg: &Config, texts: &Tex
             tb_face.as_ptr(),
         );
         let old_tb = SelectObject(hdc, font_tb);
-        for (r, _, label) in toolbar_rects(rc.right - rc.left) {
-            let bg = CreateSolidBrush(col(rgb(42, 38, 54)));
-            let pen = CreatePen(0, 1, col(rgb(92, 86, 112)));
+        for (r, action, label) in toolbar_rects(rc.right - rc.left, cfg.locked != 0) {
+            let active_lock = action == ACT_LOCK && cfg.locked != 0;
+            let bg = CreateSolidBrush(col(if active_lock {
+                rgb(90, 72, 132)
+            } else {
+                rgb(42, 38, 54)
+            }));
+            let pen = CreatePen(0, 1, col(if active_lock {
+                rgb(178, 154, 232)
+            } else {
+                rgb(92, 86, 112)
+            }));
             let op = SelectObject(hdc, pen);
             let ob = SelectObject(hdc, bg);
             RoundRect(hdc, r.left, r.top, r.right, r.bottom, 8, 8);
@@ -846,6 +862,7 @@ unsafe fn render_layered(hwnd: HWND) {
         base_color: rgb(85, 85, 95),
         hi_color: rgb(245, 243, 250),
         sub_color: rgb(142, 142, 152),
+        locked: 0,
     });
     let texts = TEXTS.lock().map(|t| (*t).clone()).unwrap_or(Texts {
         main: String::new(),
@@ -1059,6 +1076,25 @@ unsafe fn wnd_dispatch(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> 
         WM_NCHITTEST => {
             // 整窗按「客户区」处理（HTCLIENT）：悬停统一走普通 WM_MOUSEMOVE、干净追踪；
             // 拖动改为在 WM_LBUTTONDOWN 非按钮区手动发起（见下）。
+            // 锁定歌词后：歌词主体返回 HTTRANSPARENT 让鼠标穿透到下方窗口，
+            // 仅悬停工具条按钮区域保持 HTCLIENT，这样锁定时仍能从工具条点「解锁」。
+            let locked = CONFIG.lock().map(|c| c.locked != 0).unwrap_or(false);
+            if locked && HOVERED.load(Ordering::SeqCst) != 0 {
+                let sx = (lParam & 0xFFFF) as i16 as c_int;
+                let sy = ((lParam >> 16) & 0xFFFF) as i16 as c_int;
+                let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                GetWindowRect(hwnd, &mut wr);
+                let cx = sx - wr.left;
+                let cy = sy - wr.top;
+                for (r, _, _) in toolbar_rects(wr.right - wr.left, true) {
+                    if cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom {
+                        return HTCLIENT;
+                    }
+                }
+            }
+            if locked {
+                return HTTRANSPARENT;
+            }
             HTCLIENT
         }
         // 悬停进入：客户区（工具条按钮）与非客户区（歌词主体 = HTCAPTION）都要点亮工具条。
@@ -1131,8 +1167,9 @@ unsafe fn wnd_dispatch(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> 
             let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetClientRect(hwnd, &mut rc);
             let mut hit_btn = false;
+            let locked_now = CONFIG.lock().map(|c| c.locked != 0).unwrap_or(false);
             if HOVERED.load(Ordering::SeqCst) != 0 {
-                for (r, action, _) in toolbar_rects(rc.right - rc.left) {
+                for (r, action, _) in toolbar_rects(rc.right - rc.left, locked_now) {
                     if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
                         let mut apply = true;
                         if let Ok(mut c) = CONFIG.lock() {
@@ -1146,6 +1183,13 @@ unsafe fn wnd_dispatch(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> 
                                 ACT_ONTOP => c.on_top = if c.on_top != 0 { 0 } else { 1 },
                                 ACT_W_MINUS => c.weight = (c.weight - 1).clamp(0, 4),
                                 ACT_W_PLUS => c.weight = (c.weight + 1).clamp(0, 4),
+                                ACT_LOCK => {
+                                    c.locked = if c.locked != 0 { 0 } else { 1 };
+                                    if c.locked != 0 {
+                                        DRAGGING.store(0, Ordering::SeqCst);
+                                    }
+                                    log_line(&format!("lock={}", c.locked));
+                                }
                                 ACT_SETTINGS => {
                                     SETTINGS_PAGE.store(1, Ordering::SeqCst);
                                     apply = false;
@@ -1168,7 +1212,7 @@ unsafe fn wnd_dispatch(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> 
                     }
                 }
             }
-            if !hit_btn {
+            if !hit_btn && !locked_now {
                 // 非按钮区：开始手动拖动。按「鼠标总位移」绝对定位（而非增量），
                 // 这样吸附只在靠近中线时吸一下、一拖开就脱开，绝不会卡死在中心。
                 let mut cpt = POINT { x: 0, y: 0 };
@@ -1646,7 +1690,7 @@ pub extern "C" fn win_system_font_file(buf: *mut u8, cap: usize) -> usize {
 }
 
 /// Configure the window. style: 0 single, 1 double (main+translation), 2 big.
-/// opacity is 0..100; show_sub / on_top are 0/1; weight is 0..4 (faux-bold 档位).
+/// opacity is 0..100; show_sub / on_top / locked are 0/1; weight is 0..4 (faux-bold 档位).
 #[no_mangle]
 pub extern "C" fn float_lyric_set_config(
     font_size: c_int,
@@ -1655,6 +1699,7 @@ pub extern "C" fn float_lyric_set_config(
     on_top: c_int,
     style: c_int,
     weight: c_int,
+    locked: c_int,
 ) -> c_int {
     if let Ok(mut c) = CONFIG.lock() {
         c.font_size = font_size.clamp(10, 120);
@@ -1663,6 +1708,10 @@ pub extern "C" fn float_lyric_set_config(
         c.on_top = if on_top != 0 { 1 } else { 0 };
         c.style = style.clamp(0, 2);
         c.weight = weight.clamp(0, 4);
+        c.locked = if locked != 0 { 1 } else { 0 };
+        if c.locked != 0 {
+            DRAGGING.store(0, Ordering::SeqCst);
+        }
     }
     let hwnd = HWND_CELL.load(Ordering::SeqCst);
     if hwnd != 0 {
@@ -1701,6 +1750,7 @@ pub extern "C" fn float_lyric_get_config(
     on_top: *mut c_int,
     style: *mut c_int,
     weight: *mut c_int,
+    locked: *mut c_int,
     x: *mut c_int,
     y: *mut c_int,
 ) -> c_int {
@@ -1712,6 +1762,7 @@ pub extern "C" fn float_lyric_get_config(
             if !on_top.is_null() { *on_top = c.on_top; }
             if !style.is_null() { *style = c.style; }
             if !weight.is_null() { *weight = c.weight; }
+            if !locked.is_null() { *locked = c.locked; }
         }
         let hwnd = HWND_CELL.load(Ordering::SeqCst) as HWND;
         if hwnd.is_null() { return 0; }
