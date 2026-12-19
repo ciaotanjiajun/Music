@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music/src/library/encrypted_audio.dart';
+import 'package:music/src/library/local_track.dart';
+import 'package:music/src/library/tag_reader.dart';
 import 'package:pointycastle/api.dart';
 import 'package:pointycastle/block/aes.dart';
 import 'package:pointycastle/block/modes/ecb.dart';
@@ -231,6 +233,50 @@ void main() {
           isTrue);
       expect(listEquals(out.sublist(8), raw.sublist(8)), isTrue);
       expect(EncryptedAudio.sniffExtension(out), 'm4a');
+    });
+  });
+
+  group('首页扫描不被加密解码拖住', () {
+    test('allowEncryptedDecode=false 时扫描只读占位，不落解码缓存', () async {
+      final dir = Directory.systemTemp.createTempSync('music_enc_scan_');
+      addTearDown(() {
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final raw = _read('mflac_map_raw.bin');
+      final suffix = _read('mflac_map_suffix.bin');
+      final file = File('${dir.path}${Platform.pathSeparator}歌手 - 歌名.mflac')
+        ..writeAsBytesSync([...raw, ...suffix]);
+      final cacheDir = '${dir.path}${Platform.pathSeparator}decoded';
+      final tag = await AudioTagReader.read(
+        file.path,
+        decodeCacheDir: cacheDir,
+        allowEncryptedDecode: false,
+      );
+      expect(tag.title, isEmpty);
+      expect(tag.artists, isEmpty);
+      expect(File(cacheDir).existsSync(), isFalse);
+
+      final decoded = await AudioTagReader.read(
+        file.path,
+        decodeCacheDir: cacheDir,
+      );
+      expect(decoded.title, '岁月如歌');
+      expect(Directory(cacheDir).listSync().whereType<File>(), isNotEmpty);
+    });
+
+    test('tagPending 随 LocalTrack JSON 往返保留', () {
+      const track = LocalTrack(
+        path: r'C:\Music\a.mflac',
+        title: 'a',
+        tagPending: true,
+      );
+      final back = LocalTrack.fromJson(track.toJson());
+      expect(back, isNotNull);
+      expect(back!.tagPending, isTrue);
+      const done = LocalTrack(path: r'C:\Music\a.mflac', title: 'a');
+      expect(LocalTrack.fromJson(done.toJson())!.tagPending, isFalse);
     });
   });
 }

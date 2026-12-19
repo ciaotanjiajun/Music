@@ -100,7 +100,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
           '${p.count} 首',
           if (total.isNotEmpty) total,
           if (missing > 0) '$missing 首暂不可用',
-        ].join(' · ');
+        ].join(' | ');
         final selectedCount = tracks
             .where((t) => _selected.contains(t.path.toLowerCase()))
             .length;
@@ -259,7 +259,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                                     onPressed: () => _openMissing(context, p),
                                     icon: Icon(Icons.help_outline_rounded,
                                         size: 16, color: scheme.error),
-                                    label: Text('$missing 首找不到文件 · 查看 / 清理',
+                                    label: Text('$missing 首找不到文件 | 查看 / 清理',
                                         style: const TextStyle(fontSize: 12)),
                                   ),
                                 ],
@@ -648,7 +648,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
             ListTile(
               title: Text(resolved[shownIndex].title,
                   maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text('第 ${shownIndex + 1} 首 · 共 ${p.count} 首'),
+              subtitle: Text('第 ${shownIndex + 1} 首 | 共 ${p.count} 首'),
             ),
             const Divider(height: 1),
             ListTile(
@@ -850,7 +850,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       onUndo: (oldToNew) => svc.undoRelinkDetailed(p.id, oldToNew),
       // 续59：清理改成「先确认、再把移走的条目交回清单」——取消（返回 null）时
       // 清单不关（以前是先 pop 清单再问确认，点取消清单就没了）；确认后由清单
-      // 自己删行、挂「已清掉 N 首 · 撤销」，撤销走 onUndoClean 按原位置放回。
+      // 自己删行、挂「已清掉 N 首 | 撤销」，撤销走 onUndoClean 按原位置放回。
       onClean: (live) async {
         final ok = await _confirmCleanMissing(context, live.length);
         if (!ok || !context.mounted) return null;

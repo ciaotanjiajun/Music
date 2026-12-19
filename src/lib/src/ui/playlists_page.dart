@@ -218,7 +218,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
                   ),
                   title: Text(p.name,
                       maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text('${p.trackCount} 首 · ${p.creatorName}'),
+                  subtitle: Text('${p.trackCount} 首 | ${p.creatorName}'),
                   trailing: PopupMenuButton<String>(
                     tooltip: '歌单操作',
                     onSelected: (v) {
@@ -569,7 +569,7 @@ class _SubsTabState extends State<_SubsTab> {
             _card(
               a.avatarUrl,
               a.name,
-              '专辑 ${a.albumCount} · MV ${a.mvCount}',
+              '专辑 ${a.albumCount} | MV ${a.mvCount}',
               Icons.person_rounded,
             ),
           const SizedBox(height: 16),

@@ -491,23 +491,23 @@ Future<void> main() async {
   };
   check('checkin.line.full',
       checkInLine(fullDays, today: '2026-12-16') ==
-          '听歌打卡 · 今日已听 2 首 · 共听 12 分钟 · 已连续打卡 3 天',
+          '听歌打卡 | 今日已听 2 首 | 共听 12 分钟 | 已连续打卡 3 天',
       checkInLine(fullDays, today: '2026-12-16'));
   check('checkin.line.noListened',
       checkInLine({'2026-12-16': const PlayDay(plays: 1)}, today: '2026-12-16') ==
-          '听歌打卡 · 今日已听 1 首 · 已连续打卡 1 天',
+          '听歌打卡 | 今日已听 1 首 | 已连续打卡 1 天',
       checkInLine({'2026-12-16': const PlayDay(plays: 1)}, today: '2026-12-16'));
   check('checkin.line.underMinute',
       checkInLine({'2026-12-16': const PlayDay(plays: 1, listenedMs: 30000)}, today: '2026-12-16') ==
-          '听歌打卡 · 今日已听 1 首 · 共听不到 1 分钟 · 已连续打卡 1 天',
+          '听歌打卡 | 今日已听 1 首 | 共听不到 1 分钟 | 已连续打卡 1 天',
       checkInLine({'2026-12-16': const PlayDay(plays: 1, listenedMs: 30000)}, today: '2026-12-16'));
   check('checkin.line.todayMissing',
       checkInLine({'2026-12-15': const PlayDay(plays: 1)}, today: '2026-12-16') ==
-          '听歌打卡 · 今日还没听 · 已连续打卡 1 天',
+          '听歌打卡 | 今日还没听 | 已连续打卡 1 天',
       checkInLine({'2026-12-15': const PlayDay(plays: 1)}, today: '2026-12-16'));
   check('checkin.line.todayMissingNoStreak',
       checkInLine({'2026-12-13': const PlayDay(plays: 1)}, today: '2026-12-16') ==
-          '听歌打卡 · 今日还没听',
+          '听歌打卡 | 今日还没听',
       checkInLine({'2026-12-13': const PlayDay(plays: 1)}, today: '2026-12-16'));
 
   // JSON：days 落盘与容错

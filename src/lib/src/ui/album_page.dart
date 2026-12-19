@@ -110,7 +110,7 @@ class _AlbumPageState extends State<AlbumPage> {
                                 [
                                   if (artistName.isNotEmpty) artistName,
                                   if (date.isNotEmpty) '发行 $date'
-                                ].join(' · '),
+                                ].join(' | '),
                                 style: text.bodySmall,
                               ),
                               const SizedBox(height: 12),

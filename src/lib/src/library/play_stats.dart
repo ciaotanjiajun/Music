@@ -403,7 +403,7 @@ String checkInLine(PlayDays days, {String today = ''}) {
   }
   final streak = streakDays(days, today: key);
   if (streak > 0) parts.add('已连续打卡 $streak 天');
-  return parts.join(' · ');
+  return parts.join(' | ');
 }
 
 String _normPath(String p) => p.replaceAll(r'\', '/').toLowerCase();

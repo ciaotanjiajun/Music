@@ -64,7 +64,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(height: 8),
                   Text(
                     '在线歌曲播放时自动在后台存一份，下次播放直接本地秒开。'
-                    '已缓存 ${cache.count} 首 · ${_formatCacheSize(cache.totalBytes)}，'
+                    '已缓存 ${cache.count} 首 | ${_formatCacheSize(cache.totalBytes)}，'
                     '上限 ${cache.limitMb} MB；超出后自动淘汰最久未播放的歌曲。',
                     style: Theme.of(sheetCtx).textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant, height: 1.4),
@@ -173,7 +173,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final asset =
         Platform.isAndroid ? info.androidApk : (info.setup ?? info.portable);
     final size = asset?.sizeText ?? '';
-    return size.isEmpty ? '点击更新' : '$size · 点击更新';
+    return size.isEmpty ? '点击更新' : '$size | 点击更新';
   }
 
   String? get _updateNotice {
@@ -309,9 +309,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final online = SourceHub.instance.hasOnlineSource;
     final effectsSummary = api.smartFade
         ? '智能过渡'
-        : (api.fadeInOut ? '淡入淡出 · ${api.fadeDurationSeconds}秒' : '关闭');
+        : (api.fadeInOut ? '淡入淡出 | ${api.fadeDurationSeconds}秒' : '关闭');
     final appearanceSummary =
-        '${api.monet ? '莫奈' : '固定配色'} · ${api.coverStyle == 'round' ? '圆形封面' : '方形封面'}';
+        '${api.monet ? '莫奈' : '固定配色'} | ${api.coverStyle == 'round' ? '圆形封面' : '方形封面'}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -357,7 +357,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                 icon: Icons.cached_rounded,
                                 title: '歌曲缓存',
                                 value:
-                                    '${cache.count} 首 · ${_formatCacheSize(cache.totalBytes)}',
+                                    '${cache.count} 首 | ${_formatCacheSize(cache.totalBytes)}',
                                 onTap: () =>
                                     _showAudioCacheSheet(context, api),
                               ),

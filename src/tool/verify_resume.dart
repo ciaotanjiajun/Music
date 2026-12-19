@@ -57,7 +57,7 @@ void main() {
       durMs: 245000,
       title: '夜航',
       artist: '林火');
-  check('label.titleArtist', q.label == '夜航 · 林火', q.label);
+  check('label.titleArtist', q.label == '夜航 | 林火', q.label);
   check('clock.posOnly',
       const ResumePoint(path: 'x', posMs: 65000).clock == '01:05');
   check('clock.withDur', q.clock == '03:05 / 04:05', q.clock);
@@ -105,7 +105,7 @@ void main() {
     queueIndex: 1,
   );
   check('queue.kept', three!.queuePaths.length == 3 && three.queueIndex == 1);
-  check('queue.text', three.queueText == ' · 第 2/3 首', three.queueText);
+  check('queue.text', three.queueText == ' | 第 2/3 首', three.queueText);
   check('queue.single.noText',
       makeResumePoint(path: 'a', posMs: 3000)!.queueText == '');
   // 下标给错：以「当前曲目在队列里的位置」为准，而不是盲信传入值。

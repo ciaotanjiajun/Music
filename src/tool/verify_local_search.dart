@@ -204,9 +204,9 @@ void main() {
   _check('摘要 普通词为空', localSearchFilterSummary(_p('夜航 林火')) == '');
   _check('摘要 单字段', localSearchFilterSummary(_p('歌手:林火')) == '歌手=林火');
   _check('摘要 多字段', localSearchFilterSummary(_p('歌手:林火 专辑:"夜航 精选"')) ==
-      '歌手=林火 · 专辑=夜航 精选');
+      '歌手=林火 | 专辑=夜航 精选');
   _check('摘要 排除', localSearchFilterSummary(_p('歌手:林火 -格式:MP3')) ==
-      '歌手=林火 · -格式=MP3');
+      '歌手=林火 | -格式=MP3');
   _check('摘要 不含普通词', localSearchFilterSummary(_p('夜航 歌手:林火')) == '歌手=林火');
   _check('摘要 全角冒号', localSearchFilterSummary(_p('流派：民谣')) == '流派=民谣');
 

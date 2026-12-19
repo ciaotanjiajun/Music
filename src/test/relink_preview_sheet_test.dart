@@ -88,18 +88,18 @@ void main() {
     await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
-  testWidgets('三条信息都在：原文件名 / 新目录·大小 / 记录与差值', (tester) async {
+  testWidgets('三条信息都在：原文件名 / 新目录 | 大小 / 记录与差值', (tester) async {
     await tester.pumpWidget(_harness(const RelinkPreviewSheet(
       entries: [_nearEntry, _bigEntry],
     )));
 
     expect(find.text('确认重新定位 2 首'), findsOneWidget);
     expect(find.text('01 第一首.flac'), findsOneWidget);
-    expect(find.text(r'→ E:\新盘\专辑甲 · 1 KB'), findsOneWidget);
-    expect(find.text('记录：1 KB · 3:20'), findsOneWidget);
+    expect(find.text(r'→ E:\新盘\专辑甲 | 1 KB'), findsOneWidget);
+    expect(find.text('记录：1 KB | 3:20'), findsOneWidget);
 
     expect(find.text('02 第二首.flac'), findsOneWidget);
-    expect(find.text(r'→ F:\备份\另一张专辑 · 2.5 MB'), findsOneWidget);
+    expect(find.text(r'→ F:\备份\另一张专辑 | 2.5 MB'), findsOneWidget);
     expect(find.text('应用 2 条'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -128,7 +128,7 @@ void main() {
     await tester.pumpWidget(_harness(const RelinkPreviewSheet(
       entries: [_noSizeEntry],
     )));
-    expect(find.text(r'→ G:\读不到的盘 · 读不到大小'), findsOneWidget);
+    expect(find.text(r'→ G:\读不到的盘 | 读不到大小'), findsOneWidget);
     expect(find.textContaining('0 KB'), findsNothing);
   });
 

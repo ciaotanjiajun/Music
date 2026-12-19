@@ -41,6 +41,7 @@ class LocalTrack {
     this.modifiedMs = 0,
     this.coverPath = '',
     this.hasLyrics = false,
+    this.tagPending = false,
   });
 
   /// 绝对路径。曲目的全局主键（大小写归一后比较）。
@@ -77,6 +78,10 @@ class LocalTrack {
   /// 是否有可用的歌词（内嵌或同名 `.lrc`）。只存布尔，**歌词正文不进索引**：
   /// 上千首歌的歌词全塞进 index.json 会让索引膨胀几十 MB，正文改成播放时按需读。
   final bool hasLyrics;
+
+  /// 加密格式在扫描阶段为了秒开曲库先按文件名落占位条目，标签仍在后台解码补齐。
+  /// 该标记随索引持久化：应用在补齐完成前退出时，下次启动会继续补齐而不是永远停在占位。
+  final bool tagPending;
 
   /// 主键：路径小写归一。
   String get key => path.toLowerCase();
@@ -149,6 +154,7 @@ class LocalTrack {
         'modifiedMs': modifiedMs,
         if (coverPath.isNotEmpty) 'coverPath': coverPath,
         if (hasLyrics) 'hasLyrics': true,
+        if (tagPending) 'tagPending': true,
       };
 
   static LocalTrack? fromJson(Object? raw) {
@@ -183,6 +189,7 @@ class LocalTrack {
       modifiedMs: intOf(raw['modifiedMs']),
       coverPath: strOf(raw['coverPath']),
       hasLyrics: raw['hasLyrics'] == true,
+      tagPending: raw['tagPending'] == true,
     );
   }
 
@@ -203,6 +210,7 @@ class LocalTrack {
     int? modifiedMs,
     String? coverPath,
     bool? hasLyrics,
+    bool? tagPending,
   }) =>
       LocalTrack(
         path: path,
@@ -222,6 +230,7 @@ class LocalTrack {
         modifiedMs: modifiedMs ?? this.modifiedMs,
         coverPath: coverPath ?? this.coverPath,
         hasLyrics: hasLyrics ?? this.hasLyrics,
+        tagPending: tagPending ?? this.tagPending,
       );
 }
 

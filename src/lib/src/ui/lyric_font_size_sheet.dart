@@ -69,7 +69,7 @@ Future<void> showLyricFontSizeSheet(
                         baseSize: size,
                       ),
                       const SizedBox(height: 4),
-                      Text('当前行 ${active.toStringAsFixed(1)} px · 行高 ${extent.round()} px',
+                      Text('当前行 ${active.toStringAsFixed(1)} px | 行高 ${extent.round()} px',
                           style: TextStyle(
                               fontSize: 11, color: scheme.onSurfaceVariant)),
                     ],

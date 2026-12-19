@@ -178,7 +178,7 @@ String shortcutFeedbackText(
       final target = seekTargetMs(positionMs, durationMs, delta);
       final verb = delta < 0 ? '快退' : '快进';
       final secs = delta.abs() ~/ 1000;
-      return '$verb $secs 秒 · ${shortcutClockLabel(target)}';
+      return '$verb $secs 秒 | ${shortcutClockLabel(target)}';
     case ShortcutAction.volumeDown:
     case ShortcutAction.volumeUp:
       return '音量 ${volumePercent(volume)}%';

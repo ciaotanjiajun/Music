@@ -95,7 +95,7 @@ class _FollowsPageState extends State<FollowsPage> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text('签名：${sign.isEmpty ? '无' : sign}'),
-                                    Text('关注 ${f.follows} · 粉丝 ${f.followeds}'),
+                                    Text('关注 ${f.follows} | 粉丝 ${f.followeds}'),
                                   ],
                                 ),
                                 actions: [

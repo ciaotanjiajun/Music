@@ -253,7 +253,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
           '停在 ${p.clock}',
           if (ago.isNotEmpty) ago,
           if (more > 0) '还有 $more 条',
-        ].join(' · ');
+        ].join(' | ');
         return Container(
           margin: const EdgeInsets.fromLTRB(16, 2, 16, 10),
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
@@ -348,7 +348,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                               const SizedBox(height: 2),
                               Text(
                                 '停在 ${p.clock}${p.queueText}'
-                                '${ago.isEmpty ? '' : ' · $ago'}',
+                                '${ago.isEmpty ? '' : ' | $ago'}',
                                 style: TextStyle(
                                     fontSize: 11,
                                     color: scheme.onSurfaceVariant),
@@ -1023,7 +1023,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               ),
           ]);
           final weekly = _weeklyReview(weekEntries, scheme);
-          // 续69 听歌打卡：今日已听 N 首 · 共听 X · 已连续打卡 M 天（没有每日记录则整行不出现）。
+          // 续69 听歌打卡：今日已听 N 首 | 共听 X | 已连续打卡 M 天（没有每日记录则整行不出现）。
           final checkIn = checkInLine(PlayStatsService.instance.days);
           final listenedText = formatListenSummary(listened);
           return Column(
@@ -1049,8 +1049,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                     Row(
                       children: [
                         Text(
-                            '共 ${list.length} 首 · 累计 $total 次'
-                            '${listenedText.isEmpty ? '' : ' · $listenedText'}',
+                            '共 ${list.length} 首 | 累计 $total 次'
+                            '${listenedText.isEmpty ? '' : ' | $listenedText'}',
                             style: TextStyle(
                                 fontSize: 12, color: scheme.onSurfaceVariant)),
                         const SizedBox(width: 4),
@@ -1095,7 +1095,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                             playCount: countOf(t),
                             note: listenedTrack.isEmpty
                                 ? relativePlayedAt(lastOf(t))
-                                : '${relativePlayedAt(lastOf(t))} · $listenedTrack',
+                                : '${relativePlayedAt(lastOf(t))} | $listenedTrack',
                             onTap: () => _play(list, i),
                             onMenu: () => showLocalTrackMenu(context, [t]),
                           );
@@ -1112,7 +1112,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   /// 本周回顾块：没有任何「7 天内、有真实时长」的记录时返回 null（不占位、不显示 0）。
   ///
   /// 纯文字，不用卡片/底色：这一页的信息密度已经够高，再加一块彩底会把
-  /// 「最近播放」列表压成配角。追加值用 `·` 连，跟页头那句同一个语气。
+  /// 「最近播放」列表压成配角。追加值用 ` | ` 连，跟页头那句同一个语气。
   Widget? _weeklyReview(List<ListenEntry> week, ColorScheme scheme) {
     final sum = sumListened(week);
     if (sum <= 0) return null;
@@ -1125,17 +1125,17 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       '${week.length} 首',
     ];
     if (artists.isNotEmpty) {
-      parts.add('最常听 ${artists.map(line).join(' · ')}');
+      parts.add('最常听 ${artists.map(line).join(' | ')}');
     }
     if (albums.isNotEmpty) {
-      parts.add('常听专辑 ${albums.map(line).join(' · ')}');
+      parts.add('常听专辑 ${albums.map(line).join(' | ')}');
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
       child: Align(
         alignment: Alignment.centerLeft,
         child: Text(
-          parts.join(' · '),
+          parts.join(' | '),
           style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
         ),
       ),
@@ -1216,7 +1216,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         return ListTile(
           leading: LocalCover(path: a.coverPath, size: 44, circular: true),
           title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${a.albumCount} 张专辑 · ${a.tracks.length} 首'),
+          subtitle: Text('${a.albumCount} 张专辑 | ${a.tracks.length} 首'),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => LocalArtistPage(artist: a)),
@@ -1418,7 +1418,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         msg =
             '没有可导入的曲目${r.skipped > 0 ? '（${r.skipped} 首不在曲库，先把目录加进扫描根）' : ''}';
       } else {
-        msg = '已导入「${r.playlist!.name}」· ${r.playlist!.count} 首'
+        msg = '已导入「${r.playlist!.name}」 | ${r.playlist!.count} 首'
             '${r.skipped > 0 ? '，跳过 ${r.skipped} 首（不在曲库）' : ''}';
       }
       ScaffoldMessenger.of(context)
@@ -1709,7 +1709,7 @@ class _AlbumCard extends StatelessWidget {
           ),
           const SizedBox(height: 3),
           Text(
-            '${album.artist} · ${album.tracks.length} 首',
+            '${album.artist} | ${album.tracks.length} 首',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
