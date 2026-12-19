@@ -340,6 +340,7 @@ class PageTabs extends StatefulWidget {
 
 class _PageTabsState extends State<PageTabs> {
   final ScrollController _scroll = ScrollController();
+  final GlobalKey _viewportKey = GlobalKey();
   List<GlobalKey> _keys = const [];
 
   @override
@@ -364,20 +365,36 @@ class _PageTabsState extends State<PageTabs> {
     _keys = List.generate(widget.labels.length, (_) => GlobalKey());
   }
 
-  /// 切页签后把选中胶囊完整滚进视口（居中靠边时自动夹在 0 / max），
-  /// 避免横向滚动偏移残留导致选中胶囊在左右视口边缘被硬切出直角。
+  /// 切页签后只滚动本页签自己的 ScrollController，把选中胶囊滚到视口中间
+  /// （居中靠边时自动夹在 0 / max）。不能用 Scrollable.ensureVisible：
+  /// 它会连同外层首页 PageView / 插件页 TabBarView 一起做 ensureVisible，
+  /// 点插件页一级标签时会把外层横向 PageView 往左带一下、短暂露出本地页。
   void _reveal(bool animate) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.labels.isEmpty) return;
-      final ctx =
-          _keys[widget.selected.clamp(0, _keys.length - 1)].currentContext;
-      if (ctx == null) return;
-      Scrollable.ensureVisible(
-        ctx,
-        alignment: 0.5,
-        duration: animate ? const Duration(milliseconds: 220) : Duration.zero,
-        curve: Curves.easeOutCubic,
-      );
+      if (!mounted || widget.labels.isEmpty || !_scroll.hasClients) return;
+      final tabBox = _keys[widget.selected.clamp(0, _keys.length - 1)]
+          .currentContext
+          ?.findRenderObject() as RenderBox?;
+      final viewportBox =
+          _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+      if (tabBox == null || viewportBox == null) return;
+      final viewportLeft = viewportBox.localToGlobal(Offset.zero).dx;
+      final tabLeft = tabBox.localToGlobal(Offset.zero).dx;
+      final target = (_scroll.offset +
+              (tabLeft - viewportLeft) +
+              tabBox.size.width / 2 -
+              viewportBox.size.width / 2)
+          .clamp(0.0, _scroll.position.maxScrollExtent)
+          .toDouble();
+      if (animate) {
+        _scroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scroll.jumpTo(target);
+      }
     });
   }
 
@@ -394,6 +411,7 @@ class _PageTabsState extends State<PageTabs> {
     final scheme = Theme.of(context).colorScheme;
     final index = widget.selected.clamp(0, labels.length - 1);
     return SingleChildScrollView(
+      key: _viewportKey,
       controller: _scroll,
       scrollDirection: Axis.horizontal,
       child: Row(
@@ -439,6 +457,7 @@ class PageSubTabs extends StatefulWidget {
 
 class _PageSubTabsState extends State<PageSubTabs> {
   final ScrollController _scroll = ScrollController();
+  final GlobalKey _viewportKey = GlobalKey();
   List<GlobalKey> _keys = const [];
 
   @override
@@ -465,16 +484,30 @@ class _PageSubTabsState extends State<PageSubTabs> {
 
   void _reveal(bool animate) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.labels.isEmpty) return;
-      final ctx =
-          _keys[widget.selected.clamp(0, _keys.length - 1)].currentContext;
-      if (ctx == null) return;
-      Scrollable.ensureVisible(
-        ctx,
-        alignment: 0.5,
-        duration: animate ? const Duration(milliseconds: 200) : Duration.zero,
-        curve: Curves.easeOutCubic,
-      );
+      if (!mounted || widget.labels.isEmpty || !_scroll.hasClients) return;
+      final tabBox = _keys[widget.selected.clamp(0, _keys.length - 1)]
+          .currentContext
+          ?.findRenderObject() as RenderBox?;
+      final viewportBox =
+          _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+      if (tabBox == null || viewportBox == null) return;
+      final viewportLeft = viewportBox.localToGlobal(Offset.zero).dx;
+      final tabLeft = tabBox.localToGlobal(Offset.zero).dx;
+      final target = (_scroll.offset +
+              (tabLeft - viewportLeft) +
+              tabBox.size.width / 2 -
+              viewportBox.size.width / 2)
+          .clamp(0.0, _scroll.position.maxScrollExtent)
+          .toDouble();
+      if (animate) {
+        _scroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scroll.jumpTo(target);
+      }
     });
   }
 
@@ -489,6 +522,7 @@ class _PageSubTabsState extends State<PageSubTabs> {
     final labels = widget.labels;
     final scheme = Theme.of(context).colorScheme;
     return SingleChildScrollView(
+      key: _viewportKey,
       controller: _scroll,
       scrollDirection: Axis.horizontal,
       child: Row(

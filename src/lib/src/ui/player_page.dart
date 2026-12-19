@@ -2766,59 +2766,90 @@ class _LyricsPageState extends State<_LyricsPage> {
     );
   }
 
-  /// 官方歌词副行开关胶囊：「译/音」单颗胶囊，按 译文 → 音译 → 关闭 循环；
-  /// 胶囊内「译」「音」各自独立高亮当前选中的一项，都未选中时两项都不高亮。
+  /// 官方歌词副行开关胶囊：「译」「音」是两个独立点击区，点哪项就切换哪项，
+  /// 两项互斥；切开后当前项高亮，都关闭时两项都不高亮。不再整颗循环切换，
+  /// 避免从「音」切回「译」还要先点一次全部关闭。
   Widget _lyricModePill({
     required ColorScheme scheme,
     required String keyName,
+    required bool hasTranslation,
+    required bool hasRomaji,
     required bool translationActive,
     required bool romajiActive,
-    required String tooltip,
     required Color lyricDim,
-    required VoidCallback onTap,
+    required VoidCallback onTranslationTap,
+    required VoidCallback onRomajiTap,
   }) {
-    Widget glyph(String keySuffix, String text, bool active) {
-      return AnimatedContainer(
-        key: ValueKey('$keyName-$keySuffix'),
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-        decoration: BoxDecoration(
-          color: active ? scheme.primaryContainer : Colors.transparent,
+    Widget glyph({
+      required String keySuffix,
+      required String text,
+      required String tooltip,
+      required bool active,
+      required VoidCallback onTap,
+    }) {
+      return Tooltip(
+        message: tooltip,
+        child: InkWell(
           borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-            color: active ? scheme.onPrimaryContainer : lyricDim,
+          onTap: onTap,
+          child: AnimatedContainer(
+            key: ValueKey('$keyName-$keySuffix'),
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: active ? scheme.primary : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: active
+                  ? [
+                      BoxShadow(
+                        color: scheme.primary.withValues(alpha: 0.24),
+                        blurRadius: 5,
+                        offset: const Offset(0, 1),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.05,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: active ? scheme.onPrimary : lyricDim,
+              ),
+            ),
           ),
         ),
       );
     }
 
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
         key: ValueKey(keyName),
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            border: Border.all(
-              color: scheme.onSurface.withValues(alpha: 0.24),
-            ),
-            borderRadius: BorderRadius.circular(999),
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+          border: Border.all(
+            color: scheme.onSurface.withValues(alpha: 0.18),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              glyph('translation', '译', translationActive),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hasTranslation)
+              glyph(
+                keySuffix: 'translation',
+                text: '译',
+                tooltip: translationActive ? '隐藏译文' : '显示译文',
+                active: translationActive,
+                onTap: onTranslationTap,
+              ),
+            if (hasTranslation && hasRomaji)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 1),
+                padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: Text(
                   '/',
                   style: TextStyle(
@@ -2828,9 +2859,15 @@ class _LyricsPageState extends State<_LyricsPage> {
                   ),
                 ),
               ),
-              glyph('romaji', '音', romajiActive),
-            ],
-          ),
+            if (hasRomaji)
+              glyph(
+                keySuffix: 'romaji',
+                text: '音',
+                tooltip: romajiActive ? '隐藏音译' : '显示音译',
+                active: romajiActive,
+                onTap: onRomajiTap,
+              ),
+          ],
         ),
       ),
     );
@@ -2929,32 +2966,16 @@ class _LyricsPageState extends State<_LyricsPage> {
                   _lyricModePill(
                     scheme: scheme,
                     keyName: 'lyrics-yinyi-toggle',
+                    hasTranslation: hasTranslation,
+                    hasRomaji: hasAnyRomaji,
                     translationActive: trOn,
                     romajiActive: roOn,
-                    tooltip: (trOn || roOn) ? '切换译/音显示' : '显示译/音',
                     lyricDim: lyricDim,
-                    onTap: () {
-                      if (hasTranslation && hasAnyRomaji) {
-                        if (trOn) {
-                          settings.setShowRomaji(true);
-                        } else if (roOn) {
-                          settings.setShowRomaji(false);
-                        } else {
-                          settings.setShowTranslation(true);
-                        }
-                      } else if (hasTranslation) {
-                        if (trOn) {
-                          settings.setShowTranslation(false);
-                        } else {
-                          settings.setShowTranslation(true);
-                        }
-                      } else {
-                        if (roOn) {
-                          settings.setShowRomaji(false);
-                        } else {
-                          settings.setShowRomaji(true);
-                        }
-                      }
+                    onTranslationTap: () {
+                      settings.setShowTranslation(!trOn);
+                    },
+                    onRomajiTap: () {
+                      settings.setShowRomaji(!roOn);
                     },
                   ),
                   const SizedBox(width: 8),

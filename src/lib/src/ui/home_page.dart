@@ -59,10 +59,6 @@ class _HomePageState extends State<HomePage> {
   int _swipeSubCount = 1;
   bool _swipeNestedActive = false;
 
-  /// 已访问过的页签 key。`IndexedStack` 会构建全部子页，导致启动瞬间所有插件
-  /// 页面一起发请求；改成懒构建：没进去过的槽先放空盒。
-  final Set<String> _visited = <String>{_localKey};
-
   StreamSubscription<List<PluginEntry>>? _pluginSub;
 
   /// 与插件内二级页签一致的横滑过渡：点导航 / 横滑切大页签时，
@@ -74,7 +70,6 @@ class _HomePageState extends State<HomePage> {
     if (target < 0) return;
     setState(() {
       _tabKey = key;
-      _visited.add(key);
     });
     if (_page.hasClients) {
       _page.animateToPage(
@@ -168,7 +163,6 @@ class _HomePageState extends State<HomePage> {
       };
 
   Widget _pageFor(_NavItemData item, List<PluginEntry> plugins) {
-    if (!_visited.contains(item.key)) return const SizedBox.shrink();
     if (item.key == _localKey) {
       return LocalLibraryPage(swipeHandle: _localTabs);
     }
@@ -380,6 +374,10 @@ class _HomePageState extends State<HomePage> {
                 child: ClipRect(
                   child: PageView(
                     controller: _page,
+                    // PageView 本身按视口懒构建，开 allowImplicitScrolling 后相邻页（首页 +
+                    // 第一个插件）会提前建好并保活：插件页在本地页停留时就开始拉
+                    // 发现页数据，首次点进插件页不再现建页面等网络转圈。
+                    allowImplicitScrolling: true,
                     physics: const NeverScrollableScrollPhysics(),
                     children: [
                       for (final item in navItems)
