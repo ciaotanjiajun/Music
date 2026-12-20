@@ -65,7 +65,7 @@ await musicHost.request({ url, method, headers, body })
   - Track 可携带 `mvId`（0 表示无 MV）；`mv.detail` 入参 `{id}`，返回 `{id,name,artistName,artistId,coverUrl,durationMs,playCount,publishTime,url,urls}`，其中 `url` 为可直接播放的 mp4 直链。
   - 插件 `@capabilities` 需包含 `mv`。
 - 歌单：`playlist.get` / `playlist.hot` / `playlist.tracks` / `playlist.create` / `playlist.subscribe` / `playlist.update` / `playlist.delete` / `playlist.reorder` / `playlist.likedIds` / `recommend.playlists`
-- 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`
+- 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`；其中 `recommend.fm` 仅当 `@capabilities` 包含 `fm` 时由宿主展示入口，不伪造该能力的源不要声明 `fm`。
 - 艺人 / 专辑 / 评论：`artist.detail` / `artist.songs` / `album.detail` / `comments.get` / `comments.add`
 - 播客：`podcast.recommend` / `podcast.episodes` / `search.podcastShows` / `podcast.detail`
 
