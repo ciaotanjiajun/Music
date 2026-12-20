@@ -1,7 +1,7 @@
 name: music
 description: 音乐 - 跨平台音乐播放器（Android / Windows，支持插件扩展，含本地曲库与完整播放能力）
 publish_to: 'none'
-version: 2026.12.20+2026122013
+version: 2026.12.21+2026122101
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
@@ -34,6 +34,7 @@ flutter:
 
   assets:
     - assets/kgm.mask
+    - assets/app_icon.png
 
 # 本地补丁包：给 just_audio_media_kit 暴露 mpv 属性写入/回读（均衡器 af 滤镜用）。
 dependency_overrides:

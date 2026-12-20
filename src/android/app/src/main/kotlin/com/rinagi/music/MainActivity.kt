@@ -84,11 +84,21 @@ class MainActivity : FlutterActivity() {
             "requestAllFilesAccess" -> requestAllFilesAccess(result)
             "pickPluginFile" -> pickPluginFile(result)
             "openUrl" -> openUrl(call.argument<String>("url") ?: "", result)
-            "openMv" -> openMv(
-                call.argument<String>("url") ?: "",
-                call.argument<String>("title") ?: "",
-                result
-            )
+            "openMv" -> {
+                val mvArgs = call.arguments as? Map<*, *>
+                val mvHeaders = HashMap<String, String>()
+                (mvArgs?.get("headers") as? Map<*, *>)?.forEach { (k, v) ->
+                    val key = k?.toString()?.trim().orEmpty()
+                    val value = v?.toString().orEmpty()
+                    if (key.isNotEmpty() && value.isNotEmpty()) mvHeaders[key] = value
+                }
+                openMv(
+                    mvArgs?.get("url") as? String ?: "",
+                    mvArgs?.get("title") as? String ?: "",
+                    mvHeaders,
+                    result
+                )
+            }
             "shareText" -> shareText(call.argument<String>("text") ?: "", result)
             "installApk" -> installApk(call.argument<String>("path") ?: "", result)
 
@@ -436,7 +446,13 @@ class MainActivity : FlutterActivity() {
     }
 
     // 打开全屏原生 MV 播放页；关闭返回后回调结果，便于 Dart 恢复原歌曲播放。
-    private fun openMv(url: String, title: String, result: MethodChannel.Result) {
+    // headers 是插件 mv.detail 返回的请求头（Referer / User-Agent 等），原样交给播放器。
+    private fun openMv(
+        url: String,
+        title: String,
+        headers: Map<String, String>,
+        result: MethodChannel.Result
+    ) {
         if (url.isBlank()) {
             result.success(false)
             return
@@ -447,6 +463,16 @@ class MainActivity : FlutterActivity() {
             val intent = Intent(this, MvActivity::class.java).apply {
                 putExtra(MvActivity.EXTRA_URL, url)
                 putExtra(MvActivity.EXTRA_TITLE, title)
+                if (headers.isNotEmpty()) {
+                    putStringArrayListExtra(
+                        MvActivity.EXTRA_HEADER_KEYS,
+                        ArrayList(headers.keys)
+                    )
+                    putStringArrayListExtra(
+                        MvActivity.EXTRA_HEADER_VALUES,
+                        ArrayList(headers.values)
+                    )
+                }
             }
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_MV_PLAYER)

@@ -84,8 +84,13 @@ abstract class PlatformShell {
   /// 用系统默认浏览器打开外部链接（Android 走 ACTION_VIEW）。
   Future<bool> openExternalUrl(String url) async => false;
 
-  /// 播放 MV 视频。Android 走原生全屏 VideoView Activity；桌面端交给系统默认播放器。
-  Future<bool> openMvVideo({required String url, required String title}) async =>
+  /// 播放 MV 视频。Android 走原生全屏播放器（`headers` 随视频请求带给 CDN）；
+  /// 桌面端交给系统默认播放器，带 headers 时由宿主本机回环转发补上请求头。
+  Future<bool> openMvVideo({
+    required String url,
+    required String title,
+    Map<String, String> headers = const {},
+  }) async =>
       false;
 
   /// 调起系统 APK 安装器。返回 `started` / `permission` / `missing` / `failed`。

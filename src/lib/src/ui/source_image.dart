@@ -189,8 +189,36 @@ bool isLocalImagePath(String u) {
   }
 }
 
+/// 软件应用图标 PNG 资源（1024×1024 圆角母版，随包打包）。
+const String appIconAsset = 'assets/app_icon.png';
+
+/// 应用图标回退：封面地址为空（或未提供 errorBuilder 且加载失败）时，
+/// 用软件自己的图标填满封面区域，代替 `Icons.album` / 音符这类通用占位。
+///
+/// 母版四角是透明的圆角方形；这里放大 1.20 倍把外圈透明圆角裁掉（由 [ClipRect]
+/// 裁齐），放在圆角卡片 / 详情页封面里就是满铺的紫色图标，不露透明角。
+Widget appIconFallback({double? width, double? height}) {
+  return SizedBox(
+    width: width,
+    height: height,
+    child: ClipRect(
+      child: Transform.scale(
+        scale: 1.20,
+        child: Image.asset(
+          appIconAsset,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+        ),
+      ),
+    ),
+  );
+}
+
 /// 封面：网络地址走统一图片通道，本地文件直接读盘（同一个入口）。
 ///
+/// [placeholder] 不传时回退软件应用图标（[appIconFallback]）；传了 [errorBuilder]
+/// 的调用点仍由自己的 errorBuilder 接管空封面与加载失败（如头像用人物图标）。
 /// [maxDecodeWidth] 是「没有显式宽高、但也不需要原图」的场景（模糊背景这类）
 /// 的解码上限：按 1080 宽解码，既够铺满高分屏，又不会把整张 3000px 封面塞进
 /// 解码缓存。
@@ -200,12 +228,14 @@ Widget sourceImage(
   double? height,
   BoxFit? fit,
   Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
-  Widget placeholder = const Icon(Icons.music_note_rounded),
+  Widget? placeholder,
   double? maxDecodeWidth,
   bool gaplessPlayback = true,
 }) {
+  Widget fallback() =>
+      placeholder ?? appIconFallback(width: width, height: height);
   Widget err(BuildContext c, Object e, StackTrace? s) =>
-      errorBuilder?.call(c, e, s) ?? placeholder;
+      errorBuilder?.call(c, e, s) ?? fallback();
   final u = sourceImgUrl(url);
   if (u.isEmpty) {
     return SizedBox(
@@ -214,7 +244,7 @@ Widget sourceImage(
       child: errorBuilder != null
           ? Builder(
               builder: (c) => errorBuilder(c, 'no-image', StackTrace.empty))
-          : placeholder,
+          : fallback(),
     );
   }
   // 解码尺寸：给了显示宽高就按 2.5× 取（覆盖 3x 屏），否则用调用方给的上限。

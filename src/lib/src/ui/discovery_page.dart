@@ -287,13 +287,10 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                                     width: cardWidth,
                                     height: cardWidth,
                                     fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Container(
-                                          width: cardWidth,
-                                          height: cardWidth,
-                                          color: scheme.surfaceContainerHighest,
-                                          child:
-                                              const Icon(Icons.album, size: 40),
-                                        )),
+                                    errorBuilder: (_, __, ___) =>
+                                        appIconFallback(
+                                            width: cardWidth,
+                                            height: cardWidth)),
                               ),
                               const SizedBox(height: 8),
                               Text(p.name,

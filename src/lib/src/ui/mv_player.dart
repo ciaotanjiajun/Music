@@ -83,6 +83,7 @@ Future<void> playSongMv(BuildContext context, Song song) async {
   final ok = await PlatformShell.instance.openMvVideo(
     url: mv.url,
     title: mvTitle,
+    headers: mv.headers,
   );
   if (!ok) {
     if (wasPlaying) await player.toggle();
