@@ -30,6 +30,11 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   int _mode = 0;
   final Set<int> _selected = {};
 
+  /// 头部与曲目列表的垂直间距：头部底 16 + 列表顶 12 = 28。
+  /// 列表滚动到顶部被裁切时，半行文字不会贴住「播放全部」按钮或歌手信息。
+  static const double _headerBottomGap = 16;
+  static const double _listTopGap = 12;
+
   bool get _own =>
       !widget.playlist.subscribed &&
       !(widget.playlist.name.contains('喜欢的音乐') ||
@@ -190,8 +195,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                               },
                             )
                           : ListView(
-                              padding: EdgeInsets.fromLTRB(
-                                  16, 8, 16, pageBottomInset(context, 24)),
+                              padding: EdgeInsets.fromLTRB(16, _listTopGap, 16,
+                                  pageBottomInset(context, 24)),
                               children: [
                                 ..._songs.asMap().entries.map((entry) {
                                   final i = entry.key;
@@ -263,8 +268,13 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
 
   Widget _header(TextTheme text, ColorScheme scheme) {
     final p = widget.playlist;
+    // 榜单等插件来源的歌单 trackCount 常为 0：用实际加载到的曲目数兜底，
+    // 不再显示「0 首」。
+    final count = p.trackCount > 0 ? p.trackCount : _songs.length;
+    final countLine =
+        p.creatorName.isEmpty ? '$count 首' : '$count 首 | ${p.creatorName}';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, _headerBottomGap),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -288,8 +298,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
               children: [
                 Text(p.name, style: text.titleMedium, maxLines: 2),
                 const SizedBox(height: 6),
-                Text('${p.trackCount} 首 | ${p.creatorName}',
-                    style: text.bodySmall),
+                Text(countLine, style: text.bodySmall),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: _songs.isEmpty
