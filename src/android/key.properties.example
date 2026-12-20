@@ -4,4 +4,4 @@
 storePassword=<keystore 口令>
 keyPassword=<key 口令>
 keyAlias=android
-storeFile=D:/music/_setup/codesign/android-release.jks
+storeFile=D:/Music/_setup/codesign/android-release.jks
