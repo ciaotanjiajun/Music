@@ -1,6 +1,8 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import 'artist_page.dart';
 
@@ -8,10 +10,18 @@ typedef ArtistTapCallback = void Function(
     BuildContext context, int artistId, String artistName);
 
 /// 打开指定歌手页（默认导航方式：在当前 Navigator 上 push）。
+/// 捕获当前作用域的在线源，避免多插件并存时新路由落回全局 active 源。
 void openArtistPage(BuildContext context, int artistId, String artistName) {
   if (artistId == 0) return;
+  MusicSource? source;
+  try {
+    source = context.read<MusicSource>();
+  } catch (_) {}
+  final page = ArtistPage(artistId: artistId, artistName: artistName);
   Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => ArtistPage(artistId: artistId, artistName: artistName),
+    builder: (_) => source == null
+        ? page
+        : Provider<MusicSource>.value(value: source, child: page),
   ));
 }
 

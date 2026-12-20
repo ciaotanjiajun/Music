@@ -28,6 +28,9 @@ class _MetaSource implements MusicSource {
   Future<List<Song>> songsDetail(List<int> ids) async => const [];
 
   @override
+  @override
+  bool supports(String capability) => true;
+
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

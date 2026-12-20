@@ -46,6 +46,9 @@ class _FakeSource implements MusicSource {
   }
 
   @override
+  bool supports(String capability) => true;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 

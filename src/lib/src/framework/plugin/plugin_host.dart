@@ -16,6 +16,25 @@ import 'plugin_manifest.dart';
 import 'plugin_process.dart';
 import 'plugin_release.dart';
 
+/// 一个官方插件（一个插件一个独立仓库；主程序只保存目录与发布资产约定）。
+class OfficialPluginInfo {
+  const OfficialPluginInfo({
+    required this.id,
+    required this.name,
+    required this.repo,
+    required this.asset,
+  });
+
+  final String id;
+  final String name;
+  final String repo;
+  final String asset;
+
+  /// 稳定版渠道：仓库最新正式 Release 的固定资产地址。
+  String get stableUrl =>
+      'https://github.com/$repo/releases/latest/download/$asset';
+}
+
 /// 一个已发现插件的宿主条目。
 class PluginEntry {
   PluginEntry(this.manifest);
@@ -58,19 +77,55 @@ class PluginHost {
   static const String _pluginsDirName = 'plugins';
   static const int maxScriptBytes = 2 * 1024 * 1024;
 
-  /// 官方网易云音乐插件（独立仓库 music-plugin-netease）的发布资产地址。
-  static const String officialPluginId = 'netease';
-  static const String officialPluginRepo = 'ciaotanjiajun/music-plugin-netease';
-  static const String officialPluginUrl =
-      'https://github.com/$officialPluginRepo/releases/latest/download/netease.js';
+  /// 官方插件目录：一个插件一个独立仓库，每个仓库只发自己的脚本资产。
+  ///
+  /// 主程序只认识目录里的仓库与资产名，不内置任何音源实现；安装、更新、
+  /// 静默同步都按这里逐个官方插件处理，后续新增官方源只改这一张表。
+  static const List<OfficialPluginInfo> officialPlugins = [
+    OfficialPluginInfo(
+      id: 'netease',
+      name: '网易云音乐',
+      repo: 'ciaotanjiajun/music-plugin-netease',
+      asset: 'netease.js',
+    ),
+    OfficialPluginInfo(
+      id: 'bilibili',
+      name: '哔哩哔哩',
+      repo: 'ciaotanjiajun/music-plugin-bilibili',
+      asset: 'bilibili.js',
+    ),
+  ];
 
-  /// 测试版渠道下取官方插件最新发布（含 Pre-release）；没有或拉取失败返回 null。
-  Future<PluginRelease?> _latestOfficialRelease() async {
-    final list = await _fetchReleases(officialPluginRepo);
+  /// 按插件 id 找官方插件条目；不是官方插件返回 null。
+  static OfficialPluginInfo? officialPluginFor(String id) {
+    for (final p in officialPlugins) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  int _officialRank(String id) {
+    for (var i = 0; i < officialPlugins.length; i++) {
+      if (officialPlugins[i].id == id) return i;
+    }
+    return officialPlugins.length;
+  }
+
+  int _compareEntries(PluginEntry a, PluginEntry b) {
+    final ra = _officialRank(a.id);
+    final rb = _officialRank(b.id);
+    if (ra != rb) return ra.compareTo(rb);
+    return a.manifest.name.compareTo(b.manifest.name);
+  }
+
+  /// 测试版渠道下取某个官方插件仓库的最新发布（含 Pre-release）；没有或拉取失败返回 null。
+  Future<PluginRelease?> _latestOfficialRelease(
+      OfficialPluginInfo official) async {
+    final list = await _fetchReleases(official.repo);
     if (list == null) return null;
     final releases = pluginReleasesFromJson(
-      officialPluginId,
-      'netease.js',
+      official.id,
+      official.asset,
       list,
       includePrerelease: true,
     );
@@ -91,8 +146,16 @@ class PluginHost {
           if (e.state == PluginState.ready) e
       ];
 
-  /// 当前激活的在线源（第一个 ready 的插件）；没有就是 null，界面走"未安装插件"分支。
-  PluginMusicSource? get active => ready.isEmpty ? null : ready.first.source;
+  /// 当前激活的在线源：优先官方目录顺序里第一个 ready 的插件（网易云音乐
+  /// 继续承担全局账号 / 红心 / 歌单路由，后接入的哔哩哔哩不抢全局账号态），
+  /// 否则取第一个 ready 插件；没有就是 null，界面走"未安装插件"分支。
+  PluginMusicSource? get active {
+    for (final official in officialPlugins) {
+      final src = sourceById(official.id);
+      if (src != null) return src;
+    }
+    return ready.isEmpty ? null : ready.first.source;
+  }
 
   /// 按插件 id 取正在运行的源；用于多插件并存时路由曲目取流与歌词请求。
   PluginMusicSource? sourceById(String id) {
@@ -174,7 +237,7 @@ class PluginHost {
         _order.add(entry);
       }
     }
-    _order.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
+    _order.sort(_compareEntries);
     _emit();
   }
 
@@ -461,7 +524,7 @@ class PluginHost {
       _order
         ..removeWhere((e) => e.id == id)
         ..add(entry);
-      _order.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
+      _order.sort(_compareEntries);
       _log(
           'install script $id@${installed.version} from ${sourceUrl ?? fileName ?? 'local'}');
       if (entry.enabled) await start(entry);
@@ -521,12 +584,14 @@ class PluginHost {
     }
   }
 
-  /// 一键安装官方插件（网易云音乐 `.js`）。
+  /// 一键安装官方插件（按插件 id；缺省网易云音乐保持旧调用兼容）。
   /// 测试版渠道优先安装带 Pre-release 的最新发布，稳定版只装正式版。
-  Future<PluginEntry> installOfficialPlugin() async {
-    var url = officialPluginUrl;
+  Future<PluginEntry> installOfficialPlugin([String id = 'netease']) async {
+    final official = officialPluginFor(id);
+    if (official == null) throw StateError('未知官方插件：$id');
+    var url = official.stableUrl;
     if (AppSettings.instance.isBetaUpdateChannel) {
-      final latest = await _latestOfficialRelease();
+      final latest = await _latestOfficialRelease(official);
       if (latest != null) url = latest.assetUrl;
     }
     return installScriptUrl(url);
@@ -566,12 +631,12 @@ class PluginHost {
       // 官方插件始终以宿主内的独立插件仓库地址为准：旧版插件脚本里的
       // updateUrl 可能还指向主程序仓库，避免更新通道跟着旧清单走死。
       // 测试版渠道按 Release 列表挑（含 Pre-release）；稳定版仍走 latest 正式版。
-      var url = m.id == officialPluginId
-          ? officialPluginUrl
+      final official = officialPluginFor(m.id);
+      var url = official != null
+          ? official.stableUrl
           : (m.updateUrl ?? '').trim();
-      if (m.id == officialPluginId &&
-          AppSettings.instance.isBetaUpdateChannel) {
-        final latest = await _latestOfficialRelease();
+      if (official != null && AppSettings.instance.isBetaUpdateChannel) {
+        final latest = await _latestOfficialRelease(official);
         if (latest != null) url = latest.assetUrl;
       }
       if (url.isEmpty) return null;
@@ -611,33 +676,39 @@ class PluginHost {
     return pick?.version;
   }
 
-  /// 启动后静默同步官方插件：按当前更新渠道（稳定版只看正式发布，
-  /// 测试版含 Pre-release）检查并安装新版，避免主程序已更新而插件仍停在旧版。
-  /// 未安装官方插件、无更新或网络失败都静默返回 false。
+  /// 启动后静默同步全部已安装的官方插件：按当前更新渠道（稳定版只看正式发布，
+  /// 测试版含 Pre-release）逐个检查并安装新版，避免主程序已更新而插件仍停在旧版。
+  /// 未安装、无更新或网络失败都静默跳过；至少成功同步一个返回 true。
   Future<bool> syncOfficialPlugin() async {
-    PluginEntry? entry;
-    for (final e in _order) {
-      if (e.id == officialPluginId) {
-        entry = e;
-        break;
+    var anyUpdated = false;
+    for (final official in officialPlugins) {
+      PluginEntry? entry;
+      for (final e in _order) {
+        if (e.id == official.id) {
+          entry = e;
+          break;
+        }
+      }
+      if (entry == null ||
+          !entry.manifest.isScript ||
+          !entry.manifest.canUpdate) {
+        continue;
+      }
+      final before = entry.manifest.version;
+      try {
+        final remote = await checkUpdate(entry);
+        if (remote == null) continue;
+        final updated = await updatePlugin(entry);
+        if (updated == null) continue;
+        anyUpdated = true;
+        _log('官方插件 ${official.id} 已自动同步 $before -> '
+            '${updated.manifest.version}（渠道 '
+            '${AppSettings.instance.updateChannel}）');
+      } catch (e) {
+        _log('官方插件 ${official.id} 自动同步失败：$e');
       }
     }
-    if (entry == null || !entry.manifest.isScript || !entry.manifest.canUpdate) {
-      return false;
-    }
-    final before = entry.manifest.version;
-    try {
-      final remote = await checkUpdate(entry);
-      if (remote == null) return false;
-      final updated = await updatePlugin(entry);
-      if (updated == null) return false;
-      _log('官方插件已自动同步 $before -> ${updated.manifest.version}（渠道 '
-          '${AppSettings.instance.updateChannel}）');
-      return true;
-    } catch (e) {
-      _log('官方插件自动同步失败：$e');
-      return false;
-    }
+    return anyUpdated;
   }
 
   /// 下载并安装插件更新（主程序不需要更新）。
@@ -747,7 +818,7 @@ class PluginHost {
       _order
         ..removeWhere((e) => e.id == manifest.id)
         ..add(entry);
-      _order.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
+      _order.sort(_compareEntries);
       if (entry.enabled) await start(entry);
       _emit();
       return entry;

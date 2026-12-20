@@ -70,6 +70,9 @@ class _CommentSource implements MusicSource {
   }
 
   @override
+  @override
+  bool supports(String capability) => true;
+
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 

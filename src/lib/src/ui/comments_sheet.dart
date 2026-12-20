@@ -14,12 +14,27 @@ import 'login_page.dart';
 
 /// 歌曲评论区：热门评论 + 最新评论，滑到底自动加载更多。
 class CommentsSheet extends StatefulWidget {
-  const CommentsSheet({super.key, required this.songId, required this.title});
+  const CommentsSheet({
+    super.key,
+    required this.songId,
+    required this.title,
+    this.source,
+  });
 
   final int songId;
   final String title;
 
-  static void show(BuildContext context, int songId, String title) {
+  /// 指定发起方的在线源；多插件并存时避免模态路由落回全局 active 源。
+  final MusicSource? source;
+
+  static void show(BuildContext context, int songId, String title,
+      {MusicSource? source}) {
+    MusicSource? resolved = source;
+    if (resolved == null) {
+      try {
+        resolved = context.read<MusicSource>();
+      } catch (_) {}
+    }
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -27,7 +42,11 @@ class CommentsSheet extends StatefulWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (_) => CommentsSheet(songId: songId, title: title),
+      builder: (_) => CommentsSheet(
+        songId: songId,
+        title: title,
+        source: resolved,
+      ),
     );
   }
 
@@ -39,6 +58,9 @@ class _CommentsSheetState extends State<CommentsSheet> {
   final _scroll = ScrollController();
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
+
+  MusicSource _api(BuildContext context) =>
+      widget.source ?? context.read<MusicSource>();
   final List<SourceComment> _comments = [];
   List<SourceComment> _hot = [];
   int _total = 0;
@@ -85,7 +107,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   Future<void> _refreshAfterPost(SourceComment optimistic) async {
     try {
-      final api = context.read<MusicSource>();
+      final api = _api(context);
       final page = await api.comments(widget.songId);
       if (!mounted) return;
       setState(() {
@@ -115,7 +137,11 @@ class _CommentsSheetState extends State<CommentsSheet> {
     if (_sending) return;
     final text = _input.text.trim();
     if (text.isEmpty) return;
-    final api = context.read<MusicSource>();
+    final api = _api(context);
+    if (!api.supports('comment')) {
+      _showFeedback('当前音源仅支持浏览评论');
+      return;
+    }
     final profile = context.read<AuthController>().profile;
     FocusScope.of(context).unfocus();
     _feedbackTimer?.cancel();
@@ -214,7 +240,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final api = context.read<MusicSource>();
+    final api = _api(context);
     setState(() => _withdrawing.add(c.commentId));
     try {
       await api.deleteComment(widget.songId, c.commentId);
@@ -333,6 +359,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
   }
 
   void _startReply(SourceComment c) {
+    if (!_api(context).supports('comment')) {
+      _showFeedback('当前音源仅支持浏览评论');
+      return;
+    }
     if (!context.read<AuthController>().isLoggedIn) {
       _openLogin();
       return;
@@ -365,7 +395,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   Future<void> _load() async {
     try {
-      final api = context.read<MusicSource>();
+      final api = _api(context);
       final page = await api.comments(widget.songId);
       if (!mounted) return;
       setState(() {
@@ -386,7 +416,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
   Future<void> _loadMore() async {
     setState(() => _loadingMore = true);
     try {
-      final api = context.read<MusicSource>();
+      final api = _api(context);
       final page = await api.comments(widget.songId, offset: _offset);
       if (!mounted) return;
       setState(() {
@@ -407,7 +437,9 @@ class _CommentsSheetState extends State<CommentsSheet> {
     final sheetH =
         math.min(media.size.height * 0.82, (media.size.height - inset) * 0.95);
     final auth = context.watch<AuthController>();
-    final loggedIn = auth.isLoggedIn;
+    final api = _api(context);
+    final canComment = api.supports('comment');
+    final loggedIn = canComment && auth.isLoggedIn;
     final myId = auth.profile?.userId ?? 0;
     final canSend = loggedIn && !_sending && _input.text.trim().isNotEmpty;
     return Padding(
@@ -541,14 +573,18 @@ class _CommentsSheetState extends State<CommentsSheet> {
                       child: TextField(
                         controller: _input,
                         focusNode: _inputFocus,
-                        readOnly: !loggedIn || _sending,
+                        readOnly: !canComment || !loggedIn || _sending,
                         minLines: 1,
                         maxLines: 4,
                         maxLength: 140,
                         keyboardType: TextInputType.multiline,
                         textInputAction: TextInputAction.newline,
                         onTap: () {
-                          if (!loggedIn) _openLogin();
+                          if (!canComment) {
+                            _showFeedback('当前音源仅支持浏览评论');
+                          } else if (!loggedIn) {
+                            _openLogin();
+                          }
                         },
                         onChanged: (_) => setState(() {}),
                         buildCounter: (
@@ -568,7 +604,9 @@ class _CommentsSheetState extends State<CommentsSheet> {
                                 : null,
                         style: const TextStyle(fontSize: 14, height: 1.35),
                         decoration: InputDecoration(
-                          hintText: loggedIn ? '说点什么…' : '登录后发表评论',
+                          hintText: !canComment
+                              ? '当前音源仅支持浏览评论'
+                              : (loggedIn ? '说点什么…' : '登录后发表评论'),
                           isDense: true,
                           filled: true,
                           fillColor: scheme.surfaceContainerHighest,
@@ -677,7 +715,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
         ? ''
         : '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
     void openUser() => showUserInfo(context,
-        userId: userId, nickname: nick, avatarUrl: avatar);
+        userId: userId,
+        nickname: nick,
+        avatarUrl: avatar,
+        source: widget.source);
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onLongPress: () => _showCommentActions(c, own),
@@ -752,7 +793,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
 void showUserInfo(BuildContext context,
     {required int userId,
     required String nickname,
-    required String avatarUrl}) {
+    required String avatarUrl,
+    MusicSource? source}) {
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -761,16 +803,23 @@ void showUserInfo(BuildContext context,
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (_) => _UserInfoSheet(
-        userId: userId, nickname: nickname, avatarUrl: avatarUrl),
+        userId: userId,
+        nickname: nickname,
+        avatarUrl: avatarUrl,
+        source: source),
   );
 }
 
 class _UserInfoSheet extends StatefulWidget {
   const _UserInfoSheet(
-      {required this.userId, required this.nickname, required this.avatarUrl});
+      {required this.userId,
+      required this.nickname,
+      required this.avatarUrl,
+      this.source});
   final int userId;
   final String nickname;
   final String avatarUrl;
+  final MusicSource? source;
   @override
   State<_UserInfoSheet> createState() => _UserInfoSheetState();
 }
@@ -791,7 +840,7 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
       return;
     }
     try {
-      final api = context.read<MusicSource>();
+      final api = widget.source ?? context.read<MusicSource>();
       final p = await api.userDetail(widget.userId);
       if (!mounted) return;
       setState(() {

@@ -38,11 +38,14 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       _error = null;
     });
     final api = context.read<MusicSource>();
-    final loggedIn = context.read<AuthController>().isLoggedIn;
+    final supportsAuth = api.supports('auth');
+    final loggedIn =
+        supportsAuth && context.read<AuthController>().isLoggedIn;
     const requestTimeout = Duration(seconds: 15);
     // 每日推荐与推荐 / 热门歌单并行请求，首屏不再串行等两组网络。
+    // 无账号能力的源（如哔哩哔哩）直接走匿名每日推荐 / 热门歌单。
     Future<List<Song>> loadDaily() async {
-      if (!loggedIn) return const [];
+      if (supportsAuth && !loggedIn) return const [];
       try {
         return await api.dailySongs().timeout(requestTimeout);
       } catch (e) {
@@ -136,7 +139,9 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final auth = context.watch<AuthController>();
-    final loggedIn = auth.isLoggedIn;
+    final source = context.read<MusicSource>();
+    final supportsAuth = source.supports('auth');
+    final loggedIn = supportsAuth && auth.isLoggedIn;
     final phase = auth.phase;
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -182,7 +187,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                       icon: const Icon(Icons.play_arrow_rounded),
                       label: const Text('播放'),
                     )
-                  else if (!loggedIn)
+                  else if (supportsAuth && !loggedIn)
                     FilledButton(
                       onPressed: () => authWantsRetry(phase)
                           ? context.read<AuthController>().retry()
@@ -215,7 +220,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                   label: '排行榜',
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const ChartsPage()),
+                    MaterialPageRoute(
+                        builder: (_) => Provider<MusicSource>.value(
+                              value: source,
+                              child: const ChartsPage(),
+                            )),
                   ),
                 ),
               ),
@@ -253,7 +262,10 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(
-                              builder: (_) => PlaylistDetailPage(playlist: p)),
+                              builder: (_) => Provider<MusicSource>.value(
+                                    value: source,
+                                    child: PlaylistDetailPage(playlist: p),
+                                  )),
                         ),
                         child: SizedBox(
                           width: cardWidth,
@@ -297,6 +309,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
 
   Widget _dailyRow(BuildContext context, Song song, int index) {
     final scheme = Theme.of(context).colorScheme;
+    final source = context.read<MusicSource>();
+    final canPlaylist = source.supports('auth') && source.supports('playlist');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: InkWell(
@@ -336,11 +350,12 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: '添加到歌单',
-                icon: const Icon(Icons.playlist_add_rounded, size: 21),
-                onPressed: () => showAddToPlaylist(context, song),
-              ),
+              if (canPlaylist)
+                IconButton(
+                  tooltip: '添加到歌单',
+                  icon: const Icon(Icons.playlist_add_rounded, size: 21),
+                  onPressed: () => showAddToPlaylist(context, song),
+                ),
             ],
           ),
         ),
