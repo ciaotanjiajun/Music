@@ -92,7 +92,7 @@
 ### 关于发布者与代码签名
 
 - **Windows**：安装包与 `music.exe` 的版本信息中，发布者「AppPublisher | CompanyName」为 `Rinagi`，版权为 `Copyright (C) 2026 Rinagi`。当前未购买商业 Authenticode 代码签名证书，安装包与 exe 均为未签名「NotSigned」状态 | 首次运行时 SmartScreen 会提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。
-- **Android**：release 构建使用共享的 Android 通用正式 keystore 签名「PKCS12 | alias `android` | APK Signature Scheme v2」，密钥、口令与模板统一保存在私有仓库 `ciaotanjiajun/Android-Secrets`；不使用 debug 签名兜底，`key.properties` 缺失时构建直接失败。
+- **Android**：release 构建使用共享的 Android 通用正式 keystore 签名「PKCS12 | alias `android` | APK Signature Scheme v2」，密钥、口令与模板统一保存在私有仓库 `ciaotanjiajun/Software-Secrets`；不使用 debug 签名兜底，`key.properties` 缺失时构建直接失败。
 - 早期版本曾使用不同签名证书，与当前证书不一致：已安装旧版的设备如需升级，建议先卸载再安装当前版本，之后即可直接覆盖升级。
 
 ## 更新
