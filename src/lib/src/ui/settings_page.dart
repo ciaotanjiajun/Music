@@ -40,7 +40,11 @@ String _dirTail(String path) {
 
 /// 设置页：主入口采用分组卡片 + 二级菜单，避免选项过长堆在一屏。
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.pendingUpdate});
+
+  /// 启动更新弹窗点「去更新」时带入的新版本：进入设置页直接显示「发现新版本」
+  /// 并可点击更新，不用再手动点一次「检查更新」。
+  final UpdateInfo? pendingUpdate;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -164,6 +168,29 @@ class _SettingsPageState extends State<SettingsPage> {
   double _progress = 0;
   UpdateInfo? _latest;
   String? _updateError;
+
+  @override
+  void initState() {
+    super.initState();
+    _adoptPendingUpdate(widget.pendingUpdate);
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pendingUpdate != null &&
+        widget.pendingUpdate != oldWidget.pendingUpdate) {
+      _adoptPendingUpdate(widget.pendingUpdate);
+    }
+  }
+
+  /// 吸收启动更新弹窗带过来的新版本：只认确实比当前版本新的结果。
+  void _adoptPendingUpdate(UpdateInfo? info) {
+    if (info == null) return;
+    if (!UpdateService.isNewer(info.version, AppVersion.full)) return;
+    _latest = info;
+    _updateError = null;
+  }
 
   String get _updateTitle {
     if (_verifying) return '正在校验安装包…';
@@ -542,6 +569,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       title: '更新渠道',
                       value: api.isBetaUpdateChannel ? '测试版' : '稳定版',
                       onTap: () => _showUpdateChannelSheet(context, api),
+                    ),
+                    SettingsSwitchRow(
+                      key: const Key('settings-update-notifications'),
+                      icon: Icons.notifications_active_rounded,
+                      title: '接收更新通知',
+                      value: api.updateNotifications,
+                      onChanged: (v) => api.setUpdateNotifications(v),
                     ),
                     SettingsNavRow(
                       icon: Icons.system_update_alt_rounded,

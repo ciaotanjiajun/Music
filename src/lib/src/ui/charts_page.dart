@@ -32,13 +32,33 @@ class _ChartsPageState extends State<ChartsPage> {
       _loading = true;
       _error = null;
     });
+    final source = context.read<MusicSource>();
     try {
-      final charts = await context.read<MusicSource>().charts();
-      _charts = [
+      final charts = await source.charts();
+      final list = [
         for (final c in charts)
           if (c.playlist.id != 0) c.playlist
       ];
-      _freq = [for (final c in charts) c.updateFrequency];
+      final freq = [
+        for (final c in charts)
+          if (c.playlist.id != 0) c.updateFrequency
+      ];
+      if (!mounted) return;
+      // 只有一个榜单（例如只有「音乐榜」的插件）：不摆中间那层单卡片列表，
+      // 直接替换进榜单详情，标题就是榜单名；多榜单保持列表页。
+      if (list.length == 1) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => Provider<MusicSource>.value(
+              value: source,
+              child: PlaylistDetailPage(playlist: list.single),
+            ),
+          ),
+        );
+        return;
+      }
+      _charts = list;
+      _freq = freq;
     } catch (e) {
       _error = '排行榜加载失败：$e';
     }

@@ -40,6 +40,7 @@ class AppSettings extends ChangeNotifier {
   static const _kLocalSearchHistory = 'app_local_search_history';
   static const _kMixAudio = 'app_mix_audio';
   static const _kUpdateChannel = 'app_update_channel';
+  static const _kUpdateNotifications = 'app_update_notifications';
   static const _kAudioCacheEnabled = 'app_audio_cache_enabled';
   static const _kAudioCacheLimitMb = 'app_audio_cache_limit_mb';
 
@@ -72,6 +73,7 @@ class AppSettings extends ChangeNotifier {
   bool _mixAudio = false;
   String _updateChannel =
       AppVersion.isDebug ? updateChannelBeta : updateChannelStable;
+  bool _updateNotifications = true;
   bool _audioCacheEnabled = false;
   int _audioCacheLimitMb = 2048;
 
@@ -153,6 +155,10 @@ class AppSettings extends ChangeNotifier {
 
   bool get isBetaUpdateChannel => updateChannel == updateChannelBeta;
 
+  /// 接收更新通知（默认开启）：启动时发现主程序新版本会弹窗提示；
+  /// 关闭后启动检查照常进行但静默不打扰，设置里手动「检查更新」不受影响。
+  bool get updateNotifications => _updateNotifications;
+
   /// 在线歌曲自动缓存：边播边在后台存一份到本地，下次播放秒开。
   bool get audioCacheEnabled => _audioCacheEnabled;
 
@@ -192,6 +198,7 @@ class AppSettings extends ChangeNotifier {
             (savedChannel == null && AppVersion.isDebug)
         ? updateChannelBeta
         : updateChannelStable;
+    _updateNotifications = p.getBool(_kUpdateNotifications) ?? true;
     _localSearchHistory = search_history
         .decodeLocalSearchHistory(p.getString(_kLocalSearchHistory));
     _audioCacheEnabled = p.getBool(_kAudioCacheEnabled) ?? false;
@@ -365,6 +372,14 @@ class AppSettings extends ChangeNotifier {
     _updateChannel = next;
     await ProfileStore.instance.setString(_kUpdateChannel, next);
     notifyListeners();
+  }
+
+  /// 开关「接收更新通知」：先通知界面再落盘，点下即生效不等异步保存。
+  Future<void> setUpdateNotifications(bool v) async {
+    if (_updateNotifications == v) return;
+    _updateNotifications = v;
+    notifyListeners();
+    await ProfileStore.instance.setBool(_kUpdateNotifications, v);
   }
 
   /// 记录一次本地搜索（空查询忽略；已存在则置前；不改变列表时不落盘不通知）。

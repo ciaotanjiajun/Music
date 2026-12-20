@@ -16,6 +16,7 @@ import 'official_plugin_catalog.dart';
 import 'plugin_manifest.dart';
 import 'plugin_process.dart';
 import 'plugin_release.dart';
+import 'plugin_update_center.dart';
 
 export 'official_plugin_catalog.dart' show OfficialPluginInfo;
 
@@ -36,10 +37,20 @@ class PluginEntry {
   /// 历史 exe 插件更新时选中的发布项。
   PluginRelease? availableRelease;
 
+  /// 最近一次检查更新是否失败（网络 / 解析失败，无法判断是否有新版本）。
+  /// 仅供「一键检查更新」汇总区分「已是最新」与「检查失败」，首次检查前为 false。
+  bool updateCheckFailed = false;
+
   String get id => manifest.id;
 
   bool get enabled =>
       ProfileStore.instance.getBool('plugin.${manifest.id}.enabled') ?? true;
+
+  /// 启动时是否自动更新（默认开启＝保持原有启动自动升级行为）。
+  ///
+  /// 关闭后启动同步会跳过该插件，只能到插件页「一键检查更新」后手动更新。
+  bool get autoUpdate =>
+      ProfileStore.instance.getBool('plugin.${manifest.id}.auto_update') ?? true;
 }
 
 /// 插件宿主：发现、安装、启停、更新。
@@ -389,6 +400,15 @@ class PluginHost {
     _emit();
   }
 
+  /// 切换插件卡片上的「自动更新」开关（持久化到 `plugin.<id>.auto_update`）。
+  /// 只影响启动时的自动同步；手动「一键检查更新」不受此开关限制。
+  Future<void> setAutoUpdate(PluginEntry entry, bool value) async {
+    await ProfileStore.instance
+        .setBool('plugin.${entry.id}.auto_update', value);
+    _log('插件 ${entry.id} 自动更新：${value ? '开启' : '关闭'}');
+    _emit();
+  }
+
   /// 卸载插件：停运行时 → 删插件目录 → 从登记表移除。
   ///
   /// [purgeData] 为 true 时一并删除插件私有数据目录 `<数据根>/<id>/`
@@ -687,8 +707,10 @@ class PluginHost {
   /// - 历史 exe 插件：按 GitHub Release tag 筛选。
   ///
   /// 返回远端最新版本；没有更新或检查失败返回 null。
+  /// 是否失败记在 [PluginEntry.updateCheckFailed] 上供批量检查汇总区分。
   Future<String?> checkUpdate(PluginEntry entry) async {
     final m = entry.manifest;
+    entry.updateCheckFailed = false;
     if (!m.canUpdate) return null;
     if (m.isScript) {
       // 官方插件始终以宿主内的独立插件仓库地址为准：旧版插件脚本里的
@@ -707,6 +729,7 @@ class PluginHost {
         final remote = PluginManifest.parseScript(text, fileName: 'plugin.js');
         if (remote == null) {
           _log('检查更新失败 ${m.id}: 远端不是有效插件脚本');
+          entry.updateCheckFailed = true;
           return null;
         }
         if (comparePluginVersions(remote.version, m.version) > 0) {
@@ -720,11 +743,15 @@ class PluginHost {
         return entry.availableUpdate;
       } catch (e) {
         _log('检查更新失败 ${m.id}: $e');
+        entry.updateCheckFailed = true;
         return null;
       }
     }
     final list = await _fetchReleases(m.updateRepo!);
-    if (list == null) return null;
+    if (list == null) {
+      entry.updateCheckFailed = true;
+      return null;
+    }
     final releases = pluginReleasesFromJson(
       m.id,
       m.updateAsset!,
@@ -741,6 +768,7 @@ class PluginHost {
   /// 启动后静默同步全部已安装的官方插件：先按节流刷新远程官方目录，再按当前
   /// 更新渠道（稳定版只看正式发布，测试版含 Pre-release）逐个检查并安装新版，
   /// 避免主程序已更新而插件仍停在旧版。未安装、无更新或网络失败都静默跳过；
+  /// 关闭了「自动更新」的插件同样跳过（只能手动「一键检查更新」后更新）。
   /// 至少成功同步一个返回 true。
   Future<bool> syncOfficialPlugin() async {
     await refreshOfficialCatalog();
@@ -758,6 +786,10 @@ class PluginHost {
           !entry.manifest.canUpdate) {
         continue;
       }
+      if (!entry.autoUpdate) {
+        _log('官方插件 ${official.id} 已关闭自动更新，启动同步跳过');
+        continue;
+      }
       final before = entry.manifest.version;
       try {
         final remote = await checkUpdate(entry);
@@ -773,6 +805,69 @@ class PluginHost {
       }
     }
     return anyUpdated;
+  }
+
+  /// 「一键检查更新」：一次检查全部已装且具备在线更新能力的插件，只检查、不安装。
+  ///
+  /// 先按节流刷新远程官方插件目录（官方插件地址以目录为准），再逐个按当前
+  /// 更新渠道检查：稳定版只看正式发布，测试版含 Pre-release；插件自身的
+  /// 「自动更新」开关不影响这里的手动检查。结果同时写回每个条目的
+  /// [PluginEntry.availableUpdate]，供「全部更新」和卡片上的「更新到」直接安装。
+  /// 单个插件网络 / 解析失败记入 [PluginUpdateSummary.failedNames]，不影响其余插件。
+  Future<PluginUpdateSummary> checkAllPluginUpdates() async {
+    await refreshOfficialCatalog();
+    final updates = <PluginUpdateItem>[];
+    final failed = <String>[];
+    var checked = 0;
+    for (final entry in List<PluginEntry>.from(_order)) {
+      final m = entry.manifest;
+      if (!m.canUpdate) continue;
+      checked++;
+      final remote = await checkUpdate(entry);
+      if (remote != null) {
+        updates.add(PluginUpdateItem(
+          id: m.id,
+          name: m.name,
+          currentVersion: m.version,
+          newVersion: remote,
+        ));
+      } else if (entry.updateCheckFailed) {
+        failed.add(m.name);
+      }
+    }
+    return PluginUpdateSummary(
+      checked: checked,
+      updates: List<PluginUpdateItem>.unmodifiable(updates),
+      failedNames: List<String>.unmodifiable(failed),
+    );
+  }
+
+  /// 「全部更新」：把 [checkAllPluginUpdates] 查到的可用更新逐个装上新版
+  /// （不重新检查，直接用检查时抓到的脚本 / 发布项）。只处理 `availableUpdate`
+  /// 非空的条目，逐个安装、单个失败不影响其余，按条目顺序返回每项结果；
+  /// 没装成的条目保留 `availableUpdate`，可在卡片上重试「更新到 x」。
+  Future<List<PluginUpdateOutcome>> updateAllAvailablePlugins() async {
+    final outcomes = <PluginUpdateOutcome>[];
+    for (final entry in List<PluginEntry>.from(_order)) {
+      final target = entry.availableUpdate;
+      if (target == null) continue;
+      final name = entry.manifest.name;
+      final from = entry.manifest.version;
+      String? to;
+      try {
+        final updated = await updatePlugin(entry);
+        to = updated?.manifest.version;
+        if (to == null) _log('全部更新：$name 更新没装成，已保持 $from');
+      } catch (e) {
+        _log('全部更新：$name 更新失败：$e');
+      }
+      outcomes.add(PluginUpdateOutcome(
+        name: name,
+        fromVersion: from,
+        toVersion: to,
+      ));
+    }
+    return outcomes;
   }
 
   /// 下载并安装插件更新（主程序不需要更新）。
