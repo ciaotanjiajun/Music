@@ -33,12 +33,13 @@ void main() {
     expect(lines.single.romaji, isEmpty);
   });
 
-  test('带罗马音时行高增加，避免三行文字在大字号下挤压溢出', () {
+  test('译文与罗马音共用同一副行字号，完整歌词页行高只跟主行字号走', () {
     for (final base in [14.0, 17.0, 24.0, 30.0]) {
       expect(
-          lyricLineExtentWithRomaji(base), greaterThan(lyricLineExtent(base)));
-      expect(lyricsPageLineExtentWithRomaji(base),
-          greaterThan(lyricsPageLineExtent(base)));
+        lyricsPageTranslationFontSize(base, active: true),
+        lessThan(lyricsPageActiveFontSize(base)),
+      );
+      expect(lyricsPageLineExtent(base), greaterThanOrEqualTo(68));
     }
   });
 
