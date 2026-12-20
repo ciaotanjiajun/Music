@@ -36,13 +36,13 @@ const List<OfficialPluginInfo> builtinOfficialPlugins = [
   OfficialPluginInfo(
     id: 'netease',
     name: '网易云音乐',
-    repo: 'ciaotanjiajun/MusicPluginNetease',
+    repo: 'ciaotanjiajun/Music-Plugin-Netease',
     asset: 'netease.js',
   ),
   OfficialPluginInfo(
     id: 'bilibili',
     name: '哔哩哔哩',
-    repo: 'ciaotanjiajun/MusicPluginBilibili',
+    repo: 'ciaotanjiajun/Music-Plugin-Bilibili',
     asset: 'bilibili.js',
   ),
 ];
@@ -60,7 +60,7 @@ final RegExp _assetPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*\.js$');
 ///   "schema": 1,
 ///   "plugins": [
 ///     {"id": "netease", "name": "网易云音乐",
-///      "repo": "ciaotanjiajun/MusicPluginNetease", "asset": "netease.js"}
+///      "repo": "ciaotanjiajun/Music-Plugin-Netease", "asset": "netease.js"}
 ///   ]
 /// }
 /// ```
