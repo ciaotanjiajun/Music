@@ -74,5 +74,6 @@ await musicHost.request({ url, method, headers, body })
 ## 5. 运行与验证
 
 - 正式测试：`src/test/js_plugin_runtime_test.dart` 的内联夹具测试 QuickJS 协议装载（需设置 `LIBQUICKJSC_TEST_PATH` 指向 `quickjs_c_bridge_plugin.dll`，未设置时跳过）；真实网易云脚本的联网集成测试在检出独立插件仓库后运行（可用 `MUSIC_NETEASE_PLUGIN_PATH` 指定脚本）。
-- 官方插件仓库：[`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)，源码 `plugins/netease/plugin.js`；推送 `main` 后自动发布 Release 资产 `netease.js`，主程序宿主的官方安装/更新地址指向该仓库。
+- 官方插件目录：主仓库根目录 [`official_plugins.json`](../official_plugins.json)（`schema: 1` + `plugins` 数组，每项 `id / name / repo / asset`）；主程序启动后台刷新、插件页打开 / 刷新时强制拉取并缓存，内置网易云与哔哩哔哩仅在离线冷启动兜底。新增官方源只需在 JSON 增加一项并在独立仓库发布 `<id>.js` 资产，无需更新主程序版本。
+- 官方插件仓库：[`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)、[`ciaotanjiajun/music-plugin-bilibili`](https://github.com/ciaotanjiajun/music-plugin-bilibili)，源码分别位于 `plugins/netease/plugin.js` 与 `plugins/bilibili/plugin.js`；推送 `main` 后自动发布对应 Release 资产 `netease.js` / `bilibili.js`，主程序宿主按目录中的仓库与资产名安装 / 更新。
 - Android 播放地址优先使用 HTTPS（网易云 CDN 支持），并保留 `android:usesCleartextTraffic="true"` 兼容其它源的 HTTP 流。

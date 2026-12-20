@@ -12,28 +12,12 @@ import '../ipc/json_rpc.dart';
 import '../platform/platform_facts.dart';
 import '../source/plugin_music_source.dart';
 import 'js_plugin_process.dart';
+import 'official_plugin_catalog.dart';
 import 'plugin_manifest.dart';
 import 'plugin_process.dart';
 import 'plugin_release.dart';
 
-/// 一个官方插件（一个插件一个独立仓库；主程序只保存目录与发布资产约定）。
-class OfficialPluginInfo {
-  const OfficialPluginInfo({
-    required this.id,
-    required this.name,
-    required this.repo,
-    required this.asset,
-  });
-
-  final String id;
-  final String name;
-  final String repo;
-  final String asset;
-
-  /// 稳定版渠道：仓库最新正式 Release 的固定资产地址。
-  String get stableUrl =>
-      'https://github.com/$repo/releases/latest/download/$asset';
-}
+export 'official_plugin_catalog.dart' show OfficialPluginInfo;
 
 /// 一个已发现插件的宿主条目。
 class PluginEntry {
@@ -76,25 +60,104 @@ class PluginHost {
 
   static const String _pluginsDirName = 'plugins';
   static const int maxScriptBytes = 2 * 1024 * 1024;
+  static const int maxOfficialCatalogBytes = 128 * 1024;
 
-  /// 官方插件目录：一个插件一个独立仓库，每个仓库只发自己的脚本资产。
+  /// 官方插件远程目录：主仓库根目录的 `official_plugins.json`。
   ///
-  /// 主程序只认识目录里的仓库与资产名，不内置任何音源实现；安装、更新、
-  /// 静默同步都按这里逐个官方插件处理，后续新增官方源只改这一张表。
-  static const List<OfficialPluginInfo> officialPlugins = [
-    OfficialPluginInfo(
-      id: 'netease',
-      name: '网易云音乐',
-      repo: 'ciaotanjiajun/music-plugin-netease',
-      asset: 'netease.js',
-    ),
-    OfficialPluginInfo(
-      id: 'bilibili',
-      name: '哔哩哔哩',
-      repo: 'ciaotanjiajun/music-plugin-bilibili',
-      asset: 'bilibili.js',
-    ),
-  ];
+  /// 一个插件一个独立仓库，每个仓库只发自己的脚本资产；目录本身只放
+  /// id / name / repo / asset。旧版主程序具备此能力后，后续新增官方源
+  /// 只需要更新这份 JSON，不再需要为了“看见新插件”升主程序。
+  static const String officialCatalogApiUrl =
+      'https://api.github.com/repos/ciaotanjiajun/music/contents/official_plugins.json';
+  static const String officialCatalogRawUrl =
+      'https://raw.githubusercontent.com/ciaotanjiajun/music/main/official_plugins.json';
+
+  static const String _catalogCacheKey = 'official_plugin_catalog_json';
+  static const String _catalogFetchedAtKey = 'official_plugin_catalog_at';
+  static const Duration _catalogRefreshInterval = Duration(minutes: 5);
+
+  static List<OfficialPluginInfo> _officialPlugins = builtinOfficialPlugins;
+  static bool _officialCatalogLoaded = false;
+  static Future<bool>? _catalogRefresh;
+
+  /// 当前官方插件目录（远程目录 > 本地缓存 > 内置兜底）。
+  static List<OfficialPluginInfo> get officialPlugins {
+    _ensureOfficialCatalogLoaded();
+    return _officialPlugins;
+  }
+
+  static void _ensureOfficialCatalogLoaded() {
+    if (_officialCatalogLoaded) return;
+    _officialCatalogLoaded = true;
+    final raw = ProfileStore.instance.getString(_catalogCacheKey);
+    if (raw == null || raw.trim().isEmpty) return;
+    final parsed = parseOfficialPluginCatalog(raw);
+    if (parsed != null) _officialPlugins = parsed;
+  }
+
+  /// 拉取远程官方插件目录并更新本地缓存。
+  ///
+  /// [force] 为 true 时忽略 5 分钟节流（插件页打开 / 手动刷新时用）。
+  /// 拉取失败返回 false，但不会清空当前目录，继续使用缓存或内置兜底。
+  Future<bool> refreshOfficialCatalog({bool force = false}) {
+    _ensureOfficialCatalogLoaded();
+    final inflight = _catalogRefresh;
+    if (inflight != null) return inflight;
+    if (!force) {
+      final fetchedAt = ProfileStore.instance.getInt(_catalogFetchedAtKey) ?? 0;
+      final age = DateTime.now().millisecondsSinceEpoch - fetchedAt;
+      if (fetchedAt > 0 &&
+          age >= 0 &&
+          age < _catalogRefreshInterval.inMilliseconds) {
+        return Future<bool>.value(true);
+      }
+    }
+    final future = _fetchOfficialCatalog().whenComplete(() {
+      _catalogRefresh = null;
+    });
+    _catalogRefresh = future;
+    return future;
+  }
+
+  Future<bool> _fetchOfficialCatalog() async {
+    final headers = <String, String>{
+      'User-Agent': 'Music/${AppVersion.full}',
+      'Accept': 'application/vnd.github.raw+json, text/plain, */*',
+      'Cache-Control': 'no-cache',
+    };
+    for (final url in const [officialCatalogApiUrl, officialCatalogRawUrl]) {
+      try {
+        final resp = await http
+            .get(Uri.parse(url), headers: headers)
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) {
+          _log('拉取官方插件目录失败 $url: HTTP ${resp.statusCode}');
+          continue;
+        }
+        if (resp.bodyBytes.length > maxOfficialCatalogBytes) {
+          _log('拉取官方插件目录失败 $url: 超过大小限制');
+          continue;
+        }
+        final text = utf8.decode(resp.bodyBytes);
+        final parsed = parseOfficialPluginCatalog(text);
+        if (parsed == null) {
+          _log('拉取官方插件目录失败 $url: JSON 不合法');
+          continue;
+        }
+        _officialPlugins = parsed;
+        await ProfileStore.instance.setString(_catalogCacheKey, text);
+        await ProfileStore.instance.setInt(
+            _catalogFetchedAtKey, DateTime.now().millisecondsSinceEpoch);
+        _order.sort(_compareEntries);
+        _emit();
+        _log('官方插件目录已更新：${parsed.map((p) => p.id).join(',')}');
+        return true;
+      } catch (e) {
+        _log('拉取官方插件目录失败 $url: $e');
+      }
+    }
+    return false;
+  }
 
   /// 按插件 id 找官方插件条目；不是官方插件返回 null。
   static OfficialPluginInfo? officialPluginFor(String id) {
@@ -632,9 +695,8 @@ class PluginHost {
       // updateUrl 可能还指向主程序仓库，避免更新通道跟着旧清单走死。
       // 测试版渠道按 Release 列表挑（含 Pre-release）；稳定版仍走 latest 正式版。
       final official = officialPluginFor(m.id);
-      var url = official != null
-          ? official.stableUrl
-          : (m.updateUrl ?? '').trim();
+      var url =
+          official != null ? official.stableUrl : (m.updateUrl ?? '').trim();
       if (official != null && AppSettings.instance.isBetaUpdateChannel) {
         final latest = await _latestOfficialRelease(official);
         if (latest != null) url = latest.assetUrl;
@@ -676,10 +738,12 @@ class PluginHost {
     return pick?.version;
   }
 
-  /// 启动后静默同步全部已安装的官方插件：按当前更新渠道（稳定版只看正式发布，
-  /// 测试版含 Pre-release）逐个检查并安装新版，避免主程序已更新而插件仍停在旧版。
-  /// 未安装、无更新或网络失败都静默跳过；至少成功同步一个返回 true。
+  /// 启动后静默同步全部已安装的官方插件：先按节流刷新远程官方目录，再按当前
+  /// 更新渠道（稳定版只看正式发布，测试版含 Pre-release）逐个检查并安装新版，
+  /// 避免主程序已更新而插件仍停在旧版。未安装、无更新或网络失败都静默跳过；
+  /// 至少成功同步一个返回 true。
   Future<bool> syncOfficialPlugin() async {
+    await refreshOfficialCatalog();
     var anyUpdated = false;
     for (final official in officialPlugins) {
       PluginEntry? entry;

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "netease",
+      "name": "网易云音乐",
+      "repo": "ciaotanjiajun/music-plugin-netease",
+      "asset": "netease.js"
+    },
+    {
+      "id": "bilibili",
+      "name": "哔哩哔哩",
+      "repo": "ciaotanjiajun/music-plugin-bilibili",
+      "asset": "bilibili.js"
+    }
+  ]
+}
