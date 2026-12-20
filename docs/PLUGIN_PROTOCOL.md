@@ -66,6 +66,9 @@ await musicHost.request({ url, method, headers, body })
   - 插件 `@capabilities` 需包含 `mv`。
 - 歌单：`playlist.get` / `playlist.hot` / `playlist.tracks` / `playlist.create` / `playlist.subscribe` / `playlist.update` / `playlist.delete` / `playlist.reorder` / `playlist.likedIds` / `recommend.playlists`
 - 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`；其中 `recommend.fm` 仅当 `@capabilities` 包含 `fm` 时由宿主展示入口，不伪造该能力的源不要声明 `fm`。
+  - `recommend.public`：声明后，即使插件同时带 `auth` 能力，宿主也允许未登录直接加载 `recommend.daily`（如哔哩哔哩公开首页推荐）；未声明时带 `auth` 的源默认在登录后才加载每日推荐。
+- 账号能力细项：`auth` 表示账号入口与账号体系；可选再声明 `auth.qr` / `auth.sms` / `auth.cookie` 精确控制登录页展示的登录方式（例如哔哩哔哩只声明 `auth.qr,auth.cookie`，登录页只显示「扫码 / Cookie」）。只声明 `auth` 的旧插件仍按「扫码 / 验证码 / Cookie」三页签展示。
+- 多插件账号隔离：每个就绪插件各自持有一个独立 `AuthController`，顶部账号头像、侧栏账号卡、登录页、账号页与发现页都绑定当前插件的控制器；不得把全局第一个就绪插件（通常网易云）的登录态套用到其它插件页面。
 - 艺人 / 专辑 / 评论：`artist.detail` / `artist.songs` / `album.detail` / `comments.get` / `comments.add`
 - 播客：`podcast.recommend` / `podcast.episodes` / `search.podcastShows` / `podcast.detail`
 

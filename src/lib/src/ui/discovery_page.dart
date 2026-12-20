@@ -6,8 +6,8 @@ import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
+import 'auth_route.dart';
 import 'charts_page.dart';
-import 'login_page.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'song_sheets.dart';
@@ -39,13 +39,14 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     });
     final api = context.read<MusicSource>();
     final supportsAuth = api.supports('auth');
-    final loggedIn =
-        supportsAuth && context.read<AuthController>().isLoggedIn;
+    final dailyNeedsLogin = supportsAuth && !api.supports('recommend.public');
+    final loggedIn = supportsAuth && context.read<AuthController>().isLoggedIn;
     const requestTimeout = Duration(seconds: 15);
     // 每日推荐与推荐 / 热门歌单并行请求，首屏不再串行等两组网络。
-    // 无账号能力的源（如哔哩哔哩）直接走匿名每日推荐 / 热门歌单。
+    // 声明 recommend.public 的源（如哔哩哔哩）无需登录也能拉公开推荐；
+    // 其它带账号能力的源保持登录后加载每日推荐。
     Future<List<Song>> loadDaily() async {
-      if (supportsAuth && !loggedIn) return const [];
+      if (dailyNeedsLogin && !loggedIn) return const [];
       try {
         return await api.dailySongs().timeout(requestTimeout);
       } catch (e) {
@@ -141,6 +142,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final auth = context.watch<AuthController>();
     final source = context.read<MusicSource>();
     final supportsAuth = source.supports('auth');
+    final dailyNeedsLogin =
+        supportsAuth && !source.supports('recommend.public');
     final showFm = source.supports('fm');
     final showCharts = source.supports('chart');
     final loggedIn = supportsAuth && auth.isLoggedIn;
@@ -189,15 +192,15 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                       icon: const Icon(Icons.play_arrow_rounded),
                       label: const Text('播放'),
                     )
-                  else if (supportsAuth && !loggedIn)
+                  else if (dailyNeedsLogin && !loggedIn)
                     FilledButton(
-                      onPressed: () => authWantsRetry(phase)
-                          ? context.read<AuthController>().retry()
-                          : Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const LoginPage()),
-                            ),
+                      onPressed: () {
+                        if (authWantsRetry(phase)) {
+                          auth.retry();
+                        } else {
+                          openLoginForAuth(context, auth);
+                        }
+                      },
                       child: Text(authWantsRetry(phase) ? '重试' : '去登录'),
                     ),
                 ],

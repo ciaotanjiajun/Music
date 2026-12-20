@@ -44,6 +44,12 @@ class _FakeSource implements MusicSource {
   final Set<String> capabilities;
 
   @override
+  String get id => 'netease';
+
+  @override
+  String get displayName => '网易云音乐';
+
+  @override
   bool get hasSession => false;
 
   @override
