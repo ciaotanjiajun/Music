@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 
 import '../app_version.dart';
 import '../framework/plugin/plugin_host.dart';
+import '../framework/plugin/plugin_nav_order.dart';
+import '../framework/source/music_source.dart';
 import 'brand_mark.dart';
 import '../services/profile_store.dart';
 import '../services/app_settings.dart';
@@ -13,9 +15,8 @@ import '../services/update_service.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import '../state/sleep_timer_controller.dart';
-import 'account_page.dart';
+import 'auth_route.dart';
 import 'local_library_page.dart';
-import 'login_page.dart';
 import 'mini_player.dart';
 import 'page_chrome.dart';
 import 'plugin_page.dart';
@@ -60,6 +61,71 @@ class _HomePageState extends State<HomePage> {
   bool _swipeNestedActive = false;
 
   StreamSubscription<List<PluginEntry>>? _pluginSub;
+  final Map<String, AuthController> _authControllers = {};
+  final List<AuthController> _retiredAuth = [];
+  bool _retiredDisposeScheduled = false;
+
+  void _scheduleDisposeRetired() {
+    if (_retiredDisposeScheduled || _retiredAuth.isEmpty) return;
+    _retiredDisposeScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _retiredDisposeScheduled = false;
+      if (!mounted) return;
+      final retired = List<AuthController>.from(_retiredAuth);
+      _retiredAuth.clear();
+      for (final c in retired) {
+        c.dispose();
+      }
+    });
+  }
+
+  /// 每个支持账号能力的插件拥有自己的 AuthController，互不串源。
+  AuthController? _authForEntry(PluginEntry e) {
+    final source = e.source;
+    if (source == null || !source.supports('auth')) return null;
+    final existing = _authControllers[e.id];
+    if (existing != null && identical(existing.api, source)) return existing;
+    if (existing != null) {
+      _retiredAuth.add(existing);
+      _scheduleDisposeRetired();
+    }
+    final controller = AuthController(source);
+    _authControllers[e.id] = controller;
+    unawaited(controller.init());
+    return controller;
+  }
+
+  void _syncAuthControllers(List<PluginEntry> plugins) {
+    final current = <String, MusicSource>{
+      for (final e in plugins)
+        if (e.source != null) e.id: e.source!,
+    };
+    final stale = <String>[];
+    _authControllers.forEach((id, ctrl) {
+      final source = current[id];
+      if (source == null || !identical(source, ctrl.api)) stale.add(id);
+    });
+    if (stale.isEmpty) return;
+    for (final id in stale) {
+      final ctrl = _authControllers.remove(id);
+      if (ctrl != null) _retiredAuth.add(ctrl);
+    }
+    _scheduleDisposeRetired();
+  }
+
+  PluginEntry? _currentPluginEntry(List<PluginEntry> plugins) {
+    if (!_tabKey.startsWith(_pluginPrefix)) return null;
+    final id = _tabKey.substring(_pluginPrefix.length);
+    for (final e in plugins) {
+      if (e.id == id) return e;
+    }
+    return null;
+  }
+
+  AuthController? _currentPluginAuth(List<PluginEntry> plugins) {
+    final e = _currentPluginEntry(plugins);
+    return e == null ? null : _authForEntry(e);
+  }
 
   /// 与插件内二级页签一致的横滑过渡：点导航 / 横滑切大页签时，
   /// PageView 用同一套 300ms、ease 曲线做水平推入，页面保活不重载。
@@ -146,24 +212,14 @@ class _HomePageState extends State<HomePage> {
 
   static String _pluginKey(PluginEntry e) => '$_pluginPrefix${e.id}';
 
-  /// 当前页签对应的插件是否声明了某项能力。
-  ///
-  /// 顶栏头像与侧栏账号卡都属于「当前插件」的账号能力，不能拿全局第一个
-  /// 就绪插件（通常网易云）的登录态去填别的插件页面。
-  bool _currentPluginSupports(
-      List<PluginEntry> plugins, String capability) {
-    if (!_tabKey.startsWith(_pluginPrefix)) return false;
-    final id = _tabKey.substring(_pluginPrefix.length);
-    for (final e in plugins) {
-      if (e.id == id) return e.source?.supports(capability) == true;
-    }
-    return false;
-  }
-
   List<_NavItemData> _buildNavItems(List<PluginEntry> plugins) => [
         const _NavItemData('local', Icons.folder_copy_outlined,
             Icons.folder_copy_rounded, '本地曲库'),
-        for (final e in plugins)
+        for (final e in sortPluginNavOrder(
+          plugins,
+          idOf: (e) => e.id,
+          nameOf: (e) => e.manifest.name,
+        ))
           _NavItemData(_pluginKey(e), Icons.queue_music_outlined,
               Icons.queue_music_rounded, e.manifest.name),
         const _NavItemData(
@@ -189,6 +245,7 @@ class _HomePageState extends State<HomePage> {
         key: ValueKey(
             'page:${e.id}:${e.manifest.version}:${identityHashCode(source)}'),
         source: source,
+        auth: _authForEntry(e),
         onSwipePrevious: () => _selectRelative(-1),
         onSwipeNext: () => _selectRelative(1),
       );
@@ -209,10 +266,12 @@ class _HomePageState extends State<HomePage> {
     // 插件启停/安装/卸载时立即重算主导航；每个插件一个入口。
     _pluginSub = PluginHost.instance.changes.listen((_) {
       if (!mounted) return;
+      final ready = PluginHost.instance.ready;
+      _syncAuthControllers(ready);
       final valid = <String>{
         _localKey,
         _settingsKey,
-        for (final e in PluginHost.instance.ready) _pluginKey(e),
+        for (final e in ready) _pluginKey(e),
       };
       setState(() {
         if (!valid.contains(_tabKey)) _tabKey = _localKey;
@@ -226,6 +285,14 @@ class _HomePageState extends State<HomePage> {
     _pluginSub?.cancel();
     _updateTimer?.cancel();
     _page.dispose();
+    for (final c in _authControllers.values) {
+      c.dispose();
+    }
+    for (final c in _retiredAuth) {
+      c.dispose();
+    }
+    _authControllers.clear();
+    _retiredAuth.clear();
     super.dispose();
   }
 
@@ -266,6 +333,7 @@ class _HomePageState extends State<HomePage> {
     final compact = width < 600;
     final medium = width >= 600 && width < 840;
     final plugins = PluginHost.instance.ready;
+    _syncAuthControllers(plugins);
     final navItems = _buildNavItems(plugins);
 
     if (compact) {
@@ -363,7 +431,9 @@ class _HomePageState extends State<HomePage> {
   /// 内容区：顶栏 + 页面（+ 非紧凑布局里的迷你播放条）；页面受 maxWidth 约束居中留白。
   Widget _content(List<_NavItemData> navItems, List<PluginEntry> plugins,
       {bool showMiniPlayer = true}) {
-    final showTopAccount = _currentPluginSupports(plugins, 'auth');
+    final currentAuth = _currentPluginAuth(plugins);
+    final showTopAccount =
+        currentAuth != null && currentAuth.api.supports('auth');
     return Column(
       children: [
         // 统一的顶栏：无侧栏时左侧给品牌标、右侧账号与定时入口。
@@ -378,9 +448,11 @@ class _HomePageState extends State<HomePage> {
               // 移动/无侧栏（<840）时顶部补账号入口；宽屏侧边栏已有用户卡片。
               // 账号属于当前在线插件的 auth 能力；哔哩哔哩这类未登录插件不显示
               // 网易云的头像与账号入口。
-              if (showTopAccount &&
-                  MediaQuery.sizeOf(context).width < 840) ...[
-                const _TopAccount(),
+              if (showTopAccount && MediaQuery.sizeOf(context).width < 840) ...[
+                ChangeNotifierProvider<AuthController>.value(
+                  value: currentAuth,
+                  child: const _TopAccount(),
+                ),
                 const SizedBox(width: 2),
               ],
               const SleepTimerButton(),
@@ -487,7 +559,8 @@ class _HomePageState extends State<HomePage> {
       for (final item in navItems)
         if (item.key.startsWith(_pluginPrefix)) item,
     ];
-    final showSideAccount = _currentPluginSupports(plugins, 'auth');
+    final sideAuth = _currentPluginAuth(plugins);
+    final showSideAccount = sideAuth != null && sideAuth.api.supports('auth');
     return Container(
       width: 216,
       decoration: BoxDecoration(
@@ -518,9 +591,15 @@ class _HomePageState extends State<HomePage> {
           // —— 账号卡：只属于支持账号能力的当前插件，位于设置上方 ——
           if (showSideAccount) ...[
             const SizedBox(height: 8),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: SizedBox(height: 54, child: _SideUser()),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SizedBox(
+                height: 54,
+                child: ChangeNotifierProvider<AuthController>.value(
+                  value: sideAuth,
+                  child: const _SideUser(),
+                ),
+              ),
             ),
           ],
           // —— 设置：常驻最底部，账号卡出现与否都不改变它的位置 ——
@@ -593,7 +672,10 @@ class _SideUser extends StatelessWidget {
         return InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: canAuth
-              ? () => _onTap(context, phase)
+              ? () {
+                  final auth = context.read<AuthController>();
+                  _onTap(context, auth, phase);
+                }
               : () => ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text('当前在线源暂不支持账号登录'),
@@ -675,18 +757,12 @@ class _SideUser extends StatelessWidget {
     return Icon(icon, size: 18, color: scheme.onSurfaceVariant);
   }
 
-  void _onTap(BuildContext context, AuthPhase phase) {
+  void _onTap(BuildContext context, AuthController auth, AuthPhase phase) {
     switch (authActionFor(phase)) {
       case AuthAction.openAccount:
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const AccountPage()),
-        );
+        openAccountForAuth(context, auth);
       case AuthAction.openLogin:
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const LoginPage()),
-        );
+        openLoginForAuth(context, auth);
       case AuthAction.showOfflineHint:
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -764,15 +840,9 @@ class _TopAccount extends StatelessWidget {
               }
               switch (authActionFor(phase)) {
                 case AuthAction.openAccount:
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const AccountPage()),
-                  );
+                  openAccountForAuth(context, auth);
                 case AuthAction.openLogin:
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const LoginPage()),
-                  );
+                  openLoginForAuth(context, auth);
                 case AuthAction.showOfflineHint:
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
@@ -872,10 +942,7 @@ class UserMenu extends StatelessWidget {
           tooltip: profile?.nickname ?? '登录',
           onSelected: (v) {
             if (v == 'login') {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const LoginPage()),
-              );
+              openLoginForAuth(context, auth);
             }
             if (v == 'logout') {
               showDialog<void>(

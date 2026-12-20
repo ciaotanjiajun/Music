@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../framework/source/music_source.dart';
+import '../state/auth_controller.dart';
 import 'discovery_page.dart';
 import 'page_chrome.dart';
 import 'playlists_page.dart';
@@ -20,11 +21,15 @@ class PluginPage extends StatefulWidget {
   const PluginPage({
     super.key,
     required this.source,
+    this.auth,
     this.onSwipePrevious,
     this.onSwipeNext,
   });
 
   final MusicSource source;
+
+  /// 当前插件专属的账号控制器；由 HomePage 创建并持有，页面内与账号入口共享。
+  final AuthController? auth;
 
   /// 一级页签已滑到最左/最右且继续同向滑动时，交给外层切上一个/下一个大页签。
   final VoidCallback? onSwipePrevious;
@@ -163,9 +168,8 @@ class _PluginPageState extends State<PluginPage>
     // 本次手势归二级页签，外层一级页签不动；只有已经滑到二级首/尾还继续
     // 同向滑，才把这次滑动交给相邻的一级页签，保证每个一级页签都能横滑切换。
     if (_swipeNestedActive) {
-      final hasInnerNext = dx < 0
-          ? _swipeSubIndex < _swipeSubCount - 1
-          : _swipeSubIndex > 0;
+      final hasInnerNext =
+          dx < 0 ? _swipeSubIndex < _swipeSubCount - 1 : _swipeSubIndex > 0;
       if (hasInnerNext) return;
     }
     if (dx < 0) {
@@ -244,6 +248,13 @@ class _PluginPageState extends State<PluginPage>
         ),
       ],
     );
-    return Provider<MusicSource>.value(value: widget.source, child: body);
+    return MultiProvider(
+      providers: [
+        Provider<MusicSource>.value(value: widget.source),
+        if (widget.auth != null)
+          ChangeNotifierProvider<AuthController>.value(value: widget.auth!),
+      ],
+      child: body,
+    );
   }
 }

@@ -10,7 +10,7 @@ import 'package:provider/provider.dart';
 import '../framework/ipc/json_rpc.dart';
 import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
-import 'login_page.dart';
+import 'auth_route.dart';
 
 /// 歌曲评论区：热门评论 + 最新评论，滑到底自动加载更多。
 class CommentsSheet extends StatefulWidget {
@@ -128,9 +128,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
   }
 
   void _openLogin() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const LoginPage()),
-    );
+    openLoginForAuth(context, context.read<AuthController>());
   }
 
   Future<void> _submit() async {
@@ -338,9 +336,9 @@ class _CommentsSheetState extends State<CommentsSheet> {
       if (Platform.isAndroid) {
         try {
           const channel = MethodChannel('music/platform');
-          shared = await channel
-                  .invokeMethod<bool>('shareText', {'text': text}) ??
-              false;
+          shared =
+              await channel.invokeMethod<bool>('shareText', {'text': text}) ??
+                  false;
         } catch (_) {
           shared = false;
         }

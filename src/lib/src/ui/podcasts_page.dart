@@ -6,7 +6,7 @@ import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
-import 'login_page.dart';
+import 'auth_route.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 
@@ -674,10 +674,8 @@ class _MyBooksTabState extends State<_MyBooksTab>
               const Text('登录后查看我的听书', style: TextStyle(fontSize: 14)),
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const LoginPage()),
-                ),
+                onPressed: () =>
+                    openLoginForAuth(context, context.read<AuthController>()),
                 child: const Text('去登录'),
               ),
             ],
@@ -861,10 +859,8 @@ class _MyPodcastsTabState extends State<_MyPodcastsTab>
               const Text('登录后查看订阅的播客', style: TextStyle(fontSize: 14)),
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const LoginPage()),
-                ),
+                onPressed: () =>
+                    openLoginForAuth(context, context.read<AuthController>()),
                 child: const Text('去登录'),
               ),
             ],

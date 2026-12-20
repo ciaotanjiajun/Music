@@ -7,7 +7,7 @@ import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import '../state/liked_controller.dart';
 import '../state/player_controller.dart';
-import 'login_page.dart';
+import 'auth_route.dart';
 import 'like_button.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
@@ -111,10 +111,7 @@ class _LoginGuide extends StatelessWidget {
           FilledButton(
             onPressed: () => retry
                 ? context.read<AuthController>().retry()
-                : Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const LoginPage()),
-                  ),
+                : openLoginForAuth(context, context.read<AuthController>()),
             child: Text(retry ? '重试' : '去登录'),
           ),
         ],

@@ -1,0 +1,191 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+
+import 'package:music/src/framework/plugin/plugin_nav_order.dart';
+import 'package:music/src/framework/source/music_source.dart';
+import 'package:music/src/models/models.dart';
+import 'package:music/src/state/auth_controller.dart';
+import 'package:music/src/state/player_controller.dart';
+import 'package:music/src/ui/discovery_page.dart';
+import 'package:music/src/ui/login_page.dart';
+
+class _FakeSource implements MusicSource {
+  _FakeSource({
+    this.id = 'bilibili',
+    this.displayName = '哔哩哔哩',
+    this.capabilities = const {
+      'auth',
+      'auth.qr',
+      'auth.cookie',
+      'recommend',
+      'recommend.public',
+      'chart',
+    },
+    this.daily = const [],
+  });
+
+  @override
+  final String id;
+
+  @override
+  final String displayName;
+
+  @override
+  final Set<String> capabilities;
+  final List<Song> daily;
+
+  @override
+  bool get hasSession => false;
+
+  @override
+  bool supports(String capability) => capabilities.contains(capability);
+
+  @override
+  Future<SourceAccount> account() async => SourceAccount.anonymous;
+
+  @override
+  Future<QrSession> createQr() async =>
+      const QrSession(key: 'test-key', url: 'https://example.com/qr');
+
+  @override
+  Future<QrPollResult> qrCheck(String key) async =>
+      const QrPollResult(QrStatus.waiting);
+
+  @override
+  Future<List<Song>> dailySongs() async => daily;
+
+  @override
+  Future<List<Playlist>> hotPlaylists({int limit = 30, int offset = 0}) async =>
+      const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+void main() {
+  group('主导航插件排序', () {
+    test('按插件 id 首字母排序，哔哩哔哩排在网易云音乐前', () {
+      expect(
+        comparePluginNavOrder(
+          idA: 'bilibili',
+          nameA: '哔哩哔哩',
+          idB: 'netease',
+          nameB: '网易云音乐',
+        ),
+        lessThan(0),
+      );
+    });
+
+    test('首字母相同按名称字数从少到多，再按名称稳定排序', () {
+      final sorted = sortPluginNavOrder(
+        const [
+          ('apple', '苹果音乐'),
+          ('acfun', 'AcFun'),
+          ('alipay', '支付宝'),
+        ],
+        idOf: (e) => e.$1,
+        nameOf: (e) => e.$2,
+      );
+      expect(sorted.map((e) => e.$1).toList(), ['alipay', 'apple', 'acfun']);
+    });
+
+    test('不同首字母优先于字数', () {
+      expect(
+        comparePluginNavOrder(
+          idA: 'qqmusic',
+          nameA: 'QQ音乐',
+          idB: 'kugou',
+          nameB: '酷狗音乐概念版',
+        ),
+        greaterThan(0),
+      );
+    });
+  });
+
+  group('登录方式能力门控', () {
+    test('旧插件只声明 auth 时保留三个页签', () {
+      final legacy = _FakeSource(capabilities: const {'auth'});
+      expect(
+        loginMethodsForCapabilities(legacy.supports),
+        [LoginMethod.qr, LoginMethod.sms, LoginMethod.cookie],
+      );
+    });
+
+    test('哔哩哔哩只声明扫码与 Cookie 时只显示两个页签', () {
+      const caps = {'auth', 'auth.qr', 'auth.cookie'};
+      expect(
+        loginMethodsForCapabilities(caps.contains),
+        [LoginMethod.qr, LoginMethod.cookie],
+      );
+    });
+
+    test('Cookie 字段名按插件区分', () {
+      expect(cookieFieldName(_FakeSource()), 'SESSDATA');
+      expect(
+        cookieFieldName(_FakeSource(id: 'netease', displayName: '网易云音乐')),
+        'MUSIC_U',
+      );
+    });
+  });
+
+  testWidgets('哔哩哔哩登录页只显示扫码/Cookie，Cookie 文案为 SESSDATA', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeSource();
+    final auth = AuthController(api);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+        ],
+        child: const MaterialApp(home: LoginPage()),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('扫码'), findsOneWidget);
+    expect(find.text('Cookie'), findsOneWidget);
+    expect(find.text('验证码'), findsNothing);
+
+    await tester.tap(find.text('Cookie'));
+    await tester.pump();
+    expect(find.textContaining('SESSDATA'), findsWidgets);
+    expect(find.textContaining('MUSIC_U'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('声明 recommend.public 的插件未登录也加载每日推荐', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeSource(
+      daily: const [
+        Song(
+          id: 1,
+          name: 'B站每日推荐视频',
+          artists: ['测试UP主'],
+          album: 'B站视频 BV1test',
+          coverUrl: '',
+          durationMs: 180000,
+        ),
+      ],
+    );
+    final auth = AuthController(api);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+          ChangeNotifierProvider<PlayerController>(
+            create: (_) => PlayerController(api),
+          ),
+        ],
+        child: const MaterialApp(home: Scaffold(body: DiscoveryPage())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('B站每日推荐视频'), findsOneWidget);
+    expect(find.text('去登录'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}

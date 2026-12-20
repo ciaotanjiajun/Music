@@ -11,6 +11,30 @@ import '../state/auth_controller.dart';
 import 'brand_mark.dart';
 import 'page_chrome.dart';
 
+/// 登录方式页签。
+enum LoginMethod { qr, sms, cookie }
+
+/// 按插件能力决定展示哪些登录方式。
+///
+/// 老插件只声明 `auth` 时保留「扫码 / 验证码 / Cookie」三页签；新插件可用
+/// `auth.qr` / `auth.sms` / `auth.cookie` 精确声明，避免展示它不支持的登录方式。
+List<LoginMethod> loginMethodsForCapabilities(
+    bool Function(String capability) supports) {
+  final granular =
+      supports('auth.qr') || supports('auth.sms') || supports('auth.cookie');
+  if (!granular) {
+    return const [LoginMethod.qr, LoginMethod.sms, LoginMethod.cookie];
+  }
+  return [
+    if (supports('auth.qr')) LoginMethod.qr,
+    if (supports('auth.sms')) LoginMethod.sms,
+    if (supports('auth.cookie')) LoginMethod.cookie,
+  ];
+}
+
+String cookieFieldName(MusicSource api) =>
+    api.id == 'bilibili' ? 'SESSDATA' : 'MUSIC_U';
+
 /// 登录页：扫码 / 短信验证码 / Cookie（Material 3 Expressive 风格）。
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -20,12 +44,20 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  int _tab = 0;
+  LoginMethod _tab = LoginMethod.qr;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    final auth = context.watch<AuthController>();
+    final methods = loginMethodsForCapabilities(auth.api.supports);
+    final selected = methods.contains(_tab)
+        ? _tab
+        : (methods.isEmpty ? LoginMethod.qr : methods.first);
+    _tab = selected;
+    final syncCopy =
+        auth.api.supports('playlist') ? '登录账号，同步你的歌单与每日推荐' : '登录账号，同步你的账号资料与推荐';
     return Scaffold(
       body: Container(
         // MD3：纯色 surface 打底，不用渐变（渐变已按用户口径移除）。
@@ -56,27 +88,27 @@ class _LoginPageState extends State<LoginPage> {
                               style: text.headlineMedium
                                   ?.copyWith(fontWeight: FontWeight.w800)),
                           const SizedBox(height: 6),
-                          Text('登录账号，同步你的歌单与每日推荐',
+                          Text(syncCopy,
                               style: text.bodyMedium
                                   ?.copyWith(color: scheme.onSurfaceVariant)),
                           const SizedBox(height: 24),
 
-                          // 胶囊切换：扫码 / 验证码 / Cookie
-                          Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(999),
+                          // 胶囊切换：按当前插件能力展示登录方式
+                          if (methods.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: scheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                children: [
+                                  for (final m in methods)
+                                    _segTab(_methodLabel(m), m, scheme),
+                                ],
+                              ),
                             ),
-                            child: Row(
-                              children: [
-                                _segTab('扫码', 0, scheme),
-                                _segTab('验证码', 1, scheme),
-                                _segTab('Cookie', 2, scheme),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 20),
+                          if (methods.isNotEmpty) const SizedBox(height: 20),
 
                           Card(
                             color: scheme.surfaceContainerHigh,
@@ -85,16 +117,19 @@ class _LoginPageState extends State<LoginPage> {
                                 borderRadius: BorderRadius.circular(32)),
                             child: SizedBox(
                               width: double.infinity,
-                              // 用 IndexedStack 保留三套登录组件的状态：切换立即完成，
+                              // 用 IndexedStack 保留登录组件状态：切换立即完成，
                               // 扫码不会因为切走再切回而重新拉取二维码。
                               child: IndexedStack(
-                                index: _tab,
+                                index: methods.isEmpty
+                                    ? 0
+                                    : methods.indexOf(selected),
                                 alignment: Alignment.topCenter,
-                                children: const [
-                                  QrLoginTab(key: ValueKey('qr')),
-                                  SmsLoginTab(key: ValueKey('sms')),
-                                  CookieLoginTab(key: ValueKey('ck')),
-                                ],
+                                children: methods.isEmpty
+                                    ? const [QrLoginTab(key: ValueKey('qr'))]
+                                    : [
+                                        for (final m in methods)
+                                          _methodWidget(m),
+                                      ],
                               ),
                             ),
                           ),
@@ -121,8 +156,20 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  Widget _segTab(String label, int index, ColorScheme scheme) {
-    final selected = _tab == index;
+  String _methodLabel(LoginMethod method) => switch (method) {
+        LoginMethod.qr => '扫码',
+        LoginMethod.sms => '验证码',
+        LoginMethod.cookie => 'Cookie',
+      };
+
+  Widget _methodWidget(LoginMethod method) => switch (method) {
+        LoginMethod.qr => const QrLoginTab(key: ValueKey('qr')),
+        LoginMethod.sms => const SmsLoginTab(key: ValueKey('sms')),
+        LoginMethod.cookie => const CookieLoginTab(key: ValueKey('ck')),
+      };
+
+  Widget _segTab(String label, LoginMethod method, ColorScheme scheme) {
+    final selected = _tab == method;
     return Expanded(
       child: Container(
         decoration: BoxDecoration(
@@ -132,9 +179,9 @@ class _LoginPageState extends State<LoginPage> {
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
           onTap: () {
-            if (_tab == index) return;
+            if (_tab == method) return;
             FocusManager.instance.primaryFocus?.unfocus();
-            setState(() => _tab = index);
+            setState(() => _tab = method);
           },
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -300,7 +347,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
         // 源侧风控：触发人机验证，打开验证页面完成后继续轮询即可。
         setState(() {
           _captchaUrl = e.verificationUrl;
-          _error = '触发人机验证，请在浏览器完成验证后回来，或改用「验证码」登录';
+          _error = '触发人机验证，请在浏览器完成验证后回来，或改用「Cookie」登录';
           _status = e.message;
         });
       } else if (mounted && _failCount >= 3) {
@@ -547,18 +594,19 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
   }
 
   Future<void> _submit() async {
+    final auth = context.read<AuthController>();
+    final field = cookieFieldName(auth.api);
     final raw = _cookie.text.trim();
     if (raw.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('请粘贴 Cookie 中的 MUSIC_U 值')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('请粘贴 Cookie 中的 $field 值')));
       return;
     }
-    final auth = context.read<AuthController>();
     final ok = await auth.loginWithCookie(raw);
     if (!mounted) return;
     if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(auth.error ?? 'MUSIC_U 无效或已过期')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(auth.error ?? '$field 无效或已过期')));
     } else if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
@@ -567,6 +615,9 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final auth = context.watch<AuthController>();
+    final field = cookieFieldName(auth.api);
+    final provider = auth.api.displayName;
     return Padding(
       padding: EdgeInsets.fromLTRB(24, 28, 24, pageBottomInset(context, 28)),
       child: Column(
@@ -586,7 +637,7 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    '填写 Cookie 中的 MUSIC_U 值即可 | 也可以粘贴整串 Cookie',
+                    '填写 Cookie 中的 $field 值即可 | 也可以粘贴整串 Cookie',
                     style: TextStyle(
                         color: scheme.onSecondaryContainer,
                         fontSize: 13,
@@ -599,19 +650,19 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
           ),
           const SizedBox(height: 12),
           Text(
-            '获取方法：浏览器登录网易云音乐 → 开发者工具 Application → Cookies → '
-            '复制 MUSIC_U 字段的值。',
+            '获取方法：浏览器登录$provider → 开发者工具 Application → Cookies → '
+            '复制 $field 字段的值。',
             style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
           ),
           const SizedBox(height: 16),
           TextField(
             controller: _cookie,
             maxLines: 4,
-            decoration: const InputDecoration(
-              labelText: 'MUSIC_U 值 / 整串 Cookie',
-              hintText: '粘贴 Cookie 中的 MUSIC_U 值',
+            decoration: InputDecoration(
+              labelText: '$field 值 / 整串 Cookie',
+              hintText: '粘贴 Cookie 中的 $field 值',
               alignLabelWithHint: true,
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 20),

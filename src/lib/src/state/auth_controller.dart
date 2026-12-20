@@ -74,13 +74,17 @@ class AuthController extends ChangeNotifier {
         vipType: a.vip ? 1 : 0,
       );
 
+  void _clearMvCacheIfNetease() {
+    if (api.id == 'netease') MvAvailability.instance.clear();
+  }
+
   Future<bool> _afterLogin() async {
     try {
       final a = await api.account();
       if (a.loggedIn) {
         profile = _toProfile(a);
         error = null;
-        MvAvailability.instance.clear();
+        _clearMvCacheIfNetease();
         notifyListeners();
         return true;
       }
@@ -157,8 +161,14 @@ class AuthController extends ChangeNotifier {
     try {
       await api.loginWithCookie(raw);
       final ok = await _afterLogin();
-      if (!ok) error = 'MUSIC_U 无效或已过期，请重新填写';
+      if (!ok) {
+        final field = api.id == 'bilibili' ? 'SESSDATA' : 'MUSIC_U';
+        error = '$field 无效或已过期，请重新填写';
+      }
       return ok;
+    } on SourceException catch (e) {
+      error = e.message;
+      return false;
     } catch (e) {
       error = '登录失败：$e';
       return false;
@@ -171,7 +181,7 @@ class AuthController extends ChangeNotifier {
   Future<void> logout() async {
     await api.logout();
     profile = null;
-    MvAvailability.instance.clear();
+    _clearMvCacheIfNetease();
     notifyListeners();
   }
 }
