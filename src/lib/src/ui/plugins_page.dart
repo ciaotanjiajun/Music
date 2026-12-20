@@ -7,6 +7,7 @@ import '../framework/platform/platform_facts.dart';
 import '../framework/platform/platform_shell.dart';
 import '../framework/plugin/plugin_host.dart';
 import '../framework/plugin/plugin_manifest.dart';
+import '../framework/plugin/plugin_update_center.dart';
 import '../services/app_settings.dart';
 import 'path_prompt.dart';
 import 'page_chrome.dart';
@@ -31,6 +32,11 @@ class _PluginsPageState extends State<PluginsPage> {
   bool _busy = false;
   String? _notice;
 
+  /// 最近一次「一键检查更新」的汇总；null 表示本次进入页面后还没检查过。
+  PluginUpdateSummary? _updateSummary;
+  bool _checkingUpdates = false;
+  bool _updatingAll = false;
+
   @override
   void initState() {
     super.initState();
@@ -47,9 +53,17 @@ class _PluginsPageState extends State<PluginsPage> {
       }
       await host.scan();
       if (!mounted) return;
+      final entries = host.entries;
+      final prev = _updateSummary;
       setState(() {
-        _entries = host.entries;
+        _entries = entries;
         _busy = false;
+        // 已装完 / 已卸载的插件不再留在汇总里，避免卡片继续提示过期的更新。
+        _updateSummary = prev == null
+            ? null
+            : reconcilePluginUpdateSummary(prev, availableUpdateById: {
+                for (final e in entries) e.id: e.availableUpdate,
+              });
       });
     } catch (e) {
       if (!mounted) return;
@@ -130,23 +144,85 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
-  Future<void> _checkUpdate(PluginEntry e) async {
-    final channel = AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
+  Future<void> _setAutoUpdate(PluginEntry e, bool on) async {
+    final future = PluginHost.instance.setAutoUpdate(e, on);
+    // ProfileStore 在调用瞬间已同步写入内存，先刷新界面让开关立即反馈。
+    if (mounted) setState(() {});
+    try {
+      await future;
+    } catch (err) {
+      if (mounted) setState(() => _notice = '切换自动更新失败：$err');
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// 一键检查全部已装插件的更新：只检查、不安装，结果汇总在顶部「插件更新」卡片。
+  Future<void> _checkAllUpdates() async {
+    if (_checkingUpdates) return;
+    final channel =
+        AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
     setState(() {
       _busy = true;
-      _notice = '正在按$channel渠道检查 ${e.manifest.name} 的更新…';
+      _checkingUpdates = true;
+      _notice = '正在按$channel渠道检查全部已装插件的更新…';
     });
     try {
-      final v = await PluginHost.instance.checkUpdate(e);
+      final summary = await PluginHost.instance.checkAllPluginUpdates();
       if (!mounted) return;
-      setState(() => _notice = v == null
-          ? '${e.manifest.name} 已是最新 | ${e.manifest.version}'
-          : '发现 ${e.manifest.name} $v');
+      setState(() {
+        _updateSummary = summary;
+        _notice = null;
+      });
     } catch (err) {
-      if (mounted) setState(() => _notice = '检查失败：$err');
+      if (mounted) setState(() => _notice = '检查更新失败：$err');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _checkingUpdates = false;
+        });
+      }
     }
+  }
+
+  /// 一键更新全部已发现的可用更新（直接使用检查时抓到的脚本 / 发布项安装）。
+  Future<void> _updateAllUpdates() async {
+    if (_updatingAll) return;
+    setState(() {
+      _busy = true;
+      _updatingAll = true;
+      _notice = '正在更新全部可用更新…';
+    });
+    try {
+      final outcomes = await PluginHost.instance.updateAllAvailablePlugins();
+      if (!mounted) return;
+      setState(() => _notice = summarizePluginUpdateOutcomes(outcomes));
+    } catch (err) {
+      if (mounted) setState(() => _notice = '更新失败：$err');
+    } finally {
+      await _reload();
+      if (mounted) setState(() => _updatingAll = false);
+    }
+  }
+
+  /// 从条目上现存的 availableUpdate 推出待更新汇总：
+  /// 启动同步或单独检查留下的可用更新，打开插件页就能直接「全部更新」。
+  PluginUpdateSummary? get _pendingSummary {
+    final items = <PluginUpdateItem>[
+      for (final e in _entries)
+        if (e.availableUpdate != null)
+          PluginUpdateItem(
+            id: e.id,
+            name: e.manifest.name,
+            currentVersion: e.manifest.version,
+            newVersion: e.availableUpdate!,
+          ),
+    ];
+    if (items.isEmpty) return null;
+    return PluginUpdateSummary(
+      checked: _entries.where((e) => e.manifest.canUpdate).length,
+      updates: List<PluginUpdateItem>.unmodifiable(items),
+    );
   }
 
   Future<void> _applyUpdate(PluginEntry e) async {
@@ -343,6 +419,8 @@ class _PluginsPageState extends State<PluginsPage> {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final isDesktop = PlatformFacts.current().isDesktop;
+    final updatableCount =
+        _entries.where((e) => e.manifest.canUpdate).length;
     final installedIds = _entries.map((e) => e.id).toSet();
     final missingOfficial = [
       for (final official in PluginHost.officialPlugins)
@@ -412,6 +490,10 @@ class _PluginsPageState extends State<PluginsPage> {
               color: scheme.primary,
               backgroundColor: scheme.surfaceContainerHighest,
             ),
+          ],
+          if (updatableCount > 0) ...[
+            const SizedBox(height: 8),
+            _updateCard(context),
           ],
           if (missingOfficial.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -492,6 +574,91 @@ class _PluginsPageState extends State<PluginsPage> {
         ],
       ),
     );
+  }
+
+  /// 顶部「插件更新」卡片：单一「一键检查更新」入口 + 汇总结果 + 「全部更新」。
+  ///
+  /// 汇总优先用本次检查结果；还没手动检查过时退回条目上的 availableUpdate
+  /// （启动自动同步 / 单插件检查留下的可用更新），保证有更新就能直接一键装。
+  Widget _updateCard(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final summary = _updateSummary ?? _pendingSummary;
+    final channel =
+        AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
+    return _card(context, '插件更新', [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text('一次检查全部已装插件（$channel渠道）',
+                      style: TextStyle(
+                          fontSize: 13, color: scheme.onSurfaceVariant)),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.tonalIcon(
+                  onPressed: _busy ? null : _checkAllUpdates,
+                  icon: _checkingUpdates
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.system_update_alt_rounded, size: 18),
+                  label: const Text('一键检查更新'),
+                ),
+              ],
+            ),
+            if (summary != null) ...[
+              const SizedBox(height: 12),
+              Text(summary.headline,
+                  style:
+                      text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+              for (final line in summary.detailLines) ...[
+                const SizedBox(height: 6),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(Icons.arrow_forward_rounded,
+                          size: 16, color: scheme.primary),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(line, style: const TextStyle(fontSize: 14)),
+                    ),
+                  ],
+                ),
+              ],
+              if (summary.failureNote != null) ...[
+                const SizedBox(height: 6),
+                Text(summary.failureNote!,
+                    style: TextStyle(fontSize: 13, color: scheme.error)),
+              ],
+              if (summary.hasUpdates) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _updateAllUpdates,
+                  icon: _updatingAll
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download_rounded, size: 18),
+                  label: Text('全部更新（${summary.updates.length}）'),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    ]);
   }
 
   Widget _entryTile(BuildContext context, PluginEntry e) {
@@ -581,15 +748,37 @@ class _PluginsPageState extends State<PluginsPage> {
             const SizedBox(height: 8),
             Text(e.error!, style: TextStyle(fontSize: 13, color: scheme.error)),
           ],
-          const SizedBox(height: 4),
+          const SizedBox(height: 2),
+          Padding(
+            padding: const EdgeInsets.only(left: 30),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('自动更新',
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurface)),
+                      Text('启动时自动升级到新版本；关闭后仅手动检查更新',
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              height: 1.35,
+                              color: scheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: e.autoUpdate,
+                  onChanged: _busy ? null : (v) => _setAutoUpdate(e, v),
+                ),
+              ],
+            ),
+          ),
           Row(
             children: [
-              if (m.canUpdate)
-                TextButton.icon(
-                  onPressed: _busy ? null : () => _checkUpdate(e),
-                  icon: const Icon(Icons.system_update_alt_rounded, size: 18),
-                  label: const Text('检查更新', style: TextStyle(fontSize: 13)),
-                ),
               if (e.availableUpdate != null)
                 Padding(
                   padding: const EdgeInsets.only(left: 4),

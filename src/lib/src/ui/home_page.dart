@@ -236,7 +236,9 @@ class _HomePageState extends State<HomePage> {
     if (item.key == _localKey) {
       return LocalLibraryPage(swipeHandle: _localTabs);
     }
-    if (item.key == _settingsKey) return const SettingsPage();
+    if (item.key == _settingsKey) {
+      return SettingsPage(pendingUpdate: _pendingUpdate);
+    }
     final id = item.key.substring(_pluginPrefix.length);
     for (final e in plugins) {
       final source = e.source;
@@ -254,6 +256,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   Timer? _updateTimer;
+
+  /// 启动更新弹窗点「去更新」带进设置页的新版本，设置页据此直接显示可更新。
+  UpdateInfo? _pendingUpdate;
 
   @override
   void initState() {
@@ -296,35 +301,79 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  /// 主程序与插件同渠道自动同步：测试版渠道能收到官方插件的 Pre-release，
-  /// 稳定版只收正式发布；失败完全静默，不打断当前使用。
+  /// 启动时静默同步官方插件：测试版渠道能收到官方插件的 Pre-release，
+  /// 稳定版只收正式发布；关闭了「自动更新」的插件在宿主侧跳过；
+  /// 失败完全静默，不打断当前使用。
   Future<void> _silentPluginSync() async {
     try {
       await PluginHost.instance.syncOfficialPlugin();
     } catch (_) {}
   }
 
+  /// 启动时检查主程序自身更新（渠道规则不变：稳定版只看正式版，测试版含
+  /// Pre-release）。发现新版本且用户开启了「接收更新通知」时弹更新弹窗；
+  /// 关闭通知时照常检查但静默不打扰（也不消耗去重记录，重新开启后仍会提示）；
+  /// 同一版本只提示一次；网络失败静默放弃。
   Future<void> _silentUpdateCheck() async {
     try {
       final info = await UpdateService.instance
           .fetchLatest(channel: AppSettings.instance.updateChannel);
       if (!mounted || info == null) return;
       if (!UpdateService.isNewer(info.version, AppVersion.full)) return;
+      // 关闭「接收更新通知」：静默不打扰，设置里手动「检查更新」不受影响。
+      if (!AppSettings.instance.updateNotifications) return;
       // 同一版本只提示一次，避免每次启动都弹。
       final seen = ProfileStore.instance.getString('app_update_seen') ?? '';
       if (seen == info.version) return;
       ProfileStore.instance.setString('app_update_seen', info.version);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        content: Text('发现新版本 ${info.version} | 当前 ${AppVersion.full}'),
-        duration: const Duration(seconds: 8),
-        action: SnackBarAction(
-          label: '查看',
-          onPressed: () => _select(_settingsKey),
-        ),
-      ));
+      _showAppUpdateDialog(info);
     } catch (_) {
       // 网络不可用 / 限流时静默放弃。
     }
+  }
+
+  /// 软件更新弹窗：写清新版本号与当前版本；「去更新」进入设置页的现有更新
+  /// 流程（直接显示该版本可更新），「暂不更新」只关闭弹窗。
+  void _showAppUpdateDialog(UpdateInfo info) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        final scheme = Theme.of(dialogCtx).colorScheme;
+        return AlertDialog(
+          icon: const Icon(Icons.system_update_alt_rounded),
+          title: Text('发现新版本 ${info.version}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('新版本：${info.version}',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text('当前版本：${AppVersion.full}',
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+              const SizedBox(height: 10),
+              Text('可到「设置 → 关于与更新」下载并安装新版本。',
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('暂不更新'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(dialogCtx).pop();
+                if (!mounted) return;
+                setState(() => _pendingUpdate = info);
+                _select(_settingsKey);
+              },
+              child: const Text('去更新'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
