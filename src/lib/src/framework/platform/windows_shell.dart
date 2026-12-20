@@ -8,6 +8,7 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../services/mv_header_relay.dart';
 import '../../services/rust_core.dart';
 import 'file_picker.dart';
 import 'platform_shell.dart';
@@ -66,12 +67,22 @@ class WindowsShell extends PlatformShell {
   Future<bool> openMvVideo({
     required String url,
     required String title,
+    Map<String, String> headers = const {},
   }) async {
-    if (url.trim().isEmpty) return false;
+    final target = url.trim();
+    if (target.isEmpty) return false;
+    var openUrl = target;
+    if (headers.isNotEmpty) {
+      // 系统默认播放器 / 浏览器没法给单个视频地址加 Referer、UA 等请求头：
+      // 先经本机回环转发代理补头，再把本地地址交给系统打开。
+      final local = await MvHeaderRelay.instance.wrap(target, headers);
+      if (local == null) return false;
+      openUrl = local;
+    }
     try {
       await Process.start(
         'rundll32.exe',
-        ['url.dll,FileProtocolHandler', url],
+        ['url.dll,FileProtocolHandler', openUrl],
         mode: ProcessStartMode.detached,
       );
       return true;

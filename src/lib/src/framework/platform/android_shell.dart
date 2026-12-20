@@ -128,8 +128,14 @@ class AndroidShell extends PlatformShell {
   Future<bool> openMvVideo({
     required String url,
     required String title,
+    Map<String, String> headers = const {},
   }) async =>
-      await _invoke<bool>('openMv', {'url': url, 'title': title}) ?? false;
+      await _invoke<bool>('openMv', {
+        'url': url,
+        'title': title,
+        'headers': headers,
+      }) ??
+      false;
 
   @override
   Future<String?> installApk(String path) =>

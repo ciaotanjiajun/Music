@@ -652,15 +652,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                               width: 44,
                               height: 44,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                    width: 44,
-                                    height: 44,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .surfaceContainerHighest,
-                                    child:
-                                        const Icon(Icons.queue_music, size: 22),
-                                  )),
+                              errorBuilder: (_, __, ___) =>
+                                  appIconFallback(width: 44, height: 44)),
                         ),
                         title: Text(p.name,
                             maxLines: 1, overflow: TextOverflow.ellipsis),

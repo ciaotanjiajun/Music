@@ -211,7 +211,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
                         height: 56,
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) =>
-                            const Icon(Icons.queue_music_rounded, size: 36)),
+                            appIconFallback(width: 56, height: 56)),
                   ),
                   title: Text(p.name,
                       maxLines: 1, overflow: TextOverflow.ellipsis),

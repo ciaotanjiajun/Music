@@ -26,6 +26,23 @@ class LyricController extends ChangeNotifier {
   bool loading = false;
   String? error;
 
+  /// 插件在歌词为空时给出的原因（`lyric.get` 的 `message`，如「字幕需要登录后查看」
+  /// 「该视频没有字幕」）；没有或已有歌词时为空串。
+  String message = '';
+
+  /// 歌词区空态文案：加载失败 → 失败原因；插件给了空歌词原因（如「字幕需要
+  /// 登录后查看」「该视频没有字幕」）→ 该原因；否则回退通用文案。
+  /// 播放页的几处空态统一走这里，不各自拼字符串。
+  static String emptyHintFor({String? error, String message = ''}) {
+    final err = error?.trim() ?? '';
+    if (err.isNotEmpty) return err;
+    final msg = message.trim();
+    if (msg.isNotEmpty) return msg;
+    return '暂无歌词，享受旋律吧';
+  }
+
+  String get emptyHint => emptyHintFor(error: error, message: message);
+
   /// 未同步歌词：没有时间轴，滚不了、也不能逐句高亮，只能整段静态展示。
   String plain = '';
 
@@ -265,6 +282,7 @@ class LyricController extends ChangeNotifier {
         plain = '';
         index = -1;
         offsetMs = 0;
+        message = '';
         _romajiLoadedFor = null;
         _romajiLoadingFor = null;
         notifyListeners();
@@ -283,6 +301,7 @@ class LyricController extends ChangeNotifier {
     songId = song.id;
     loading = true;
     error = null;
+    message = '';
     lines = [];
     plain = '';
     index = -1;
@@ -297,6 +316,7 @@ class LyricController extends ChangeNotifier {
     String lrc = '';
     String tlyric = '';
     String romaji = '';
+    String lyricMessage = '';
     try {
       if (song.filePath != null) {
         // 本地歌曲：外部指定歌词优先，其次同名 .lrc，最后内嵌歌词。
@@ -312,11 +332,13 @@ class LyricController extends ChangeNotifier {
         lrc = m.lrc;
         tlyric = m.translated;
         romaji = '';
+        lyricMessage = m.message.trim();
       }
     } catch (e) {
       error = '歌词加载失败';
     }
     if (songId != song.id) return; // 已经切到别的歌
+    message = lyricMessage;
     lines = LrcParser.parseWithTranslation(lrc, tlyric, romaji);
     // 有时间轴就逐行滚；没有时间轴（纯文本内嵌歌词）就整段静态展示，
     // 不编造时间戳——假时间轴会让逐句高亮乱跳，比不显示更糟。

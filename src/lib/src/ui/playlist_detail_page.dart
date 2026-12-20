@@ -284,12 +284,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 width: 110,
                 height: 110,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                      width: 110,
-                      height: 110,
-                      color: scheme.surfaceContainerHighest,
-                      child: const Icon(Icons.album, size: 40),
-                    )),
+                errorBuilder: (_, __, ___) =>
+                    appIconFallback(width: 110, height: 110)),
           ),
           const SizedBox(width: 16),
           Expanded(

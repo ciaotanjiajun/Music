@@ -2,12 +2,21 @@ import '../../models/models.dart';
 
 /// 歌词（原文 + 译文 + 罗马音），与来源无关。
 class SourceLyric {
-  const SourceLyric({this.lrc = '', this.translated = '', this.romaji = ''});
+  const SourceLyric({
+    this.lrc = '',
+    this.translated = '',
+    this.romaji = '',
+    this.message = '',
+  });
   final String lrc;
   final String translated;
 
   /// 罗马音歌词（网易云 `romalrc`；英语歌一般为空，日语等有）。
   final String romaji;
+
+  /// 插件给出的空歌词原因（`lyric.get` 的 `message`，例如「字幕需要登录后查看」
+  /// 「该视频没有字幕」）。`lrc` 为空时由界面作为空态文案展示；有歌词时忽略。
+  final String message;
 
   bool get isEmpty => lrc.trim().isEmpty;
   static const SourceLyric empty = SourceLyric();
@@ -416,6 +425,7 @@ class SourceMv {
     this.publishTime = '',
     this.url = '',
     this.urls = const {},
+    this.headers = const {},
   });
 
   final int id;
@@ -429,6 +439,10 @@ class SourceMv {
   final String url;
   final Map<String, String> urls;
 
+  /// 拉取 MV 视频流需要的请求头（`mv.detail` 的 `headers`，如 B 站 CDN 的
+  /// `Referer` + `User-Agent`）；宿主原样带给播放器请求，没有时为空表。
+  final Map<String, String> headers;
+
   factory SourceMv.fromJson(Map<String, dynamic> json) {
     final rawUrls = json['urls'];
     final urls = <String, String>{};
@@ -436,6 +450,13 @@ class SourceMv {
       rawUrls.forEach((k, v) {
         final s = (v ?? '').toString();
         if (s.isNotEmpty) urls[k.toString()] = s;
+      });
+    }
+    final rawHeaders = json['headers'];
+    final headers = <String, String>{};
+    if (rawHeaders is Map) {
+      rawHeaders.forEach((k, v) {
+        if (v != null) headers[k.toString()] = v.toString();
       });
     }
     return SourceMv(
@@ -449,6 +470,7 @@ class SourceMv {
       publishTime: (json['publishTime'] ?? '').toString(),
       url: (json['url'] ?? '').toString(),
       urls: urls,
+      headers: headers,
     );
   }
 }

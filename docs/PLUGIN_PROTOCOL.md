@@ -62,7 +62,9 @@ await musicHost.request({ url, method, headers, body })
 - 握手：`handshake` → `{ protocol: 1, plugin, version }`
 - 账号：`auth.state` / `auth.account` / `auth.qr.create` / `auth.qr.poll` / `auth.login.cookie` / `auth.login.phone` / `auth.sms.send` / `auth.login.sms` / `auth.logout` / `user.detail` / `user.level` / `user.follows` / `user.subscribedArtists` / `user.subscribedAlbums`
 - 曲目：`search.tracks` / `search.artists` / `search.users` / `track.detail` / `stream.resolve` / `lyric.get` / `mv.detail`
-  - Track 可携带 `mvId`（0 表示无 MV）；`mv.detail` 入参 `{id}`，返回 `{id,name,artistName,artistId,coverUrl,durationMs,playCount,publishTime,url,urls}`，其中 `url` 为可直接播放的 mp4 直链。
+  - Track 可携带 `mvId`（0 表示无 MV）；`mv.detail` 入参 `{id}`，返回 `{id,name,artistName,artistId,coverUrl,durationMs,playCount,publishTime,url,urls,headers}`，其中 `url` 为可直接播放的 mp4 直链。
+  - `mv.detail` 的 `headers`（可选，`{ "<name>": "<value>" }`）：拉取视频流需要附带的 HTTP 请求头，如 B 站 CDN 需要的 `Referer`（视频页地址）与 `User-Agent`。宿主打开 MV 时原样带给视频请求：Android 由原生全屏播放器（MediaPlayer）携带，桌面端由宿主本机回环转发代理补上后再交给系统播放器；没有特殊要求时可省略或返回 `{}`。
+  - `lyric.get` 入参 `{id, withRomaji}`，返回 `{lrc, translated, romaji, message}`。`message`（可选）是歌词为空时给用户看的可读原因，例如「字幕需要登录后查看」「该视频没有字幕」；`lrc` 为空时宿主在播放页歌词区显示该 `message`（缺省时回退通用空态文案），有歌词时忽略。
   - 插件 `@capabilities` 需包含 `mv`。
 - 歌单：`playlist.get` / `playlist.hot` / `playlist.tracks` / `playlist.create` / `playlist.subscribe` / `playlist.update` / `playlist.delete` / `playlist.reorder` / `playlist.likedIds` / `recommend.playlists`
 - 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`；其中 `recommend.fm` 仅当 `@capabilities` 包含 `fm` 时由宿主展示入口，不伪造该能力的源不要声明 `fm`。

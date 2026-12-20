@@ -767,8 +767,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                             Text(
                                                                 lyric.loading
                                                                     ? '歌词加载中…'
-                                                                    : (lyric.error ??
-                                                                        '暂无歌词，享受旋律吧'),
+                                                                    : lyric
+                                                                        .emptyHint,
                                                                 style: TextStyle(
                                                                     fontSize:
                                                                         15,
@@ -2328,7 +2328,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         var p = 0.0;
         var karaoke = false;
         if (lines.isEmpty) {
-          main = lyric.loading ? '歌词加载中…' : (lyric.error ?? '暂无歌词，享受旋律吧');
+          main = lyric.loading ? '歌词加载中…' : lyric.emptyHint;
         } else if (i >= 0 && i < lines.length) {
           main = lines[i].text;
           karaoke = true;
@@ -3060,7 +3060,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                               child: Text(
                                   lyric.loading
                                       ? '歌词加载中…'
-                                      : (lyric.error ?? '暂无歌词，享受旋律吧'),
+                                      : lyric.emptyHint,
                                   style: TextStyle(
                                       color: scheme.onSurfaceVariant,
                                       fontSize: 14)),

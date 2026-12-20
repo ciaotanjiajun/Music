@@ -200,6 +200,7 @@ class PluginMusicSource implements MusicSource {
       lrc: (r['lrc'] ?? '').toString(),
       translated: (r['translated'] ?? '').toString(),
       romaji: (r['romaji'] ?? '').toString(),
+      message: (r['message'] ?? '').toString(),
     );
   }
 

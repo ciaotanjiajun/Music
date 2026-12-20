@@ -68,7 +68,6 @@ class _ChartsPageState extends State<ChartsPage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
     final source = context.read<MusicSource>();
     return Scaffold(
       appBar: AppBar(title: const Text('排行榜')),
@@ -122,12 +121,8 @@ class _ChartsPageState extends State<ChartsPage> {
                                   children: [
                                     sourceImage(p.coverUrl,
                                         fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => Container(
-                                              color: scheme
-                                                  .surfaceContainerHighest,
-                                              child: const Icon(Icons.album,
-                                                  size: 40),
-                                            )),
+                                        errorBuilder: (_, __, ___) =>
+                                            appIconFallback()),
                                     if (f.isNotEmpty)
                                       Align(
                                         alignment: Alignment.bottomLeft,
