@@ -1,8 +1,8 @@
-# 音乐 · Music
+# 音乐 | Music
 
-**跨平台音乐播放器**：支持插件扩展，**Android 与 Windows 双端同等支持**，内置本地曲库、歌单与完整播放能力。
+**跨平台音乐播放器「Music」**：支持插件扩展 | **Android 与 Windows 双端同等支持** | 内置本地曲库、歌单与完整播放能力。
 
-基于 **Flutter**（Dart 负责界面与业务逻辑）与 **Rust**（加密核心与系统集成）构建，两者以 FFI 直连；音频播放走 **media_kit / libmpv**，插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**（按封面生成主题色）。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展网易云等音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Android（arm64）** 与 **Windows**，手机与桌面共用同一套业务与插件生态。
+基于 **Flutter**「Dart 负责界面与业务逻辑」与 **Rust**「加密核心与系统集成」构建，两者以 FFI 直连；音频播放走 **media_kit | libmpv**，插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**「按封面生成主题色」。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展网易云等音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Android「arm64」** 与 **Windows**，手机与桌面共用同一套业务与插件生态。
 
 > [!IMPORTANT]
 > ### 免责与分发来源声明
@@ -14,7 +14,7 @@
 
 ## 目录
 
-- [音乐 · Music](#音乐--music)
+- [音乐 | Music](#音乐--music)
   - [目录](#目录)
   - [特性概览](#特性概览)
   - [插件系统](#插件系统)
@@ -35,17 +35,17 @@
 
 ## 特性概览
 
-- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Android 与 Windows 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 / 启用、卸载（可选清理数据）、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件一源一仓库：网易云插件独立维护在 [`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)，提供搜索、取流、歌词、歌单、推荐、播客、评论、歌手 / 专辑 / 榜单与账号登录等完整能力；哔哩哔哩插件独立维护在 [`ciaotanjiajun/music-plugin-bilibili`](https://github.com/ciaotanjiajun/music-plugin-bilibili)，提供免登录视频曲目搜索、取流播放、热门 / 分类榜单、评论浏览与视频百科（数据来源声明分别见各仓库 README）。
-- **登录与账号**：支持扫码、手机验证码、密码与 Cookie（填写 `MUSIC_U`，也可粘贴整串 Cookie）登录；账号态由插件持久化保存。
-- **歌单与收藏**：在线歌单查看 / 订阅 / 新建 / 编辑 / 排序 / 增删曲目，喜欢歌曲、收藏歌单与每日推荐；本地歌单同样支持新建 / 重命名 / 删除 / 排序 / 加入其他歌单 / 移除 / 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
-- **播放体验**：播放队列、随机 / 单曲循环 / 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡（预加载下一首无缝切歌）与淡入淡出（两者互斥）、定时关闭（预设 / 自定义分钟 / 播完当前曲 / 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定）、听歌打卡、下载管理与下载任务（`.part` 原子落盘）。
-- **双端支持**：Android 与 Windows 使用同一套适配手机的 Material 3 Expressive 界面与响应式布局；手机竖屏与桌面宽屏各有自适应的播放页、播放队列、评论面板、发现页歌单网格与底部导航（桌面为侧栏 / 导航 rail）。
-- **本地曲库**：递归扫描音乐目录，读取 ID3 / FLAC / Vorbis 标签，提取内嵌封面，读取同目录 `.lrc`；按歌曲 / 专辑 / 艺人聚合浏览，支持缺失曲目检测与重新定位；高级搜索语法（字段限定）与搜索历史，曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
-- **曲目标签**：以小圆角 badge 展示 `原曲`、`VIP`、`SQ`、`Hi-Res`、`独家`、`付费`、`翻唱`（由插件在曲目元数据中输出），每行最多 3 个；接入播放页（手机 / PC 标题）、播放队列与歌单详情列表。
-- **Material 3 Expressive 与莫奈取色**：按封面生成 Material 3 主题色，亮 / 暗双主题；统一的黑胶品牌标识（应用内 BrandMark、应用图标、Android 通知栏小图标三处同构）。
-- **Windows 系统集成**：系统媒体卡（SMTC）、全局媒体键、托盘常驻与关闭到托盘、单实例（第二次启动唤起窗口并转交音频文件）、桌面悬浮歌词（置顶、可拖动、悬停显示设置）、音频文件关联与默认播放器（`.mp3 .flac .wav .m4a .aac .ogg .opus .wma`）、键盘快捷键、媒体会话诊断页。
-- **Android 系统集成**：媒体会话 / 通知 / 前台服务、SAF 目录授权（`.js` 文件与音乐目录）、系统悬浮歌词（逐行卡拉 OK 高亮、可拖动）、「允许与其他应用同时播放」（音频焦点策略）、睡眠声音监测（智能关闭）。
-- **双通道更新（应用与插件共用）**：设置内可切换稳定版 | 测试版渠道；稳定版只接收正式版本，测试版可额外接收测试版更新，应用与插件更新均遵循当前渠道。应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本，下载后按 `SHA256SUMS.txt` 校验再静默覆盖安装；启动 10 秒后静默检查一次，同一版本只提示一次。
+- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Android 与 Windows 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 | 启用、卸载「可选清理数据」、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件一源一仓库：网易云插件独立维护在 [`ciaotanjiajun/MusicPluginNetease`](https://github.com/ciaotanjiajun/MusicPluginNetease)，提供搜索、取流、歌词、歌单、推荐、播客、评论、歌手 | 专辑 | 榜单与账号登录等完整能力；哔哩哔哩插件独立维护在 [`ciaotanjiajun/MusicPluginBilibili`](https://github.com/ciaotanjiajun/MusicPluginBilibili)，提供免登录视频曲目搜索、取流播放、热门 | 分类榜单、评论浏览与视频百科「数据来源声明分别见各仓库 README」。
+- **登录与账号**：支持扫码、手机验证码、密码与 Cookie「填写 `MUSIC_U`，也可粘贴整串 Cookie」登录；账号态由插件持久化保存。
+- **歌单与收藏**：在线歌单查看 | 订阅 | 新建 | 编辑 | 排序 | 增删曲目，喜欢歌曲、收藏歌单与每日推荐；本地歌单同样支持新建 | 重命名 | 删除 | 排序 | 加入其他歌单 | 移除 | 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
+- **播放体验**：播放队列、随机 | 单曲循环 | 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡「预加载下一首无缝切歌」与淡入淡出「两者互斥」、定时关闭「预设 | 自定义分钟 | 播完当前曲 | 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定」、听歌打卡、下载管理与下载任务「`.part` 原子落盘」。
+- **双端支持**：Android 与 Windows 使用同一套适配手机的 Material 3 Expressive 界面与响应式布局；手机竖屏与桌面宽屏各有自适应的播放页、播放队列、评论面板、发现页歌单网格与底部导航「桌面为侧栏 | 导航 rail」。
+- **本地曲库**：递归扫描音乐目录，读取 ID3 | FLAC | Vorbis 标签，提取内嵌封面，读取同目录 `.lrc`；按歌曲 | 专辑 | 艺人聚合浏览，支持缺失曲目检测与重新定位；高级搜索语法「字段限定」与搜索历史，曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
+- **曲目标签**：以小圆角 badge 展示 `原曲`、`VIP`、`SQ`、`Hi-Res`、`独家`、`付费`、`翻唱`「由插件在曲目元数据中输出」，每行最多 3 个；接入播放页「手机 | PC 标题」、播放队列与歌单详情列表。
+- **Material 3 Expressive 与莫奈取色**：按封面生成 Material 3 主题色，亮 | 暗双主题；统一的黑胶品牌标识「应用内 BrandMark、应用图标、Android 通知栏小图标三处同构」。
+- **Windows 系统集成**：系统媒体卡「SMTC」、全局媒体键、托盘常驻与关闭到托盘、单实例「第二次启动唤起窗口并转交音频文件」、桌面悬浮歌词「置顶、可拖动、悬停显示设置」、音频文件关联与默认播放器「`.mp3 .flac .wav .m4a .aac .ogg .opus .wma`」、键盘快捷键、媒体会话诊断页。
+- **Android 系统集成**：媒体会话 | 通知 | 前台服务、SAF 目录授权「`.js` 文件与音乐目录」、系统悬浮歌词「逐行卡拉 OK 高亮、可拖动」、「允许与其他应用同时播放」「音频焦点策略」、睡眠声音监测「智能关闭」。
+- **双通道更新「应用与插件共用」**：设置内可切换稳定版 | 测试版渠道；稳定版只接收正式版本，测试版可额外接收测试版更新，应用与插件更新均遵循当前渠道。应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本，下载后按 `SHA256SUMS.txt` 校验再静默覆盖安装；启动 10 秒后静默检查一次，同一版本只提示一次。
 
 ## 插件系统
 
@@ -53,51 +53,51 @@
 
 插件是单文件 JavaScript 脚本：
 
-- 头部 JSDoc 声明 `@id` / `@name` / `@version` / `@description` / `@author` / `@capabilities` / `@updateUrl`；
-- 导出 `module.exports = { dispatch(method, params) }`，覆盖握手 `handshake`、搜索 `search.tracks`、取流 `stream.resolve`、歌词 `lyric.get`、歌单 / 推荐 / 播客 / 评论 / 榜单 / 账号等协议方法；
+- 头部 JSDoc 声明 `@id` | `@name` | `@version` | `@description` | `@author` | `@capabilities` | `@updateUrl`；
+- 导出 `module.exports = { dispatch(method, params) }`，覆盖握手 `handshake`、搜索 `search.tracks`、取流 `stream.resolve`、歌词 `lyric.get`、歌单 | 推荐 | 播客 | 评论 | 榜单 | 账号等协议方法；
 - 联网统一经宿主提供的 `musicHost.request`，不依赖 exe 子进程或 zip 包装，也没有原生扩展。
 
-完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README（官方插件见 [`music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease) 与 [`music-plugin-bilibili`](https://github.com/ciaotanjiajun/music-plugin-bilibili)），宿主文档不做展开。
+完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README「官方插件见 [`MusicPluginNetease`](https://github.com/ciaotanjiajun/MusicPluginNetease) 与 [`MusicPluginBilibili`](https://github.com/ciaotanjiajun/MusicPluginBilibili)」，宿主文档不做展开。
 
 ### 安装与管理插件
 
-- 应用内插件页右上角「＋」：从 `.js` 文件导入（Android 走 SAF）、从网址安装；官方插件可在「官方插件」卡片逐个一键安装 / 更新（每个官方插件对应自己的独立仓库，从该仓库最新 Release 自动拉取脚本并安装）；
-- 官方插件目录不写死在主程序里：启动时后台刷新、插件页打开 / 手动刷新时强制拉取主仓库根目录的 [`official_plugins.json`](official_plugins.json)（GitHub API 为主、raw 地址兜底），本地缓存并保留内置目录兜底；后续新增官方源只需更新这份 JSON 与对应插件仓库，具备远程目录能力的旧版主程序不需要再升级即可看到新插件；
+- 应用内插件页右上角「＋」：从 `.js` 文件导入「Android 走 SAF」、从网址安装；官方插件可在「官方插件」卡片逐个一键安装 | 更新「每个官方插件对应自己的独立仓库，从该仓库最新 Release 自动拉取脚本并安装」；
+- 官方插件目录不写死在主程序里：启动时后台刷新、插件页打开 | 手动刷新时强制拉取主仓库根目录的 [`official_plugins.json`](official_plugins.json)「GitHub API 为主、raw 地址兜底」，本地缓存并保留内置目录兜底；后续新增官方源只需更新这份 JSON 与对应插件仓库，具备远程目录能力的旧版主程序不需要再升级即可看到新插件；
 - 插件页支持禁用 | 启用、卸载、热更新与检查更新；插件更新同样遵守「设置 → 更新渠道」：稳定版只接收正式版本，测试版可接收测试版更新；
-- 每个源独占 `<数据根>/plugins/<id>/` 文件夹（`plugin.js` / `manifest.json` / `state.json`），Windows 与 Android 完全同构；
-- 更新保留 `state.json`（登录态与插件数据）；卸载默认保留同目录状态，勾选清理数据才删除整个源目录；
-- 每个就绪插件在主导航（底部导航栏 / 侧栏 / 导航 rail）中独占一个一级入口，内部按能力生成页签；无插件时只有本地曲库与设置。
+- 每个源独占 `<数据根>/plugins/<id>/` 文件夹「`plugin.js` | `manifest.json` | `state.json`」，Windows 与 Android 完全同构；
+- 更新保留 `state.json`「登录态与插件数据」；卸载默认保留同目录状态，勾选清理数据才删除整个源目录；
+- 每个就绪插件在主导航「底部导航栏 | 侧栏 | 导航 rail」中独占一个一级入口，内部按能力生成页签；无插件时只有本地曲库与设置。
 
 ### 数据目录
 
-- Windows：`%LOCALAPPDATA%\音乐\`（`music.json` 配置与登录态、`logs\` 日志、`_migrated\` 迁移归档、`update\` 更新缓存）
+- Windows：`%LOCALAPPDATA%\音乐\`「`music.json` 配置与登录态、`logs\` 日志、`_migrated\` 迁移归档、`update\` 更新缓存」
 - Android：`/data/user/0/com.rinagi.music/files/音乐/`
-- 全机唯一数据文件夹，与 exe 元信息（CompanyName / ProductName）、安装位置、安装包版本全部解耦；从旧版本升级会自动归并历史配置
+- 全机唯一数据文件夹，与 exe 元信息「CompanyName | ProductName」、安装位置、安装包版本全部解耦；从旧版本升级会自动归并历史配置
 - 插件数据位于 `<数据根>/plugins/<id>/`，在线源的登录态由各自插件保存
 
 ## 下载与安装
 
-到 [Releases](https://github.com/ciaotanjiajun/music/releases) 取最新版本：
+到 [Releases](https://github.com/ciaotanjiajun/Music/releases) 取最新版本：
 
 | 资产 | 说明 |
 | --- | --- |
-| `music-setup-<version>.exe` | Windows 安装版（推荐）：Inno Setup 安装包，自动创建快捷方式、文件关联与默认播放器 ProgId |
+| `music-setup-<version>.exe` | Windows 安装版「推荐」：Inno Setup 安装包，自动创建快捷方式、文件关联与默认播放器 ProgId |
 | `music-win64-<version>.zip` | Windows 便携版：解压即用 |
 | `music-android-<version>-arm64.apk` | Android arm64-v8a 安装包 |
 | `SHA256SUMS.txt` | 各资产 SHA-256 校验和，应用内自动更新用它验证完整性 |
 
-- Windows 安装包支持静默安装（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`）；应用内自动更新以 `/SILENT /CLOSEAPPLICATIONS` 覆盖安装。
-- 便携版与安装版可执行文件相同（`music.exe` + `music_core.dll` + QuickJS 插件 DLL + `data/`）。
+- Windows 安装包支持静默安装「`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`」；应用内自动更新以 `/SILENT /CLOSEAPPLICATIONS` 覆盖安装。
+- 便携版与安装版可执行文件相同「`music.exe` + `music_core.dll` + QuickJS 插件 DLL + `data/`」。
 
 ### 关于发布者与代码签名
 
-- **Windows**：安装包与 `music.exe` 的版本信息中，发布者（AppPublisher / CompanyName）为 `Rinagi`，版权为 `Copyright (C) 2026 Rinagi`。当前未购买商业 Authenticode 代码签名证书，安装包与 exe 均为未签名（NotSigned）状态——首次运行时 SmartScreen 会提示"Windows 已保护你的电脑"，点「更多信息 → 仍要运行」即可。
-- **Android**：release 构建使用正式 keystore 签名（PKCS12，alias `music`，APK Signature Scheme v2），不使用 debug 签名兜底；`key.properties` 缺失时构建直接失败。
+- **Windows**：安装包与 `music.exe` 的版本信息中，发布者「AppPublisher | CompanyName」为 `Rinagi`，版权为 `Copyright (C) 2026 Rinagi`。当前未购买商业 Authenticode 代码签名证书，安装包与 exe 均为未签名「NotSigned」状态 | 首次运行时 SmartScreen 会提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。
+- **Android**：release 构建使用共享的 Android 通用正式 keystore 签名「PKCS12 | alias `android` | APK Signature Scheme v2」，密钥、口令与模板统一保存在私有仓库 `ciaotanjiajun/AndroidSecrets`；不使用 debug 签名兜底，`key.properties` 缺失时构建直接失败。
 - 早期版本曾使用不同签名证书，与当前证书不一致：已安装旧版的设备如需升级，建议先卸载再安装当前版本，之后即可直接覆盖升级。
 
 ## 更新
 
-各版本的更新内容与下载见 GitHub [Releases](https://github.com/ciaotanjiajun/music/releases)。
+各版本的更新内容与下载见 GitHub [Releases](https://github.com/ciaotanjiajun/Music/releases)。
 
 「设置 → 更新渠道」可在稳定版与测试版之间切换，应用与插件共用该设置。稳定版仅接收正式版本；测试版可能包含尚未稳定的改动，会额外接收测试版更新。
 
@@ -105,10 +105,10 @@
 
 ### 环境要求
 
-- **Flutter** 3.50+（Dart 3.0+）
-- **Rust** 1.80+（`cargo`）
-- **Windows**：Visual Studio Build Tools（C++ 工作负载）
-- **Android**：Android SDK（compileSdk 36，minSdk 24）+ JDK 17（`JAVA_HOME`），并按 `src\android\key.properties.example` 填好 release keystore 配置
+- **Flutter** 3.50+「Dart 3.0+」
+- **Rust** 1.80+「`cargo`」
+- **Windows**：Visual Studio Build Tools「C++ 工作负载」
+- **Android**：Android SDK「compileSdk 36，minSdk 24」+ JDK 17「`JAVA_HOME`」，并按 `src\android\key.properties.example` 填好 release keystore 配置
 
 ### 常用命令
 
@@ -159,7 +159,7 @@ docs/PLUGIN_PROTOCOL.md   插件协议与宿主 API
 
 | 平台 | 最低要求 | 推荐配置 |
 | --- | --- | --- |
-| **Windows** | Windows 10 x64 | Windows 10 / 11 x64 |
+| **Windows** | Windows 10 x64 | Windows 10 \| 11 x64 |
 | **Android** | Android 7.0 (API 24) 以上，arm64-v8a | Android 12+ |
 
 Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体键、悬浮歌词这类能力必须逐平台实现，因此上表按「系统集成是否可用」而非「能不能编译」标注。
@@ -168,10 +168,10 @@ Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体�
 
 - [Flutter](https://flutter.dev) - Google 推出的跨平台 UI 框架
 - [Rust](https://www.rust-lang.org) - 系统级语言，负责 weapi 加密与 Windows 系统集成核心
-- [media_kit](https://github.com/media-kit/media-kit) / libmpv - 跨平台音视频播放内核
-- [just_audio](https://github.com/ryanheise/just_audio) - 移动端音频播放抽象（Windows 经 `just_audio_media_kit` 落到 libmpv）
-- [quickjs_engine](https://pub.dev/packages/quickjs_engine) / QuickJS - JavaScript 插件运行时（Windows 与 Android 同构）
-- [pointycastle](https://pub.dev/packages/pointycastle) - 纯 Dart 密码学库（weapi 加密）
+- [media_kit](https://github.com/media-kit/media-kit) | libmpv - 跨平台音视频播放内核
+- [just_audio](https://github.com/ryanheise/just_audio) - 移动端音频播放抽象「Windows 经 `just_audio_media_kit` 落到 libmpv」
+- [quickjs_engine](https://pub.dev/packages/quickjs_engine) | QuickJS - JavaScript 插件运行时「Windows 与 Android 同构」
+- [pointycastle](https://pub.dev/packages/pointycastle) - 纯 Dart 密码学库「weapi 加密」
 - [qr_flutter](https://pub.dev/packages/qr_flutter) - 登录二维码渲染
 - [provider](https://pub.dev/packages/provider) - 状态管理
 - [windows](https://crates.io/crates/windows) crate - WinRT SMTC 媒体卡与 Win32 窗口集成

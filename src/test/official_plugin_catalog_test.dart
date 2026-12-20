@@ -13,13 +13,13 @@ void main() {
           {
             'id': 'netease',
             'name': '网易云音乐',
-            'repo': 'ciaotanjiajun/music-plugin-netease',
+            'repo': 'ciaotanjiajun/MusicPluginNetease',
             'asset': 'netease.js',
           },
           {
             'id': 'bilibili',
             'name': '哔哩哔哩',
-            'repo': 'ciaotanjiajun/music-plugin-bilibili',
+            'repo': 'ciaotanjiajun/MusicPluginBilibili',
             'asset': 'bilibili.js',
           },
         ],
@@ -29,11 +29,11 @@ void main() {
       expect(parsed.first.name, '网易云音乐');
       expect(
         parsed.first.stableUrl,
-        'https://github.com/ciaotanjiajun/music-plugin-netease/releases/latest/download/netease.js',
+        'https://github.com/ciaotanjiajun/MusicPluginNetease/releases/latest/download/netease.js',
       );
       expect(
         parsed[1].repoUrl,
-        'https://github.com/ciaotanjiajun/music-plugin-bilibili',
+        'https://github.com/ciaotanjiajun/MusicPluginBilibili',
       );
     });
 
