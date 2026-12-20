@@ -15,7 +15,7 @@
  * @author ...
  * @description ...
  * @capabilities search,playlist,stream,lyric,podcast,auth
- * @updateUrl https://github.com/ciaotanjiajun/music-plugin-netease/releases/latest/download/netease.js
+ * @updateUrl https://github.com/ciaotanjiajun/Music-Plugin-Netease/releases/latest/download/netease.js
  */
 module.exports = {
   async dispatch(method, params) { /* 返回可 JSON 序列化的结果 */ }
@@ -29,7 +29,7 @@ module.exports = {
 ## 2. 安装与数据布局（一个源一个文件夹，Windows / Android 同构）
 
 ```text
-仓库源码：独立插件仓库（music-plugin-netease）内 plugins/netease/plugin.js   每个在线源单独一个仓库（与主程序仓库分离）
+仓库源码：独立插件仓库（Music-Plugin-Netease）内 plugins/netease/plugin.js   每个在线源单独一个仓库（与主程序仓库分离）
 <数据根>/plugins/<id>/plugin.js           由宿主自动写入
 <数据根>/plugins/<id>/manifest.json       由脚本头部元数据生成
 <数据根>/plugins/<id>/state.json          插件私有状态（登录态 / cookie 等）
@@ -75,5 +75,5 @@ await musicHost.request({ url, method, headers, body })
 
 - 正式测试：`src/test/js_plugin_runtime_test.dart` 的内联夹具测试 QuickJS 协议装载（需设置 `LIBQUICKJSC_TEST_PATH` 指向 `quickjs_c_bridge_plugin.dll`，未设置时跳过）；真实网易云脚本的联网集成测试在检出独立插件仓库后运行（可用 `MUSIC_NETEASE_PLUGIN_PATH` 指定脚本）。
 - 官方插件目录：主仓库根目录 [`official_plugins.json`](../official_plugins.json)（`schema: 1` + `plugins` 数组，每项 `id / name / repo / asset`）；主程序启动后台刷新、插件页打开 / 刷新时强制拉取并缓存，内置网易云与哔哩哔哩仅在离线冷启动兜底。新增官方源只需在 JSON 增加一项并在独立仓库发布 `<id>.js` 资产，无需更新主程序版本。
-- 官方插件仓库：[`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)、[`ciaotanjiajun/music-plugin-bilibili`](https://github.com/ciaotanjiajun/music-plugin-bilibili)，源码分别位于 `plugins/netease/plugin.js` 与 `plugins/bilibili/plugin.js`；推送 `main` 后自动发布对应 Release 资产 `netease.js` / `bilibili.js`，主程序宿主按目录中的仓库与资产名安装 / 更新。
+- 官方插件仓库：[`ciaotanjiajun/Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease)、[`ciaotanjiajun/Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili)，源码分别位于 `plugins/netease/plugin.js` 与 `plugins/bilibili/plugin.js`；推送 `main` 后自动发布对应 Release 资产 `netease.js` / `bilibili.js`，主程序宿主按目录中的仓库与资产名安装 / 更新。
 - Android 播放地址优先使用 HTTPS（网易云 CDN 支持），并保留 `android:usesCleartextTraffic="true"` 兼容其它源的 HTTP 流。

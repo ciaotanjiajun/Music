@@ -35,7 +35,7 @@
 
 ## 特性概览
 
-- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Android 与 Windows 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 | 启用、卸载「可选清理数据」、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件一源一仓库：网易云插件独立维护在 [`ciaotanjiajun/MusicPluginNetease`](https://github.com/ciaotanjiajun/MusicPluginNetease)，提供搜索、取流、歌词、歌单、推荐、播客、评论、歌手 | 专辑 | 榜单与账号登录等完整能力；哔哩哔哩插件独立维护在 [`ciaotanjiajun/MusicPluginBilibili`](https://github.com/ciaotanjiajun/MusicPluginBilibili)，提供免登录视频曲目搜索、取流播放、热门 | 分类榜单、评论浏览与视频百科「数据来源声明分别见各仓库 README」。
+- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Android 与 Windows 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 | 启用、卸载「可选清理数据」、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件一源一仓库：网易云插件独立维护在 [`ciaotanjiajun/Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease)，提供搜索、取流、歌词、歌单、推荐、播客、评论、歌手 | 专辑 | 榜单与账号登录等完整能力；哔哩哔哩插件独立维护在 [`ciaotanjiajun/Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili)，提供免登录视频曲目搜索、取流播放、热门 | 分类榜单、评论浏览与视频百科「数据来源声明分别见各仓库 README」。
 - **登录与账号**：支持扫码、手机验证码、密码与 Cookie「填写 `MUSIC_U`，也可粘贴整串 Cookie」登录；账号态由插件持久化保存。
 - **歌单与收藏**：在线歌单查看 | 订阅 | 新建 | 编辑 | 排序 | 增删曲目，喜欢歌曲、收藏歌单与每日推荐；本地歌单同样支持新建 | 重命名 | 删除 | 排序 | 加入其他歌单 | 移除 | 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
 - **播放体验**：播放队列、随机 | 单曲循环 | 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡「预加载下一首无缝切歌」与淡入淡出「两者互斥」、定时关闭「预设 | 自定义分钟 | 播完当前曲 | 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定」、听歌打卡、下载管理与下载任务「`.part` 原子落盘」。
@@ -57,7 +57,7 @@
 - 导出 `module.exports = { dispatch(method, params) }`，覆盖握手 `handshake`、搜索 `search.tracks`、取流 `stream.resolve`、歌词 `lyric.get`、歌单 | 推荐 | 播客 | 评论 | 榜单 | 账号等协议方法；
 - 联网统一经宿主提供的 `musicHost.request`，不依赖 exe 子进程或 zip 包装，也没有原生扩展。
 
-完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README「官方插件见 [`MusicPluginNetease`](https://github.com/ciaotanjiajun/MusicPluginNetease) 与 [`MusicPluginBilibili`](https://github.com/ciaotanjiajun/MusicPluginBilibili)」，宿主文档不做展开。
+完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README「官方插件见 [`Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease) 与 [`Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili)」，宿主文档不做展开。
 
 ### 安装与管理插件
 
@@ -92,7 +92,7 @@
 ### 关于发布者与代码签名
 
 - **Windows**：安装包与 `music.exe` 的版本信息中，发布者「AppPublisher | CompanyName」为 `Rinagi`，版权为 `Copyright (C) 2026 Rinagi`。当前未购买商业 Authenticode 代码签名证书，安装包与 exe 均为未签名「NotSigned」状态 | 首次运行时 SmartScreen 会提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。
-- **Android**：release 构建使用共享的 Android 通用正式 keystore 签名「PKCS12 | alias `android` | APK Signature Scheme v2」，密钥、口令与模板统一保存在私有仓库 `ciaotanjiajun/AndroidSecrets`；不使用 debug 签名兜底，`key.properties` 缺失时构建直接失败。
+- **Android**：release 构建使用共享的 Android 通用正式 keystore 签名「PKCS12 | alias `android` | APK Signature Scheme v2」，密钥、口令与模板统一保存在私有仓库 `ciaotanjiajun/Android-Secrets`；不使用 debug 签名兜底，`key.properties` 缺失时构建直接失败。
 - 早期版本曾使用不同签名证书，与当前证书不一致：已安装旧版的设备如需升级，建议先卸载再安装当前版本，之后即可直接覆盖升级。
 
 ## 更新

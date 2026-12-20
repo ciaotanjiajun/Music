@@ -18,7 +18,7 @@ import '../ipc/json_rpc.dart';
 ///  * @description 网易云音乐在线源
 ///  * @author ciaotanjiajun
 ///  * @homepage https://github.com/ciaotanjiajun/Music
-///  * @updateUrl https://github.com/ciaotanjiajun/MusicPluginNetease/releases/latest/download/netease.js
+///  * @updateUrl https://github.com/ciaotanjiajun/Music-Plugin-Netease/releases/latest/download/netease.js
 ///  * @capabilities search,track,stream,lyric,playlist,recommend,podcast,auth
 ///  */
 /// module.exports = { dispatch };
