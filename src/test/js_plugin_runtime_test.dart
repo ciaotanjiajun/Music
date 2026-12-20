@@ -9,7 +9,7 @@ File? _locateNeteasePlugin() {
   final fromEnv = Platform.environment['MUSIC_NETEASE_PLUGIN_PATH'] ?? '';
   final candidates = <String>[
     if (fromEnv.trim().isNotEmpty) fromEnv.trim(),
-    '../../music-plugin-netease/plugins/netease/plugin.js',
+    '../../Music-Plugin-Netease/plugins/netease/plugin.js',
     '../plugins/netease/plugin.js',
   ];
   for (final p in candidates) {
@@ -90,7 +90,7 @@ module.exports = {
   test('独立插件仓库的网易云脚本可在 QuickJS 加载并完成真实搜索与取流', () async {
     final scriptFile = _locateNeteasePlugin();
     expect(scriptFile, isNotNull,
-        reason: '未找到独立插件仓库脚本；可设置 MUSIC_NETEASE_PLUGIN_PATH 或检出到 ../../music-plugin-netease');
+        reason: '未找到独立插件仓库脚本；可设置 MUSIC_NETEASE_PLUGIN_PATH 或检出到 ../../Music-Plugin-Netease');
     final script = scriptFile!.readAsStringSync();
     final meta = PluginManifest.parseScript(script, fileName: 'plugin.js');
     expect(meta, isNotNull);
@@ -189,7 +189,7 @@ module.exports = {
       skip: skipReason != false
           ? skipReason
           : (_locateNeteasePlugin() == null
-              ? '未检出独立插件仓库（music-plugin-netease）'
+              ? '未检出独立插件仓库（Music-Plugin-Netease）'
               : false));
 
   test('PluginManifest.parseScript 拒绝普通脚本和 HTML 错误页', () {
