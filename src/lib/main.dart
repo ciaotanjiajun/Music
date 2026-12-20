@@ -319,6 +319,8 @@ Future<PluginHost> _bootPlugins() async {
     final ready = host.ready;
     _openLog('plugins: total=${host.entries.length} ready=${ready.length} '
         '${ready.map((e) => '${e.id}@${e.manifest.version}').join(',')}');
+    // 官方插件目录后台刷新：不阻塞首帧与插件启动，失败保留本地缓存/内置兜底。
+    unawaited(host.refreshOfficialCatalog());
   } catch (e) {
     _openLog('plugins: boot failed $e');
   }

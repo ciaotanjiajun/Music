@@ -34,14 +34,17 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   void initState() {
     super.initState();
-    _reload();
+    _reload(refreshCatalog: true);
   }
 
-  /// 只重扫磁盘，不重复创建 JS 运行时：运行中的条目由宿主保持不变。
-  Future<void> _reload() async {
+  /// 重扫磁盘并按需刷新远程官方插件目录；所有变更都会发布到界面与主导航。
+  Future<void> _reload({bool refreshCatalog = false}) async {
     setState(() => _busy = true);
     try {
       final host = PluginHost.instance;
+      if (refreshCatalog) {
+        await host.refreshOfficialCatalog(force: true);
+      }
       await host.scan();
       if (!mounted) return;
       setState(() {
@@ -387,7 +390,7 @@ class _PluginsPageState extends State<PluginsPage> {
             ],
           ),
           IconButton(
-            onPressed: _busy ? null : () => _reload(),
+            onPressed: _busy ? null : () => _reload(refreshCatalog: true),
             icon: const Icon(Icons.refresh_rounded),
             tooltip: '重新扫描',
           ),
