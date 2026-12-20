@@ -36,23 +36,34 @@ bool _isLikedPlaylist(String name) =>
 ///
 /// [includeAddToPlaylist] 供播放页关闭：播放页已有独立「添加到歌单」图标入口，
 /// 更多面板里不再重复出现同名入口。
+MusicSource? _readSource(BuildContext context) {
+  try {
+    return context.read<MusicSource>();
+  } catch (_) {
+    return null;
+  }
+}
+
 void showSongActions(BuildContext context, Song song,
     {int? playlistId,
     bool ownPlaylist = false,
-    bool includeAddToPlaylist = true}) {
+    bool includeAddToPlaylist = true,
+    MusicSource? source}) {
   final scheme = Theme.of(context).colorScheme;
   final lyric = context.read<LyricController>();
   final player = context.read<PlayerController>();
   final cur = lyric.current;
   final isCurrentSong =
       cur != null && cur.id == song.id && cur.filePath == song.filePath;
-  MusicSource? mvSource;
-  try {
-    mvSource = context.read<MusicSource>();
-  } catch (_) {}
+  final src = source ?? _readSource(context);
+  MusicSource? mvSource = src;
   if (mvSource != null && song.mvId > 0) {
     unawaited(MvAvailability.instance.ensure(mvSource, song.mvId));
   }
+  final canPlaylist = src != null &&
+      src.supports('auth') &&
+      src.supports('playlist') &&
+      (song.sourceId.isEmpty || song.sourceId == src.id);
   showModalBottomSheet<void>(
     context: context,
     useSafeArea: true,
@@ -101,13 +112,13 @@ void showSongActions(BuildContext context, Song song,
                   );
                 },
               ),
-            if (includeAddToPlaylist)
+            if (includeAddToPlaylist && canPlaylist)
               ListTile(
                 leading: const Icon(Icons.playlist_add_rounded),
                 title: const Text('添加到歌单'),
                 onTap: () {
                   Navigator.of(sheetCtx).pop();
-                  showAddToPlaylist(context, song);
+                  showAddToPlaylist(context, song, source: src);
                 },
               ),
             if (song.filePath == null)
@@ -121,7 +132,7 @@ void showSongActions(BuildContext context, Song song,
                         fontSize: 11, color: scheme.onSurfaceVariant)),
                 onTap: () async {
                   Navigator.of(sheetCtx).pop();
-                  final api = context.read<MusicSource>();
+                  final api = src ?? context.read<MusicSource>();
                   final ok =
                       await DownloadManager.instance.ensureWritableAccess();
                   if (!context.mounted) return;
@@ -184,7 +195,7 @@ void showSongActions(BuildContext context, Song song,
               title: const Text('歌曲百科'),
               onTap: () {
                 Navigator.of(sheetCtx).pop();
-                showSongInfo(context, song);
+                showSongInfo(context, song, source: src);
               },
             ),
             if (ownPlaylist && playlistId != null)
@@ -194,7 +205,7 @@ void showSongActions(BuildContext context, Song song,
                 title: Text('从歌单移除', style: TextStyle(color: scheme.error)),
                 onTap: () async {
                   Navigator.of(sheetCtx).pop();
-                  final api = context.read<MusicSource>();
+                  final api = src ?? context.read<MusicSource>();
                   try {
                     await api.playlistTracks(playlistId, [song.id], add: false);
                     if (context.mounted) {
@@ -219,19 +230,21 @@ void showSongActions(BuildContext context, Song song,
 
 /// 歌曲信息面板：在线曲目看基本信息 + 跳歌手 / 专辑；
 /// 本地曲目（能按 `filePath` 在本地曲库查到）直接展示本地详情面板（续82）。
-void showSongInfo(BuildContext context, Song song) {
+void showSongInfo(BuildContext context, Song song, {MusicSource? source}) {
+  final src = source ?? _readSource(context);
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => _SongInfoSheet(song: song),
+    builder: (_) => _SongInfoSheet(song: song, source: src),
   );
 }
 
 class _SongInfoSheet extends StatefulWidget {
   final Song song;
-  const _SongInfoSheet({required this.song});
+  final MusicSource? source;
+  const _SongInfoSheet({required this.song, this.source});
 
   @override
   State<_SongInfoSheet> createState() => _SongInfoSheetState();
@@ -254,7 +267,7 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
     if (song.filePath != null || song.id <= 0) return;
     setState(() => _wikiLoading = true);
     try {
-      final api = context.read<MusicSource>();
+      final api = widget.source ?? context.read<MusicSource>();
       final wiki = await api.songWiki(song.id);
       if (!mounted) return;
       setState(() {
@@ -329,13 +342,17 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final albumId = song.albumId;
+    final pageSource = widget.source ?? context.read<MusicSource>();
 
     void goAlbum() {
       if (albumId == 0) return;
       final nav = Navigator.of(context, rootNavigator: true);
       nav.pop();
       nav.push(MaterialPageRoute(
-          builder: (_) => AlbumPage(albumId: albumId, albumName: song.album)));
+          builder: (_) => Provider<MusicSource>.value(
+                value: pageSource,
+                child: AlbumPage(albumId: albumId, albumName: song.album),
+              )));
     }
 
     final wiki = _wiki;
@@ -402,8 +419,11 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
                     final nav = Navigator.of(context, rootNavigator: true);
                     nav.pop();
                     nav.push(MaterialPageRoute<void>(
-                        builder: (_) =>
-                            ArtistPage(artistId: id, artistName: name)));
+                        builder: (_) => Provider<MusicSource>.value(
+                              value: pageSource,
+                              child: ArtistPage(
+                                  artistId: id, artistName: name),
+                            )));
                   },
                 )),
             _infoRow(context, '专辑', song.album.isEmpty ? '—' : song.album,
@@ -477,11 +497,21 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
 }
 
 /// 添加到歌单面板：列出我的歌单（指定哪个加哪个），顶部可新建歌单。
-void showAddToPlaylist(BuildContext context, Song song) =>
-    showAddToPlaylistSongs(context, [song]);
+void showAddToPlaylist(BuildContext context, Song song, {MusicSource? source}) =>
+    showAddToPlaylistSongs(context, [song], source: source);
 
 /// 批量版：一次把多首歌加进歌单。
-void showAddToPlaylistSongs(BuildContext context, List<Song> songs) {
+void showAddToPlaylistSongs(BuildContext context, List<Song> songs,
+    {MusicSource? source}) {
+  final src = source ?? _readSource(context);
+  if (src == null ||
+      !src.supports('auth') ||
+      !src.supports('playlist')) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('当前在线源暂不支持歌单管理')),
+    );
+    return;
+  }
   showModalBottomSheet<void>(
     context: context,
     useSafeArea: true,
@@ -489,14 +519,15 @@ void showAddToPlaylistSongs(BuildContext context, List<Song> songs) {
     isScrollControlled: true,
     builder: (_) => FractionallySizedBox(
       heightFactor: 0.72,
-      child: _AddToPlaylistSheet(songs: songs),
+      child: _AddToPlaylistSheet(songs: songs, source: src),
     ),
   );
 }
 
 class _AddToPlaylistSheet extends StatefulWidget {
   final List<Song> songs;
-  const _AddToPlaylistSheet({required this.songs});
+  final MusicSource source;
+  const _AddToPlaylistSheet({required this.songs, required this.source});
 
   @override
   State<_AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
@@ -513,7 +544,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   }
 
   Future<void> _load() async {
-    final api = context.read<MusicSource>();
+    final api = widget.source;
     final uid = context.read<AuthController>().profile?.userId ?? 0;
     try {
       final raw = await api.userPlaylists(uid);
@@ -526,7 +557,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   }
 
   Future<void> _addTo(Playlist p) async {
-    final api = context.read<MusicSource>();
+    final api = widget.source;
     final nav = Navigator.of(context);
     try {
       await api.playlistTracks(p.id, widget.songs.map((s) => s.id).toList(),
@@ -566,7 +597,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       ),
     );
     if (name == null || name.isEmpty || !mounted) return;
-    final api = context.read<MusicSource>();
+    final api = widget.source;
     try {
       final id = await api.playlistCreate(name);
       if (id != 0) {

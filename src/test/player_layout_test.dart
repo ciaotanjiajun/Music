@@ -21,6 +21,9 @@ class _FakeSource implements MusicSource {
   bool get hasSession => false;
 
   @override
+  @override
+  bool supports(String capability) => true;
+
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
@@ -39,6 +42,7 @@ void main() {
 
     Widget app() => MultiProvider(
           providers: [
+            Provider<MusicSource>.value(value: api),
             ChangeNotifierProvider<PlayerController>.value(value: player),
             ChangeNotifierProvider<LyricController>.value(value: lyric),
             ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -123,6 +127,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     await tester.pumpWidget(MultiProvider(
       providers: [
+        Provider<MusicSource>.value(value: api),
         ChangeNotifierProvider<PlayerController>.value(value: player),
         ChangeNotifierProvider<LyricController>.value(value: lyric),
         ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -172,6 +177,7 @@ void main() {
 
     Widget app() => MultiProvider(
           providers: [
+            Provider<MusicSource>.value(value: api),
             ChangeNotifierProvider<PlayerController>.value(value: player),
             ChangeNotifierProvider<LyricController>.value(value: lyric),
             ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -246,6 +252,7 @@ void main() {
 
     Widget app() => MultiProvider(
           providers: [
+            Provider<MusicSource>.value(value: api),
             ChangeNotifierProvider<PlayerController>.value(value: player),
             ChangeNotifierProvider<LyricController>.value(value: lyric),
             ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -329,6 +336,7 @@ void main() {
 
     Widget app() => MultiProvider(
           providers: [
+            Provider<MusicSource>.value(value: api),
             ChangeNotifierProvider<PlayerController>.value(value: player),
             ChangeNotifierProvider<LyricController>.value(value: lyric),
             ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -431,6 +439,7 @@ void main() {
 
     await tester.pumpWidget(MultiProvider(
       providers: [
+        Provider<MusicSource>.value(value: api),
         ChangeNotifierProvider<PlayerController>.value(value: player),
         ChangeNotifierProvider<LyricController>.value(value: lyric),
         ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -537,6 +546,7 @@ void main() {
     player.index = 0;
     await tester.pumpWidget(MultiProvider(
       providers: [
+        Provider<MusicSource>.value(value: api),
         ChangeNotifierProvider<PlayerController>.value(value: player),
         ChangeNotifierProvider<LyricController>.value(value: lyric),
         ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -593,6 +603,7 @@ void main() {
 
     await tester.pumpWidget(MultiProvider(
       providers: [
+        Provider<MusicSource>.value(value: api),
         ChangeNotifierProvider<PlayerController>.value(value: player),
         ChangeNotifierProvider<LyricController>.value(value: lyric),
         ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -656,6 +667,7 @@ void main() {
 
     await tester.pumpWidget(MultiProvider(
       providers: [
+        Provider<MusicSource>.value(value: api),
         ChangeNotifierProvider<PlayerController>.value(value: player),
         ChangeNotifierProvider<LyricController>.value(value: lyric),
         ChangeNotifierProvider<SleepTimerController>.value(value: timer),

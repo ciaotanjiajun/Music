@@ -18,6 +18,9 @@ class _FakeWikiSource implements MusicSource {
   Future<SourceSongWiki> songWiki(int id) async => wiki;
 
   @override
+  @override
+  bool supports(String capability) => true;
+
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 

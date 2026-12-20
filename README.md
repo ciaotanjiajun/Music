@@ -35,7 +35,7 @@
 
 ## 特性概览
 
-- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Android 与 Windows 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 / 启用、卸载（可选清理数据）、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方网易云插件独立维护在 [`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)，提供搜索、取流、歌词、歌单、推荐、播客、评论、歌手 / 专辑 / 榜单与账号登录等完整能力（数据来源声明见该仓库 README）。
+- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Android 与 Windows 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 / 启用、卸载（可选清理数据）、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件一源一仓库：网易云插件独立维护在 [`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)，提供搜索、取流、歌词、歌单、推荐、播客、评论、歌手 / 专辑 / 榜单与账号登录等完整能力；哔哩哔哩插件独立维护在 [`ciaotanjiajun/music-plugin-bilibili`](https://github.com/ciaotanjiajun/music-plugin-bilibili)，提供免登录视频曲目搜索、取流播放、热门 / 分类榜单、评论浏览与视频百科（数据来源声明分别见各仓库 README）。
 - **登录与账号**：支持扫码、手机验证码、密码与 Cookie（填写 `MUSIC_U`，也可粘贴整串 Cookie）登录；账号态由插件持久化保存。
 - **歌单与收藏**：在线歌单查看 / 订阅 / 新建 / 编辑 / 排序 / 增删曲目，喜欢歌曲、收藏歌单与每日推荐；本地歌单同样支持新建 / 重命名 / 删除 / 排序 / 加入其他歌单 / 移除 / 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
 - **播放体验**：播放队列、随机 / 单曲循环 / 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡（预加载下一首无缝切歌）与淡入淡出（两者互斥）、定时关闭（预设 / 自定义分钟 / 播完当前曲 / 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定）、听歌打卡、下载管理与下载任务（`.part` 原子落盘）。
@@ -57,11 +57,11 @@
 - 导出 `module.exports = { dispatch(method, params) }`，覆盖握手 `handshake`、搜索 `search.tracks`、取流 `stream.resolve`、歌词 `lyric.get`、歌单 / 推荐 / 播客 / 评论 / 榜单 / 账号等协议方法；
 - 联网统一经宿主提供的 `musicHost.request`，不依赖 exe 子进程或 zip 包装，也没有原生扩展。
 
-完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README（官方插件见 [`ciaotanjiajun/music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease)），宿主文档不做展开。
+完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README（官方插件见 [`music-plugin-netease`](https://github.com/ciaotanjiajun/music-plugin-netease) 与 [`music-plugin-bilibili`](https://github.com/ciaotanjiajun/music-plugin-bilibili)），宿主文档不做展开。
 
 ### 安装与管理插件
 
-- 应用内插件页右上角「＋」：从 `.js` 文件导入（Android 走 SAF）、从网址安装；官方插件可在「官方插件」卡片一键安装 / 更新（源地址指向 `ciaotanjiajun/music-plugin-netease` 的最新 Release）；
+- 应用内插件页右上角「＋」：从 `.js` 文件导入（Android 走 SAF）、从网址安装；官方插件可在「官方插件」卡片逐个一键安装 / 更新（每个官方插件对应自己的独立仓库，从该仓库最新 Release 自动拉取脚本并安装）；
 - 插件页支持禁用 | 启用、卸载、热更新与检查更新；插件更新同样遵守「设置 → 更新渠道」：稳定版只接收正式版本，测试版可接收测试版更新；
 - 每个源独占 `<数据根>/plugins/<id>/` 文件夹（`plugin.js` / `manifest.json` / `state.json`），Windows 与 Android 完全同构；
 - 更新保留 `state.json`（登录态与插件数据）；卸载默认保留同目录状态，勾选清理数据才删除整个源目录；

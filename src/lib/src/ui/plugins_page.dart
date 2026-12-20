@@ -96,19 +96,21 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
-  Future<void> _installOfficial() async {
+  Future<void> _installOfficial(OfficialPluginInfo official) async {
     setState(() {
       _busy = true;
-      _notice = '正在下载官方插件「网易云音乐 .js」…';
+      _notice = '正在下载官方插件「${official.name} .js」…';
     });
     try {
-      final entry = await PluginHost.instance.installOfficialPlugin();
+      final entry =
+          await PluginHost.instance.installOfficialPlugin(official.id);
       if (!mounted) return;
       setState(() =>
           _notice = '已安装 ${entry.manifest.name} ${entry.manifest.version}');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _notice = '官方插件安装失败：$e\n可改用「＋ → 从地址导入」或「从文件导入」安装 .js 脚本');
+      setState(() => _notice =
+          '官方插件「${official.name}」安装失败：$e\n可改用「＋ → 从地址导入」或「从文件导入」安装 .js 脚本');
     } finally {
       await _reload();
     }
@@ -338,7 +340,11 @@ class _PluginsPageState extends State<PluginsPage> {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final isDesktop = PlatformFacts.current().isDesktop;
-    final hasOfficial = _entries.any((e) => e.id == 'netease');
+    final installedIds = _entries.map((e) => e.id).toSet();
+    final missingOfficial = [
+      for (final official in PluginHost.officialPlugins)
+        if (!installedIds.contains(official.id)) official,
+    ];
     return Scaffold(
       appBar: AppBar(
         title: const Text('插件'),
@@ -404,36 +410,15 @@ class _PluginsPageState extends State<PluginsPage> {
               backgroundColor: scheme.surfaceContainerHighest,
             ),
           ],
-          if (!hasOfficial) ...[
+          if (missingOfficial.isNotEmpty) ...[
             const SizedBox(height: 8),
             _card(context, '官方插件', [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: scheme.secondaryContainer,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(Icons.cloud_download_rounded,
-                          color: scheme.onSecondaryContainer),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Text('网易云音乐',
-                          style: TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w700)),
-                    ),
-                    FilledButton(
-                      onPressed: _busy ? null : _installOfficial,
-                      child: const Text('一键安装'),
-                    ),
-                  ],
+              for (var i = 0; i < missingOfficial.length; i++)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      16, 2, 16, i == missingOfficial.length - 1 ? 16 : 6),
+                  child: _officialRow(context, missingOfficial[i]),
                 ),
-              ),
             ]),
           ],
           if (_notice != null) ...[
@@ -637,6 +622,34 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _officialRow(BuildContext context, OfficialPluginInfo official) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: scheme.secondaryContainer,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(Icons.cloud_download_rounded,
+              color: scheme.onSecondaryContainer),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(official.name,
+              style:
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : () => _installOfficial(official),
+          child: const Text('一键安装'),
+        ),
+      ],
     );
   }
 

@@ -612,6 +612,8 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _songTile(BuildContext context, Song song, int i) {
     final scheme = Theme.of(context).colorScheme;
+    final source = context.read<MusicSource>();
+    final canPlaylist = source.supports('auth') && source.supports('playlist');
     final artist = song.artistText;
     return ListTile(
       dense: true,
@@ -645,24 +647,27 @@ class _SearchPageState extends State<SearchPage> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
-      trailing: Tooltip(
-        message: '添加到歌单',
-        child: InkResponse(
-          onTap: () => showAddToPlaylist(context, song),
-          radius: 20,
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Icon(Icons.playlist_add_rounded,
-                size: 20, color: scheme.onSurfaceVariant),
-          ),
-        ),
-      ),
+      trailing: canPlaylist
+          ? Tooltip(
+              message: '添加到歌单',
+              child: InkResponse(
+                onTap: () => showAddToPlaylist(context, song),
+                radius: 20,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Icon(Icons.playlist_add_rounded,
+                      size: 20, color: scheme.onSurfaceVariant),
+                ),
+              ),
+            )
+          : null,
       onTap: () => context.read<PlayerController>().playQueue(_songs, i),
     );
   }
 
   Widget _artistTile(BuildContext context, SourceArtist artist) {
     final scheme = Theme.of(context).colorScheme;
+    final source = context.read<MusicSource>();
     final meta = <String>[
       if (artist.albumCount > 0) '${artist.albumCount} 张专辑',
       if (artist.mvCount > 0) '${artist.mvCount} 个 MV',
@@ -702,8 +707,10 @@ class _SearchPageState extends State<SearchPage> {
           size: 20, color: scheme.onSurfaceVariant),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              ArtistPage(artistId: artist.id, artistName: artist.name),
+          builder: (_) => Provider<MusicSource>.value(
+            value: source,
+            child: ArtistPage(artistId: artist.id, artistName: artist.name),
+          ),
         ),
       ),
     );

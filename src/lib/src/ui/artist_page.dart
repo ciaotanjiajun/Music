@@ -85,6 +85,8 @@ class _ArtistPageState extends State<ArtistPage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final source = context.read<MusicSource>();
+    final canLike = source.supports('auth') && source.supports('playlist');
     final name =
         (_artist?.name.isNotEmpty ?? false) ? _artist!.name : widget.artistName;
     final cover = _artist?.avatarUrl ?? '';
@@ -205,7 +207,7 @@ class _ArtistPageState extends State<ArtistPage> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            LikeButton(songId: song.id, size: 22),
+                            if (canLike) LikeButton(songId: song.id, size: 22),
                             IconButton(
                               icon:
                                   const Icon(Icons.more_vert_rounded, size: 20),

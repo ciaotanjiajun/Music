@@ -49,6 +49,7 @@ class _ChartsPageState extends State<ChartsPage> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    final source = context.read<MusicSource>();
     return Scaffold(
       appBar: AppBar(title: const Text('排行榜')),
       body: _loading
@@ -85,7 +86,10 @@ class _ChartsPageState extends State<ChartsPage> {
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(
-                              builder: (_) => PlaylistDetailPage(playlist: p)),
+                              builder: (_) => Provider<MusicSource>.value(
+                                    value: source,
+                                    child: PlaylistDetailPage(playlist: p),
+                                  )),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

@@ -85,6 +85,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     final p = widget.playlist;
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    final source = context.read<MusicSource>();
+    final canLike = source.supports('auth') && source.supports('playlist');
+    final canManagePlaylist = canLike;
     return Scaffold(
       appBar: AppBar(
         title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -104,24 +107,26 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 icon: const Icon(Icons.checklist_rounded),
                 onPressed: () => setState(() => _mode = 2),
               ),
-            PopupMenuButton<String>(
-              tooltip: '歌单操作',
-              onSelected: _menuAction,
-              itemBuilder: (_) {
-                if (p.subscribed) {
-                  return const [
-                    PopupMenuItem(value: 'unsubscribe', child: Text('取消收藏')),
+            if (canManagePlaylist)
+              PopupMenuButton<String>(
+                tooltip: '歌单操作',
+                onSelected: _menuAction,
+                itemBuilder: (_) {
+                  if (p.subscribed) {
+                    return const [
+                      PopupMenuItem(
+                          value: 'unsubscribe', child: Text('取消收藏')),
+                    ];
+                  }
+                  return [
+                    if (_own)
+                      const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                    if (_own)
+                      const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
+                    const PopupMenuItem(value: 'subscribe', child: Text('收藏歌单')),
                   ];
-                }
-                return [
-                  if (_own)
-                    const PopupMenuItem(value: 'rename', child: Text('重命名')),
-                  if (_own)
-                    const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
-                  const PopupMenuItem(value: 'subscribe', child: Text('收藏歌单')),
-                ];
-              },
-            ),
+                },
+              ),
           ],
         ],
       ),
@@ -214,7 +219,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         if (_mode == 0) ...[
-                                          LikeButton(songId: song.id, size: 22),
+                                          if (canLike) LikeButton(songId: song.id, size: 22),
                                           const SizedBox(width: 4),
                                           IconButton(
                                             icon: const Icon(

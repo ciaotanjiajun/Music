@@ -25,6 +25,9 @@ class _HangingAccountSource implements MusicSource {
   Future<SourceAccount> account() => accountCompleter.future;
 
   @override
+  @override
+  bool supports(String capability) => true;
+
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 

@@ -568,12 +568,22 @@ class _SideUser extends StatelessWidget {
       builder: (context, auth, _) {
         final profile = auth.profile;
         final phase = auth.phase;
-        final title = authChipTitle(phase, nickname: profile?.nickname);
-        final subtitle = authChipSubtitle(phase);
+        final canAuth = auth.api.supports('auth');
+        final title = canAuth
+            ? authChipTitle(phase, nickname: profile?.nickname)
+            : (profile?.nickname ?? '未登录');
+        final subtitle = canAuth ? authChipSubtitle(phase) : '当前在线源不支持账号登录';
         final hasAvatar = profile?.avatarUrl.isNotEmpty ?? false;
         return InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () => _onTap(context, phase),
+          onTap: canAuth
+              ? () => _onTap(context, phase)
+              : () => ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('当前在线源暂不支持账号登录'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  ),
           child: Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
@@ -624,7 +634,7 @@ class _SideUser extends StatelessWidget {
                   ),
                 ),
                 // 只有「真的可以去登录」时才摆箭头；离线态点了只提示，不引导登录。
-                if (phase == AuthPhase.signedOut)
+                if (phase == AuthPhase.signedOut && canAuth)
                   Icon(Icons.chevron_right_rounded,
                       size: 18, color: scheme.onSurfaceVariant),
               ],
@@ -714,16 +724,28 @@ class _TopAccount extends StatelessWidget {
       builder: (context, auth, _) {
         final profile = auth.profile;
         final phase = auth.phase;
+        final canAuth = auth.api.supports('auth');
         final hasAvatar = profile?.avatarUrl.isNotEmpty ?? false;
         final onlineName = auth.api.displayName;
         final signInLabel = onlineName.isEmpty ? '登录账号' : '登录$onlineName账号';
         return Tooltip(
-          message: phase == AuthPhase.offline
-              ? '离线 | 账号未确认'
-              : (profile?.nickname ?? signInLabel),
+          message: !canAuth
+              ? '当前在线源不支持账号登录'
+              : (phase == AuthPhase.offline
+                  ? '离线 | 账号未确认'
+                  : (profile?.nickname ?? signInLabel)),
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: () {
+              if (!canAuth) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('当前在线源暂不支持账号登录'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+                return;
+              }
               switch (authActionFor(phase)) {
                 case AuthAction.openAccount:
                   Navigator.push(
