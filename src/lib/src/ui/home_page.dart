@@ -146,6 +146,20 @@ class _HomePageState extends State<HomePage> {
 
   static String _pluginKey(PluginEntry e) => '$_pluginPrefix${e.id}';
 
+  /// 当前页签对应的插件是否声明了某项能力。
+  ///
+  /// 顶栏头像与侧栏账号卡都属于「当前插件」的账号能力，不能拿全局第一个
+  /// 就绪插件（通常网易云）的登录态去填别的插件页面。
+  bool _currentPluginSupports(
+      List<PluginEntry> plugins, String capability) {
+    if (!_tabKey.startsWith(_pluginPrefix)) return false;
+    final id = _tabKey.substring(_pluginPrefix.length);
+    for (final e in plugins) {
+      if (e.id == id) return e.source?.supports(capability) == true;
+    }
+    return false;
+  }
+
   List<_NavItemData> _buildNavItems(List<PluginEntry> plugins) => [
         const _NavItemData('local', Icons.folder_copy_outlined,
             Icons.folder_copy_rounded, '本地曲库'),
@@ -349,6 +363,7 @@ class _HomePageState extends State<HomePage> {
   /// 内容区：顶栏 + 页面（+ 非紧凑布局里的迷你播放条）；页面受 maxWidth 约束居中留白。
   Widget _content(List<_NavItemData> navItems, List<PluginEntry> plugins,
       {bool showMiniPlayer = true}) {
+    final showTopAccount = _currentPluginSupports(plugins, 'auth');
     return Column(
       children: [
         // 统一的顶栏：无侧栏时左侧给品牌标、右侧账号与定时入口。
@@ -361,9 +376,9 @@ class _HomePageState extends State<HomePage> {
               if (MediaQuery.sizeOf(context).width < 840) const _TopBrand(),
               const Spacer(),
               // 移动/无侧栏（<840）时顶部补账号入口；宽屏侧边栏已有用户卡片。
-              // 账号属于在线插件能力，只在当前页签本身是在线插件时显示；
-              // 本地曲库与设置页不展示登录头像。
-              if (_tabKey.startsWith(_pluginPrefix) &&
+              // 账号属于当前在线插件的 auth 能力；哔哩哔哩这类未登录插件不显示
+              // 网易云的头像与账号入口。
+              if (showTopAccount &&
                   MediaQuery.sizeOf(context).width < 840) ...[
                 const _TopAccount(),
                 const SizedBox(width: 2),
@@ -472,6 +487,7 @@ class _HomePageState extends State<HomePage> {
       for (final item in navItems)
         if (item.key.startsWith(_pluginPrefix)) item,
     ];
+    final showSideAccount = _currentPluginSupports(plugins, 'auth');
     return Container(
       width: 216,
       decoration: BoxDecoration(
@@ -499,8 +515,8 @@ class _HomePageState extends State<HomePage> {
           // —— 在线：每个就绪插件独占一个入口，插件缺席时整组不渲染 ——
           for (final item in pluginItems) _navItem(item),
           const Spacer(),
-          // —— 账号卡：只属于在线播放源，只在插件页出现，且位于设置上方 ——
-          if (plugins.isNotEmpty && _tabKey.startsWith(_pluginPrefix)) ...[
+          // —— 账号卡：只属于支持账号能力的当前插件，位于设置上方 ——
+          if (showSideAccount) ...[
             const SizedBox(height: 8),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),

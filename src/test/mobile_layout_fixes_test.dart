@@ -35,20 +35,26 @@ class _MicShell extends NoopShell {
 }
 
 class _FakeSource implements MusicSource {
-  _FakeSource({this.playlists = const []});
+  _FakeSource({
+    this.playlists = const [],
+    this.capabilities = const {'auth', 'playlist', 'recommend', 'fm', 'chart'},
+  });
 
   final List<Playlist> playlists;
+  final Set<String> capabilities;
 
   @override
   bool get hasSession => false;
+
+  @override
+  Future<List<Song>> dailySongs() async => const [];
 
   @override
   Future<List<Playlist>> hotPlaylists({int limit = 30, int offset = 0}) async =>
       playlists;
 
   @override
-  @override
-  bool supports(String capability) => true;
+  bool supports(String capability) => capabilities.contains(capability);
 
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -146,6 +152,30 @@ void main() {
     expect(rightCard.left - leftCard.right, closeTo(16, 0.01));
     expect(secondRowLeft.left, closeTo(leftCard.left, 0.01));
     expect(secondRowLeft.top - leftCard.bottom, closeTo(16, 0.01));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('无 fm 能力的源不显示私人FM入口，排行榜独占整行', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeSource(capabilities: const {'recommend', 'chart'});
+    final auth = AuthController(api);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+          ChangeNotifierProvider<PlayerController>(
+            create: (_) => PlayerController(api),
+          ),
+        ],
+        child: const MaterialApp(home: Scaffold(body: DiscoveryPage())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('私人FM'), findsNothing);
+    expect(find.text('排行榜'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

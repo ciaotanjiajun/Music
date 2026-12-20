@@ -141,6 +141,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final auth = context.watch<AuthController>();
     final source = context.read<MusicSource>();
     final supportsAuth = source.supports('auth');
+    final showFm = source.supports('fm');
+    final showCharts = source.supports('chart');
     final loggedIn = supportsAuth && auth.isLoggedIn;
     final phase = auth.phase;
     if (_loading) {
@@ -202,34 +204,38 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          // 快捷入口：私人FM / 排行榜（无边框 tonal 块）
-          Row(
-            children: [
-              Expanded(
-                child: _quickTile(
-                  icon: Icons.radio_rounded,
-                  label: '私人FM',
-                  onTap: _playFm,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _quickTile(
-                  icon: Icons.leaderboard_rounded,
-                  label: '排行榜',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => Provider<MusicSource>.value(
-                              value: source,
-                              child: const ChartsPage(),
-                            )),
+          if (showFm || showCharts) ...[
+            const SizedBox(height: 12),
+            // 快捷入口：按当前插件能力展示，没有私人FM / 排行榜能力的源不摆假入口。
+            Row(
+              children: [
+                if (showFm)
+                  Expanded(
+                    child: _quickTile(
+                      icon: Icons.radio_rounded,
+                      label: '私人FM',
+                      onTap: _playFm,
+                    ),
                   ),
-                ),
-              ),
-            ],
-          ),
+                if (showFm && showCharts) const SizedBox(width: 12),
+                if (showCharts)
+                  Expanded(
+                    child: _quickTile(
+                      icon: Icons.leaderboard_rounded,
+                      label: '排行榜',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => Provider<MusicSource>.value(
+                                  value: source,
+                                  child: const ChartsPage(),
+                                )),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
