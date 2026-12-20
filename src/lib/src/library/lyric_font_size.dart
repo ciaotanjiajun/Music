@@ -44,13 +44,6 @@ double lyricTranslationFontSize(double base, {required bool active}) =>
 double lyricLineExtent(double base) =>
     math.max(76.0, (activeLyricFontSize(base) * 2.375).roundToDouble());
 
-/// 带罗马音副行（原文 + 译文 + 罗马音三行）时播放页歌词列表的行高。
-/// 没有罗马音时仍用原 [lyricLineExtent]，不改变既有排版。
-double lyricLineExtentWithRomaji(double base) =>
-    lyricLineExtent(base) +
-    lyricTranslationFontSize(base, active: true) * 1.2 +
-    2;
-
 /// 完整歌词页的独立排版权重：整页歌词比播放页单行歌词更克制，
 /// 默认基准 17 时正文 15.0、当前行 17.6、译文 11.4/10.1，行高 68。
 const double kLyricsPageFontScale = 0.88;
@@ -67,12 +60,6 @@ double lyricsPageTranslationFontSize(double base, {required bool active}) =>
 
 double lyricsPageLineExtent(double base) => math.max(kLyricsPageMinLineExtent,
     (lyricsPageActiveFontSize(base) * 2.375).roundToDouble());
-
-/// 带罗马音副行时完整歌词页的行高；无罗马音时保持 [lyricsPageLineExtent]。
-double lyricsPageLineExtentWithRomaji(double base) =>
-    lyricsPageLineExtent(base) +
-    lyricsPageTranslationFontSize(base, active: true) * 1.2 +
-    2;
 
 /// 字号徽标（如 `17 px`）；null 回默认 17。
 String lyricFontSizeLabel(double? base) =>

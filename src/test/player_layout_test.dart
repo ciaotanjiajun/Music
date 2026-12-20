@@ -687,6 +687,7 @@ void main() {
     expect(find.byKey(const ValueKey('lyrics-yinyi-toggle')), findsOneWidget);
     expect(find.byKey(const ValueKey('lyrics-translation-toggle')), findsNothing);
     expect(find.byKey(const ValueKey('lyrics-romaji-toggle')), findsNothing);
+    final baseExtent = tester.widget<ListView>(find.byType(ListView)).itemExtent;
     Color? pillBg(String key) {
       final box = tester.widget<AnimatedContainer>(find.byKey(ValueKey(key)));
       return (box.decoration as BoxDecoration?)?.color;
@@ -704,6 +705,8 @@ void main() {
     expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
     expect(pillBg('lyrics-yinyi-toggle-translation'), isNot(Colors.transparent));
     expect(pillBg('lyrics-yinyi-toggle-romaji'), Colors.transparent);
+    expect(tester.widget<ListView>(find.byType(ListView)).itemExtent,
+        baseExtent);
 
     // 直接点「音」：译文 → 音译，一步切换，不用先点一轮关闭；高亮切到「音」。
     await tester.tap(find.byKey(const ValueKey('lyrics-yinyi-toggle-romaji')));
@@ -712,6 +715,8 @@ void main() {
     expect(find.text('第一次去卢浮宫时'), findsNothing);
     expect(pillBg('lyrics-yinyi-toggle-translation'), Colors.transparent);
     expect(pillBg('lyrics-yinyi-toggle-romaji'), isNot(Colors.transparent));
+    expect(tester.widget<ListView>(find.byType(ListView)).itemExtent,
+        baseExtent);
 
     // 直接点「译」：音译 → 译文，同样一步切回，高亮回到「译」。
     await tester.tap(
@@ -721,6 +726,8 @@ void main() {
     expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
     expect(pillBg('lyrics-yinyi-toggle-translation'), isNot(Colors.transparent));
     expect(pillBg('lyrics-yinyi-toggle-romaji'), Colors.transparent);
+    expect(tester.widget<ListView>(find.byType(ListView)).itemExtent,
+        baseExtent);
 
     // 再点当前项：关闭，副行全部隐藏，原文保留，两项都不高亮。
     await tester.tap(

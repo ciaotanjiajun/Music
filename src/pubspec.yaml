@@ -1,7 +1,7 @@
 name: music
 description: 音乐 - 跨平台音乐播放器（Android / Windows，支持插件扩展，含本地曲库与完整播放能力）
 publish_to: 'none'
-version: 2026.12.20+2026122006
+version: 2026.12.20+2026122007
 environment:
   sdk: '>=3.0.0 <4.0.0'
 

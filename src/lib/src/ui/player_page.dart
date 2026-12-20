@@ -292,13 +292,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final coverRound = settings.coverStyle == 'round';
     final coverSpin = settings.coverSpin;
     final lyricSize = settings.lyricFontSize;
-    // 译文与罗马音互斥：同一时刻只占一行副歌词。
-    final hasLyricRomaji = !settings.showTranslation &&
-        settings.showRomaji &&
-        lyric.lines.any((l) => l.romaji.isNotEmpty);
-    final newExtent = hasLyricRomaji
-        ? lyricLineExtentWithRomaji(lyricSize)
-        : lyricLineExtent(lyricSize);
+    // 译文与罗马音互斥且副行字号相同；行高只跟字号走，切换「译」「音」不改变列表行距。
+    final newExtent = lyricLineExtent(lyricSize);
     if (newExtent != _lyricExtent) {
       _lyricExtent = newExtent;
       _lastLyricIdx = -1; // 字号变→行高变：下一次位置回调重新居中
@@ -2874,13 +2869,9 @@ class _LyricsPageState extends State<_LyricsPage> {
     final hasAnyRomaji =
         lines.any((l) => l.romaji.isNotEmpty) ||
             (lines.isNotEmpty && widget.lyric.mightHaveRomaji);
-    final hasRomajiVisible =
-        hasAnyRomaji && settings.showRomaji && !settings.showTranslation;
     final trOn = hasTranslation && settings.showTranslation && !settings.showRomaji;
     final roOn = hasAnyRomaji && settings.showRomaji && !settings.showTranslation;
-    final newExtent = hasRomajiVisible
-        ? lyricsPageLineExtentWithRomaji(lyricSize)
-        : lyricsPageLineExtent(lyricSize);
+    final newExtent = lyricsPageLineExtent(lyricSize);
     if (newExtent != _lyricExtent) {
       _lyricExtent = newExtent;
       _lastIdx = -1;
