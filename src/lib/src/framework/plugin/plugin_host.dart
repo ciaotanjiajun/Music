@@ -68,9 +68,9 @@ class PluginHost {
   /// id / name / repo / asset。旧版主程序具备此能力后，后续新增官方源
   /// 只需要更新这份 JSON，不再需要为了“看见新插件”升主程序。
   static const String officialCatalogApiUrl =
-      'https://api.github.com/repos/ciaotanjiajun/music/contents/official_plugins.json';
+      'https://api.github.com/repos/ciaotanjiajun/Music/contents/official_plugins.json';
   static const String officialCatalogRawUrl =
-      'https://raw.githubusercontent.com/ciaotanjiajun/music/main/official_plugins.json';
+      'https://raw.githubusercontent.com/ciaotanjiajun/Music/main/official_plugins.json';
 
   static const String _catalogCacheKey = 'official_plugin_catalog_json';
   static const String _catalogFetchedAtKey = 'official_plugin_catalog_at';

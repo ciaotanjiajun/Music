@@ -90,7 +90,7 @@ class UpdateService {
   static final UpdateService instance = UpdateService._();
 
   static const String owner = 'ciaotanjiajun';
-  static const String repo = 'music';
+  static const String repo = 'Music';
 
   /// **续67**：读发布列表而不是 `/releases/latest`——同一仓库里还发插件
   /// （tag 形如 `demo-v2026.01.01`），`latest` 可能给回一条插件发布。

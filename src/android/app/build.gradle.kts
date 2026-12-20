@@ -7,14 +7,14 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// 正式签名：读取 android/key.properties（不入库；模板 android/key.properties.example）。
-// 缺失时直接失败，绝不回退 debug 签名——否则打出来的「正式版」会被 debug 证书签名。
+// 正式签名：读取 android/key.properties「不入库 | 模板 android/key.properties.example」。
+// 缺失时直接失败，绝不回退 debug 签名 | 否则打出来的「正式版」会被 debug 证书签名。
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (!keystorePropertiesFile.exists()) {
     throw GradleException(
         "缺少 android/key.properties：Android 正式签名配置不存在。" +
-            "参考 android/key.properties.example 补全（密钥库路径见 _setup\\codesign\\PASSWORD_ANDROID.txt）。"
+            "参考 android/key.properties.example 补全「密钥库路径见 _setup\\codesign\\PASSWORD_ANDROID.txt」。"
     )
 }
 keystoreProperties.load(FileInputStream(keystorePropertiesFile))
@@ -61,7 +61,7 @@ android {
 
     buildTypes {
         release {
-            // 正式签名（release keystore，_setup/codesign/music-release.jks），不再用 debug 签名兜底。
+            // 正式签名「release keystore | _setup/codesign/android-release.jks」，不再用 debug 签名兜底。
             signingConfig = signingConfigs.getByName("release")
         }
     }
