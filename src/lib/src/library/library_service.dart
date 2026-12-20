@@ -127,10 +127,14 @@ class LibraryService extends ChangeNotifier {
     try {
       final raw = ProfileStore.instance.getString(_rootsPrefKey);
       if (raw == null || raw.isEmpty) return;
+      final facts = PlatformFacts.current();
+      final seen = <String>{};
       final list = raw.split('\u0001');
       for (final p in list) {
-        final s = p.trim();
-        if (s.isNotEmpty && !_customRoots.contains(s)) _customRoots.add(s);
+        final s = facts.canonicalStoragePath(p.trim());
+        if (s.isNotEmpty && seen.add(facts.storageKey(s))) {
+          _customRoots.add(s);
+        }
       }
     } catch (_) {}
   }
@@ -141,9 +145,11 @@ class LibraryService extends ChangeNotifier {
   }
 
   Future<void> addRoot(String path) async {
-    final p = path.trim();
+    final facts = PlatformFacts.current();
+    final p = facts.canonicalStoragePath(path.trim());
     if (p.isEmpty) return;
-    if (_customRoots.any((e) => e.toLowerCase() == p.toLowerCase())) return;
+    final key = facts.storageKey(p);
+    if (_customRoots.any((e) => facts.storageKey(e) == key)) return;
     _customRoots.add(p);
     await _saveCustomRoots();
     notifyListeners();
@@ -152,7 +158,9 @@ class LibraryService extends ChangeNotifier {
   }
 
   Future<void> removeRoot(String path) async {
-    _customRoots.removeWhere((e) => e.toLowerCase() == path.toLowerCase());
+    final facts = PlatformFacts.current();
+    final key = facts.storageKey(path.trim());
+    _customRoots.removeWhere((e) => facts.storageKey(e) == key);
     await _saveCustomRoots();
     notifyListeners();
     await scan();
@@ -161,9 +169,11 @@ class LibraryService extends ChangeNotifier {
 
   /// 平台内部扫描根（如 Android 下载目录）：只参与扫描，不写入用户自定义列表。
   void addPlatformRoot(String path) {
-    final p = path.trim();
+    final facts = PlatformFacts.current();
+    final p = facts.canonicalStoragePath(path.trim());
     if (p.isEmpty) return;
-    if (_platformRoots.any((e) => e.toLowerCase() == p.toLowerCase())) return;
+    final key = facts.storageKey(p);
+    if (_platformRoots.any((e) => facts.storageKey(e) == key)) return;
     _platformRoots.add(p);
     if (_loaded) {
       unawaited(scan());
@@ -175,13 +185,15 @@ class LibraryService extends ChangeNotifier {
 
   /// 参与扫描的根目录：自定义优先，其后是平台内部目录与各平台默认目录。
   List<String> get roots {
+    final facts = PlatformFacts.current();
     final out = <String>[];
     final seen = <String>{};
     void add(String p) {
       if (p.isEmpty) return;
-      final key = p.toLowerCase();
+      final canonical = facts.canonicalStoragePath(p);
+      final key = facts.storageKey(canonical);
       if (!seen.add(key)) return;
-      out.add(p);
+      out.add(canonical);
     }
 
     for (final p in _customRoots) {
@@ -635,7 +647,11 @@ class LibraryService extends ChangeNotifier {
   int get revision => _rev;
 
   /// 取某首歌的当前记录（扫描后对象会换新，按 key 取）。
-  LocalTrack? trackOf(String path) => _tracks[path.toLowerCase()];
+  LocalTrack? trackOf(String path) {
+    final facts = PlatformFacts.current();
+    final canonical = facts.canonicalStoragePath(path);
+    return _tracks[facts.isAndroid ? canonical.toLowerCase() : path.toLowerCase()];
+  }
 
   /// 删除本地歌曲：删磁盘上的音频 + 同名歌词/译文/封面 + 索引里的记录。
   ///
@@ -714,9 +730,11 @@ class LibraryService extends ChangeNotifier {
   /// 顺序：索引命中且磁盘状态未变 → 直接用（零 IO）；否则现场解析一次。
   /// 返回 null 表示文件不存在或读不出来，调用方负责退回「按文件名拆」。
   Future<LocalTrack?> readOne(String path) async {
-    final f = File(path);
+    final facts = PlatformFacts.current();
+    final canonical = facts.canonicalStoragePath(path);
+    final f = File(canonical);
     if (!f.existsSync()) return null;
-    final hit = trackOf(path);
+    final hit = trackOf(canonical);
     if (hit != null) {
       try {
         final st = f.statSync();
@@ -728,7 +746,7 @@ class LibraryService extends ChangeNotifier {
     }
     Directory(openCoverDir).createSync(recursive: true);
     final st = f.statSync();
-    final json = await _buildTrack(path, st.size,
+    final json = await _buildTrack(canonical, st.size,
         st.modified.millisecondsSinceEpoch, openCoverDir, <String>{},
         decodeDir: decodeCacheDir, kgmMaskPath: kgmMaskPath);
     return LocalTrack.fromJson(json);
@@ -754,7 +772,8 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
     final decodeDir = msg['decodeDir'] as String? ?? '';
     final kgmMaskPath = msg['kgmMaskPath'] as String? ?? '';
 
-    final files = <String, List<int>>{}; // path -> [size, mtimeMs]
+    final files = <String, List<int>>{}; // path key -> [size, mtimeMs]
+    final facts = PlatformFacts.current();
     for (final root in roots) {
       final dir = Directory(root);
       if (!dir.existsSync()) continue;
@@ -763,7 +782,10 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
           if (entity is! File) continue;
           final ext = _extOf(entity.path);
           if (!AudioTagReader.extensions.contains(ext)) continue;
-          final key = entity.path.toLowerCase();
+          // Android 的 /sdcard 与 /storage/emulated/0 指向同一物理目录；
+          // 先归一别名再转小写做 key，避免同一文件被两个根各记一条。
+          final canonical = facts.canonicalStoragePath(entity.path);
+          final key = canonical.toLowerCase();
           if (files.containsKey(key)) continue;
           try {
             final st = entity.statSync();

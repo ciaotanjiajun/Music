@@ -17,6 +17,24 @@ import 'dart:io';
 /// 目录存在性探测：默认真的查磁盘，自检时可以注入假实现。
 typedef DirExists = bool Function(String path);
 
+/// 把 Android 公共存储的多个路径别名归一到 `/storage/emulated/0`。
+///
+/// `/sdcard`、`/mnt/sdcard`、`/storage/self/primary` 最终都指向同一个
+/// `/storage/emulated/0` 物理目录。曲库扫描如果不先归一，会把这几个别名
+/// 当成不同根目录各扫一遍，同一首歌因此出现两条记录。
+String canonicalAndroidStoragePath(String raw) {
+  var p = raw.trim().replaceAll('\\', '/');
+  if (p.isEmpty) return p;
+  p = p.replaceAll(RegExp(r'/+'), '/');
+  if (p.length > 1 && p.endsWith('/')) p = p.substring(0, p.length - 1);
+  const canonical = '/storage/emulated/0';
+  for (final alias in const ['/sdcard', '/mnt/sdcard', '/storage/self/primary']) {
+    if (p == alias) return canonical;
+    if (p.startsWith('$alias/')) return '$canonical${p.substring(alias.length)}';
+  }
+  return p;
+}
+
 class PlatformFacts {
   const PlatformFacts({
     required this.os,
@@ -149,11 +167,15 @@ class PlatformFacts {
 
     void add(String p) {
       if (p.isEmpty) return;
-      // Windows 路径大小写不敏感，去重也要按小写比对；类 Unix 反过来区分大小写。
-      final key = isWindows ? p.toLowerCase() : p;
+      final canonical = canonicalStoragePath(p);
+      final key = isAndroid
+          ? canonical.toLowerCase()
+          : isWindows
+              ? canonical.toLowerCase()
+              : canonical;
       if (!seen.add(key)) return;
-      if (directoryExists != null && !directoryExists!(p)) return;
-      out.add(p);
+      if (directoryExists != null && !directoryExists!(canonical)) return;
+      out.add(canonical);
     }
 
     // S1.5 移动端：平台没有 path_provider 时按系统公开约定找「音乐」目录。
@@ -206,6 +228,19 @@ class PlatformFacts {
 
   /// 目录是否存在。没注入探测器时（自检里要列全部候选）按「存在」处理。
   bool dirExists(String path) => directoryExists?.call(path) ?? true;
+
+  /// 路径的规范形态：Android 把 `/sdcard` 等公共存储别名归一到
+  /// `/storage/emulated/0`，其它平台原样返回。
+  String canonicalStoragePath(String path) =>
+      isAndroid ? canonicalAndroidStoragePath(path) : path;
+
+  /// 用于去重的存储路径 key：Android 共享存储大小写不敏感且存在多别名，
+  /// Windows 路径大小写不敏感；Linux / macOS 保留大小写。
+  String storageKey(String path) {
+    if (isAndroid) return canonicalAndroidStoragePath(path).toLowerCase();
+    if (isWindows) return path.replaceAll('/', r'\').toLowerCase();
+    return path;
+  }
 
   /// 在系统文件管理器里打开一个目录的命令（可执行 + 参数）。  ///
   /// Windows 是 `explorer.exe`，macOS 是 `open`，其它按 freedesktop 约定 `xdg-open`。

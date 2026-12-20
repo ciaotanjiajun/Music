@@ -186,6 +186,18 @@ Future<void> main() async {
       andEmu.defaultMusicRoots().join('|') == '/storage/emulated/0/Music',
       andEmu.defaultMusicRoots().join('|'));
   check('facts.android.isMobile', and.isMobile && !and.isDesktop);
+  final andAlias = mk('android', {
+    'EXTERNAL_STORAGE': '/sdcard',
+  }, exists: (p) => p.toLowerCase() == '/storage/emulated/0/music');
+  check('facts.android.roots.aliasDeduped',
+      andAlias.defaultMusicRoots().join('|') == '/storage/emulated/0/Music',
+      andAlias.defaultMusicRoots().join('|'));
+  check('facts.android.alias.canonical',
+      canonicalAndroidStoragePath('/sdcard/music/a.mp3') ==
+          '/storage/emulated/0/music/a.mp3');
+  check('facts.android.alias.selfPrimary',
+      canonicalAndroidStoragePath('/storage/self/primary/Music//a.flac') ==
+          '/storage/emulated/0/Music/a.flac');
   final ios = mk('ios', {
     'HOME': '/var/mobile/Containers/Data/Application/X',
   });
