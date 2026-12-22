@@ -754,12 +754,59 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// Linux 上注册为默认音频播放器用的 MIME 类型（与 deb 的 .desktop 一致）。
+  static const List<String> _linuxAudioMimes = <String>[
+    'audio/mpeg',
+    'audio/flac',
+    'audio/x-flac',
+    'audio/wav',
+    'audio/x-wav',
+    'audio/ogg',
+    'audio/aac',
+    'audio/mp4',
+  ];
+
   /// 打开「默认应用」设置页（ms-settings 协议，Win10 1809+ 通用）。
-  void _openDefaultApps() => _launchSettings('ms-settings:defaultapps');
+  /// Linux 没有 ms-settings：直接用 xdg-mime 把 music.desktop 注册为默认音频播放器。
+  void _openDefaultApps() {
+    if (Platform.isLinux) {
+      _applyLinuxDefaultPlayer();
+      return;
+    }
+    _launchSettings('ms-settings:defaultapps');
+  }
 
   /// 打开「按文件类型指定默认应用」（逐扩展名精确设置）。
-  void _openDefaultAppsByType() =>
-      _launchSettings('ms-settings:defaultapps?registeredAppUser=音乐');
+  void _openDefaultAppsByType() {
+    if (Platform.isLinux) {
+      _applyLinuxDefaultPlayer();
+      return;
+    }
+    _launchSettings('ms-settings:defaultapps?registeredAppUser=音乐');
+  }
+
+  Future<void> _applyLinuxDefaultPlayer() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final r = await Process.run(
+        'xdg-mime',
+        <String>['default', 'music.desktop', ..._linuxAudioMimes],
+      );
+      if (!mounted) return;
+      final err = (r.stderr as String).trim();
+      if (r.exitCode == 0 && err.isEmpty) {
+        messenger?.showSnackBar(
+            const SnackBar(content: Text('已设为默认音频播放器')));
+      } else {
+        messenger?.showSnackBar(SnackBar(
+            content: Text('设置默认播放器失败：${err.isEmpty ? '退出码 ${r.exitCode}' : err}')));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+          SnackBar(content: Text('设置默认播放器失败：$e')));
+    }
+  }
 
   Future<void> _launchSettings(String uri) async {
     if (Platform.isAndroid) {
