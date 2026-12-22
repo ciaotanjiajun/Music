@@ -8,6 +8,7 @@
 #include <libayatana-appindicator/app-indicator.h>
 #endif
 
+#include <glib/gstdio.h>
 #include <string.h>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -57,13 +58,15 @@ struct _MyApplication {
 
   // MPRIS 媒体会话（org.mpris.MediaPlayer2.music）
   GDBusConnection* mpris_conn;
-  guint mpris_reg_id;
+  guint mpris_reg_root_id;
+  guint mpris_reg_player_id;
   guint mpris_track_seq;
   gchar* mpris_track_id;
   gchar* mpris_title;
   gchar* mpris_artist;
   gchar* mpris_album;
   gchar* mpris_art_url;
+  gchar* mpris_art_path;
   int mpris_duration_ms;
   int mpris_pos_ms;
   gint64 mpris_pos_at_us;
@@ -810,6 +813,7 @@ static const gchar kMprisXml[] =
     "  <property name='HasTrackList' type='b' access='read'/>"
     "  <property name='Identity' type='s' access='read'/>"
     "  <property name='DesktopEntry' type='s' access='read'/>"
+    "  <property name='Fullscreen' type='b' access='readwrite'/>"
     "  <property name='SupportedUriSchemes' type='as' access='read'/>"
     "  <property name='SupportedMimeTypes' type='as' access='read'/>"
     " </interface>"
@@ -1036,6 +1040,9 @@ static GVariant* mpris_get_property(GDBusConnection* connection,
     if (g_strcmp0(property_name, "DesktopEntry") == 0) {
       return g_variant_new_string("music");
     }
+    if (g_strcmp0(property_name, "Fullscreen") == 0) {
+      return g_variant_new_boolean(FALSE);
+    }
     if (g_strcmp0(property_name, "SupportedUriSchemes") == 0 ||
         g_strcmp0(property_name, "SupportedMimeTypes") == 0) {
       GVariantBuilder b;
@@ -1099,54 +1106,118 @@ static const GDBusInterfaceVTable mpris_vtable = {
     {nullptr},
 };
 
+static gchar* mpris_art_uri_from_cover(const gchar* cover) {
+  if (cover == nullptr) return nullptr;
+  gchar* t = g_strdup(cover);
+  g_strstrip(t);
+  if (*t == '\0') {
+    g_free(t);
+    return nullptr;
+  }
+  gchar* uri = nullptr;
+  if (g_str_has_prefix(t, "http://") || g_str_has_prefix(t, "https://") ||
+      g_str_has_prefix(t, "file://")) {
+    uri = g_strdup(t);
+  } else if (g_path_is_absolute(t)) {
+    uri = g_filename_to_uri(t, nullptr, nullptr);
+  }
+  g_free(t);
+  return uri;
+}
+
+static void mpris_clear_art(MyApplication* self, gboolean unlink_file) {
+  if (unlink_file && self->mpris_art_path != nullptr) {
+    g_remove(self->mpris_art_path);
+  }
+  g_clear_pointer(&self->mpris_art_path, g_free);
+  g_clear_pointer(&self->mpris_art_url, g_free);
+}
+
 static gboolean media_init(MyApplication* self) {
   if (self->mpris_conn != nullptr) return TRUE;
   GError* err = nullptr;
   GDBusConnection* conn = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &err);
   if (conn == nullptr) {
-    if (err != nullptr) g_error_free(err);
+    if (err != nullptr) {
+      g_warning("MPRIS: session bus unavailable: %s", err->message);
+      g_error_free(err);
+    }
     return FALSE;
   }
   GDBusNodeInfo* node = g_dbus_node_info_new_for_xml(kMprisXml, &err);
   if (node == nullptr) {
-    if (err != nullptr) g_error_free(err);
+    if (err != nullptr) {
+      g_warning("MPRIS: bad introspection xml: %s", err->message);
+      g_error_free(err);
+    }
     g_object_unref(conn);
     return FALSE;
   }
-  guint reg = 0;
+  guint root_id = 0;
+  guint player_id = 0;
   for (int i = 0; node->interfaces[i] != nullptr; ++i) {
     GDBusInterfaceInfo* iface = node->interfaces[i];
+    GError* reg_err = nullptr;
     guint id = g_dbus_connection_register_object(
         conn, "/org/mpris/MediaPlayer2", iface, &mpris_vtable, self, nullptr,
-        &err);
+        &reg_err);
     if (id == 0) {
-      if (err != nullptr) {
-        g_error_free(err);
-        err = nullptr;
+      if (reg_err != nullptr) {
+        g_warning("MPRIS: register %s failed: %s", iface->name,
+                  reg_err->message);
+        g_error_free(reg_err);
       }
-    } else if (reg == 0) {
-      reg = id;
+      continue;
+    }
+    if (g_strcmp0(iface->name, "org.mpris.MediaPlayer2") == 0) {
+      root_id = id;
+    } else if (g_strcmp0(iface->name, "org.mpris.MediaPlayer2.Player") == 0) {
+      player_id = id;
     }
   }
   g_dbus_node_info_unref(node);
-  if (reg == 0) {
+  if (root_id == 0 || player_id == 0) {
+    if (root_id != 0) {
+      g_dbus_connection_unregister_object(conn, root_id);
+    }
+    if (player_id != 0) {
+      g_dbus_connection_unregister_object(conn, player_id);
+    }
+    g_object_unref(conn);
+    return FALSE;
+  }
+  // 申请总线名 org.mpris.MediaPlayer2.music（桌面媒体控件靠这个前缀发现播放器）。
+  // DO_NOT_QUEUE：已经被别的实例占用时直接失败并留日志，不要静默排队。
+  GVariant* reply = g_dbus_connection_call_sync(
+      conn, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+      "org.freedesktop.DBus", "RequestName",
+      g_variant_new("(su)", "org.mpris.MediaPlayer2.music", 0x4),
+      G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, &err);
+  guint32 name_result = 0;
+  if (reply != nullptr) {
+    g_variant_get(reply, "(u)", &name_result);
+    g_variant_unref(reply);
+  }
+  if (err != nullptr) {
+    g_warning("MPRIS: RequestName failed: %s", err->message);
+    g_error_free(err);
+  }
+  if (name_result != 1 && name_result != 4) {  // PRIMARY_OWNER / ALREADY_OWNER
+    g_warning("MPRIS: bus name not acquired (result=%u)", name_result);
+    g_dbus_connection_unregister_object(conn, root_id);
+    g_dbus_connection_unregister_object(conn, player_id);
     g_object_unref(conn);
     return FALSE;
   }
   self->mpris_conn = conn;
-  self->mpris_reg_id = reg;
-  // 申请总线名 org.mpris.MediaPlayer2.music（让桌面媒体控件发现本应用）。
-  g_dbus_connection_call_sync(
-      conn, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-      "org.freedesktop.DBus", "RequestName",
-      g_variant_new("(su)", "org.mpris.MediaPlayer2.music", 0), nullptr,
-      G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr);
+  self->mpris_reg_root_id = root_id;
+  self->mpris_reg_player_id = player_id;
   return TRUE;
 }
 
 static void media_update(MyApplication* self, const gchar* title,
                          const gchar* artist, const gchar* album,
-                         int duration_ms) {
+                         int duration_ms, const gchar* cover_url) {
   g_free(self->mpris_title);
   self->mpris_title = g_strdup(title != nullptr ? title : "");
   g_free(self->mpris_artist);
@@ -1156,10 +1227,14 @@ static void media_update(MyApplication* self, const gchar* title,
   self->mpris_duration_ms = duration_ms > 0 ? duration_ms : 0;
   self->mpris_pos_ms = 0;
   self->mpris_pos_at_us = g_get_monotonic_time();
+  // 切歌时先清掉上一首的缓存封面，避免新曲没有封面时继续显示旧专辑图。
+  mpris_clear_art(self, TRUE);
+  self->mpris_art_url = mpris_art_uri_from_cover(cover_url);
   g_free(self->mpris_track_id);
   self->mpris_track_seq++;
+  // D-Bus object path 的每个路径段不能以数字开头（track/1 不合规范）。
   self->mpris_track_id = g_strdup_printf(
-      "/io/github/ciaotanjiajun/music/track/%u", self->mpris_track_seq);
+      "/io/github/ciaotanjiajun/music/track/t%u", self->mpris_track_seq);
   mpris_emit_metadata(self);
 }
 
@@ -1187,18 +1262,30 @@ static void media_thumb(MyApplication* self, FlValue* bytes) {
   if (data == nullptr || len < 4) return;
   const gboolean png = data[0] == 0x89 && data[1] == 0x50 &&
                        data[2] == 0x4E && data[3] == 0x47;
-  const gchar* name = png ? "mpris_cover.png" : "mpris_cover.jpg";
   gchar* dir = g_build_filename(g_get_user_cache_dir(), "music", nullptr);
   g_mkdir_with_parents(dir, 0700);
+  // 每首歌用独立文件名，保证 mpris:artUrl 随切歌变化（固定文件名会被桌面缓存旧图）。
+  gchar* name = g_strdup_printf("mpris_cover_%u.%s", self->mpris_track_seq,
+                                png ? "png" : "jpg");
   gchar* path = g_build_filename(dir, name, nullptr);
+  g_free(name);
   g_free(dir);
   if (!g_file_set_contents(path, (const gchar*)data, (gssize)len, nullptr)) {
     g_free(path);
     return;
   }
   gchar* uri = g_filename_to_uri(path, nullptr, nullptr);
+  if (uri == nullptr) {
+    g_free(path);
+    return;
+  }
+  if (self->mpris_art_path != nullptr &&
+      g_strcmp0(self->mpris_art_path, path) != 0) {
+    g_remove(self->mpris_art_path);
+  }
+  g_free(self->mpris_art_path);
+  self->mpris_art_path = g_strdup(path);
   g_free(path);
-  if (uri == nullptr) return;
   g_free(self->mpris_art_url);
   self->mpris_art_url = uri;
   mpris_emit_metadata(self);
@@ -1206,10 +1293,23 @@ static void media_thumb(MyApplication* self, FlValue* bytes) {
 
 static void media_shutdown(MyApplication* self) {
   if (self->mpris_conn != nullptr) {
-    g_dbus_connection_unregister_object(self->mpris_conn, self->mpris_reg_id);
+    if (self->mpris_reg_root_id != 0) {
+      g_dbus_connection_unregister_object(self->mpris_conn,
+                                          self->mpris_reg_root_id);
+    }
+    if (self->mpris_reg_player_id != 0) {
+      g_dbus_connection_unregister_object(self->mpris_conn,
+                                          self->mpris_reg_player_id);
+    }
+    g_dbus_connection_call_sync(
+        self->mpris_conn, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "org.mpris.MediaPlayer2.music"), nullptr,
+        G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr);
     g_clear_object(&self->mpris_conn);
-    self->mpris_reg_id = 0;
   }
+  self->mpris_reg_root_id = 0;
+  self->mpris_reg_player_id = 0;
   self->mpris_playing = FALSE;
   self->mpris_status = -1;
 }
@@ -1310,7 +1410,8 @@ static void method_call_cb(FlMethodChannel* channel, FlMethodCall* method_call,
     media_update(self, float_map_str(args, "title"),
                  float_map_str(args, "artist"),
                  float_map_str(args, "album"),
-                 float_map_int(args, "durationMs", 0));
+                 float_map_int(args, "durationMs", 0),
+                 float_map_str(args, "coverUrl"));
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(method, "mediaStatus") == 0) {
     const gboolean playing = args != nullptr &&
@@ -1396,6 +1497,11 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(self->channel, method_call_cb,
                                             self, nullptr);
 
+  // 不依赖 Dart 侧 mediaInit 的调用时机：窗口创建阶段就把 MPRIS 服务挂上
+  // session bus（Dart 后面重复调用 mediaInit 是幂等的）。桌面媒体控件在应用
+  // 启动后即可发现 org.mpris.MediaPlayer2.music。
+  media_init(self);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -1422,11 +1528,12 @@ static gboolean my_application_local_command_line(GApplication* application,
 
 // Implements GApplication::startup.
 static void my_application_startup(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
   // Perform any actions required at application startup.
-
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+
+  // 让 WM_CLASS 与安装的 music.desktop（StartupWMClass）和 MPRIS DesktopEntry
+  // 保持一致；GDK 默认会把首字母大写，导致部分桌面匹配不到应用图标/媒体卡。
+  gdk_set_program_class(APPLICATION_ID);
 }
 
 // Implements GApplication::shutdown.
@@ -1447,6 +1554,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_pointer(&self->mpris_artist, g_free);
   g_clear_pointer(&self->mpris_album, g_free);
   g_clear_pointer(&self->mpris_art_url, g_free);
+  g_clear_pointer(&self->mpris_art_path, g_free);
   g_clear_pointer(&self->mpris_track_id, g_free);
   g_clear_pointer(&self->float_main, g_free);
   g_clear_pointer(&self->float_sub, g_free);

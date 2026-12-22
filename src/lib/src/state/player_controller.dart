@@ -593,7 +593,14 @@ class PlayerController extends ChangeNotifier {
         if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return;
         bytes = resp.bodyBytes;
       }
-      if (bytes.isNotEmpty) PlatformShell.instance.mediaThumb(bytes);
+      // 切歌后旧封面的异步抓取可能才返回：只上报当前曲目对应的封面，避免
+      // 桌面媒体卡的缩略图被上一首覆盖。
+      final currentCover = _normalizeCover(current?.coverUrl ?? '');
+      if (bytes.isNotEmpty &&
+          currentCover == cover &&
+          _normalizeCover(cover) == cover) {
+        PlatformShell.instance.mediaThumb(bytes);
+      }
     } catch (_) {}
   }
 

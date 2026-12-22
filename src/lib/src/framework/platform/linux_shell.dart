@@ -164,6 +164,7 @@ class LinuxShell extends NoopShell {
         'artist': artist,
         'album': album,
         'durationMs': durationMs,
+        'coverUrl': coverUrl,
       }),
     );
   }
