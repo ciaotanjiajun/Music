@@ -149,7 +149,8 @@ class UpdateService {
         if (Platform.isWindows) {
           return has('music-setup', '.exe') || has('music-win64', '.zip');
         }
-        return true;
+        // Linux / macOS 暂无发布资产：不把其它平台的安装包当成更新，避免误报新版本。
+        return false;
       }).toList();
       // **续81**：不取第一条，扫描全部并按版本号取最大——GitHub 列表在两位数
       // 构建号（.10 vs .9）下不按版本排序，取第一条会漏掉真正最新版。

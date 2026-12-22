@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'android_shell.dart';
+import 'linux_shell.dart';
 import 'noop_shell.dart';
 import 'windows_shell.dart';
 
@@ -31,6 +32,7 @@ abstract class PlatformShell {
   static PlatformShell _create() {
     if (windowsShellSupported) return WindowsShell();
     if (androidShellSupported) return AndroidShell();
+    if (linuxShellSupported) return LinuxShell();
     return NoopShell();
   }
 
