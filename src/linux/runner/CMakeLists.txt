@@ -24,3 +24,12 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+
+# 可选：StatusNotifierItem 托盘（libayatana-appindicator3）。构建机没装开发包时
+# 不定义 HAVE_AYATANA_APPINDICATOR，托盘退化为 GtkStatusIcon（XEmbed）。
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(APPINDICATOR IMPORTED_TARGET ayatana-appindicator3-0.1)
+if(APPINDICATOR_FOUND)
+  target_compile_definitions(${BINARY_NAME} PRIVATE HAVE_AYATANA_APPINDICATOR)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::APPINDICATOR)
+endif()
