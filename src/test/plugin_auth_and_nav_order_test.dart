@@ -188,4 +188,57 @@ void main() {
     expect(find.text('去登录'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('登录态晚于发现页初始化恢复后自动补拉每日推荐并显示播放按钮', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeSource(
+      id: 'netease',
+      displayName: '网易云音乐',
+      capabilities: const {'auth', 'recommend'},
+      daily: const [
+        Song(
+          id: 11,
+          name: '登录后补拉的每日推荐',
+          artists: ['测试歌手'],
+          album: '测试专辑',
+          coverUrl: '',
+          durationMs: 200000,
+        ),
+      ],
+    );
+    final auth = AuthController(api)..initialized = true;
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+          ChangeNotifierProvider<PlayerController>(
+            create: (_) => PlayerController(api),
+          ),
+        ],
+        child: const MaterialApp(home: Scaffold(body: DiscoveryPage())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // 首屏挂载时还没登录：每日推荐为空，只显示「去登录」。
+    expect(find.text('去登录'), findsOneWidget);
+    expect(find.text('登录后补拉的每日推荐'), findsNothing);
+    expect(find.text('播放'), findsNothing);
+
+    // 模拟插件/账号初始化晚一步完成：AuthController 恢复登录态并通知界面。
+    auth.profile = const UserProfile(
+      userId: 1,
+      nickname: '测试用户',
+      avatarUrl: '',
+      vipType: 0,
+    );
+    auth.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('登录后补拉的每日推荐'), findsOneWidget);
+    expect(find.text('播放'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
 }

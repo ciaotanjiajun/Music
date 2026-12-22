@@ -1554,7 +1554,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             child: IgnorePointer(
               child: RepaintBoundary(
                 child: CustomPaint(
-                  painter: _CoverAuraPainter(
+                  painter: CoverAuraPainter(
                     primary: scheme.primary,
                     secondary: scheme.tertiary,
                   ),
@@ -1598,7 +1598,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           // 只保留一层轻投影；彩色光晕由背后独立 RepaintBoundary 的
-          // _CoverAuraPainter 提供，不再叠加第二层 blur=46 的大阴影。
+          // CoverAuraPainter 提供，不再叠加第二层 blur=46 的大阴影。
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.35),
@@ -2281,29 +2281,29 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     );
   }
 
-  /// 圆形唱片封面（外圈描边 + 内嵌圆图），供 PC/手机在「旋转/静止」两种模式下复用。
+  /// 圆形唱片封面（无外圈描边），供 PC/手机在「旋转/静止」两种模式下复用。
+  ///
+  /// 之前外层有一圈 `scheme.outlineVariant` 的 10dp 实色圆环，浅色主题下会在
+  /// 封面边缘形成明显浅色白边；现在只保留封面本身，不再额外铺浅色圆环。
   Widget _discCover(
       String coverUrl, ColorScheme scheme, double outer, double inner) {
-    return Container(
+    return SizedBox(
       width: outer,
       height: outer,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: scheme.outlineVariant,
-        shape: BoxShape.circle,
-      ),
-      child: ClipOval(
-        child: sourceImage(coverUrl,
-            gaplessPlayback: false,
-            width: inner,
-            height: inner,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(
-                  width: inner,
-                  height: inner,
-                  color: scheme.surfaceContainerHighest,
-                  child: const Icon(Icons.album, size: 112),
-                )),
+      child: Center(
+        child: ClipOval(
+          child: sourceImage(coverUrl,
+              gaplessPlayback: false,
+              width: inner,
+              height: inner,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                    width: inner,
+                    height: inner,
+                    color: scheme.surfaceContainerHighest,
+                    child: const Icon(Icons.album, size: 112),
+                  )),
+        ),
       ),
     );
   }
@@ -2558,9 +2558,14 @@ class _CoverBackdropState extends State<_CoverBackdrop> {
   }
 }
 
-/// 圆形封面外的同色系数字光环（细环由内向外渐淡 + 柔和径向光晕）。
-class _CoverAuraPainter extends CustomPainter {
-  const _CoverAuraPainter({required this.primary, required this.secondary});
+/// 圆形封面外的同色系柔和光晕（只保留远离封面边缘的淡光，不再画硬描边细环）。
+///
+/// 旧实现用 4 圈 `drawCircle` 硬描边叠在封面外，深色封面下会显示为一圈紧贴
+/// 边缘的亮白/浅紫描边（网易云官方没有）。这里改为纯径向柔光：封面边缘
+/// （半径比例 0.735）处完全透明，光晕从外侧 0.82 附近柔和亮起再向 1.0 淡出，
+/// 不会在封面边缘产生硬边。
+class CoverAuraPainter extends CustomPainter {
+  const CoverAuraPainter({required this.primary, required this.secondary});
 
   final Color primary;
   final Color secondary;
@@ -2569,31 +2574,22 @@ class _CoverAuraPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
     final radius = size.shortestSide / 2;
+    final glowColor = Color.lerp(primary, secondary, 0.25) ?? primary;
     final glow = Paint()
       ..shader = RadialGradient(
         colors: [
-          primary.withValues(alpha: 0.34),
-          primary.withValues(alpha: 0.12),
+          Colors.transparent,
+          Colors.transparent,
+          glowColor.withValues(alpha: 0.16),
           Colors.transparent,
         ],
-        stops: const [0.42, 0.72, 1.0],
+        stops: const [0.0, 0.735, 0.82, 1.0],
       ).createShader(Rect.fromCircle(center: center, radius: radius));
     canvas.drawCircle(center, radius, glow);
-
-    final ringColor = Color.lerp(primary, secondary, 0.28) ?? primary;
-    for (var i = 0; i < 4; i++) {
-      final factor = 0.785 + i * 0.048;
-      final alpha = 0.32 - i * 0.065;
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = i == 0 ? 1.6 : 1.0
-        ..color = ringColor.withValues(alpha: alpha);
-      canvas.drawCircle(center, radius * factor, paint);
-    }
   }
 
   @override
-  bool shouldRepaint(covariant _CoverAuraPainter oldDelegate) =>
+  bool shouldRepaint(covariant CoverAuraPainter oldDelegate) =>
       oldDelegate.primary != primary || oldDelegate.secondary != secondary;
 }
 
