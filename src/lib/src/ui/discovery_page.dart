@@ -25,6 +25,10 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   List<Playlist> _recommend = [];
   bool _loading = true;
   String? _error;
+  // 登录态在页面挂载后才恢复（插件/账号异步初始化）时，自动补拉一次每日推荐，
+  // 避免「每日推荐」卡一直空着、播放按钮消失。
+  bool _dailyLoadedForLogin = false;
+  bool _reloadScheduled = false;
 
   @override
   void initState() {
@@ -70,6 +74,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final recommendFuture = loadRecommend();
     _daily = await dailyFuture;
     _recommend = await recommendFuture;
+    _dailyLoadedForLogin = !dailyNeedsLogin || loggedIn;
     if (mounted) setState(() => _loading = false);
   }
 
@@ -148,6 +153,21 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final showCharts = source.supports('chart');
     final loggedIn = supportsAuth && auth.isLoggedIn;
     final phase = auth.phase;
+    if (dailyNeedsLogin && !loggedIn) {
+      // 退出登录后允许下次登录重新加载每日推荐。
+      _dailyLoadedForLogin = false;
+    } else if (dailyNeedsLogin &&
+        loggedIn &&
+        !_dailyLoadedForLogin &&
+        !_loading &&
+        !_reloadScheduled) {
+      _reloadScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        _reloadScheduled = false;
+        if (!mounted || _loading) return;
+        await _load();
+      });
+    }
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }

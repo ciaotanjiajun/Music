@@ -135,4 +135,13 @@ class FloatLyricService extends ChangeNotifier {
     PlatformShell.instance.floatStop();
     notifyListeners();
   }
+
+  /// 原生悬浮窗被用户直接关闭（例如 Linux 右键菜单「关闭悬浮歌词」）：
+  /// 同步开关状态并落盘，避免 ticker 继续空转、重启后又自己冒出来。
+  void handleNativeClosed() {
+    if (!_open) return;
+    _open = false;
+    notifyListeners();
+    unawaited(AppSettings.instance.setFloatLyric(false));
+  }
 }
