@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
+import '../../services/float_lyric_service.dart';
 import '../../services/mv_header_relay.dart';
 import 'noop_shell.dart';
 
@@ -16,7 +18,8 @@ bool get linuxShellSupported => Platform.isLinux;
 /// `music/linux_shell` 通道提供；
 /// 打开外部链接、在文件管理器里打开目录、交给系统默认播放器播放 MV 走
 /// `xdg-open`（带 headers 时先用本机回环转发 [MvHeaderRelay] 补请求头）。
-/// 媒体会话（MPRIS）、悬浮歌词等仍沿用 [NoopShell] 的安全降级。
+/// 悬浮歌词由原生独立透明置顶 GTK 窗（Cairo/Pango 逐字卡拉 OK）实现，
+/// 与 Windows 版对齐：拖动吸附、锁定鼠标穿透、右键菜单、样式配置回传。
 class LinuxShell extends NoopShell {
   LinuxShell() {
     _channel.setMethodCallHandler(_onNativeCall);
@@ -27,6 +30,26 @@ class LinuxShell extends NoopShell {
   final List<int> _actions = <int>[];
   bool _trayReady = false;
   bool _mainVisible = true;
+  int _seekMs = 0;
+
+  // ------------------------------------------------------------ 悬浮歌词状态
+  bool _floatAlive = false;
+  String _floatMain = '';
+  String _floatSub = '';
+  double _floatProgress = 0;
+  Timer? _floatThrottle;
+  int _lastFloatSendMs = 0;
+  int _floatX = 0;
+  int _floatY = 0;
+  final Map<String, int> _floatCfg = <String, int>{
+    'fontSize': 22,
+    'opacity': 100,
+    'showSub': 0,
+    'onTop': 0,
+    'style': 1,
+    'weight': 2,
+    'locked': 0,
+  };
 
   Future<dynamic> _onNativeCall(MethodCall call) async {
     switch (call.method) {
@@ -36,6 +59,33 @@ class LinuxShell extends NoopShell {
         break;
       case 'visibility':
         _mainVisible = call.arguments == true;
+        break;
+      case 'floatMoved':
+        if (call.arguments is Map) {
+          final m = call.arguments as Map;
+          final x = m['x'];
+          final y = m['y'];
+          if (x is int && y is int) {
+            _floatX = x;
+            _floatY = y;
+          }
+        }
+        break;
+      case 'mediaSeek':
+        if (call.arguments is int) _seekMs = call.arguments as int;
+        break;
+      case 'floatLockChanged':
+        if (call.arguments is bool) {
+          _floatCfg['locked'] = (call.arguments as bool) ? 1 : 0;
+        }
+        break;
+      case 'floatClosed':
+        if (_floatAlive) {
+          _floatAlive = false;
+          _floatThrottle?.cancel();
+          _floatThrottle = null;
+          FloatLyricService.instance.handleNativeClosed();
+        }
         break;
     }
     return null;
@@ -87,6 +137,63 @@ class LinuxShell extends NoopShell {
   @override
   int takeMediaAction() => _actions.isEmpty ? 0 : _actions.removeAt(0);
 
+  @override
+  int takeMediaSeekMs() {
+    final v = _seekMs;
+    _seekMs = 0;
+    return v;
+  }
+
+  // ---------------------------------------------------------------- 媒体会话
+
+  @override
+  bool get hasMediaSession => true;
+
+  @override
+  bool mediaInit() {
+    unawaited(_invoke<bool>('mediaInit'));
+    return true;
+  }
+
+  @override
+  void mediaUpdate(String title, String artist, String album, int durationMs,
+      [String coverUrl = '']) {
+    unawaited(
+      _invoke<void>('mediaUpdate', <String, dynamic>{
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'durationMs': durationMs,
+      }),
+    );
+  }
+
+  @override
+  void mediaStatus(bool playing) {
+    unawaited(_invoke<void>('mediaStatus', playing));
+  }
+
+  @override
+  void mediaPosition(int posMs, int durationMs) {
+    unawaited(
+      _invoke<void>('mediaPosition', <String, dynamic>{
+        'posMs': posMs,
+        'durationMs': durationMs,
+      }),
+    );
+  }
+
+  @override
+  void mediaThumb(Uint8List bytes) {
+    if (bytes.isEmpty) return;
+    unawaited(_invoke<void>('mediaThumb', bytes));
+  }
+
+  @override
+  void mediaShutdown() {
+    unawaited(_invoke<void>('mediaShutdown'));
+  }
+
   Future<bool> _xdgOpen(String target) async {
     final t = target.trim();
     if (t.isEmpty) return false;
@@ -100,6 +207,140 @@ class LinuxShell extends NoopShell {
     } catch (_) {
       return false;
     }
+  }
+
+  // ---------------------------------------------------------------- 悬浮歌词
+
+  @override
+  bool get hasFloatLyric => true;
+
+  @override
+  bool floatStart({int x = -1, int y = -1, int w = 860, int h = 120}) {
+    if (_floatAlive) return true;
+    _floatAlive = true;
+    _floatX = x;
+    _floatY = y;
+    _floatMain = '';
+    _floatSub = '';
+    _floatProgress = 0;
+    unawaited(
+      _invoke<bool>('floatStart', <String, dynamic>{
+        'x': x,
+        'y': y,
+        'w': w,
+        'h': h,
+      }).then((ok) {
+        if (ok != true) _floatAlive = false;
+      }),
+    );
+    return true;
+  }
+
+  @override
+  void floatUpdate(String main, String sub) => floatUpdateEx(main, sub, 0);
+
+  @override
+  void floatUpdateEx(String main, String sub, double progress) {
+    if (!_floatAlive) return;
+    _floatMain = main;
+    _floatSub = sub;
+    _floatProgress = progress.clamp(0.0, 1.0);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    const minInterval = 32; // ~30Hz，避免 60fps 歌词 tick 刷爆平台通道
+    final wait = minInterval - (now - _lastFloatSendMs);
+    if (wait <= 0) {
+      _flushFloat();
+    } else {
+      _floatThrottle ??= Timer(Duration(milliseconds: wait), () {
+        _floatThrottle = null;
+        _flushFloat();
+      });
+    }
+  }
+
+  void _flushFloat() {
+    if (!_floatAlive) return;
+    _lastFloatSendMs = DateTime.now().millisecondsSinceEpoch;
+    unawaited(
+      _invoke<void>('floatUpdate', <String, dynamic>{
+        'main': _floatMain,
+        'sub': _floatSub,
+        'progress': _floatProgress,
+      }),
+    );
+  }
+
+  @override
+  void floatSetPos(int x, int y) {
+    _floatX = x;
+    _floatY = y;
+    if (!_floatAlive) return;
+    unawaited(
+      _invoke<void>('floatSetPos', <String, dynamic>{'x': x, 'y': y}),
+    );
+  }
+
+  @override
+  void floatStop() {
+    _floatAlive = false;
+    _floatThrottle?.cancel();
+    _floatThrottle = null;
+    unawaited(_invoke<void>('floatStop'));
+  }
+
+  @override
+  bool floatAlive() => _floatAlive;
+
+  @override
+  void floatSetConfig({
+    int fontSize = 22,
+    int opacity = 100,
+    bool showSub = true,
+    bool onTop = true,
+    int style = 1,
+    int weight = 2,
+    bool locked = false,
+  }) {
+    _floatCfg['fontSize'] = fontSize;
+    _floatCfg['opacity'] = opacity;
+    _floatCfg['showSub'] = showSub ? 1 : 0;
+    _floatCfg['onTop'] = onTop ? 1 : 0;
+    _floatCfg['style'] = style;
+    _floatCfg['weight'] = weight;
+    _floatCfg['locked'] = locked ? 1 : 0;
+    unawaited(
+      _invoke<void>('floatSetConfig', <String, dynamic>{
+        'fontSize': fontSize,
+        'opacity': opacity,
+        'showSub': showSub,
+        'onTop': onTop,
+        'style': style,
+        'weight': weight,
+        'locked': locked,
+      }),
+    );
+  }
+
+  @override
+  Map<String, int>? floatGetConfig() {
+    if (!_floatAlive) return null;
+    return <String, int>{
+      ..._floatCfg,
+      'x': _floatX,
+      'y': _floatY,
+    };
+  }
+
+  @override
+  bool floatSetColors({required int base, required int hi, required int sub}) {
+    unawaited(
+      _invoke<void>('floatSetColors', <String, dynamic>{
+        'base': base,
+        'hi': hi,
+        'sub': sub,
+      }),
+    );
+    return true;
   }
 
   @override
