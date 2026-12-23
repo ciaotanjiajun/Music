@@ -249,15 +249,15 @@ class PluginHost {
         atom.xml!,
       );
       if (release != null) {
-        _log('发布列表 API 失败（${api.error}），已从 releases.atom 回退：'
+        _log('发布列表 API 失败：${api.error}，已从 releases.atom 回退：'
             '${official.id} -> ${release.tag}');
       }
       return release;
     }
     final apiErr = api.error ?? '未知错误';
     final atomErr = atom.error ?? '未知错误';
-    final message = '获取${official.name}测试版发布列表失败'
-        '（$apiErr；$atomErr），请稍后重试或手动导入 .js';
+    final message = '获取${official.name}测试版发布列表失败 · '
+        '$apiErr；$atomErr · 请稍后重试或手动导入 .js';
     _log('$message [${official.repo}]');
     throw StateError(message);
   }
@@ -752,8 +752,8 @@ class PluginHost {
     } on StateError catch (e) {
       final release = target.release;
       if (release != null && e.message.contains('HTTP 404')) {
-        throw StateError('下载官方插件资产失败（HTTP 404：'
-            '${release.tag}/${release.assetName}），请稍后重试或手动导入 .js');
+        throw StateError('下载官方插件资产失败 · HTTP 404 · '
+            '${release.tag}/${release.assetName} · 请稍后重试或手动导入 .js');
       }
       rethrow;
     }
@@ -926,8 +926,8 @@ class PluginHost {
         if (updated == null) continue;
         anyUpdated = true;
         _log('官方插件 ${official.id} 已自动同步 $before -> '
-            '${updated.manifest.version}（渠道 '
-            '${AppSettings.instance.updateChannel}）');
+            '${updated.manifest.version} · 渠道 '
+            '${AppSettings.instance.updateChannel}');
       } catch (e) {
         _log('官方插件 ${official.id} 自动同步失败：$e');
       }

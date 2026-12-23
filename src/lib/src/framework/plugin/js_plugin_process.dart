@@ -393,7 +393,7 @@ class JsPluginProcess implements PluginProcessHandle {
       if (bytes.length > maxBytes) {
         final mb = (maxBytes / (1024 * 1024)).toStringAsFixed(0);
         final error = '保存状态失败：状态大小 ${bytes.length} 字节超过上限 $mb MB，'
-            '未写入 ${file.path}（请清理插件缓存或减少持久化数据）';
+            '未写入 ${file.path} · 请清理插件缓存或减少持久化数据';
         onLog?.call(error);
         return error;
       }
@@ -483,7 +483,7 @@ class JsPluginProcess implements PluginProcessHandle {
     globalThis.__musicHostResult = '';
     Promise.resolve().then(function () {
       if (!pluginExports || typeof pluginExports.dispatch !== 'function') {
-        throw new Error('插件未导出 dispatch(method, params)');
+        throw new Error('插件未导出 dispatch 方法');
       }
       return pluginExports.dispatch(method, JSON.parse(paramsJson || '{}'));
     }).then(function (value) {

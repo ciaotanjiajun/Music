@@ -70,7 +70,7 @@ String buildMediaDiagReport({
     ..writeln('系统空闲能力: ${_yesNo(hasSystemIdle)}')
     ..writeln('')
     ..writeln('[会话状态]')
-    ..writeln('会话就绪: ${ready ? '是' : '否'} (ready=${ready ? 1 : 0})')
+    ..writeln('会话就绪: ${ready ? '是' : '否'} | ready=${ready ? 1 : 0}')
     ..writeln('主窗句柄: ${formatDiagHex(hwnd)}')
     ..writeln('最近 HRESULT: ${formatDiagHex(lastHr)}')
     ..writeln('上报成功/失败: $ok / $fail')

@@ -109,7 +109,7 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
       if (PlatformShell.instance.hasNativeFileDialog) {
         path = await pickSaveFile(
           title: '导出媒体会话诊断报告',
-          filter: '文本文件 (*.txt)',
+          filter: '文本文件「*.txt」',
           pattern: '*.txt',
           defaultName: name,
           defExt: 'txt',

@@ -57,7 +57,7 @@ Future<String?> pickPlaylistCoverPath(BuildContext context) async {
   if (PlatformShell.instance.hasNativeFileDialog) {
     return pickFile(
       title: '选择歌单封面',
-      filter: '图片 (*.png;*.jpg;*.jpeg;*.webp)',
+      filter: '图片「*.png;*.jpg;*.jpeg;*.webp」',
       pattern: '*.png;*.jpg;*.jpeg;*.webp',
     );
   }
