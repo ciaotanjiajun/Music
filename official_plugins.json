@@ -18,6 +18,12 @@
       "name": "QQ音乐",
       "repo": "ciaotanjiajun/Music-Plugin-QQMusic",
       "asset": "qqmusic.js"
+    },
+    {
+      "id": "kugou",
+      "name": "酷狗音乐",
+      "repo": "ciaotanjiajun/Music-Plugin-Kugou",
+      "asset": "kugou.js"
     }
   ]
 }
