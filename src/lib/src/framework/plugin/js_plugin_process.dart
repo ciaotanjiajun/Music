@@ -28,7 +28,14 @@ class JsPluginProcess implements PluginProcessHandle {
   QuickJsRuntime2? _runtime;
   PluginState _state = PluginState.discovered;
   String? _lastError;
+  String? _lastStateError;
   File? _stateFile;
+
+  /// 单个插件 state.json 的最大字节数。
+  ///
+  /// 旧上限 2 MB 会静默丢弃酷狗歌词缓存等正常状态；提高到 8 MB，并在超限 /
+  /// 写入失败时记录日志、通过 [lastStateError] 暴露错误，不再无声丢失。
+  static const int maxStateBytes = 8 * 1024 * 1024;
 
   /// 单飞队列：同一插件实例一次只处理一个 RPC，避免 QuickJS 单上下文重入。
   Future<void> _queue = Future<void>.value();
@@ -38,6 +45,9 @@ class JsPluginProcess implements PluginProcessHandle {
 
   @override
   String? get lastError => _lastError;
+
+  /// 最近一次插件状态持久化失败的原因（超限 / 磁盘错误）；成功写入后清空。
+  String? get lastStateError => _lastStateError;
 
   @override
   bool get isRunning => _runtime != null && _state == PluginState.ready;
@@ -53,6 +63,7 @@ class JsPluginProcess implements PluginProcessHandle {
     if (_runtime != null) return {'alreadyRunning': true};
     _state = PluginState.starting;
     _lastError = null;
+    _lastStateError = null;
 
     final entry = manifest.entryPath;
     final file = File(entry);
@@ -364,12 +375,34 @@ class JsPluginProcess implements PluginProcessHandle {
   void _saveState(dynamic raw) {
     final sf = _stateFile;
     if (sf == null) return;
+    _lastStateError = persistState(sf, raw, onLog: _log);
+  }
+
+  /// 把插件状态写入 [file]；返回 null 表示成功，否则返回可读错误文本。
+  ///
+  /// 按 UTF-8 字节数计算上限（不是 String.length，中文 / emoji 不会被低估）。
+  static String? persistState(
+    File file,
+    dynamic raw, {
+    int maxBytes = maxStateBytes,
+    void Function(String line)? onLog,
+  }) {
     try {
       final text = jsonEncode(raw is Map ? raw : <String, dynamic>{});
-      if (text.length > 2 * 1024 * 1024) return;
-      sf.writeAsStringSync(text, flush: true);
+      final bytes = utf8.encode(text);
+      if (bytes.length > maxBytes) {
+        final mb = (maxBytes / (1024 * 1024)).toStringAsFixed(0);
+        final error = '保存状态失败：状态大小 ${bytes.length} 字节超过上限 $mb MB，'
+            '未写入 ${file.path}（请清理插件缓存或减少持久化数据）';
+        onLog?.call(error);
+        return error;
+      }
+      file.writeAsStringSync(text, flush: true);
+      return null;
     } catch (e) {
-      _log('保存状态失败：$e');
+      final error = '保存状态失败：$e';
+      onLog?.call(error);
+      return error;
     }
   }
 
