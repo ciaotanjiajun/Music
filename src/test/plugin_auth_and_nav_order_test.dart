@@ -45,8 +45,7 @@ class _FakeSource implements MusicSource {
 
   @override
   Future<SourceAccount> account() async => loggedIn
-      ? const SourceAccount(
-          loggedIn: true, userId: 7, nickname: '密码登录用户')
+      ? const SourceAccount(loggedIn: true, userId: 7, nickname: '密码登录用户')
       : SourceAccount.anonymous;
 
   @override
@@ -56,8 +55,12 @@ class _FakeSource implements MusicSource {
   }
 
   @override
-  Future<QrSession> createQr() async =>
-      const QrSession(key: 'test-key', url: 'https://example.com/qr');
+  Future<QrSession> createQr() async {
+    createQrCalls++;
+    return const QrSession(key: 'test-key', url: 'https://example.com/qr');
+  }
+
+  int createQrCalls = 0;
 
   @override
   Future<QrPollResult> qrCheck(String key) async =>
@@ -222,8 +225,10 @@ void main() {
 
     await tester.tap(find.text('密码'));
     await tester.pump();
-    await tester.enterText(find.byKey(const ValueKey('password-phone')), '13800138000');
-    await tester.enterText(find.byKey(const ValueKey('password-value')), 'secret-pass');
+    await tester.enterText(
+        find.byKey(const ValueKey('password-phone')), '13800138000');
+    await tester.enterText(
+        find.byKey(const ValueKey('password-value')), 'secret-pass');
     await tester.tap(find.byKey(const ValueKey('password-submit')));
     await tester.pumpAndSettle();
 
@@ -231,6 +236,149 @@ void main() {
     expect(auth.profile?.nickname, '密码登录用户');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('登录方式分段滑块', () {
+    Future<_FakeSource> pumpLogin(
+      WidgetTester tester,
+      Set<String> capabilities, {
+      Size size = const Size(360, 844),
+    }) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = _FakeSource(
+        id: 'netease',
+        displayName: '网易云音乐',
+        capabilities: capabilities,
+      );
+      final auth = AuthController(api);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<MusicSource>.value(value: api),
+            ChangeNotifierProvider<AuthController>.value(value: auth),
+          ],
+          child: const MaterialApp(home: LoginPage()),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      return api;
+    }
+
+    testWidgets('点击切换后滑块动画存在、目标页签选中且扫码组件状态保留', (tester) async {
+      final api = await pumpLogin(tester, const {
+        'auth',
+        'auth.qr',
+        'auth.sms',
+        'auth.password',
+        'auth.cookie',
+      });
+      expect(api.createQrCalls, 1);
+      final qrStateBefore =
+          tester.state<State>(find.byType(QrLoginTab, skipOffstage: false));
+
+      final indicator = tester.widget<AnimatedAlign>(
+          find.byKey(const ValueKey('login-tab-indicator')));
+      expect(indicator.duration, const Duration(milliseconds: 240));
+      expect(indicator.curve, AppCurve.decelerate);
+      expect(indicator.alignment, Alignment.centerLeft);
+      final tabBar = find
+          .ancestor(
+            of: find.byKey(const ValueKey('login-tab-indicator')),
+            matching: find.byType(Stack),
+          )
+          .first;
+      expect(
+        tester
+            .widgetList<AnimatedDefaultTextStyle>(
+              find.descendant(
+                of: tabBar,
+                matching: find.byType(AnimatedDefaultTextStyle),
+              ),
+            )
+            .length,
+        4,
+      );
+
+      // 点击第 3 个「密码」页签：立即构建新目标，但滑块在 240ms 内移动。
+      await tester.tap(find.byKey(const ValueKey('login-tab-password')));
+      await tester.pump(const Duration(milliseconds: 100));
+      final mid = tester.widget<AnimatedAlign>(
+          find.byKey(const ValueKey('login-tab-indicator')));
+      expect((mid.alignment as Alignment).x, closeTo(1 / 3, 0.001));
+      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      final midCenter = tester
+          .getRect(find.byKey(const ValueKey('login-tab-indicator-block')))
+          .center
+          .dx;
+
+      await tester.pumpAndSettle();
+      final finalCenter = tester
+          .getRect(find.byKey(const ValueKey('login-tab-indicator-block')))
+          .center
+          .dx;
+      final passwordCenter = tester
+          .getRect(find.byKey(const ValueKey('login-tab-password')))
+          .center
+          .dx;
+      expect(midCenter, lessThan(finalCenter));
+      expect(finalCenter, closeTo(passwordCenter, 0.5));
+      final passwordTab = tester
+          .widget<Semantics>(find.byKey(const ValueKey('login-tab-password')));
+      expect(passwordTab.properties.selected, isTrue);
+      final qrTab =
+          tester.widget<Semantics>(find.byKey(const ValueKey('login-tab-qr')));
+      expect(qrTab.properties.selected, isFalse);
+
+      // 切到 Cookie 再切回扫码：IndexedStack 中扫码组件未被销毁/重建。
+      await tester.tap(find.byKey(const ValueKey('login-tab-cookie')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('login-tab-qr')));
+      await tester.pumpAndSettle();
+      expect(find.byType(IndexedStack), findsOneWidget);
+      expect(
+        tester.state<State>(find.byType(QrLoginTab, skipOffstage: false)),
+        same(qrStateBefore),
+      );
+      expect(api.createQrCalls, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('2 / 3 / 4 个登录方式时滑块与文字中心对齐且无缝不溢出', (tester) async {
+      const cases = <Set<String>>[
+        {'auth', 'auth.qr', 'auth.cookie'},
+        {'auth', 'auth.qr', 'auth.sms', 'auth.cookie'},
+        {'auth', 'auth.qr', 'auth.sms', 'auth.password', 'auth.cookie'},
+      ];
+      for (final caps in cases) {
+        await pumpLogin(tester, caps, size: const Size(320, 760));
+        final methods = loginMethodsForCapabilities(caps.contains);
+        final total = methods.length;
+        for (var i = 0; i < total; i++) {
+          final m = methods[i];
+          await tester.tap(find.byKey(ValueKey('login-tab-${m.name}')));
+          await tester.pumpAndSettle();
+          final tabRect =
+              tester.getRect(find.byKey(ValueKey('login-tab-${m.name}')));
+          final blockRect = tester
+              .getRect(find.byKey(const ValueKey('login-tab-indicator-block')));
+          expect(blockRect.width, closeTo(tabRect.width, 0.5));
+          expect(blockRect.center.dx, closeTo(tabRect.center.dx, 0.5));
+          expect(blockRect.left, greaterThanOrEqualTo(tabRect.left - 0.5));
+          expect(blockRect.right, lessThanOrEqualTo(tabRect.right + 0.5));
+          final indicator = tester.widget<AnimatedAlign>(
+              find.byKey(const ValueKey('login-tab-indicator')));
+          final expectedX = total <= 1 ? 0.0 : -1 + 2 * i / (total - 1);
+          final align = indicator.alignment as Alignment;
+          expect(align.x, closeTo(expectedX, 0.001));
+          expect(align.y, 0);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
   });
 
   testWidgets('声明 recommend.public 的插件未登录也加载每日推荐', (tester) async {
@@ -318,5 +466,4 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
-
 }
