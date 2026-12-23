@@ -53,6 +53,29 @@ class PluginEntry {
       ProfileStore.instance.getBool('plugin.${manifest.id}.auto_update') ?? true;
 }
 
+/// 拉取 GitHub API 发布列表的结果：区分「成功但列表为空」与「请求失败」。
+class _ReleasesFetchResult {
+  const _ReleasesFetchResult(this.list, this.error);
+  final List<dynamic>? list;
+  final String? error;
+  bool get ok => list != null;
+}
+
+/// 拉取 GitHub `releases.atom` 的结果（API 不可用时的降级路径）。
+class _AtomFetchResult {
+  const _AtomFetchResult(this.xml, this.error);
+  final String? xml;
+  final String? error;
+  bool get ok => xml != null;
+}
+
+/// 官方插件安装目标：稳定版为 stableUrl，测试版命中的发布条目带 release。
+class _OfficialInstallTarget {
+  const _OfficialInstallTarget(this.url, {this.release});
+  final String url;
+  final PluginRelease? release;
+}
+
 /// 插件宿主：发现、安装、启停、更新。
 ///
 /// 目录约定（全部位于用户数据根下，Windows / Android 同构，一个源一个独立文件夹）：
@@ -95,6 +118,12 @@ class PluginHost {
   static List<OfficialPluginInfo> get officialPlugins {
     _ensureOfficialCatalogLoaded();
     return _officialPlugins;
+  }
+
+  /// 测试用：临时替换官方插件目录（传 null 恢复内置 / 缓存）。
+  static void debugSetOfficialPluginsForTest(
+      List<OfficialPluginInfo>? plugins) {
+    _officialPlugins = plugins ?? builtinOfficialPlugins;
   }
 
   static void _ensureOfficialCatalogLoaded() {
@@ -192,18 +221,45 @@ class PluginHost {
     return a.manifest.name.compareTo(b.manifest.name);
   }
 
-  /// 测试版渠道下取某个官方插件仓库的最新发布（含 Pre-release）；没有或拉取失败返回 null。
+  /// 测试版渠道下取某个官方插件仓库的最新发布（含 Pre-release）。
+  ///
+  /// 优先 `api.github.com`；API 403 rate limit / 超时 / 非 200 时降级读取
+  /// `releases.atom`（不依赖 api.github.com，同样能发现 Pre-release）。
+  /// 两条路径都失败时抛出可读错误，不再返回 null 让调用方静默回退到
+  /// `releases/latest` 报 404；列表成功但没有该插件的发布则返回 null，
+  /// 由调用方按「找不到 Pre-release 再走正式版」回退 stableUrl。
   Future<PluginRelease?> _latestOfficialRelease(
       OfficialPluginInfo official) async {
-    final list = await _fetchReleases(official.repo);
-    if (list == null) return null;
-    final releases = pluginReleasesFromJson(
-      official.id,
-      official.asset,
-      list,
-      includePrerelease: true,
-    );
-    return pickPluginUpdate(releases, '0');
+    final api = await _fetchReleasesResult(official.repo);
+    if (api.ok) {
+      final releases = pluginReleasesFromJson(
+        official.id,
+        official.asset,
+        api.list,
+        includePrerelease: true,
+      );
+      return pickPluginUpdate(releases, '0');
+    }
+    final atom = await _fetchReleasesAtom(official.repo);
+    if (atom.ok) {
+      final release = latestPluginReleaseFromAtom(
+        official.id,
+        official.asset,
+        official.repo,
+        atom.xml!,
+      );
+      if (release != null) {
+        _log('发布列表 API 失败（${api.error}），已从 releases.atom 回退：'
+            '${official.id} -> ${release.tag}');
+      }
+      return release;
+    }
+    final apiErr = api.error ?? '未知错误';
+    final atomErr = atom.error ?? '未知错误';
+    final message = '获取${official.name}测试版发布列表失败'
+        '（$apiErr；$atomErr），请稍后重试或手动导入 .js';
+    _log('$message [${official.repo}]');
+    throw StateError(message);
   }
 
   final Map<String, PluginEntry> _entries = {};
@@ -251,6 +307,7 @@ class PluginHost {
 
   void _log(String line) {
     try {
+      if (ProfileStore.instance.rootPath.isEmpty) return;
       final ts = DateTime.now().toIso8601String();
       _logFile.writeAsStringSync('$ts\t$line\n',
           mode: FileMode.append, flush: false);
@@ -667,21 +724,43 @@ class PluginHost {
     }
   }
 
+  Future<_OfficialInstallTarget> _resolveOfficialInstallUrl(
+      OfficialPluginInfo official) async {
+    if (!AppSettings.instance.isBetaUpdateChannel) {
+      return _OfficialInstallTarget(official.stableUrl);
+    }
+    final latest = await _latestOfficialRelease(official);
+    if (latest == null) return _OfficialInstallTarget(official.stableUrl);
+    return _OfficialInstallTarget(latest.assetUrl, release: latest);
+  }
+
+  /// 测试/诊断用：返回当前渠道下官方插件一键安装将请求的下载地址（不下载、不落盘）。
+  Future<String> debugResolveOfficialInstallUrl(String id) async {
+    final official = officialPluginFor(id);
+    if (official == null) throw StateError('未知官方插件：$id');
+    return (await _resolveOfficialInstallUrl(official)).url;
+  }
+
   /// 一键安装官方插件（按插件 id；缺省网易云音乐保持旧调用兼容）。
-  /// 测试版渠道优先安装带 Pre-release 的最新发布，稳定版只装正式版。
+  /// 稳定版只装正式版；测试版优先含 Pre-release 的最新发布，找不到再走正式版。
   Future<PluginEntry> installOfficialPlugin([String id = 'netease']) async {
     final official = officialPluginFor(id);
     if (official == null) throw StateError('未知官方插件：$id');
-    var url = official.stableUrl;
-    if (AppSettings.instance.isBetaUpdateChannel) {
-      final latest = await _latestOfficialRelease(official);
-      if (latest != null) url = latest.assetUrl;
+    final target = await _resolveOfficialInstallUrl(official);
+    try {
+      return await installScriptUrl(target.url);
+    } on StateError catch (e) {
+      final release = target.release;
+      if (release != null && e.message.contains('HTTP 404')) {
+        throw StateError('下载官方插件资产失败（HTTP 404：'
+            '${release.tag}/${release.assetName}），请稍后重试或手动导入 .js');
+      }
+      rethrow;
     }
-    return installScriptUrl(url);
   }
 
-  /// 拉取仓库最近 50 条 Release（历史 exe 插件更新用）。
-  Future<List<dynamic>?> _fetchReleases(String repo) async {
+  /// 拉取仓库最近 50 条 Release（返回结果 + 失败原因，供测试版渠道区分失败原因）。
+  Future<_ReleasesFetchResult> _fetchReleasesResult(String repo) async {
     final uri =
         Uri.parse('https://api.github.com/repos/$repo/releases?per_page=50');
     try {
@@ -691,14 +770,57 @@ class PluginHost {
         'User-Agent': 'Music-Desktop/${AppVersion.full}',
       }).timeout(const Duration(seconds: 10));
       if (resp.statusCode != 200) {
-        _log('拉取发布列表失败 $repo: HTTP ${resp.statusCode}');
-        return null;
+        final error = 'GitHub API HTTP ${resp.statusCode}';
+        _log('拉取发布列表失败 $repo: $error');
+        return _ReleasesFetchResult(null, error);
       }
-      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
-      return decoded is List ? decoded : null;
+      final text = decodeUtf8Text(resp.bodyBytes);
+      Object? decoded;
+      try {
+        decoded = jsonDecode(text);
+      } catch (_) {
+        _log('拉取发布列表失败 $repo: 返回 JSON 不合法');
+        return const _ReleasesFetchResult(null, 'GitHub API 返回 JSON 不合法');
+      }
+      if (decoded is! List) {
+        _log('拉取发布列表失败 $repo: 返回格式异常');
+        return const _ReleasesFetchResult(null, 'GitHub API 返回格式异常');
+      }
+      return _ReleasesFetchResult(decoded, null);
+    } on TimeoutException {
+      _log('拉取发布列表失败 $repo: 超时');
+      return const _ReleasesFetchResult(null, 'GitHub API 超时');
     } catch (e) {
       _log('拉取发布列表失败 $repo: $e');
-      return null;
+      return const _ReleasesFetchResult(null, 'GitHub API 网络异常');
+    }
+  }
+
+  /// 拉取仓库最近 50 条 Release（历史 exe 插件更新用）。
+  Future<List<dynamic>?> _fetchReleases(String repo) async =>
+      (await _fetchReleasesResult(repo)).list;
+
+  /// 拉取 GitHub `releases.atom`（API 不可用时的降级路径，不走 api.github.com）。
+  Future<_AtomFetchResult> _fetchReleasesAtom(String repo) async {
+    final uri = Uri.parse('https://github.com/$repo/releases.atom');
+    try {
+      final resp = await http.get(uri, headers: {
+        'Accept': 'application/atom+xml, application/xml, text/xml, */*',
+        'User-Agent': 'Music-Desktop/${AppVersion.full}',
+        'Cache-Control': 'no-cache',
+      }).timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) {
+        final error = 'releases.atom HTTP ${resp.statusCode}';
+        _log('拉取 releases.atom 失败 $repo: $error');
+        return _AtomFetchResult(null, error);
+      }
+      return _AtomFetchResult(decodeUtf8Text(resp.bodyBytes), null);
+    } on TimeoutException {
+      _log('拉取 releases.atom 失败 $repo: 超时');
+      return const _AtomFetchResult(null, 'releases.atom 超时');
+    } catch (e) {
+      _log('拉取 releases.atom 失败 $repo: $e');
+      return const _AtomFetchResult(null, 'releases.atom 网络异常');
     }
   }
 
@@ -720,8 +842,14 @@ class PluginHost {
       var url =
           official != null ? official.stableUrl : (m.updateUrl ?? '').trim();
       if (official != null && AppSettings.instance.isBetaUpdateChannel) {
-        final latest = await _latestOfficialRelease(official);
-        if (latest != null) url = latest.assetUrl;
+        try {
+          final latest = await _latestOfficialRelease(official);
+          if (latest != null) url = latest.assetUrl;
+        } catch (e) {
+          _log('检查更新失败 ${m.id}: $e');
+          entry.updateCheckFailed = true;
+          return null;
+        }
       }
       if (url.isEmpty) return null;
       try {

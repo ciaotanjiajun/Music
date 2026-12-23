@@ -10,6 +10,8 @@
 /// 本文件不 import Flutter、不碰磁盘，`dart run tool\verify_plugin_release.dart` 直接可测。
 library;
 
+import 'dart:convert';
+
 import 'package:crypto/crypto.dart';
 
 /// 插件发布的 tag 约定：`<id>-v<version>`，如 `demo-v2026.01.01`。
@@ -101,6 +103,81 @@ List<PluginRelease> pluginReleasesFromJson(
   }
   return out;
 }
+
+/// 解码 UTF-8 文本：容错替换坏字节，并剥掉可能存在的 UTF-8 BOM。
+String decodeUtf8Text(List<int> bytes) {
+  final text = utf8.decode(bytes, allowMalformed: true);
+  return text.startsWith('\uFEFF') ? text.substring(1) : text;
+}
+
+/// 从 GitHub `releases.atom` XML 解析该插件的候选发布。
+///
+/// 这条路径不访问 `api.github.com`：API 403 rate limit / 超时 / 非 200 时，
+/// 仍可通过 HTML 域的 atom feed 拿到最新含 Pre-release 的 tag，再按固定规则
+/// 拼出资产地址 `https://github.com/<repo>/releases/download/<tag>/<asset>`。
+/// `releases.atom` 的每个 `<entry>` 只保证有 release tag 与标题，没有资产
+/// 大小 / digest，因此 [PluginRelease.sizeBytes] 为 0、[PluginRelease.digest]
+/// 为 null（脚本插件安装只下载单文件，不依赖摘要校验）。
+List<PluginRelease> pluginReleasesFromAtom(
+  String id,
+  String assetTemplate,
+  String repo,
+  String atomXml,
+) {
+  final out = <PluginRelease>[];
+  final entryRe =
+      RegExp(r'<entry\b[^>]*>([\s\S]*?)</entry>', caseSensitive: false);
+  final linkRe = RegExp(
+      r'''<link\b[^>]*href=["']([^"']*/releases/tag/[^"']+)["']''',
+      caseSensitive: false);
+  final idRe = RegExp(r'<id>\s*([^<]+?)\s*</id>', caseSensitive: false);
+  final seen = <String>{};
+  for (final m in entryRe.allMatches(atomXml)) {
+    final block = m.group(1) ?? '';
+    var tag = '';
+    final link = linkRe.firstMatch(block);
+    if (link != null) {
+      final href = link.group(1) ?? '';
+      final parts = Uri.tryParse(href)?.pathSegments ?? const <String>[];
+      final i = parts.indexOf('tag');
+      if (i >= 0 && i + 1 < parts.length) tag = parts[i + 1];
+    }
+    if (tag.isEmpty) {
+      final raw = (idRe.firstMatch(block)?.group(1) ?? '').trim();
+      final slash = raw.lastIndexOf('/');
+      if (raw.startsWith('tag:github.com') && slash >= 0) {
+        tag = raw.substring(slash + 1);
+      }
+    }
+    if (tag.isEmpty) continue;
+    final version = pluginVersionFromTag(id, tag);
+    if (version == null) continue;
+    final assetName = assetTemplate.replaceAll('{version}', version);
+    final assetUrl = 'https://github.com/$repo/releases/download/'
+        '${Uri.encodeComponent(tag)}/${Uri.encodeComponent(assetName)}';
+    if (!seen.add(assetUrl)) continue;
+    out.add(PluginRelease(
+      id: id,
+      version: version,
+      tag: tag,
+      assetName: assetName,
+      assetUrl: assetUrl,
+    ));
+  }
+  return out;
+}
+
+/// 从 `releases.atom` 候选里挑最新一版（含 Pre-release）；无匹配返回 null。
+PluginRelease? latestPluginReleaseFromAtom(
+  String id,
+  String assetTemplate,
+  String repo,
+  String atomXml,
+) =>
+    pickPluginUpdate(
+      pluginReleasesFromAtom(id, assetTemplate, repo, atomXml),
+      '0',
+    );
 
 /// 从候选里挑出可升级的最新一版：必须比 [currentVersion] 新，多版并存取最高。
 PluginRelease? pickPluginUpdate(
