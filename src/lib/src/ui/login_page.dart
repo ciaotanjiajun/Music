@@ -7,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../framework/source/music_source.dart';
 import '../framework/source/source_exception.dart';
+import '../services/saved_cookie_store.dart';
 import '../state/auth_controller.dart';
 import 'brand_mark.dart';
 import 'page_chrome.dart';
@@ -36,10 +37,7 @@ List<LoginMethod> loginMethodsForCapabilities(
   ];
 }
 
-String cookieFieldName(MusicSource api) =>
-    api.id == 'bilibili' ? 'SESSDATA' : 'MUSIC_U';
-
-/// 登录页：扫码 / 短信验证码 / Cookie（Material 3 Expressive 风格）。
+/// 登录页：扫码 / 短信验证码 / 密码 / Cookie（Material 3 Expressive 风格）。
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
@@ -217,7 +215,7 @@ class _LoginPageState extends State<LoginPage>
                                           ]
                                         : [
                                             for (final m in methods)
-                                              _methodWidget(m),
+                                              _methodWidget(m, active: m == selected),
                                           ],
                                   ),
                                 ),
@@ -254,12 +252,14 @@ class _LoginPageState extends State<LoginPage>
         LoginMethod.cookie => 'Cookie',
       };
 
-  Widget _methodWidget(LoginMethod method) => switch (method) {
+  Widget _methodWidget(LoginMethod method, {bool active = false}) =>
+      switch (method) {
         LoginMethod.qr => const QrLoginTab(key: ValueKey('qr')),
         LoginMethod.sms => const SmsLoginTab(key: ValueKey('sms')),
         LoginMethod.password =>
           const PasswordLoginTab(key: ValueKey('password')),
-        LoginMethod.cookie => const CookieLoginTab(key: ValueKey('ck')),
+        LoginMethod.cookie =>
+          CookieLoginTab(key: ValueKey('ck'), active: active),
       };
 
   Widget _segTab(String label, LoginMethod method, ColorScheme scheme) {
@@ -785,7 +785,10 @@ class _PasswordLoginTabState extends State<PasswordLoginTab> {
 // ------------------------------------------------------------- Cookie 登录
 
 class CookieLoginTab extends StatefulWidget {
-  const CookieLoginTab({super.key});
+  const CookieLoginTab({super.key, this.active = true});
+
+  /// 仅在打开 Cookie 页签时请求 `auth.cookie.help`，IndexedStack 预构建不会提前触发。
+  final bool active;
 
   @override
   State<CookieLoginTab> createState() => _CookieLoginTabState();
@@ -793,6 +796,49 @@ class CookieLoginTab extends StatefulWidget {
 
 class _CookieLoginTabState extends State<CookieLoginTab> {
   final _cookie = TextEditingController();
+  CookieHelp? _help;
+  SavedCookie? _saved;
+  bool _loaded = false;
+  bool _loadingHelp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _ensureLoaded());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CookieLoginTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _ensureLoaded());
+    }
+  }
+
+  Future<void> _ensureLoaded() async {
+    if (_loaded || _loadingHelp || !mounted) return;
+    final auth = context.read<AuthController>();
+    final api = auth.api;
+    _loadingHelp = true;
+    final saved = SavedCookieStore.load(api.id);
+    CookieHelp? help;
+    if (api is CookieAuthSource) {
+      try {
+        help = await (api as CookieAuthSource).cookieHelp();
+      } catch (_) {
+        help = null;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _saved = saved;
+      _help = help;
+      _loaded = true;
+      _loadingHelp = false;
+    });
+  }
 
   @override
   void dispose() {
@@ -802,18 +848,29 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
 
   Future<void> _submit() async {
     final auth = context.read<AuthController>();
-    final field = cookieFieldName(auth.api);
     final raw = _cookie.text.trim();
     if (raw.isEmpty) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('请粘贴 Cookie 中的 $field 值')));
+          .showSnackBar(const SnackBar(content: Text('请粘贴 Cookie')));
       return;
     }
     final ok = await auth.loginWithCookie(raw);
     if (!mounted) return;
     if (!ok) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(auth.error ?? '$field 无效或已过期')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(auth.error ?? 'Cookie 无效或已过期，请重新填写')));
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _useSaved(SavedCookie saved) async {
+    final auth = context.read<AuthController>();
+    final ok = await auth.loginWithCookie(saved.cookie);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(auth.error ?? '已保存 Cookie 无效或已过期，请重新填写')));
     } else if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
@@ -823,13 +880,73 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final auth = context.watch<AuthController>();
-    final field = cookieFieldName(auth.api);
-    final provider = auth.api.displayName;
+    final help = _help;
+    final summary = (help?.summary.trim().isNotEmpty ?? false)
+        ? help!.summary.trim()
+        : kCookieHelpFallbackSummary;
+    final steps = (help?.steps.trim().isNotEmpty ?? false)
+        ? help!.steps.trim()
+        : kCookieHelpFallbackSteps;
+    final placeholder = (help?.placeholder.trim().isNotEmpty ?? false)
+        ? help!.placeholder.trim()
+        : kCookieHelpFallbackPlaceholder;
+    final saved = _saved;
     return Padding(
       padding: EdgeInsets.fromLTRB(24, 28, 24, pageBottomInset(context, 28)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (saved != null) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    saved.nickname.isEmpty
+                        ? '本机已保存 Cookie'
+                        : '本机已保存「${saved.nickname}」的 Cookie',
+                    style: TextStyle(
+                      color: scheme.onPrimaryContainer,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '保存时间：${formatSavedCookieTime(saved.savedAt)}',
+                    style: TextStyle(
+                      color: scheme.onPrimaryContainer,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    maskCookie(saved.cookie),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: scheme.onPrimaryContainer,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('cookie-use-saved'),
+                    onPressed: auth.loading ? null : () => _useSaved(saved),
+                    icon: const Icon(Icons.restore_rounded, size: 18),
+                    label: const Text('使用已保存 Cookie 登录'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
@@ -844,7 +961,7 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    '填写 Cookie 中的 $field 值即可 | 也可以粘贴整串 Cookie',
+                    summary,
                     style: TextStyle(
                         color: scheme.onSecondaryContainer,
                         fontSize: 13,
@@ -857,17 +974,19 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
           ),
           const SizedBox(height: 12),
           Text(
-            '获取方法：浏览器登录$provider → 开发者工具 Application → Cookies → '
-            '复制 $field 字段的值。',
+            '获取方法：$steps',
             style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
           ),
           const SizedBox(height: 16),
           TextField(
+            key: const ValueKey('cookie-input'),
             controller: _cookie,
-            maxLines: 4,
+            minLines: 3,
+            maxLines: 6,
+            keyboardType: TextInputType.multiline,
             decoration: InputDecoration(
-              labelText: '$field 值 / 整串 Cookie',
-              hintText: '粘贴 Cookie 中的 $field 值',
+              labelText: 'Cookie',
+              hintText: placeholder,
               alignLabelWithHint: true,
               border: const OutlineInputBorder(),
             ),
@@ -875,6 +994,7 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
           const SizedBox(height: 20),
           Consumer<AuthController>(
             builder: (context, auth, _) => FilledButton(
+              key: const ValueKey('cookie-submit'),
               onPressed: auth.loading ? null : _submit,
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(56),

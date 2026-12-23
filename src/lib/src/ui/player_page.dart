@@ -742,17 +742,22 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                             child: lines.isEmpty
                                                 ? (lyric.plainLines.isEmpty
                                                     ? Center(
-                                                        child: Column(
-                                                          mainAxisAlignment:
-                                                              MainAxisAlignment
-                                                                  .center,
-                                                          children: [
-                                                            Icon(
-                                                                Icons
-                                                                    .music_note_rounded,
-                                                                size: 72,
-                                                                color: scheme
-                                                                    .onSurfaceVariant),
+                                                        child: SingleChildScrollView(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                                  vertical: 12),
+                                                          child: Column(
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
+                                                            children: [
+                                                              Icon(
+                                                                  Icons
+                                                                      .music_note_rounded,
+                                                                  size: 72,
+                                                                  color: scheme
+                                                                      .onSurfaceVariant),
                                                             const SizedBox(
                                                                 height: 16),
                                                             Text(song.name,
@@ -774,9 +779,23 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                         15,
                                                                     color: scheme
                                                                         .onSurfaceVariant)),
+                                                            if (!lyric
+                                                                    .loading ||
+                                                                lyric.retrying) ...[
+                                                              const SizedBox(
+                                                                  height: 8),
+                                                              _LyricRetryButton(
+                                                                lyric: lyric,
+                                                                scheme: scheme,
+                                                                buttonKey:
+                                                                    const ValueKey(
+                                                                        'lyric-retry-desktop'),
+                                                              ),
+                                                            ],
                                                           ],
                                                         ),
-                                                      )
+                                                      ),
+                                                    )
                                                     : _UnsyncedLyrics(
                                                         lines: lyric.plainLines,
                                                         scheme: scheme,
@@ -2328,8 +2347,39 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         var p = 0.0;
         var karaoke = false;
         if (lines.isEmpty) {
-          main = lyric.loading ? '歌词加载中…' : lyric.emptyHint;
-        } else if (i >= 0 && i < lines.length) {
+          final retrying = lyric.retrying;
+          final loading = lyric.loading;
+          final showRetry = !loading || retrying;
+          return SizedBox(
+            height: 38,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    loading ? '歌词加载中…' : lyric.emptyHint,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: kMobileLyricStripBaseFontSize,
+                      color: scheme.onSurface.withValues(alpha: 0.72),
+                    ),
+                  ),
+                ),
+                if (showRetry) ...[
+                  const SizedBox(width: 4),
+                  _LyricRetryButton(
+                    lyric: lyric,
+                    scheme: scheme,
+                    dense: true,
+                    buttonKey: const ValueKey('lyric-retry-mobile'),
+                  ),
+                ],
+              ],
+            ),
+          );
+        }
+        if (i >= 0 && i < lines.length) {
           main = lines[i].text;
           karaoke = true;
           p = progress;
@@ -2386,6 +2436,47 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
           ],
         );
       },
+    );
+  }
+}
+
+/// 歌词空态/失败态的「重试歌词」按钮；重试中禁用，避免重复请求。
+class _LyricRetryButton extends StatelessWidget {
+  const _LyricRetryButton({
+    required this.lyric,
+    required this.scheme,
+    this.buttonKey,
+    this.dense = false,
+  });
+
+  final LyricController lyric;
+  final ColorScheme scheme;
+  final Key? buttonKey;
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      key: buttonKey,
+      onPressed: (lyric.loading || lyric.retrying)
+          ? null
+          : () => lyric.retryLyric(),
+      icon: Icon(Icons.refresh_rounded, size: dense ? 14 : 16),
+      label: Text(lyric.retrying ? '重试中…' : '重试歌词'),
+      style: TextButton.styleFrom(
+        foregroundColor: scheme.primary,
+        padding: dense
+            ? const EdgeInsets.symmetric(horizontal: 6, vertical: 2)
+            : null,
+        minimumSize: dense ? const Size(0, 28) : null,
+        tapTargetSize:
+            dense ? MaterialTapTargetSize.shrinkWrap : null,
+        visualDensity: dense ? VisualDensity.compact : null,
+        textStyle: TextStyle(
+          fontSize: dense ? 12 : 13,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 }
@@ -3053,13 +3144,27 @@ class _LyricsPageState extends State<_LyricsPage> {
                       onTap: widget.onExit,
                       child: lines.isEmpty
                           ? Center(
-                              child: Text(
-                                  lyric.loading
-                                      ? '歌词加载中…'
-                                      : lyric.emptyHint,
-                                  style: TextStyle(
-                                      color: scheme.onSurfaceVariant,
-                                      fontSize: 14)),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                      lyric.loading
+                                          ? '歌词加载中…'
+                                          : lyric.emptyHint,
+                                      style: TextStyle(
+                                          color: scheme.onSurfaceVariant,
+                                          fontSize: 14)),
+                                  if (!lyric.loading || lyric.retrying) ...[
+                                    const SizedBox(height: 8),
+                                    _LyricRetryButton(
+                                      lyric: lyric,
+                                      scheme: scheme,
+                                      buttonKey: const ValueKey(
+                                          'lyric-retry-full'),
+                                    ),
+                                  ],
+                                ],
+                              ),
                             )
                           : ListView.builder(
                               controller: scroll,

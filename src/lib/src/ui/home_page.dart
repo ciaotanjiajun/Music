@@ -10,6 +10,7 @@ import '../framework/plugin/plugin_nav_order.dart';
 import '../framework/source/music_source.dart';
 import 'brand_mark.dart';
 import '../services/profile_store.dart';
+import '../services/saved_cookie_store.dart';
 import '../services/app_settings.dart';
 import '../services/update_service.dart';
 import '../state/auth_controller.dart';
@@ -125,7 +126,11 @@ class HomeBottomNav extends StatelessWidget {
 }
 
 /// 顶部音源下拉按钮：展示当前插件音源并列出全部就绪插件供切换。
-class HomeSourceMenuButton extends StatelessWidget {
+///
+/// 用自定义 Overlay 面板而不是 PopupMenuButton：触发胶囊使用 StadiumBorder
+/// 并在 Material 层裁剪水波纹，菜单与胶囊保留 8dp 间隔、左对齐、宽度自适应，
+/// 打开/关闭使用 120ms 淡入与从左上角开始的缩放。
+class HomeSourceMenuButton extends StatefulWidget {
   const HomeSourceMenuButton({
     super.key,
     required this.items,
@@ -139,67 +144,435 @@ class HomeSourceMenuButton extends StatelessWidget {
   final ValueChanged<String> onSelected;
 
   @override
+  State<HomeSourceMenuButton> createState() => _HomeSourceMenuButtonState();
+}
+
+const Duration _kSourceMenuDuration = Duration(milliseconds: 120);
+const Curve _kSourceMenuCurve = Cubic(0.05, 0.7, 0.1, 1.0);
+
+class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton>
+    with TickerProviderStateMixin {
+  final GlobalKey _triggerKey = GlobalKey();
+  late final AnimationController _menuAnim;
+  late final AnimationController _flashAnim;
+  late final CurvedAnimation _menuCurve;
+  late final Animation<double> _menuFade;
+  late final Animation<double> _menuScale;
+
+  OverlayEntry? _entry;
+  bool _menuOpen = false;
+  bool _pressed = false;
+  double _menuLeft = 0;
+  double _menuTop = 0;
+  double _menuWidth = 200;
+  double _menuMaxHeight = 320;
+
+  @override
+  void initState() {
+    super.initState();
+    _menuAnim = AnimationController(
+      vsync: this,
+      duration: _kSourceMenuDuration,
+      reverseDuration: _kSourceMenuDuration,
+    );
+    _menuCurve = CurvedAnimation(
+      parent: _menuAnim,
+      curve: _kSourceMenuCurve,
+      reverseCurve: _kSourceMenuCurve,
+    );
+    _menuFade = _menuCurve;
+    _menuScale = Tween<double>(begin: 0.94, end: 1).animate(_menuCurve);
+    _flashAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      reverseDuration: const Duration(milliseconds: 180),
+    )..addListener(_onFlashTick);
+  }
+
+  void _onFlashTick() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeSourceMenuButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_entry != null) {
+      // 父级在选中音源后重建时，overlay 树不在当前 build 作用域内，
+      // 不能同步 markNeedsBuild，放到帧末刷新候选面板的选中态。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _entry != null) _entry!.markNeedsBuild();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _removeEntry();
+    _flashAnim.removeListener(_onFlashTick);
+    _menuCurve.dispose();
+    _menuAnim.dispose();
+    _flashAnim.dispose();
+    super.dispose();
+  }
+
+  void _removeEntry() {
+    final entry = _entry;
+    _entry = null;
+    if (entry != null && entry.mounted) entry.remove();
+  }
+
+  void _toggleMenu() {
+    if (_menuOpen) {
+      _closeMenu();
+    } else {
+      _openMenu();
+    }
+  }
+
+  void _openMenu() {
+    final triggerContext = _triggerKey.currentContext;
+    final box = triggerContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !mounted) return;
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final media = MediaQuery.of(context);
+    final origin = box.localToGlobal(Offset.zero);
+    final triggerRect = origin & box.size;
+    final screenW = media.size.width;
+    final screenH = media.size.height;
+
+    final maxWidth = (screenW - 16).clamp(120.0, double.infinity).toDouble();
+    var width = triggerRect.width > 200 ? triggerRect.width : 200.0;
+    if (width > maxWidth) width = maxWidth;
+    var left = triggerRect.left;
+    if (left + width > screenW - 8) left = screenW - 8 - width;
+    if (left < 8) left = 8;
+    final top = triggerRect.bottom + 8;
+    final maxHeight =
+        (screenH - top - 8 - media.padding.bottom).clamp(48.0, double.infinity);
+
+    _menuLeft = left;
+    _menuTop = top;
+    _menuWidth = width;
+    _menuMaxHeight = maxHeight;
+    _removeEntry();
+    _entry = OverlayEntry(builder: (overlayContext) {
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              key: const ValueKey('home-source-menu-barrier'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _closeMenu(),
+            ),
+          ),
+          Positioned(
+            left: _menuLeft,
+            top: _menuTop,
+            width: _menuWidth,
+            child: FadeTransition(
+              opacity: _menuFade,
+              child: ScaleTransition(
+                scale: _menuScale,
+                alignment: Alignment.topLeft,
+                child: _SourceMenuPanel(
+                  items: widget.items,
+                  currentKey: widget.currentKey,
+                  maxHeight: _menuMaxHeight,
+                  onSelected: _handleSelected,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    });
+    overlay.insert(_entry!);
+    setState(() {
+      _menuOpen = true;
+      _pressed = false;
+    });
+    _menuAnim.forward(from: 0);
+  }
+
+  void _closeMenu({bool immediate = false}) {
+    if (!_menuOpen && _entry == null) return;
+    _menuOpen = false;
+    if (mounted) setState(() {});
+    if (immediate) {
+      _removeEntry();
+      return;
+    }
+    final run = _menuAnim.reverse();
+    run.whenComplete(() {
+      if (_entry != null && !_menuOpen) {
+        _removeEntry();
+        if (mounted) setState(() {});
+      }
+    });
+  }
+
+  void _handleSelected(String key) {
+    final callback = widget.onSelected;
+    _closeMenu();
+    if (mounted) {
+      _flashAnim.forward(from: 0).whenComplete(() {
+        if (mounted) _flashAnim.reverse();
+      });
+    }
+    callback(key);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     String? currentLabel;
-    for (final e in items) {
-      if (e.$1 == currentKey) {
+    for (final e in widget.items) {
+      if (e.$1 == widget.currentKey) {
         currentLabel = e.$2;
         break;
       }
     }
     final label = currentLabel ?? '选择音源';
-    return PopupMenuButton<String>(
-      tooltip: '切换音源',
-      initialValue: currentKey,
-      onSelected: onSelected,
-      position: PopupMenuPosition.under,
-      itemBuilder: (_) => [
-        for (final item in items)
-          PopupMenuItem<String>(
-            value: item.$1,
+    final highlighted = _menuOpen || _pressed;
+    final targetColor =
+        highlighted ? scheme.primaryContainer : scheme.surfaceContainerHigh;
+    return AnimatedScale(
+      scale: _pressed ? 0.97 : 1.0,
+      duration: _kSourceMenuDuration,
+      curve: _kSourceMenuCurve,
+      child: TweenAnimationBuilder<Color?>(
+        tween: ColorTween(end: targetColor),
+        duration: _kSourceMenuDuration,
+        curve: _kSourceMenuCurve,
+        builder: (context, color, child) {
+          final bgColor = Color.lerp(
+            color ?? targetColor,
+            scheme.primaryContainer,
+            _flashAnim.value,
+          )!;
+          return Material(
+            key: _triggerKey,
+            color: bgColor,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: child,
+          );
+        },
+        child: InkWell(
+          key: const ValueKey('home-source-menu-trigger'),
+          customBorder: const StadiumBorder(),
+          onHighlightChanged: (v) {
+            if (_pressed != v && mounted) setState(() => _pressed = v);
+          },
+          onTap: _toggleMenu,
+          child: SizedBox(
+            height: 36,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 10, right: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedBuilder(
+                    animation: _flashAnim,
+                    builder: (context, _) => Icon(
+                      _flashAnim.value > 0.05
+                          ? Icons.check_rounded
+                          : Icons.radio_rounded,
+                      size: 16,
+                      color: scheme.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: highlighted
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  Icon(Icons.arrow_drop_down_rounded,
+                      size: 20,
+                      color: highlighted
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurfaceVariant),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 候选项面板：选中项整行 primaryContainer、加粗并显示对勾；可滚动且
+/// 打开时按选中项计算初始滚动位置，避免 initialValue 导致列表跳位。
+class _SourceMenuPanel extends StatefulWidget {
+  const _SourceMenuPanel({
+    required this.items,
+    required this.currentKey,
+    required this.maxHeight,
+    required this.onSelected,
+  });
+
+  final List<(String, String)> items;
+  final String? currentKey;
+  final double maxHeight;
+  final ValueChanged<String> onSelected;
+
+  @override
+  State<_SourceMenuPanel> createState() => _SourceMenuPanelState();
+}
+
+class _SourceMenuPanelState extends State<_SourceMenuPanel> {
+  static const double _itemExtent = 48;
+  static const double _panelPadding = 6;
+  late final ScrollController _scroll;
+
+  double _initialOffset() {
+    final contentHeight =
+        widget.items.length * _itemExtent + _panelPadding * 2;
+    final viewportHeight =
+        contentHeight < widget.maxHeight ? contentHeight : widget.maxHeight;
+    final selected = widget.items.indexWhere((e) => e.$1 == widget.currentKey);
+    if (selected < 0 || contentHeight <= viewportHeight) return 0;
+    final itemTop = _panelPadding + selected * _itemExtent;
+    final itemBottom = itemTop + _itemExtent;
+    if (itemTop < viewportHeight && itemBottom > 0) {
+      // 能完整显示在当前视口内时保持顶部；否则把选中项滚到视口中部。
+      if (itemBottom <= viewportHeight) return 0;
+    }
+    final centered = (itemTop + itemBottom - viewportHeight) / 2;
+    final maxOffset = contentHeight - viewportHeight;
+    return centered.clamp(0.0, maxOffset).toDouble();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll = ScrollController(initialScrollOffset: _initialOffset());
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: const ValueKey('home-source-menu-panel'),
+      color: scheme.surfaceContainerHigh,
+      elevation: 6,
+      shadowColor: Colors.black.withValues(alpha: 0.24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: scheme.outlineVariant.withValues(alpha: 0.55),
+          width: 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: widget.maxHeight),
+        child: SingleChildScrollView(
+          controller: _scroll,
+          padding: const EdgeInsets.all(_panelPadding),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final item in widget.items)
+                _SourceMenuRow(
+                  key: ValueKey('home-source-menu-item-${item.$1}'),
+                  label: item.$2,
+                  selected: item.$1 == widget.currentKey,
+                  onTap: () => widget.onSelected(item.$1),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 菜单行与底部音源列表共用：48 高、左右内边距 12、圆角 12；
+/// 选中整行 primaryContainer + 加粗 + 对勾，未选中悬停/按压使用圆角高亮。
+class _SourceMenuRow extends StatelessWidget {
+  const _SourceMenuRow({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.itemKey,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Key? itemKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: itemKey,
+      color: selected ? scheme.primaryContainer : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        hoverColor: selected
+            ? scheme.onPrimaryContainer.withValues(alpha: 0.06)
+            : scheme.onSurface.withValues(alpha: 0.06),
+        splashColor: selected
+            ? scheme.onPrimaryContainer.withValues(alpha: 0.10)
+            : scheme.primary.withValues(alpha: 0.10),
+        highlightColor: selected
+            ? scheme.onPrimaryContainer.withValues(alpha: 0.08)
+            : scheme.primary.withValues(alpha: 0.08),
+        child: SizedBox(
+          height: 48,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
-                Icon(
-                  item.$1 == currentKey
-                      ? Icons.radio_button_checked_rounded
-                      : Icons.radio_button_off_rounded,
-                  size: 18,
-                  color: item.$1 == currentKey ? scheme.primary : null,
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurface,
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(item.$2,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
+                if (selected) ...[
+                  const SizedBox(width: 8),
+                  Icon(
+                    Icons.check_rounded,
+                    key: ValueKey('home-source-menu-check-$label'),
+                    size: 20,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ],
               ],
             ),
           ),
-      ],
-      child: Container(
-        height: 36,
-        padding: const EdgeInsets.only(left: 10, right: 4),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.radio_rounded, size: 16, color: scheme.primary),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-            ),
-            Icon(Icons.arrow_drop_down_rounded,
-                size: 20, color: scheme.onSurfaceVariant),
-          ],
         ),
       ),
     );
@@ -435,7 +808,6 @@ class _HomePageState extends State<HomePage> {
       context: context,
       showDragHandle: true,
       builder: (sheetCtx) {
-        final scheme = Theme.of(sheetCtx).colorScheme;
         return SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.only(bottom: 12),
@@ -451,18 +823,22 @@ class _HomePageState extends State<HomePage> {
                           .titleMedium
                           ?.copyWith(fontWeight: FontWeight.w700)),
                 ),
-                for (final item in items)
-                  ListTile(
-                    leading: Icon(
-                      item.key == current
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_off_rounded,
-                      color: item.key == current ? scheme.primary : null,
-                    ),
-                    title: Text(item.label,
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onTap: () => Navigator.of(sheetCtx).pop(item.key),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final item in items)
+                        _SourceMenuRow(
+                          key: ValueKey('source-sheet-row-${item.key}'),
+                          itemKey: ValueKey('source-sheet-item-${item.key}'),
+                          label: item.label,
+                          selected: item.key == current,
+                          onTap: () => Navigator.of(sheetCtx).pop(item.key),
+                        ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),
@@ -728,6 +1104,10 @@ class _HomePageState extends State<HomePage> {
         currentAuth != null && currentAuth.api.supports('auth');
     final compact = MediaQuery.sizeOf(context).width < 600;
     final sourceItems = _sourceMenuItems(plugins);
+    final onPluginPage = _tabKey.startsWith(_pluginPrefix) &&
+        _currentPluginEntry(plugins) != null;
+    final showSourceMenu =
+        compact && onPluginPage && sourceItems.isNotEmpty;
     return Column(
       children: [
         // 统一的顶栏：无侧栏时左侧给品牌标、右侧账号与定时入口。
@@ -736,7 +1116,7 @@ class _HomePageState extends State<HomePage> {
           padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
           child: Row(
             children: [
-              if (compact && sourceItems.isNotEmpty) ...[
+              if (showSourceMenu) ...[
                 const _TopBrand(showText: false),
                 const SizedBox(width: 8),
                 Expanded(
@@ -1236,11 +1616,15 @@ class UserMenu extends StatelessWidget {
               openLoginForAuth(context, auth);
             }
             if (v == 'logout') {
+              final hasSavedCookie =
+                  SavedCookieStore.load(auth.api.id) != null;
               showDialog<void>(
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('退出登录'),
-                  content: Text('确定退出「${profile?.nickname ?? ''}」吗？'),
+                  content: Text(hasSavedCookie
+                      ? '确定退出「${profile?.nickname ?? ''}」吗？\n已保存的 Cookie 仍会保留，需要时可在账号页清除。'
+                      : '确定退出「${profile?.nickname ?? ''}」吗？'),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(ctx),

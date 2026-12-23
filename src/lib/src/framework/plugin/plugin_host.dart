@@ -126,6 +126,23 @@ class PluginHost {
     _officialPlugins = plugins ?? builtinOfficialPlugins;
   }
 
+  /// 测试用：直接注入就绪插件条目，不扫描目录也不启动 JS 运行时。
+  void debugSetReadyEntriesForTest(
+    List<PluginEntry> entries, {
+    bool notify = false,
+  }) {
+    _entries
+      ..clear()
+      ..addEntries(entries.map((e) => MapEntry(e.id, e)));
+    _order
+      ..clear()
+      ..addAll(entries);
+    for (final e in entries) {
+      e.state = PluginState.ready;
+    }
+    if (notify) _changes.add(List.unmodifiable(_order));
+  }
+
   static void _ensureOfficialCatalogLoaded() {
     if (_officialCatalogLoaded) return;
     _officialCatalogLoaded = true;
