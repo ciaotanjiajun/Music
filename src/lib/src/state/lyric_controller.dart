@@ -216,7 +216,7 @@ class LyricController extends ChangeNotifier {
 
   Song? get current => player.current;
 
-  /// 当前行的演唱进度 0~1（逐行进度填充用，已叠加当前歌曲的歌词偏移）。
+  /// 当前行的演唱进度 0~1（逐字/逐词进度填充用；无 YRC 时回退整行线性，已叠加歌词偏移）。
   double lineProgress(Duration pos) =>
       LrcParser.lineProgress(lines, index, shiftedLyricPosition(pos, offsetMs));
 
@@ -256,8 +256,14 @@ class LyricController extends ChangeNotifier {
         _romajiLoadedFor = song.id;
         return;
       }
-      final parsed =
-          LrcParser.parseWithTranslation(m.lrc, m.translated, m.romaji);
+      final parsed = LrcParser.parseLyrics(
+        lrc: m.lrc,
+        translated: m.translated,
+        romaji: m.romaji,
+        yrc: m.yrc,
+        ytlrc: m.ytlrc,
+        yromalrc: m.yromalrc,
+      );
       if (parsed.isEmpty) return;
       lines = parsed;
       _romajiLoadedFor = song.id;
@@ -316,6 +322,9 @@ class LyricController extends ChangeNotifier {
     String lrc = '';
     String tlyric = '';
     String romaji = '';
+    String yrc = '';
+    String ytlrc = '';
+    String yromalrc = '';
     String lyricMessage = '';
     try {
       if (song.filePath != null) {
@@ -332,6 +341,9 @@ class LyricController extends ChangeNotifier {
         lrc = m.lrc;
         tlyric = m.translated;
         romaji = '';
+        yrc = m.yrc;
+        ytlrc = m.ytlrc;
+        yromalrc = m.yromalrc;
         lyricMessage = m.message.trim();
       }
     } catch (e) {
@@ -339,7 +351,14 @@ class LyricController extends ChangeNotifier {
     }
     if (songId != song.id) return; // 已经切到别的歌
     message = lyricMessage;
-    lines = LrcParser.parseWithTranslation(lrc, tlyric, romaji);
+    lines = LrcParser.parseLyrics(
+      lrc: lrc,
+      translated: tlyric,
+      romaji: romaji,
+      yrc: yrc,
+      ytlrc: ytlrc,
+      yromalrc: yromalrc,
+    );
     // 有时间轴就逐行滚；没有时间轴（纯文本内嵌歌词）就整段静态展示，
     // 不编造时间戳——假时间轴会让逐句高亮乱跳，比不显示更糟。
     if (lines.isEmpty) plain = lrc.trim();
@@ -370,7 +389,7 @@ class LyricController extends ChangeNotifier {
       _lastPush = DateTime.now();
       return;
     }
-    // 逐字进度：高频推送（约每 16ms，对齐播放页）驱动悬浮窗卡拉OK平滑填充。
+    // 逐字/逐词进度：高频推送（约每 16ms，对齐播放页）驱动悬浮窗卡拉OK平滑填充。
     final now = DateTime.now();
     if (now.difference(_lastPush).inMilliseconds >= 16) {
       _lastPush = now;
@@ -411,7 +430,7 @@ class LyricController extends ChangeNotifier {
     _pushFloat(est);
   }
 
-  /// 把当前歌词行推送到悬浮窗（含逐字进度）。
+  /// 把当前歌词行推送到悬浮窗（含逐字/逐词进度；无 YRC 时由 lineProgress 线性回退）。
   void _pushFloat([Duration? pos]) {
     if (!AppSettings.instance.floatLyric) return;
     final song = current;

@@ -1,5 +1,28 @@
-/// 简易 LRC 歌词解析（支持逐行时间轴 + 翻译 / 罗马音合并）。
+/// LRC / YRC 歌词解析（逐行时间轴 + 翻译 / 罗马音合并 + 逐字/逐词时间戳）。
 library;
+
+import 'dart:math' as math;
+
+/// 一个逐字 / 逐词片段（YRC 括号项）：绝对起始时间、持续时长与对应文字。
+class LyricWord {
+  const LyricWord(this.start, this.duration, this.text);
+
+  final Duration start;
+  final Duration duration;
+  final String text;
+
+  Duration get end => start + duration;
+
+  /// 该片段自身进度 0~1。
+  double progressAt(Duration position) {
+    if (position >= end) return 1;
+    if (position <= start) return 0;
+    final span = duration.inMicroseconds;
+    if (span <= 0) return 1;
+    return ((position.inMicroseconds - start.inMicroseconds) / span)
+        .clamp(0.0, 1.0);
+  }
+}
 
 class LyricLine {
   final Duration time;
@@ -11,22 +34,174 @@ class LyricLine {
   /// 该行的罗马音（可为空字符串；网易云 `romalrc`）。
   final String romaji;
 
+  /// 行时长（YRC 的 `[start,duration]`；普通 LRC 为空）。
+  final Duration? duration;
+
+  /// 逐字 / 逐词时间戳（YRC）；普通 LRC / 旧插件为空列表。
+  final List<LyricWord> words;
+
   const LyricLine(this.time, this.text,
-      [this.translation = '', this.romaji = '']);
+      [this.translation = '', this.romaji = ''])
+      : duration = null,
+        words = const [];
+
+  const LyricLine.timed({
+    required this.time,
+    required this.text,
+    this.translation = '',
+    this.romaji = '',
+    this.duration,
+    this.words = const [],
+  });
+
+  /// 是否有可用的逐字时间戳；没有时 `LrcParser.lineProgress` 回退整行线性估算。
+  bool get hasWordTiming => words.any((w) => w.text.isNotEmpty);
+
+  /// 语义别名，便于调用方按「逐字时间」读取。
+  List<LyricWord> get wordTimings => words;
+
+  /// 按当前播放位置计算整行高亮进度 0~1。
+  ///
+  /// 将整行文字按字符数（含空格）作为视觉权重：停在词间空隙时进度保持在上一个
+  /// 词的边界；处于当前词时只在当前词宽度内线性推进；最后一个词唱完即 1.0。
+  double progressAt(Duration position) {
+    final total = words.fold<int>(0, (sum, w) => sum + w.text.runes.length);
+    if (total <= 0) return 0;
+    final posUs = position.inMicroseconds;
+    var before = 0;
+    for (final word in words) {
+      final weight = word.text.runes.length;
+      if (weight <= 0) continue;
+      final startUs = word.start.inMicroseconds;
+      final durUs = word.duration.inMicroseconds;
+      final endUs = startUs + durUs;
+      if (posUs >= endUs) {
+        before += weight;
+        continue;
+      }
+      if (posUs <= startUs) {
+        return (before / total).clamp(0.0, 1.0);
+      }
+      final fraction = durUs <= 0
+          ? 1.0
+          : ((posUs - startUs) / durUs).clamp(0.0, 1.0);
+      return ((before + weight * fraction) / total).clamp(0.0, 1.0);
+    }
+    return 1;
+  }
+
+  double wordProgressAt(Duration position) => progressAt(position);
+}
+
+class _YrcLine {
+  const _YrcLine({
+    required this.time,
+    required this.duration,
+    required this.text,
+    required this.words,
+  });
+
+  final Duration time;
+  final Duration duration;
+  final String text;
+  final List<LyricWord> words;
 }
 
 class LrcParser {
   static final _timeRe = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
 
+  /// YRC 行：`[行起始ms,行时长ms]` + 若干 `(词起始ms,词时长ms,标记)文字`。
+  static final _yrcLineRe = RegExp(r'^\[(\d+),(\d+)\](.*)$');
+  static final _yrcWordRe = RegExp(r'\((\d+),(\d+)(?:,[^)]*)?\)');
+
   /// 解析 LRC 文本，返回按时间排序的歌词行。
   static List<LyricLine> parse(String lrc) => _parse(lrc, const {}, const {});
 
-  /// 解析原文歌词 + 译文歌词，按时间戳合并成双语行。
-  static List<LyricLine> parseWithTranslation(String lrc, String tlyric,
-      [String romalrc = '']) {
-    final trans = _byTime(tlyric);
-    final romaji = _byTime(romalrc);
-    return _parse(lrc, trans, romaji);
+  /// 解析原文歌词 + 译文 + 罗马音，并按需合并 YRC 逐字时间戳。
+  ///
+  /// 前三个参数与历史调用完全兼容；`yrc` / `ytlrc` / `yromalrc` 为可选扩展，
+  /// 为空或解析不到逐字数据时回退普通 LRC（保留整行线性进度）。
+  static List<LyricLine> parseWithTranslation(
+    String lrc,
+    String tlyric, [
+    String romalrc = '',
+    String yrc = '',
+    String ytlrc = '',
+    String yromalrc = '',
+  ]) =>
+      parseLyrics(
+        lrc: lrc,
+        translated: tlyric,
+        romaji: romalrc,
+        yrc: yrc,
+        ytlrc: ytlrc,
+        yromalrc: yromalrc,
+      );
+
+  /// 统一入口：支持普通 LRC（含译文/罗马音）与 YRC 逐字歌词。
+  static List<LyricLine> parseLyrics({
+    String lrc = '',
+    String translated = '',
+    String romaji = '',
+    String yrc = '',
+    String ytlrc = '',
+    String yromalrc = '',
+  }) {
+    final baseTrans = _byTime(translated);
+    final baseRoma = _byTime(romaji);
+    final base = _parse(lrc, baseTrans, baseRoma);
+    final yrcLines = _parseYrc(yrc);
+    if (yrcLines.isEmpty) return base;
+
+    final yt = _byTime(ytlrc);
+    final yr = _byTime(yromalrc);
+    final out = <LyricLine>[];
+    for (final y in yrcLines) {
+      final at = y.time.inMilliseconds;
+      final translation = _pickLineText(yt, baseTrans, at);
+      final romaji = _pickLineText(yr, baseRoma, at);
+      out.add(LyricLine.timed(
+        time: y.time,
+        text: y.text,
+        translation: translation,
+        romaji: romaji,
+        duration: y.duration,
+        words: y.words,
+      ));
+    }
+    // YRC 理论上覆盖整首歌；若插件只返回了部分行，则把普通 LRC 中未被
+    // YRC 覆盖的行按原时间补回（这些行没有逐字数据，自动走线性回退）。
+    // 网易云 YRC 与 LRC 的行起点偶尔会差几百毫秒（实测可达 ~560ms），
+    // 因此同一句文本在 2.5s 内也视为已覆盖，避免把同一行重复塞回来。
+    const coverWindowMs = 400;
+    const sameTextWindowMs = 2500;
+    String norm(String s) => s.replaceAll(RegExp(r'\s+'), '');
+    for (final b in base) {
+      final bAt = b.time.inMilliseconds;
+      final bNorm = norm(b.text);
+      final covered = yrcLines.any((y) {
+        final diff = (y.time.inMilliseconds - bAt).abs();
+        if (diff <= coverWindowMs) return true;
+        return diff <= sameTextWindowMs && norm(y.text) == bNorm;
+      });
+      if (!covered) out.add(b);
+    }
+    out.sort((a, b) => a.time.compareTo(b.time));
+    return out;
+  }
+
+  static String _pickLineText(
+      Map<int, String> preferred, Map<int, String> fallback, int atMs) {
+    if (preferred.isNotEmpty) {
+      final exact = preferred[atMs];
+      if (exact != null && exact.isNotEmpty) return exact;
+      final near = _near(preferred, atMs, tolerance: 150);
+      if (near.isNotEmpty) return near;
+    }
+    if (fallback.isEmpty) return '';
+    // 普通 tlyric/romalrc 与 YRC 行起点可能差几百毫秒（实测可达 ~280ms），
+    // 这里给更宽的就近匹配窗口，避免有译文却配不上行。
+    return _near(fallback, atMs, tolerance: 400);
   }
 
   static Map<int, String> _byTime(String raw) {
@@ -68,12 +243,129 @@ class LrcParser {
     return lines;
   }
 
-  /// 译文/罗马音时间戳与原文可能差几十毫秒，做一次就近匹配（±80ms）。
-  static String _near(Map<int, String> trans, int ms) {
-    for (final key in trans.keys) {
-      if ((key - ms).abs() <= 80) return trans[key]!;
+  /// 解析网易云 YRC 逐字歌词文本。
+  static List<LyricLine> parseYrc(String yrc,
+      {String translated = '', String romaji = ''}) {
+    final parsed = _parseYrc(yrc);
+    if (parsed.isEmpty) return const [];
+    final yt = _byTime(translated);
+    final yr = _byTime(romaji);
+    return [
+      for (final y in parsed)
+        LyricLine.timed(
+          time: y.time,
+          text: y.text,
+          translation: yt[y.time.inMilliseconds] ??
+              _near(yt, y.time.inMilliseconds, tolerance: 400),
+          romaji: yr[y.time.inMilliseconds] ??
+              _near(yr, y.time.inMilliseconds, tolerance: 400),
+          duration: y.duration,
+          words: y.words,
+        ),
+    ];
+  }
+
+  static List<_YrcLine> _parseYrc(String raw) {
+    if (raw.trim().isEmpty) return const [];
+    final out = <_YrcLine>[];
+    for (final rawLine in raw.split('\n')) {
+      final line = rawLine.replaceAll('\r', '').trim();
+      if (line.isEmpty) continue;
+      final lm = _yrcLineRe.firstMatch(line);
+      if (lm == null) continue;
+      final lineStartMs = int.tryParse(lm.group(1)!);
+      final lineDurMs = int.tryParse(lm.group(2)!);
+      if (lineStartMs == null || lineDurMs == null) continue;
+      final rest = lm.group(3) ?? '';
+      final matches = _yrcWordRe.allMatches(rest).toList();
+      if (matches.isEmpty) {
+        final text = rest.trim();
+        if (text.isEmpty) continue;
+        out.add(_YrcLine(
+          time: Duration(milliseconds: lineStartMs),
+          duration: Duration(milliseconds: lineDurMs),
+          text: text,
+          words: [
+            LyricWord(
+              Duration(milliseconds: lineStartMs),
+              Duration(milliseconds: lineDurMs),
+              text,
+            )
+          ],
+        ));
+        continue;
+      }
+
+      final rawWords = <LyricWord>[];
+      var leadingText = '';
+      if (matches.first.start > 0) {
+        leadingText = rest.substring(0, matches.first.start);
+      }
+      if (leadingText.trim().isNotEmpty) {
+        rawWords.add(LyricWord(
+          Duration(milliseconds: lineStartMs),
+          Duration(milliseconds: lineDurMs),
+          leadingText,
+        ));
+      }
+      for (var i = 0; i < matches.length; i++) {
+        final m = matches[i];
+        final wStart = int.tryParse(m.group(1)!);
+        final wDur = int.tryParse(m.group(2)!);
+        if (wStart == null || wDur == null) continue;
+        final textEnd =
+            i + 1 < matches.length ? matches[i + 1].start : rest.length;
+        final tokenText = rest.substring(m.end, textEnd);
+        rawWords.add(LyricWord(
+          Duration(milliseconds: wStart),
+          Duration(milliseconds: wDur),
+          tokenText,
+        ));
+      }
+      if (rawWords.isEmpty) continue;
+
+      final fullText = rawWords.map((w) => w.text).join();
+      final trimmed = fullText.trim();
+      if (trimmed.isEmpty) continue;
+      final lead = fullText.indexOf(trimmed);
+      final trailEnd = lead + trimmed.length;
+      final words = <LyricWord>[];
+      var cursor = 0;
+      for (final w in rawWords) {
+        final tokenStart = cursor;
+        final tokenEnd = cursor + w.text.length;
+        cursor = tokenEnd;
+        final a = math.max(tokenStart, lead);
+        final b = math.min(tokenEnd, trailEnd);
+        if (b <= a) continue;
+        final text = w.text.substring(a - tokenStart, b - tokenStart);
+        if (text.isEmpty) continue;
+        words.add(LyricWord(w.start, w.duration, text));
+      }
+      if (words.isEmpty) continue;
+      out.add(_YrcLine(
+        time: Duration(milliseconds: lineStartMs),
+        duration: Duration(milliseconds: lineDurMs),
+        text: trimmed,
+        words: words,
+      ));
     }
-    return '';
+    out.sort((a, b) => a.time.compareTo(b.time));
+    return out;
+  }
+
+  /// 译文/罗马音时间戳与原文可能差几十毫秒，做一次就近匹配。
+  static String _near(Map<int, String> trans, int ms, {int tolerance = 80}) {
+    var bestDiff = tolerance + 1;
+    var best = '';
+    for (final entry in trans.entries) {
+      final diff = (entry.key - ms).abs();
+      if (diff <= tolerance && diff < bestDiff) {
+        bestDiff = diff;
+        best = entry.value;
+      }
+    }
+    return best;
   }
 
   /// 返回 [position] 对应的歌词行下标；无歌词返回 -1。
@@ -89,11 +381,16 @@ class LrcParser {
     return idx;
   }
 
-  /// 当前行的演唱进度 0~1（用于逐行进度填充）。
+  /// 当前行的演唱进度 0~1。
+  ///
+  /// 有 YRC 逐字/逐词时间戳时按逐字时间戳计算（停顿保持、长音/快唱不漂移）；
+  /// 没有逐字数据时保留原来的整行时长线性估算回退。
   static double lineProgress(
       List<LyricLine> lines, int idx, Duration position) {
     if (idx < 0 || idx >= lines.length) return 0;
-    final start = lines[idx].time.inMilliseconds;
+    final line = lines[idx];
+    if (line.hasWordTiming) return line.progressAt(position);
+    final start = line.time.inMilliseconds;
     final end = idx + 1 < lines.length
         ? lines[idx + 1].time.inMilliseconds
         : start + 5000;
