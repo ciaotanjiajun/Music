@@ -12,6 +12,12 @@
       "name": "哔哩哔哩",
       "repo": "ciaotanjiajun/Music-Plugin-Bilibili",
       "asset": "bilibili.js"
+    },
+    {
+      "id": "qqmusic",
+      "name": "QQ音乐",
+      "repo": "ciaotanjiajun/Music-Plugin-QQMusic",
+      "asset": "qqmusic.js"
     }
   ]
 }
