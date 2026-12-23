@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import '../library/lyric_font_size.dart';
 import 'theme.dart';
 
-/// 单行歌词：未唱暗、已唱亮，当前行用 `ShaderMask` 做逐句进度填充。
+/// 单行歌词：未唱暗、已唱亮，当前行用 `ShaderMask` 做卡拉OK进度填充。
+///
+/// `progress` 由调用方按当前播放位置查询：有 YRC 逐字/逐词时间戳时按词推进，
+/// 无逐字数据时回退到整行时长线性估算。
 ///
 /// 公开是为了让 widget test 直接渲染生产实现（续44）。历史上这块用「底色行 +
 /// 裁剪填充行」双层 Stack，缩放时会错位重影；现在是单层 + 硬停渐变，

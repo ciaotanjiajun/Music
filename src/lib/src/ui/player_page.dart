@@ -890,7 +890,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                       MainAxisAlignment
                                                                           .center,
                                                                   children: [
-                                                                    // 当前行：逐句进度填充（渐变覆盖）
+                                                                    // 当前行：逐字/逐词进度填充（无 YRC 时回退整行线性）
                                                                     LyricText(
                                                                       text: line
                                                                           .text,
@@ -2308,7 +2308,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     );
   }
 
-  /// 手机竖版：一行当前歌词（纯展示）。稳定单行 + 译文小字 + 卡拉OK逐句填充；
+  /// 手机竖版：一行当前歌词（纯展示）。稳定单行 + 译文小字 + 卡拉OK逐字/逐词填充；
   /// 完整歌词的入口是歌名行的独立按钮（与收藏并排），不整行可点。
   Widget _mobileLyricStrip(
       PlayerController player,
@@ -2646,7 +2646,7 @@ class _SpinningCoverState extends State<_SpinningCover>
   }
 }
 
-/// 完整歌词视图（手机播放页内原地切换）：多行滚动 + 卡拉OK逐句填充 + 译文 + 点击跳转。
+/// 完整歌词视图（手机播放页内原地切换）：多行滚动 + 卡拉OK逐字/逐词填充 + 译文 + 点击跳转。
 ///
 /// 性能约定：外层播放页的模糊背景与歌词页共用，不在本页重复做全屏高斯模糊；
 /// 位置更新只驱动当前行的 `LyricText`，不再每帧重建整个 ListView。

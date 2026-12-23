@@ -6,6 +6,9 @@ class SourceLyric {
     this.lrc = '',
     this.translated = '',
     this.romaji = '',
+    this.yrc = '',
+    this.ytlrc = '',
+    this.yromalrc = '',
     this.message = '',
   });
   final String lrc;
@@ -14,11 +17,23 @@ class SourceLyric {
   /// 罗马音歌词（网易云 `romalrc`；英语歌一般为空，日语等有）。
   final String romaji;
 
+  /// 逐字/逐词歌词（网易云 YRC：`[行起始ms,行时长ms](词起始ms,词时长ms,标记)文字…`）。
+  /// 插件拿不到时为空串，界面回退到行级 LRC 的线性进度。
+  final String yrc;
+
+  /// 与 `yrc` 行时间轴对齐的译文 / 罗马音（网易云 `ytlrc` / `yromalrc`，LRC 文本）。
+  final String ytlrc;
+  final String yromalrc;
+
+  /// 语义化别名：与 `yrc` 配套的译文 / 罗马音。
+  String get yTranslated => ytlrc;
+  String get yRomaji => yromalrc;
+
   /// 插件给出的空歌词原因（`lyric.get` 的 `message`，例如「字幕需要登录后查看」
   /// 「该视频没有字幕」）。`lrc` 为空时由界面作为空态文案展示；有歌词时忽略。
   final String message;
 
-  bool get isEmpty => lrc.trim().isEmpty;
+  bool get isEmpty => lrc.trim().isEmpty && yrc.trim().isEmpty;
   static const SourceLyric empty = SourceLyric();
 }
 

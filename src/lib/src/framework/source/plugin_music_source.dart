@@ -200,6 +200,10 @@ class PluginMusicSource implements MusicSource {
       lrc: (r['lrc'] ?? '').toString(),
       translated: (r['translated'] ?? '').toString(),
       romaji: (r['romaji'] ?? '').toString(),
+      // YRC 逐字歌词（可选扩展）：旧插件不返回时为空串，宿主自动回退线性进度。
+      yrc: (r['yrc'] ?? '').toString(),
+      ytlrc: (r['ytlrc'] ?? r['yTranslated'] ?? '').toString(),
+      yromalrc: (r['yromalrc'] ?? r['yRomaji'] ?? '').toString(),
       message: (r['message'] ?? '').toString(),
     );
   }
