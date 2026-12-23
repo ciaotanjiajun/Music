@@ -12,22 +12,26 @@ import 'brand_mark.dart';
 import 'page_chrome.dart';
 
 /// 登录方式页签。
-enum LoginMethod { qr, sms, cookie }
+enum LoginMethod { qr, sms, password, cookie }
 
 /// 按插件能力决定展示哪些登录方式。
 ///
 /// 老插件只声明 `auth` 时保留「扫码 / 验证码 / Cookie」三页签；新插件可用
-/// `auth.qr` / `auth.sms` / `auth.cookie` 精确声明，避免展示它不支持的登录方式。
+/// `auth.qr` / `auth.sms` / `auth.password` / `auth.cookie` 精确声明，避免展示
+/// 它不支持的登录方式。`auth.password` 对应账号密码表单（调用 auth.login.phone）。
 List<LoginMethod> loginMethodsForCapabilities(
     bool Function(String capability) supports) {
-  final granular =
-      supports('auth.qr') || supports('auth.sms') || supports('auth.cookie');
+  final granular = supports('auth.qr') ||
+      supports('auth.sms') ||
+      supports('auth.password') ||
+      supports('auth.cookie');
   if (!granular) {
     return const [LoginMethod.qr, LoginMethod.sms, LoginMethod.cookie];
   }
   return [
     if (supports('auth.qr')) LoginMethod.qr,
     if (supports('auth.sms')) LoginMethod.sms,
+    if (supports('auth.password')) LoginMethod.password,
     if (supports('auth.cookie')) LoginMethod.cookie,
   ];
 }
@@ -159,12 +163,15 @@ class _LoginPageState extends State<LoginPage> {
   String _methodLabel(LoginMethod method) => switch (method) {
         LoginMethod.qr => '扫码',
         LoginMethod.sms => '验证码',
+        LoginMethod.password => '密码',
         LoginMethod.cookie => 'Cookie',
       };
 
   Widget _methodWidget(LoginMethod method) => switch (method) {
         LoginMethod.qr => const QrLoginTab(key: ValueKey('qr')),
         LoginMethod.sms => const SmsLoginTab(key: ValueKey('sms')),
+        LoginMethod.password =>
+          const PasswordLoginTab(key: ValueKey('password')),
         LoginMethod.cookie => const CookieLoginTab(key: ValueKey('ck')),
       };
 
@@ -565,6 +572,120 @@ class _SmsLoginTabState extends State<SmsLoginTab> {
           const SizedBox(height: 12),
           Text(
             '提示：扫码被风控「8821」时，用短信验证码登录最稳',
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// --------------------------------------------------------- 账号密码登录
+
+class PasswordLoginTab extends StatefulWidget {
+  const PasswordLoginTab({super.key});
+
+  @override
+  State<PasswordLoginTab> createState() => _PasswordLoginTabState();
+}
+
+class _PasswordLoginTabState extends State<PasswordLoginTab> {
+  final _phone = TextEditingController();
+  final _password = TextEditingController();
+  bool _obscure = true;
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _submit() async {
+    final phone = _phone.text.trim();
+    final password = _password.text;
+    if (phone.length < 11) {
+      _snack('请输入正确的手机号');
+      return;
+    }
+    if (password.isEmpty) {
+      _snack('请输入密码');
+      return;
+    }
+    final auth = context.read<AuthController>();
+    final ok = await auth.phoneLogin(phone, password);
+    if (!mounted) return;
+    if (!ok) {
+      _snack(auth.error ?? '登录失败，请检查手机号与密码');
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(24, 28, 24, pageBottomInset(context, 28)),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          TextField(
+            key: const ValueKey('password-phone'),
+            controller: _phone,
+            keyboardType: TextInputType.phone,
+            textInputAction: TextInputAction.next,
+            autofillHints: const [AutofillHints.telephoneNumber],
+            decoration: const InputDecoration(
+              labelText: '手机号',
+              prefixIcon: Icon(Icons.phone_android_rounded),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const ValueKey('password-value'),
+            controller: _password,
+            obscureText: _obscure,
+            textInputAction: TextInputAction.done,
+            autofillHints: const [AutofillHints.password],
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              labelText: '密码',
+              prefixIcon: const Icon(Icons.lock_outline_rounded),
+              suffixIcon: IconButton(
+                tooltip: _obscure ? '显示密码' : '隐藏密码',
+                onPressed: () => setState(() => _obscure = !_obscure),
+                icon: Icon(_obscure
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined),
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          Consumer<AuthController>(
+            builder: (context, auth, _) => FilledButton(
+              key: const ValueKey('password-submit'),
+              onPressed: auth.loading ? null : _submit,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+              ),
+              child: auth.loading
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('登录'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '使用账号绑定的手机号与密码登录',
             style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontSize: 12),

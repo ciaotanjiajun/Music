@@ -29,8 +29,9 @@ import 'sleep_timer_sheet.dart';
 /// - Medium（600–840dp）：左侧 NavigationRail + 内容区。
 /// - Expanded（>840dp）：左侧常驻侧边栏（本地曲库 / 流媒体分组）+ 内容区。
 ///
-/// 导航结构固定为「本地 + 每个就绪插件各一个入口 + 设置」；插件内部再承载
-/// 自己的发现 / 歌单 / 播客 / 搜索子页（见 [PluginPage]）。
+/// 导航结构：桌面侧边栏保留「本地曲库 / 流媒体插件分组 / 设置」；
+/// 手机底部导航固定为「本地 / 音源 / 设置」三个入口，当前插件通过顶部
+/// 音源下拉或「音源」页签里的音源列表切换，插件数量增加也不会挤爆底栏。
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -46,12 +47,172 @@ class _NavItemData {
   final String label;
 }
 
+/// 手机端固定底部导航：本地 / 音源 / 设置。
+///
+/// 「音源」是一个入口分组，当前选中任一插件页时都高亮它；具体插件切换由
+/// 顶部下拉或点按「音源」弹出的音源列表完成，避免 N 个插件撑爆底栏。
+class HomeBottomNav extends StatelessWidget {
+  const HomeBottomNav({
+    super.key,
+    required this.selectedKey,
+    required this.hasPlugins,
+    required this.onLocalTap,
+    required this.onSourceTap,
+    required this.onSettingsTap,
+  });
+
+  final String selectedKey;
+  final bool hasPlugins;
+  final VoidCallback onLocalTap;
+  final VoidCallback onSourceTap;
+  final VoidCallback onSettingsTap;
+
+  static int selectedIndexFor(String key, {required bool hasPlugins}) {
+    if (key == _HomePageState._localKey) return 0;
+    if (key == _HomePageState._settingsKey) return 2;
+    return hasPlugins ? 1 : 0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = selectedIndexFor(selectedKey, hasPlugins: hasPlugins);
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        elevation: 0,
+        borderRadius: BorderRadius.circular(28),
+        clipBehavior: Clip.antiAlias,
+        child: NavigationBar(
+          height: 68,
+          elevation: 0,
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          selectedIndex: selected,
+          onDestinationSelected: (i) {
+            switch (i) {
+              case 0:
+                onLocalTap();
+              case 1:
+                onSourceTap();
+              case 2:
+                onSettingsTap();
+            }
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.folder_copy_outlined),
+              selectedIcon: Icon(Icons.folder_copy_rounded),
+              label: '本地',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.queue_music_outlined),
+              selectedIcon: Icon(Icons.queue_music_rounded),
+              label: '音源',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings_rounded),
+              label: '设置',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶部音源下拉按钮：展示当前插件音源并列出全部就绪插件供切换。
+class HomeSourceMenuButton extends StatelessWidget {
+  const HomeSourceMenuButton({
+    super.key,
+    required this.items,
+    required this.currentKey,
+    required this.onSelected,
+  });
+
+  /// (key, 显示名称)，按主程序统一插件排序给出。
+  final List<(String, String)> items;
+  final String? currentKey;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    String? currentLabel;
+    for (final e in items) {
+      if (e.$1 == currentKey) {
+        currentLabel = e.$2;
+        break;
+      }
+    }
+    final label = currentLabel ?? '选择音源';
+    return PopupMenuButton<String>(
+      tooltip: '切换音源',
+      initialValue: currentKey,
+      onSelected: onSelected,
+      position: PopupMenuPosition.under,
+      itemBuilder: (_) => [
+        for (final item in items)
+          PopupMenuItem<String>(
+            value: item.$1,
+            child: Row(
+              children: [
+                Icon(
+                  item.$1 == currentKey
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  size: 18,
+                  color: item.$1 == currentKey ? scheme.primary : null,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(item.$2,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.only(left: 10, right: 4),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.radio_rounded, size: 16, color: scheme.primary),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+            Icon(Icons.arrow_drop_down_rounded,
+                size: 20, color: scheme.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _HomePageState extends State<HomePage> {
   static const _localKey = 'local';
   static const _settingsKey = 'settings';
   static const _pluginPrefix = 'plugin:';
 
   String _tabKey = _localKey;
+  String? _lastPluginKey;
   final PageController _page = PageController();
   final SwipeEdgeHandle _localTabs = SwipeEdgeHandle();
   int? _swipePointer;
@@ -136,6 +297,7 @@ class _HomePageState extends State<HomePage> {
     if (target < 0) return;
     setState(() {
       _tabKey = key;
+      if (key.startsWith(_pluginPrefix)) _lastPluginKey = key;
     });
     if (_page.hasClients) {
       _page.animateToPage(
@@ -212,9 +374,7 @@ class _HomePageState extends State<HomePage> {
 
   static String _pluginKey(PluginEntry e) => '$_pluginPrefix${e.id}';
 
-  List<_NavItemData> _buildNavItems(List<PluginEntry> plugins) => [
-        const _NavItemData('local', Icons.folder_copy_outlined,
-            Icons.folder_copy_rounded, '本地曲库'),
+  List<_NavItemData> _pluginNavItems(List<PluginEntry> plugins) => [
         for (final e in sortPluginNavOrder(
           plugins,
           idOf: (e) => e.id,
@@ -222,15 +382,95 @@ class _HomePageState extends State<HomePage> {
         ))
           _NavItemData(_pluginKey(e), Icons.queue_music_outlined,
               Icons.queue_music_rounded, e.manifest.name),
+      ];
+
+  List<_NavItemData> _buildNavItems(List<PluginEntry> plugins) => [
+        const _NavItemData('local', Icons.folder_copy_outlined,
+            Icons.folder_copy_rounded, '本地曲库'),
+        ..._pluginNavItems(plugins),
         const _NavItemData(
             'settings', Icons.settings_outlined, Icons.settings_rounded, '设置'),
       ];
 
-  String _shortLabel(_NavItemData item) => switch (item.key) {
-        _localKey => '本地',
-        _settingsKey => '设置',
-        _ => item.label,
-      };
+  List<(String, String)> _sourceMenuItems(List<PluginEntry> plugins) => [
+        for (final item in _pluginNavItems(plugins)) (item.key, item.label),
+      ];
+
+  String? _currentPluginKey(List<PluginEntry> plugins) {
+    if (_tabKey.startsWith(_pluginPrefix)) return _tabKey;
+    final last = _lastPluginKey;
+    if (last != null && plugins.any((e) => _pluginKey(e) == last)) return last;
+    return null;
+  }
+
+  /// 点底部「音源」：还没进插件页时进入上次/第一个音源；已在插件页时
+  /// 弹出音源列表供切换。
+  void _onSourceTabTap() {
+    if (!mounted) return;
+    final plugins = PluginHost.instance.ready;
+    final items = _pluginNavItems(plugins);
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('暂无可用音源，请先到设置安装插件'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    if (_tabKey.startsWith(_pluginPrefix)) {
+      _showSourceSheet(items);
+      return;
+    }
+    final last = _lastPluginKey;
+    final target = (last != null && items.any((n) => n.key == last))
+        ? last
+        : items.first.key;
+    _select(target);
+  }
+
+  Future<void> _showSourceSheet(List<_NavItemData> items) async {
+    final current = _tabKey;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) {
+        final scheme = Theme.of(sheetCtx).colorScheme;
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  child: Text('选择音源',
+                      style: Theme.of(sheetCtx)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                ),
+                for (final item in items)
+                  ListTile(
+                    leading: Icon(
+                      item.key == current
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_off_rounded,
+                      color: item.key == current ? scheme.primary : null,
+                    ),
+                    title: Text(item.label,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onTap: () => Navigator.of(sheetCtx).pop(item.key),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && mounted) _select(picked);
+  }
 
   Widget _pageFor(_NavItemData item, List<PluginEntry> plugins) {
     if (item.key == _localKey) {
@@ -280,6 +520,9 @@ class _HomePageState extends State<HomePage> {
       };
       setState(() {
         if (!valid.contains(_tabKey)) _tabKey = _localKey;
+        if (_lastPluginKey != null && !valid.contains(_lastPluginKey)) {
+          _lastPluginKey = null;
+        }
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncPageToTab());
     });
@@ -449,7 +692,7 @@ class _HomePageState extends State<HomePage> {
                           if (hasSong) const MiniPlayer(),
                           KeyedSubtree(
                             key: const ValueKey('home-bottom-nav'),
-                            child: _bottomNav(context, navItems),
+                            child: _bottomNav(context, plugins),
                           ),
                         ],
                       ),
@@ -483,17 +726,33 @@ class _HomePageState extends State<HomePage> {
     final currentAuth = _currentPluginAuth(plugins);
     final showTopAccount =
         currentAuth != null && currentAuth.api.supports('auth');
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final sourceItems = _sourceMenuItems(plugins);
     return Column(
       children: [
         // 统一的顶栏：无侧栏时左侧给品牌标、右侧账号与定时入口。
-        // 以前左侧全空、只有一颗「定时」压在右边，整条横栏重心偏右，
-        // 和下面左对齐的大标题对不上。
+        // 紧凑布局有多个插件时，品牌标右侧放当前音源下拉，切源不必回到设置。
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
           child: Row(
             children: [
-              if (MediaQuery.sizeOf(context).width < 840) const _TopBrand(),
-              const Spacer(),
+              if (compact && sourceItems.isNotEmpty) ...[
+                const _TopBrand(showText: false),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: HomeSourceMenuButton(
+                      items: sourceItems,
+                      currentKey: _currentPluginKey(plugins),
+                      onSelected: _select,
+                    ),
+                  ),
+                ),
+              ] else ...[
+                if (MediaQuery.sizeOf(context).width < 840) const _TopBrand(),
+                const Spacer(),
+              ],
               // 移动/无侧栏（<840）时顶部补账号入口；宽屏侧边栏已有用户卡片。
               // 账号属于当前在线插件的 auth 能力；哔哩哔哩这类未登录插件不显示
               // 网易云的头像与账号入口。
@@ -544,35 +803,14 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // —— Compact：悬浮胶囊底部导航（本地 + 每个插件一个入口 + 设置）——
-  Widget _bottomNav(BuildContext context, List<_NavItemData> navItems) {
-    final scheme = Theme.of(context).colorScheme;
-    final selected = navItems.indexWhere((n) => n.key == _tabKey);
-    return SafeArea(
-      top: false,
-      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Material(
-        color: scheme.surfaceContainerHigh,
-        elevation: 0,
-        borderRadius: BorderRadius.circular(28),
-        clipBehavior: Clip.antiAlias,
-        child: NavigationBar(
-          height: 68,
-          elevation: 0,
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          selectedIndex: selected < 0 ? 0 : selected,
-          onDestinationSelected: (i) => _select(navItems[i].key),
-          destinations: [
-            for (final item in navItems)
-              NavigationDestination(
-                icon: Icon(item.icon),
-                selectedIcon: Icon(item.activeIcon),
-                label: _shortLabel(item),
-              ),
-          ],
-        ),
-      ),
+  // —— Compact：固定 3 项悬浮胶囊底部导航（本地 / 音源 / 设置）——
+  Widget _bottomNav(BuildContext context, List<PluginEntry> plugins) {
+    return HomeBottomNav(
+      selectedKey: _tabKey,
+      hasPlugins: plugins.isNotEmpty,
+      onLocalTap: () => _select(_localKey),
+      onSourceTap: _onSourceTabTap,
+      onSettingsTap: () => _select(_settingsKey),
     );
   }
 
@@ -827,7 +1065,9 @@ class _SideUser extends StatelessWidget {
 
 /// 顶栏品牌标（无侧栏时才有）：把横栏左端锚住，页面大标题在同一左基线上。
 class _TopBrand extends StatelessWidget {
-  const _TopBrand();
+  const _TopBrand({this.showText = true});
+
+  final bool showText;
 
   @override
   Widget build(BuildContext context) {
@@ -838,16 +1078,18 @@ class _TopBrand extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           const BrandMark(size: 24),
-          const SizedBox(width: 8),
-          Text(
-            '音乐',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.2,
-              color: scheme.onSurface,
+          if (showText) ...[
+            const SizedBox(width: 8),
+            Text(
+              '音乐',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.2,
+                color: scheme.onSurface,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

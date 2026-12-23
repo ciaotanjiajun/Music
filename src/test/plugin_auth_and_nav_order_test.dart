@@ -34,6 +34,8 @@ class _FakeSource implements MusicSource {
   @override
   final Set<String> capabilities;
   final List<Song> daily;
+  final List<(String, String)> phoneLogins = [];
+  bool loggedIn = false;
 
   @override
   bool get hasSession => false;
@@ -42,7 +44,16 @@ class _FakeSource implements MusicSource {
   bool supports(String capability) => capabilities.contains(capability);
 
   @override
-  Future<SourceAccount> account() async => SourceAccount.anonymous;
+  Future<SourceAccount> account() async => loggedIn
+      ? const SourceAccount(
+          loggedIn: true, userId: 7, nickname: '密码登录用户')
+      : SourceAccount.anonymous;
+
+  @override
+  Future<void> loginPhone(String phone, String password) async {
+    phoneLogins.add((phone, password));
+    loggedIn = true;
+  }
 
   @override
   Future<QrSession> createQr() async =>
@@ -127,6 +138,30 @@ void main() {
         'MUSIC_U',
       );
     });
+
+    test('细粒度声明 auth.password 时增加密码页签，并保留已有登录方式', () {
+      const caps = {
+        'auth',
+        'auth.sms',
+        'auth.password',
+        'auth.qr',
+        'auth.cookie',
+      };
+      expect(
+        loginMethodsForCapabilities(caps.contains),
+        [
+          LoginMethod.qr,
+          LoginMethod.sms,
+          LoginMethod.password,
+          LoginMethod.cookie,
+        ],
+      );
+      const onlyPassword = {'auth', 'auth.password'};
+      expect(
+        loginMethodsForCapabilities(onlyPassword.contains),
+        [LoginMethod.password],
+      );
+    });
   });
 
   testWidgets('哔哩哔哩登录页只显示扫码/Cookie，Cookie 文案为 SESSDATA', (tester) async {
@@ -152,6 +187,49 @@ void main() {
     await tester.pump();
     expect(find.textContaining('SESSDATA'), findsWidgets);
     expect(find.textContaining('MUSIC_U'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('声明 auth.password 时显示密码页签并调用 auth.login.phone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeSource(
+      id: 'netease',
+      displayName: '网易云音乐',
+      capabilities: const {
+        'auth',
+        'auth.qr',
+        'auth.sms',
+        'auth.password',
+        'auth.cookie',
+      },
+    );
+    final auth = AuthController(api);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+        ],
+        child: const MaterialApp(home: LoginPage()),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('扫码'), findsOneWidget);
+    expect(find.text('验证码'), findsOneWidget);
+    expect(find.text('密码'), findsOneWidget);
+    expect(find.text('Cookie'), findsOneWidget);
+
+    await tester.tap(find.text('密码'));
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('password-phone')), '13800138000');
+    await tester.enterText(find.byKey(const ValueKey('password-value')), 'secret-pass');
+    await tester.tap(find.byKey(const ValueKey('password-submit')));
+    await tester.pumpAndSettle();
+
+    expect(api.phoneLogins, [('13800138000', 'secret-pass')]);
+    expect(auth.profile?.nickname, '密码登录用户');
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 
