@@ -45,6 +45,24 @@ const List<OfficialPluginInfo> builtinOfficialPlugins = [
     repo: 'ciaotanjiajun/Music-Plugin-Bilibili',
     asset: 'bilibili.js',
   ),
+  OfficialPluginInfo(
+    id: 'qqmusic',
+    name: 'QQ音乐',
+    repo: 'ciaotanjiajun/Music-Plugin-QQMusic',
+    asset: 'qqmusic.js',
+  ),
+  OfficialPluginInfo(
+    id: 'kugou',
+    name: '酷狗音乐',
+    repo: 'ciaotanjiajun/Music-Plugin-Kugou',
+    asset: 'kugou.js',
+  ),
+  OfficialPluginInfo(
+    id: 'ytmusic',
+    name: 'YouTube Music',
+    repo: 'ciaotanjiajun/Music-Plugin-YouTubeMusic',
+    asset: 'ytmusic.js',
+  ),
 ];
 
 final RegExp _idPattern = RegExp(r'^[a-z0-9][a-z0-9._-]{1,40}$');
