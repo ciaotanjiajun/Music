@@ -761,7 +761,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   /// 记下「旧 → 新」用于撤销回填。
   Future<SingleRelinkResult> _relinkOne(LocalPlaylist p, String oldPath) async {
     final svc = LocalPlaylistService.instance;
-    const filter = '音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma)';
+    const filter = '音频文件「*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma」';
     const pattern = '*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma';
     final String? picked;
     if (PlatformShell.instance.hasNativeFileDialog) {
@@ -803,7 +803,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   /// modal sheet 下面看不见）；平台不支持多选也走同一条路（`unsupported`）。
   Future<RelinkResult> _relinkMany(
       LocalPlaylist p, List<String> missing) async {
-    const filter = '音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma)';
+    const filter = '音频文件「*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma」';
     const pattern = '*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.wma';
     if (!PlatformShell.instance.hasNativeFileDialog) {
       return const RelinkResult(outcome: RelinkOutcome.unsupported);
@@ -903,7 +903,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     if (PlatformShell.instance.hasNativeFileDialog) {
       target = await pickSaveFile(
         title: '导出歌单',
-        filter: 'M3U 歌单 (*.m3u8)',
+        filter: 'M3U 歌单「*.m3u8」',
         pattern: '*.m3u8',
         defaultName: m3uFileNameFor(p.name),
         defExt: 'm3u8',

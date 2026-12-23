@@ -1455,7 +1455,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     if (PlatformShell.instance.hasNativeFileDialog) {
       path = await pickFile(
         title: '导入歌单',
-        filter: 'M3U 歌单 (*.m3u;*.m3u8)',
+        filter: 'M3U 歌单「*.m3u;*.m3u8」',
         pattern: '*.m3u;*.m3u8',
       );
     } else {

@@ -46,7 +46,7 @@ Future<String?> pickLyricFile(BuildContext context) async {
   if (PlatformShell.instance.hasNativeFileDialog) {
     return pickFile(
       title: '选择歌词文件',
-      filter: '歌词文件 (*.lrc;*.txt)',
+      filter: '歌词文件「*.lrc;*.txt」',
       pattern: '*.lrc;*.txt',
     );
   }

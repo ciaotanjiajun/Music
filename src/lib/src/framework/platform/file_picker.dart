@@ -85,7 +85,7 @@ Pointer<Uint16> _utf16(String s) {
 /// [filter] 形如 `插件包 (*.zip)`，[pattern] 形如 `*.zip`（多个用 `;` 分隔）。
 Future<String?> pickFile({
   String title = '选择文件',
-  String filter = '所有文件 (*.*)',
+  String filter = '所有文件「*.*」',
   String pattern = '*.*',
   String? initialDir,
 }) async {
@@ -158,7 +158,7 @@ Future<String?> pickFile({
 /// 当成一个路径（表现为歌单里出现一串乱码文件名）。
 Future<List<String>> pickFiles({
   String title = '选择文件',
-  String filter = '所有文件 (*.*)',
+  String filter = '所有文件「*.*」',
   String pattern = '*.*',
   String? initialDir,
 }) async {
@@ -250,7 +250,7 @@ List<String> _readMultiPaths(Pointer<Uint16> buf, int cap) {
 /// 给了默认扩展名，用户不写后缀时系统会补上。
 Future<String?> pickSaveFile({
   String title = '保存文件',
-  String filter = '所有文件 (*.*)',
+  String filter = '所有文件「*.*」',
   String pattern = '*.*',
   String defaultName = '',
   String defExt = '',

@@ -331,7 +331,7 @@ class _PluginsPageState extends State<PluginsPage> {
       if (PlatformShell.instance.hasNativeFileDialog) {
         path = await pickFile(
           title: '选择插件脚本',
-          filter: 'JavaScript 插件 (*.js)',
+          filter: 'JavaScript 插件「*.js」',
           pattern: '*.js',
           initialDir: PluginHost.instance.pluginsDir,
         );
@@ -595,7 +595,7 @@ class _PluginsPageState extends State<PluginsPage> {
             Row(
               children: [
                 Expanded(
-                  child: Text('一次检查全部已装插件（$channel渠道）',
+                  child: Text('一次检查全部已装插件 · $channel渠道',
                       style: TextStyle(
                           fontSize: 13, color: scheme.onSurfaceVariant)),
                 ),
@@ -651,7 +651,7 @@ class _PluginsPageState extends State<PluginsPage> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.download_rounded, size: 18),
-                  label: Text('全部更新（${summary.updates.length}）'),
+                  label: Text('全部更新 · ${summary.updates.length}'),
                 ),
               ],
             ],
@@ -712,12 +712,23 @@ class _PluginsPageState extends State<PluginsPage> {
           if (m.description.isNotEmpty) ...[
             const SizedBox(height: 6),
             Padding(
-              padding: const EdgeInsets.only(left: 30),
-              child: Text(m.description,
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: scheme.onSurfaceVariant,
-                      height: 1.45)),
+              padding: const EdgeInsets.only(left: 30, right: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _showPluginDetails(context, e),
+                child: Tooltip(
+                  message: '查看插件详情',
+                  child: Text(
+                    m.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: scheme.onSurfaceVariant,
+                        height: 1.45),
+                  ),
+                ),
+              ),
             ),
           ],
           if (m.capabilities.isNotEmpty) ...[
@@ -811,6 +822,37 @@ class _PluginsPageState extends State<PluginsPage> {
                     style: TextStyle(fontSize: 13, color: scheme.error)),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showPluginDetails(
+      BuildContext context, PluginEntry e) async {
+    final m = e.manifest;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(m.name),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('版本 ${m.version}',
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+              const SizedBox(height: 12),
+              Text(m.description.isEmpty ? '暂无插件说明' : m.description),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('知道了'),
           ),
         ],
       ),

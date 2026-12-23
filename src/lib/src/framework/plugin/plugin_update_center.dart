@@ -82,7 +82,7 @@ class PluginUpdateOutcome {
 }
 
 /// 「全部更新」的结果文案：
-/// `已更新 N 个插件：插件名 → v新版本、…`，失败项另起一句 `更新失败：…（已保持原版）`。
+/// `已更新 N 个插件：插件名 → v新版本、…`，失败项另起一句 `更新失败：… · 已保持原版`。
 String summarizePluginUpdateOutcomes(List<PluginUpdateOutcome> outcomes) {
   if (outcomes.isEmpty) return '没有可更新的插件';
   final ok = [for (final o in outcomes) if (o.ok) o];
@@ -93,7 +93,7 @@ String summarizePluginUpdateOutcomes(List<PluginUpdateOutcome> outcomes) {
         '${ok.map((o) => '${o.name} → v${o.toVersion}').join('、')}');
   }
   if (failed.isNotEmpty) {
-    parts.add('更新失败：${failed.join('、')}（已保持原版）');
+    parts.add('更新失败：${failed.join('、')} · 已保持原版');
   }
   return parts.join('；');
 }
