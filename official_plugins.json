@@ -24,6 +24,12 @@
       "name": "酷狗音乐",
       "repo": "ciaotanjiajun/Music-Plugin-Kugou",
       "asset": "kugou.js"
+    },
+    {
+      "id": "ytmusic",
+      "name": "YouTube Music",
+      "repo": "ciaotanjiajun/Music-Plugin-YouTubeMusic",
+      "asset": "ytmusic.js"
     }
   ]
 }
