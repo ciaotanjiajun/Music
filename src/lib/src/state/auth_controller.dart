@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../framework/source/source_exception.dart';
+import '../services/saved_cookie_store.dart';
 import 'auth_phase.dart';
 import 'mv_availability.dart';
 
@@ -86,10 +87,99 @@ class AuthController extends ChangeNotifier {
         error = null;
         _clearMvCacheIfNetease();
         notifyListeners();
+        await _saveCookieAfterLogin(a);
         return true;
       }
     } catch (_) {}
     return false;
+  }
+
+  /// 登录成功后自动向插件导出 Cookie 并按当前音源保存；失败静默，不阻塞登录。
+  /// 日志与状态中绝不输出完整 Cookie。
+  Future<void> _saveCookieAfterLogin(SourceAccount account) async {
+    if (api is! CookieAuthSource) return;
+    final source = api as CookieAuthSource;
+    try {
+      final cookie = (await source.exportCookie()).trim();
+      if (cookie.isEmpty) return;
+      final accountId = account.userId != 0
+          ? '${account.userId}'
+          : (account.nickname.isNotEmpty
+              ? account.nickname
+              : '${profile?.userId ?? ''}');
+      await SavedCookieStore.save(SavedCookie(
+        sourceId: api.id,
+        accountId: accountId,
+        nickname: account.nickname.isNotEmpty
+            ? account.nickname
+            : (profile?.nickname ?? ''),
+        cookie: cookie,
+        savedAt: DateTime.now(),
+      ));
+    } catch (_) {
+      // 旧插件不支持 auth.cookie.export 或导出失败：不影响已完成的登录。
+    }
+  }
+
+  /// 主动导出当前登录账号完整 Cookie；失败抛可读 [SourceException]。
+  Future<String> exportCookie() async {
+    if (api is! CookieAuthSource) {
+      throw const SourceException('当前插件不支持导出 Cookie');
+    }
+    final source = api as CookieAuthSource;
+    try {
+      final cookie = (await source.exportCookie()).trim();
+      if (cookie.isEmpty) {
+        throw const SourceException('当前未登录，无法导出 Cookie');
+      }
+      return cookie;
+    } on SourceException catch (e) {
+      throw SourceException(redactCookieText(e.message));
+    } catch (e) {
+      throw SourceException(redactCookieText('导出 Cookie 失败：$e'));
+    }
+  }
+
+  /// 账号页「保存当前账号 Cookie」：导出并覆盖保存到 [SavedCookieStore]。
+  Future<bool> saveCurrentAccountCookie() async {
+    error = null;
+    try {
+      var account = profile == null
+          ? await api.account()
+          : SourceAccount(
+              loggedIn: true,
+              userId: profile!.userId,
+              nickname: profile!.nickname,
+              avatarUrl: profile!.avatarUrl,
+              vip: profile!.vipType > 0,
+            );
+      if (!account.loggedIn) {
+        throw const SourceException('当前未登录，无法导出 Cookie');
+      }
+      final cookie = await exportCookie();
+      final accountId = account.userId != 0
+          ? '${account.userId}'
+          : (account.nickname.isNotEmpty ? account.nickname : '${profile?.userId ?? ''}');
+      await SavedCookieStore.save(SavedCookie(
+        sourceId: api.id,
+        accountId: accountId,
+        nickname: account.nickname.isNotEmpty
+            ? account.nickname
+            : (profile?.nickname ?? ''),
+        cookie: cookie,
+        savedAt: DateTime.now(),
+      ));
+      notifyListeners();
+      return true;
+    } on SourceException catch (e) {
+      error = redactCookieText(e.message);
+      notifyListeners();
+      return false;
+    } catch (e) {
+      error = redactCookieText('保存 Cookie 失败：$e');
+      notifyListeners();
+      return false;
+    }
   }
 
   /// 二维码登录成功后刷新账号资料。
@@ -162,15 +252,14 @@ class AuthController extends ChangeNotifier {
       await api.loginWithCookie(raw);
       final ok = await _afterLogin();
       if (!ok) {
-        final field = api.id == 'bilibili' ? 'SESSDATA' : 'MUSIC_U';
-        error = '$field 无效或已过期，请重新填写';
+        error = 'Cookie 无效或已过期，请重新填写';
       }
       return ok;
     } on SourceException catch (e) {
-      error = e.message;
+      error = redactCookieText(e.message, rawCookie: raw);
       return false;
     } catch (e) {
-      error = '登录失败：$e';
+      error = redactCookieText('登录失败：$e', rawCookie: raw);
       return false;
     } finally {
       loading = false;

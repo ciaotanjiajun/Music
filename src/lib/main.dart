@@ -131,7 +131,7 @@ Future<void> main(List<String> args) async {
   await AppSettings.instance.load(); // 必须等设置加载完，否则悬浮窗等开关读到默认值。
   // 统一在线源门面：始终转发给当前就绪的插件；没有插件时仅隐藏在线入口，
   // 本地播放器完全不受影响。插件在运行期安装/启用/卸载无需重启主程序。
-  final source = HostMusicSource(() => host.active);
+  final MusicSource source = HostMusicSource(() => host.active);
   SourceHub.instance.install(source);
   SourceHub.instance.setOnline(host.active != null);
   CoverResolver.instance.attach(source);

@@ -37,11 +37,58 @@ List<Playlist> _playlists(Object? raw) {
   return out;
 }
 
+/// 没有传入任何请求头时使用的浏览器 UA。
+const String kDefaultProbeUserAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+
+/// 按歌曲流的完整请求头探测地址；保留 1500ms 超时并返回可区分状态码的结果。
+///
+/// 请求头中的 Referer / User-Agent / Cookie 等原样透传；仅当 [headers] 为空时
+/// 才补默认 UA。探测用的 `Range` 若插件未提供则补 `bytes=0-1023`。
+Future<StreamProbeResult> probeStreamWithHeaders(
+  String url, {
+  Map<String, String> headers = const {},
+}) async {
+  final Uri uri;
+  try {
+    uri = Uri.parse(url);
+  } catch (_) {
+    return StreamProbeResult.invalidUrl;
+  }
+  if (!uri.hasScheme || uri.host.isEmpty) {
+    return StreamProbeResult.invalidUrl;
+  }
+  final reqHeaders = <String, String>{};
+  headers.forEach((key, value) {
+    final k = key.trim();
+    if (k.isEmpty || value.isEmpty) return;
+    reqHeaders[k] = value;
+  });
+  final hasRange =
+      reqHeaders.keys.any((k) => k.toLowerCase() == 'range');
+  if (!hasRange) reqHeaders['Range'] = 'bytes=0-1023';
+  if (headers.isEmpty) {
+    reqHeaders['User-Agent'] = kDefaultProbeUserAgent;
+  }
+  try {
+    final resp = await http
+        .get(uri, headers: reqHeaders)
+        .timeout(const Duration(milliseconds: 1500));
+    final ok = resp.statusCode == 200 || resp.statusCode == 206;
+    return StreamProbeResult(ok: ok, statusCode: resp.statusCode);
+  } on TimeoutException {
+    return StreamProbeResult.timeout;
+  } catch (_) {
+    return StreamProbeResult.network;
+  }
+}
+
 /// 一个已启动插件进程对 [MusicSource] 的实现。
 ///
 /// 只认识 `docs/PLUGIN_PROTOCOL.md` 定义的通用协议与领域模型，
 /// 不包含任何具体音乐源的接口路径、响应字段或加密逻辑——那些全在插件里。
-class PluginMusicSource implements MusicSource {
+class PluginMusicSource implements MusicSource, CookieAuthSource {
   PluginMusicSource({
     required this.manifestId,
     required this.displayName,
@@ -173,22 +220,11 @@ class PluginMusicSource implements MusicSource {
   }
 
   @override
-  Future<bool> probeStream(String url) async {
-    try {
-      final resp = await http.get(
-        Uri.parse(url),
-        headers: const {
-          'Range': 'bytes=0-1023',
-          'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                  '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-        },
-      ).timeout(const Duration(milliseconds: 1500));
-      return resp.statusCode == 200 || resp.statusCode == 206;
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<StreamProbeResult> probeStream(
+    String url, {
+    Map<String, String> headers = const {},
+  }) =>
+      probeStreamWithHeaders(url, headers: headers);
 
   @override
   Future<SourceLyric> lyric(int id, {bool withRomaji = false}) async {
@@ -464,6 +500,26 @@ class PluginMusicSource implements MusicSource {
           ? SourceAccount.fromJson(_asMap(r['account']))
           : null,
     );
+  }
+
+  @override
+  Future<CookieHelp?> cookieHelp() async {
+    try {
+      return CookieHelp.tryParse(await _call('auth.cookie.help'));
+    } catch (_) {
+      // 旧插件未实现或调用失败：由界面回退到通用 Cookie 提示。
+      return null;
+    }
+  }
+
+  @override
+  Future<String> exportCookie() async {
+    final r = _asMap(await _call('auth.cookie.export'));
+    final cookie = (r['cookie'] ?? '').toString().trim();
+    if (cookie.isEmpty) {
+      throw const SourceException('当前未登录，无法导出 Cookie');
+    }
+    return cookie;
   }
 
   @override

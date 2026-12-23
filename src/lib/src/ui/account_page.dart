@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'source_image.dart';
 import '../framework/source/music_source.dart';
+import '../framework/source/source_exception.dart';
 import '../models/models.dart';
+import '../services/saved_cookie_store.dart';
 import '../state/auth_controller.dart';
 import '../utils/region_codes.dart';
 import 'follows_page.dart';
@@ -22,12 +25,21 @@ class AccountPage extends StatefulWidget {
 class _AccountPageState extends State<AccountPage> {
   SourceUserInfo? _detail;
   SourceUserLevel? _level;
+  SavedCookie? _savedCookie;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
+    _savedCookie = SavedCookieStore.load(context.read<MusicSource>().id);
     _load();
+  }
+
+  void _reloadSavedCookie() {
+    if (!mounted) return;
+    setState(() {
+      _savedCookie = SavedCookieStore.load(context.read<MusicSource>().id);
+    });
   }
 
   Future<void> _load() async {
@@ -306,6 +318,8 @@ class _AccountPageState extends State<AccountPage> {
                         _recentGrid(recent,
                             columns: constraints.maxWidth >= 560 ? 3 : 2),
                     ],
+                    const SizedBox(height: 20),
+                    _cookieCard(auth),
                     const SizedBox(height: 16),
                     OutlinedButton.icon(
                       onPressed: _confirmLogout,
@@ -425,14 +439,157 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
+  Widget _cookieCard(AuthController auth) {
+    final saved = _savedCookie;
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.key_rounded, size: 20),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text('已保存账号 Cookie',
+                      style: TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w800)),
+                ),
+                if (saved != null)
+                  Text(
+                    saved.nickname.isEmpty
+                        ? '已保存'
+                        : '已保存 · ${saved.nickname}',
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (saved == null)
+              Text(
+                '尚未保存 Cookie | 登录成功后会自动保存当前账号 Cookie',
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
+              )
+            else ...[
+              Text(
+                maskCookie(saved.cookie),
+                key: const ValueKey('saved-cookie-masked'),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.4),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '保存时间：${formatSavedCookieTime(saved.savedAt)}',
+                key: const ValueKey('saved-cookie-time'),
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey('save-current-cookie'),
+                  onPressed: auth.loading
+                      ? null
+                      : () => _saveCurrentCookie(auth),
+                  icon: const Icon(Icons.save_alt_rounded, size: 18),
+                  label: const Text('保存当前账号 Cookie'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('export-cookie'),
+                  onPressed: auth.loading
+                      ? null
+                      : () => _exportCookie(auth),
+                  icon: const Icon(Icons.ios_share_rounded, size: 18),
+                  label: const Text('导出 Cookie'),
+                ),
+                if (saved != null) ...[
+                  OutlinedButton.icon(
+                    key: const ValueKey('copy-saved-cookie'),
+                    onPressed: () => _copyCookie(saved.cookie),
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    label: const Text('复制完整 Cookie'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('clear-saved-cookie'),
+                    onPressed: () => _clearSavedCookie(auth),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: const Text('清除已保存 Cookie'),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveCurrentCookie(AuthController auth) async {
+    final ok = await auth.saveCurrentAccountCookie();
+    if (!mounted) return;
+    _reloadSavedCookie();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok ? '已保存当前账号 Cookie' : (auth.error ?? '保存 Cookie 失败')),
+    ));
+  }
+
+  Future<void> _exportCookie(AuthController auth) async {
+    try {
+      final cookie = await auth.exportCookie();
+      if (!mounted) return;
+      await _copyCookie(cookie);
+    } on SourceException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(redactCookieText(e.message))));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(redactCookieText('导出 Cookie 失败：$e'))));
+    }
+  }
+
+  Future<void> _copyCookie(String cookie) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: cookie));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已复制完整 Cookie')));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('复制失败，请重试')));
+    }
+  }
+
+  Future<void> _clearSavedCookie(AuthController auth) async {
+    await SavedCookieStore.clear(auth.api.id);
+    _reloadSavedCookie();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('已清除已保存 Cookie')));
+  }
+
   void _confirmLogout() {
     final auth = context.read<AuthController>();
     final profile = auth.profile;
+    final hasSavedCookie = SavedCookieStore.load(auth.api.id) != null;
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('退出登录'),
-        content: Text('确定退出「${profile?.nickname ?? ''}」吗？'),
+        content: Text(hasSavedCookie
+            ? '确定退出「${profile?.nickname ?? ''}」吗？\n已保存的 Cookie 仍会保留，需要时可在账号页清除。'
+            : '确定退出「${profile?.nickname ?? ''}」吗？'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('取消')),

@@ -1,6 +1,6 @@
 # 音乐 · JS 在线源插件协议 v1
 
-主程序是本地播放器；在线音乐能力全部由可安装、可开关的 **JavaScript 插件** 提供。主程序内置 QuickJS（`quickjs_engine`）运行时，同一份 `.js` 脚本在 Windows / Android 上直接运行，不依赖 exe、zip 或平台专属二进制。
+主程序是本地播放器；在线音乐能力全部由可安装、可开关的 **JavaScript 插件** 提供。主程序内置 QuickJS（`quickjs_engine`）运行时，同一份 `.js` 脚本在 Windows / Android / Linux 三平台上直接运行，不依赖 exe、zip 或平台专属二进制。
 
 ## 1. 插件形态
 
@@ -26,7 +26,7 @@ module.exports = {
 - 入口固定导出 `module.exports.dispatch(method, params)`，异步结果直接 return / await。
 - 插件间互相隔离：每个已启用插件拥有独立 QuickJS 实例与 64 MB 内存上限。
 
-## 2. 安装与数据布局（一个源一个文件夹，Windows / Android 同构）
+## 2. 安装与数据布局（一个源一个文件夹，三平台同构）
 
 ```text
 仓库源码：独立插件仓库（Music-Plugin-Netease）内 plugins/netease/plugin.js   每个在线源单独一个仓库（与主程序仓库分离）
@@ -60,21 +60,30 @@ await musicHost.request({ url, method, headers, body })
 ## 4. RPC 方法（网易云插件实现集合）
 
 - 握手：`handshake` → `{ protocol: 1, plugin, version }`
-- 账号：`auth.state` / `auth.account` / `auth.qr.create` / `auth.qr.poll` / `auth.login.cookie` / `auth.login.phone` / `auth.sms.send` / `auth.login.sms` / `auth.logout` / `user.detail` / `user.level` / `user.follows` / `user.subscribedArtists` / `user.subscribedAlbums`
+- 账号：`auth.state` / `auth.account` / `auth.qr.create` / `auth.qr.poll` / `auth.login.cookie` / `auth.cookie.help` / `auth.cookie.export` / `auth.login.phone` / `auth.sms.send` / `auth.login.sms` / `auth.logout` / `user.detail` / `user.level` / `user.follows` / `user.subscribedArtists` / `user.subscribedAlbums`
+  - `auth.cookie.help`：无入参，返回 `{ mode: "single" | "multi", fields: [...], summary, steps, placeholder }`。`mode` 为 `single` 表示单字段即可登录，`multi` 表示必须粘贴整串 Cookie；`fields` 为必须包含的字段名列表；`summary` 显示在 Cookie 页签顶部提示；`steps` 为获取方法，字符串或字符串数组均可；`placeholder` 为输入框占位文案。旧插件未实现或调用失败时，宿主回退为「请粘贴完整 Cookie，必须包含登录凭证字段」。
+  - Cookie 获取说明中的浏览器开发者工具界面名称必须中英文同时标注，格式为「中文 / English」，不使用圆括号，至少覆盖：网络 / Network、文档 / Doc、标头 / Headers、请求标头 / Request Headers、应用 / Application、复制 / Copy。说明文案不得写死其它音源的字段名；各音源按自身登录凭据返回字段与步骤。
+  - `auth.cookie.export`：无入参；已登录返回 `{ "cookie": "完整 Cookie 字符串" }`，未登录抛出可读错误「当前未登录，无法导出 Cookie」。宿主仅在登录成功后自动调用并按音源保存到本地，账号页提供脱敏展示、复制完整 Cookie 与清除入口；退出登录不清除已保存 Cookie。插件与宿主均禁止把完整 Cookie 写入日志或上传到任何远端，错误提示也不得回显完整 Cookie。
+  - Cookie 输入框必须支持粘贴多行完整字符串，宿主只清理首尾空白，不截断内部内容。
 - 曲目：`search.tracks` / `search.artists` / `search.users` / `track.detail` / `stream.resolve` / `lyric.get` / `mv.detail`
   - Track 可携带 `mvId`（0 表示无 MV）；`mv.detail` 入参 `{id}`，返回 `{id,name,artistName,artistId,coverUrl,durationMs,playCount,publishTime,url,urls,headers}`，其中 `url` 为可直接播放的 mp4 直链。
   - `mv.detail` 的 `headers`（可选，`{ "<name>": "<value>" }`）：拉取视频流需要附带的 HTTP 请求头，如 B 站 CDN 需要的 `Referer`（视频页地址）与 `User-Agent`。宿主打开 MV 时原样带给视频请求：Android 由原生全屏播放器（MediaPlayer）携带，桌面端由宿主本机回环转发代理补上后再交给系统播放器；没有特殊要求时可省略或返回 `{}`。
   - `lyric.get` 入参 `{id, withRomaji}`，返回 `{lrc, translated, romaji, yrc, ytlrc, yromalrc, message}`。`lrc` / `translated` / `romaji` 与旧版一致：行级原文（`[mm:ss.xx]`）、行级译文、行级罗马音，`withRomaji` 仅控制 `romaji`（传 `false` 时为空串，用于避开罗马音较慢的首包）。`yrc` / `ytlrc` / `yromalrc` 为逐字歌词（网易云 YRC）原文、逐字译文、逐字罗马音，直接透传在线源字符串：在线源没有逐字歌词（或没有对应译文 / 罗马音）时明确返回空字符串 `''`，宿主据此回退按行时长线性进度。`yrc` 每行格式为 `[行开始毫秒,行时长毫秒](字开始毫秒,字时长毫秒,0)字…`，字时间戳为绝对毫秒（与行开始同一基准，最后一个字的结束时间等于行开始+行时长），可直接用于卡拉OK按字/词高亮；词曲编等署名信息行的行时长与字时长为 0 且不逐字切分。`ytlrc` / `yromalrc` 为与 `yrc` 歌词行时间对齐的行级文本（`[mm:ss.xxx]`），不随 `withRomaji` 变化。`message`（可选）是歌词为空时给用户看的可读原因，例如「字幕需要登录后查看」「该视频没有字幕」；`lrc` 为空时宿主在播放页歌词区显示该 `message`（缺省时回退通用空态文案），有歌词时忽略。
+  - 宿主歌词加载：`lyric.get` 为空时宿主优先显示插件返回的 `message`，空才回退通用文案；播放页歌词空态与失败态提供「重试歌词」按钮并复用当前歌曲的歌词加载流程，重试期间禁用按钮避免重复请求。
   - 插件 `@capabilities` 需包含 `mv`。
 - 歌单：`playlist.get` / `playlist.hot` / `playlist.tracks` / `playlist.create` / `playlist.subscribe` / `playlist.update` / `playlist.delete` / `playlist.reorder` / `playlist.likedIds` / `recommend.playlists`
-- 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`；其中 `recommend.fm` 仅当 `@capabilities` 包含 `fm` 时由宿主展示入口，不伪造该能力的源不要声明 `fm`。
+- 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`。
+  - `recommend.daily`：只有 `@capabilities` 声明 `recommend.daily` 时宿主才请求并显示每日推荐卡；未声明时不请求、不渲染卡片、不显示每日推荐错误。
+  - `recommend.fm`：声明 `fm` 时宿主显示「私人FM」快捷入口；声明 `fm.public` 时显示「FM推荐」快捷入口；两者都未声明时不显示对应入口，也不占位。不伪造该能力的源不要声明 `fm` 或 `fm.public`。
   - `recommend.public`：声明后，即使插件同时带 `auth` 能力，宿主也允许未登录直接加载 `recommend.daily`（如哔哩哔哩公开首页推荐）；未声明时带 `auth` 的源默认在登录后才加载每日推荐。
-- 账号能力细项：`auth` 表示账号入口与账号体系；可选再声明 `auth.qr` / `auth.sms` / `auth.cookie` 精确控制登录页展示的登录方式（例如哔哩哔哩只声明 `auth.qr,auth.cookie`，登录页只显示「扫码 / Cookie」）。只声明 `auth` 的旧插件仍按「扫码 / 验证码 / Cookie」三页签展示。
+- 账号能力细项：`auth` 表示账号入口与账号体系；可选再声明 `auth.qr` / `auth.sms` / `auth.password` / `auth.cookie` 精确控制登录页展示的登录方式（例如哔哩哔哩只声明 `auth.qr,auth.cookie`，登录页只显示「扫码 / Cookie」）。只声明 `auth` 的旧插件仍按「扫码 / 验证码 / Cookie」三页签展示；`auth.password` 对应账号密码表单并调用 `auth.login.phone`。
 - 多插件账号隔离：每个就绪插件各自持有一个独立 `AuthController`，顶部账号头像、侧栏账号卡、登录页、账号页与发现页都绑定当前插件的控制器；不得把全局第一个就绪插件（通常网易云）的登录态套用到其它插件页面。
 - 艺人 / 专辑 / 评论：`artist.detail` / `artist.songs` / `album.detail` / `comments.get` / `comments.add`
 - 播客：`podcast.recommend` / `podcast.episodes` / `search.podcastShows` / `podcast.detail`
 
 请求参数与返回值遵循 `PluginMusicSource` 的 DTO；`search.tracks` 返回 `{ items, total, limit, offset }`，`stream.resolve` 返回 `{ "<id>": { url, headers } }`，`comments.add` 接收 `{ id, content }`（需已登录，失败时抛出带可读文案的错误）。
+
+宿主对播放地址做探测时使用歌曲流返回的完整 `headers`，包含 `Referer`、`User-Agent`、`Cookie` 等；只有没有任何请求头时才使用默认 UA，探测保留 1500ms 超时并区分 HTTP 状态码、超时与网络错误。
 
 ## 5. 运行与验证
 

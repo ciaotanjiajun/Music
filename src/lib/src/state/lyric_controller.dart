@@ -24,6 +24,9 @@ class LyricController extends ChangeNotifier {
   int songId = -1;
   int index = -1;
   bool loading = false;
+
+  /// 当前是否处于用户点击「重试歌词」触发的加载中；界面据此禁用按钮防重复请求。
+  bool retrying = false;
   String? error;
 
   /// 插件在歌词为空时给出的原因（`lyric.get` 的 `message`，如「字幕需要登录后查看」
@@ -289,6 +292,8 @@ class LyricController extends ChangeNotifier {
         index = -1;
         offsetMs = 0;
         message = '';
+        loading = false;
+        retrying = false;
         _romajiLoadedFor = null;
         _romajiLoadingFor = null;
         notifyListeners();
@@ -303,9 +308,19 @@ class LyricController extends ChangeNotifier {
     }
   }
 
-  Future<void> _load(Song song) async {
+  /// 重新加载当前歌曲歌词，供空态/失败态的「重试歌词」按钮调用。
+  /// 已有加载请求进行中时直接忽略，避免重复请求。
+  Future<void> retryLyric() async {
+    if (loading || retrying) return;
+    final song = current;
+    if (song == null) return;
+    await _load(song, isRetry: true);
+  }
+
+  Future<void> _load(Song song, {bool isRetry = false}) async {
     songId = song.id;
     loading = true;
+    retrying = isRetry;
     error = null;
     message = '';
     lines = [];
@@ -349,7 +364,10 @@ class LyricController extends ChangeNotifier {
     } catch (e) {
       error = '歌词加载失败';
     }
-    if (songId != song.id) return; // 已经切到别的歌
+    if (songId != song.id) {
+      retrying = false;
+      return; // 已经切到别的歌
+    }
     message = lyricMessage;
     lines = LrcParser.parseLyrics(
       lrc: lrc,
@@ -363,6 +381,7 @@ class LyricController extends ChangeNotifier {
     // 不编造时间戳——假时间轴会让逐句高亮乱跳，比不显示更糟。
     if (lines.isEmpty) plain = lrc.trim();
     loading = false;
+    retrying = false;
     notifyListeners();
     _pushFloat();
     if (song.filePath == null &&

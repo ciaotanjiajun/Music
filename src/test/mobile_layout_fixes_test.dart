@@ -185,7 +185,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Cookie 登录明确提示填写 MUSIC_U 值', (tester) async {
+  testWidgets('Cookie 登录旧插件回退通用说明，不再写死 MUSIC_U', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final auth = AuthController(_FakeSource());
@@ -199,9 +199,12 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.textContaining('MUSIC_U'), findsNWidgets(4));
-    expect(find.text('MUSIC_U 值 / 整串 Cookie'), findsOneWidget);
-    expect(find.text('粘贴 Cookie 中的 MUSIC_U 值'), findsOneWidget);
+    expect(find.textContaining('MUSIC_U'), findsNothing);
+    expect(find.text('请粘贴完整 Cookie，必须包含登录凭证字段'), findsOneWidget);
+    expect(find.textContaining('网络 / Network'), findsOneWidget);
+    final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('cookie-input')));
+    expect(field.decoration?.hintText, '粘贴完整 Cookie');
     expect(tester.takeException(), isNull);
   });
 

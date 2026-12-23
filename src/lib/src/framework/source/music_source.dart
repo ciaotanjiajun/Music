@@ -53,6 +53,111 @@ class SourceStream {
       );
 }
 
+/// 播放地址探测结果。
+///
+/// 不再用单个 bool 表示失败原因：界面/诊断需要区分 HTTP 403、404、206、
+/// 超时与网络异常，[statusCode] 有值时可直接按状态码判断。
+class StreamProbeResult {
+  const StreamProbeResult({
+    required this.ok,
+    this.statusCode,
+    this.error,
+  });
+
+  final bool ok;
+  final int? statusCode;
+
+  /// 非 HTTP 失败原因：`timeout` / `network` / `invalidUrl`；HTTP 失败时为空。
+  final String? error;
+
+  bool get timedOut => error == 'timeout';
+
+  /// 可读诊断文案，不包含任何 Cookie 等敏感请求头。
+  String get description {
+    if (ok) return statusCode == null ? '可播放' : 'HTTP $statusCode';
+    if (statusCode != null) return 'HTTP $statusCode';
+    return switch (error) {
+      'timeout' => '请求超时',
+      'invalidUrl' => '地址无效',
+      'network' => '网络错误',
+      _ => '探测失败',
+    };
+  }
+
+  static const StreamProbeResult timeout =
+      StreamProbeResult(ok: false, error: 'timeout');
+  static const StreamProbeResult network =
+      StreamProbeResult(ok: false, error: 'network');
+  static const StreamProbeResult invalidUrl =
+      StreamProbeResult(ok: false, error: 'invalidUrl');
+}
+
+/// `auth.cookie.help` 返回的 Cookie 获取说明。
+///
+/// 各音源字段名与获取路径由插件定义，主程序不再写死 `MUSIC_U` 等字段。
+class CookieHelp {
+  const CookieHelp({
+    this.mode = 'single',
+    this.fields = const [],
+    this.summary = '',
+    this.steps = '',
+    this.placeholder = '',
+  });
+
+  /// `single` 单字段即可，`multi` 必须粘贴整串 Cookie。
+  final String mode;
+  final List<String> fields;
+  final String summary;
+  final String steps;
+  final String placeholder;
+
+  bool get isMulti => mode == 'multi';
+
+  static CookieHelp? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    final json = Map<String, dynamic>.from(raw);
+    final rawSteps = json['steps'];
+    final steps = rawSteps is List
+        ? rawSteps
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .join('\n')
+        : (rawSteps ?? '').toString().trim();
+    final fields = <String>[];
+    if (json['fields'] is List) {
+      for (final e in json['fields'] as List) {
+        final value = e.toString().trim();
+        if (value.isNotEmpty) fields.add(value);
+      }
+    }
+    final help = CookieHelp(
+      mode: json['mode'] == 'multi' ? 'multi' : 'single',
+      fields: List.unmodifiable(fields),
+      summary: (json['summary'] ?? '').toString().trim(),
+      steps: steps,
+      placeholder: (json['placeholder'] ?? '').toString().trim(),
+    );
+    if (help.summary.isEmpty &&
+        help.steps.isEmpty &&
+        help.placeholder.isEmpty &&
+        help.fields.isEmpty) {
+      return null;
+    }
+    return help;
+  }
+}
+
+/// 旧插件可只实现 [MusicSource]；声明并实现 `auth.cookie.help/export` 的
+/// 源额外实现本接口，主程序按 `api is CookieAuthSource` 探测，避免破坏旧源。
+abstract class CookieAuthSource {
+  /// 返回 null 表示插件不支持或未给出有效说明，界面使用通用回退文案。
+  Future<CookieHelp?> cookieHelp();
+
+  /// 已登录返回完整 Cookie 字符串；未登录抛 [SourceException]。
+  /// 任何日志、错误提示都不得输出完整 Cookie。
+  Future<String> exportCookie();
+}
+
 /// 二维码登录会话：key 用于轮询，url 生成二维码内容。
 class QrSession {
   const QrSession({required this.key, required this.url});
@@ -541,8 +646,12 @@ abstract interface class MusicSource {
   /// 批量取播放流（地址 + 请求头）；取不到的 id 不出现在结果里。
   Future<Map<int, SourceStream>> songUrls(List<int> ids, {int br = 320000});
 
-  /// 探测播放地址是否可拉流。
-  Future<bool> probeStream(String url);
+  /// 探测播放地址是否可拉流；[headers] 应传入 `stream.resolve` 返回的完整
+  /// 请求头（Referer / User-Agent / Cookie 等），没有请求头时才使用默认 UA。
+  Future<StreamProbeResult> probeStream(
+    String url, {
+    Map<String, String> headers = const {},
+  });
 
   /// 歌词（原文 + 译文）；[withRomaji] 为 true 时再按需拉取罗马音。
   Future<SourceLyric> lyric(int id, {bool withRomaji = false});

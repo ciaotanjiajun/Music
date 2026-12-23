@@ -42,14 +42,17 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       _error = null;
     });
     final api = context.read<MusicSource>();
+    final canDaily = api.supports('recommend.daily');
     final supportsAuth = api.supports('auth');
-    final dailyNeedsLogin = supportsAuth && !api.supports('recommend.public');
+    final dailyNeedsLogin =
+        canDaily && supportsAuth && !api.supports('recommend.public');
     final loggedIn = supportsAuth && context.read<AuthController>().isLoggedIn;
     const requestTimeout = Duration(seconds: 15);
     // 每日推荐与推荐 / 热门歌单并行请求，首屏不再串行等两组网络。
-    // 声明 recommend.public 的源（如哔哩哔哩）无需登录也能拉公开推荐；
-    // 其它带账号能力的源保持登录后加载每日推荐。
+    // 只有插件声明 recommend.daily 才请求并渲染每日推荐，避免不具备该能力的源
+    // 发无效请求或显示每日推荐错误。
     Future<List<Song>> loadDaily() async {
+      if (!canDaily) return const [];
       if (dailyNeedsLogin && !loggedIn) return const [];
       try {
         return await api.dailySongs().timeout(requestTimeout);
@@ -74,12 +77,12 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final recommendFuture = loadRecommend();
     _daily = await dailyFuture;
     _recommend = await recommendFuture;
-    _dailyLoadedForLogin = !dailyNeedsLogin || loggedIn;
+    _dailyLoadedForLogin = !canDaily || !dailyNeedsLogin || loggedIn;
     if (mounted) setState(() => _loading = false);
   }
 
-  /// 私人FM：连拉几批攒成队列播完一批自动续（每批约 3 首）。
-  Future<void> _playFm() async {
+  /// 私人FM / FM推荐：连拉几批攒成队列播完一批自动续，每批约 3 首。
+  Future<void> _playFm({String label = '私人FM'}) async {
     final api = context.read<MusicSource>();
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -90,10 +93,10 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
           if (s.id != 0 && seen.add(s.id)) songs.add(s);
         }
       }
-      if (songs.isEmpty) throw Exception('私人FM暂时没有歌');
+      if (songs.isEmpty) throw Exception('$label暂时没有歌');
       if (mounted) context.read<PlayerController>().playQueue(songs, 0);
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('私人FM加载失败：$e')));
+      messenger.showSnackBar(SnackBar(content: Text('$label加载失败：$e')));
     }
   }
 
@@ -147,13 +150,17 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final auth = context.watch<AuthController>();
     final source = context.read<MusicSource>();
     final supportsAuth = source.supports('auth');
+    final canDaily = source.supports('recommend.daily');
     final dailyNeedsLogin =
-        supportsAuth && !source.supports('recommend.public');
+        canDaily && supportsAuth && !source.supports('recommend.public');
     final showFm = source.supports('fm');
+    final showFmPublic = source.supports('fm.public');
     final showCharts = source.supports('chart');
     final loggedIn = supportsAuth && auth.isLoggedIn;
     final phase = auth.phase;
-    if (dailyNeedsLogin && !loggedIn) {
+    if (!canDaily) {
+      _dailyLoadedForLogin = true;
+    } else if (dailyNeedsLogin && !loggedIn) {
       // 退出登录后允许下次登录重新加载每日推荐。
       _dailyLoadedForLogin = false;
     } else if (dailyNeedsLogin &&
@@ -176,74 +183,79 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       child: ListView(
         padding: EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
         children: [
-          // 每日推荐主视觉卡（MD3 tonal 卡）
-          Card(
-            elevation: 0,
-            margin: EdgeInsets.zero,
-            color: scheme.primaryContainer,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: scheme.primary,
-                      shape: BoxShape.circle,
+          // 每日推荐主视觉卡：仅插件声明 recommend.daily 时渲染
+          if (canDaily)
+            Card(
+              elevation: 0,
+              margin: EdgeInsets.zero,
+              color: scheme.primaryContainer,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.wb_sunny_outlined,
+                          size: 26, color: scheme.onPrimary),
                     ),
-                    child: Icon(Icons.wb_sunny_outlined,
-                        size: 26, color: scheme.onPrimary),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Text('每日推荐',
-                        style: text.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: scheme.onPrimaryContainer)),
-                  ),
-                  if (_daily.isNotEmpty)
-                    FilledButton.icon(
-                      onPressed: () =>
-                          context.read<PlayerController>().playQueue(_daily, 0),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: const Text('播放'),
-                    )
-                  else if (dailyNeedsLogin && !loggedIn)
-                    FilledButton(
-                      onPressed: () {
-                        if (authWantsRetry(phase)) {
-                          auth.retry();
-                        } else {
-                          openLoginForAuth(context, auth);
-                        }
-                      },
-                      child: Text(authWantsRetry(phase) ? '重试' : '去登录'),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Text('每日推荐',
+                          style: text.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: scheme.onPrimaryContainer)),
                     ),
-                ],
+                    if (_daily.isNotEmpty)
+                      FilledButton.icon(
+                        onPressed: () => context
+                            .read<PlayerController>()
+                            .playQueue(_daily, 0),
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: const Text('播放'),
+                      )
+                    else if (dailyNeedsLogin && !loggedIn)
+                      FilledButton(
+                        onPressed: () {
+                          if (authWantsRetry(phase)) {
+                            auth.retry();
+                          } else {
+                            openLoginForAuth(context, auth);
+                          }
+                        },
+                        child: Text(authWantsRetry(phase) ? '重试' : '去登录'),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-          if (showFm || showCharts) ...[
-            const SizedBox(height: 12),
-            // 快捷入口：按当前插件能力展示，没有私人FM / 排行榜能力的源不摆假入口。
-            Row(
-              children: [
-                if (showFm)
-                  Expanded(
-                    child: _quickTile(
+          if (showFm || showFmPublic || showCharts) ...[
+            if (canDaily) const SizedBox(height: 12),
+            // 快捷入口按插件声明能力展示，不支持的入口不占位；窄屏自动换行。
+            LayoutBuilder(
+              builder: (context, box) {
+                final tiles = <Widget>[
+                  if (showFm)
+                    _quickTile(
                       icon: Icons.radio_rounded,
                       label: '私人FM',
-                      onTap: _playFm,
+                      onTap: () => _playFm(label: '私人FM'),
                     ),
-                  ),
-                if (showFm && showCharts) const SizedBox(width: 12),
-                if (showCharts)
-                  Expanded(
-                    child: _quickTile(
+                  if (showFmPublic)
+                    _quickTile(
+                      icon: Icons.podcasts_rounded,
+                      label: 'FM推荐',
+                      onTap: () => _playFm(label: 'FM推荐'),
+                    ),
+                  if (showCharts)
+                    _quickTile(
                       icon: Icons.leaderboard_rounded,
                       label: '排行榜',
                       onTap: () => Navigator.push(
@@ -255,17 +267,28 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                                 )),
                       ),
                     ),
-                  ),
-              ],
+                ];
+                final width = tiles.length <= 1
+                    ? box.maxWidth
+                    : (box.maxWidth - 12) / 2;
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    for (final tile in tiles)
+                      SizedBox(width: width, child: tile),
+                  ],
+                );
+              },
             ),
           ],
-          if (_error != null)
+          if (canDaily && _error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(_error!,
                   style: TextStyle(fontSize: 13, color: scheme.error)),
             ),
-          if (_daily.isNotEmpty) ...[
+          if (canDaily && _daily.isNotEmpty) ...[
             const SizedBox(height: 18),
             for (var i = 0; i < _daily.length; i++)
               _dailyRow(context, _daily[i], i),

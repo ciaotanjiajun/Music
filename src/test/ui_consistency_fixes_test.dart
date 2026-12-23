@@ -61,7 +61,9 @@ class _SwipeFakeSource extends _FakeSource {
 
   @override
   bool supports(String capability) =>
-      capability == 'recommend' || capability == 'search';
+      capability == 'recommend' ||
+      capability == 'recommend.daily' ||
+      capability == 'search';
 
   @override
   Future<List<Playlist>> hotPlaylists({int limit = 30, int offset = 0}) async =>

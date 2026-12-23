@@ -32,9 +32,15 @@ Future<void> main() async {
   await expectBlocked('songUrls', () => api.songUrls([1]));
   await expectBlocked('dailySongs', () => api.dailySongs());
   await expectBlocked('account', () => api.account());
-  final probe = await api.probeStream('https://example.com/a.mp3');
-  stdout.writeln('probeStream=$probe');
-  final ok = failed && !api.hasSession && !api.supports('search') && !probe;
+  final probe = await api.probeStream(
+    'https://example.com/a.mp3',
+    headers: const {
+      'Referer': 'https://example.com/',
+      'User-Agent': 'MusicTest/1.0',
+      'Cookie': 'uin=1; qm_keyst=test',
+    });
+  stdout.writeln('probeStream=${probe.ok} ${probe.description}');
+  final ok = failed && !api.hasSession && !api.supports('search') && !probe.ok;
   stdout.writeln('RESULT ${ok ? 'OK' : 'FAIL（在线能力没有被门闸挡住）'}');
   if (!ok) exit(1);
 }

@@ -11,14 +11,14 @@ import '../../models/models.dart';
 ///
 /// 不直接依赖 `PluginHost`（只拿一个解析函数），因此本文件是纯 Dart，
 /// 可被 `tool/verify_online_gate.dart` 直接用 `dart run` 验证门闸。
-class HostMusicSource implements MusicSource {
+class HostMusicSource implements MusicSource, CookieAuthSource {
   HostMusicSource(this._resolve);
 
   final PluginMusicSource? Function() _resolve;
 
   PluginMusicSource? get _active => _resolve();
 
-  MusicSource _require() =>
+  PluginMusicSource _require() =>
       _active ?? (throw const SourceException('未安装在线源插件'));
 
   @override
@@ -68,10 +68,13 @@ class HostMusicSource implements MusicSource {
       _require().songUrls(ids, br: br);
 
   @override
-  Future<bool> probeStream(String url) async {
+  Future<StreamProbeResult> probeStream(
+    String url, {
+    Map<String, String> headers = const {},
+  }) async {
     final active = _active;
-    if (active == null) return false;
-    return active.probeStream(url);
+    if (active == null) return StreamProbeResult.network;
+    return active.probeStream(url, headers: headers);
   }
 
   @override
@@ -202,6 +205,16 @@ class HostMusicSource implements MusicSource {
 
   @override
   Future<QrPollResult> qrCheck(String key) => _require().qrCheck(key);
+
+  @override
+  Future<CookieHelp?> cookieHelp() async {
+    final active = _active;
+    if (active == null) return null;
+    return active.cookieHelp();
+  }
+
+  @override
+  Future<String> exportCookie() => _require().exportCookie();
 
   @override
   Future<void> loginWithCookie(String raw) => _require().loginWithCookie(raw);
