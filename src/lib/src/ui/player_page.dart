@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:just_audio/just_audio.dart' show ProcessingState;
 import 'source_image.dart';
 import 'package:provider/provider.dart';
 
@@ -18,6 +19,7 @@ import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
 import '../library/playback_speed.dart';
 import '../library/lyric_offset.dart';
+import '../library/lyric_playback_position.dart';
 import '../library/next_preview.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
@@ -137,9 +139,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   Ticker? _posTicker;
   PlayerController? _boundPlayer;
   StreamSubscription<Duration>? _rawPosSub;
+  StreamSubscription<Duration>? _seekSub;
   final Stopwatch _posClock = Stopwatch();
-  Duration _anchorPos = Duration.zero;
-  Duration _lastRawPos = Duration.zero;
+  final LyricPlaybackPosition _playbackPos = LyricPlaybackPosition();
+  bool _wasPlaying = false;
+  ProcessingState? _lastProcessingState;
   String? _lastSongKey;
 
   /// 手机端是否处于完整歌词视图。只直接替换底部播控以上的内容区，
@@ -169,11 +173,20 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     if (identical(player, _boundPlayer)) return;
     _boundPlayer?.removeListener(_onPlaybackStateChanged);
     _rawPosSub?.cancel();
+    _seekSub?.cancel();
     _boundPlayer = player;
+    _wasPlaying = false;
+    _lastProcessingState = null;
+    _playbackPos.reset();
     player.addListener(_onPlaybackStateChanged);
     _rawPosSub = player.positionStream.listen(_onRawPosition);
+    _seekSub = player.seekStream.listen(_onSeek);
     _onPlaybackStateChanged();
   }
+
+  bool _canExtrapolate(PlayerController player) =>
+      LyricPlaybackPosition.canExtrapolate(
+          player.playing, player.processingState);
 
   String? _songKeyOf(PlayerController player) {
     final song = player.current;
@@ -181,15 +194,31 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     return '${song.id}|${song.filePath ?? ''}';
   }
 
-  void _onRawPosition(Duration pos) {
-    final next = pos.isNegative ? Duration.zero : pos;
-    _lastRawPos = next;
-    _anchorPos = next;
+  void _onSeek(Duration target) {
+    // seek 后旧锚点立即作废，等新的真实 position 回调重新锚定，期间不按墙钟外推。
+    _playbackPos.onSeek(target);
+    _posTicker?.stop();
     _posClock
-      ..reset()
-      ..start();
-    _pos.value = next;
-    if (_boundPlayer?.playing ?? false) _ensurePosTicker();
+      ..stop()
+      ..reset();
+    _pos.value = _playbackPos.lastRaw;
+  }
+
+  void _onRawPosition(Duration pos) {
+    _playbackPos.onRaw(pos);
+    _pos.value = _playbackPos.lastRaw;
+    final player = _boundPlayer;
+    if (player != null && _canExtrapolate(player)) {
+      _posClock
+        ..reset()
+        ..start();
+      _ensurePosTicker();
+    } else {
+      _posTicker?.stop();
+      _posClock
+        ..stop()
+        ..reset();
+    }
   }
 
   void _onPlaybackStateChanged() {
@@ -198,24 +227,58 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final key = _songKeyOf(player);
     if (key != _lastSongKey) {
       _lastSongKey = key;
-      _lastRawPos = Duration.zero;
-      _anchorPos = Duration.zero;
-      _posClock.reset();
+      _playbackPos.reset();
+      _posClock
+        ..stop()
+        ..reset();
       _pos.value = Duration.zero;
     }
-    if (player.playing) {
-      // 用当前已显示进度作为新锚点，暂停/恢复或设置变化时不会往前跳。
-      _anchorPos = _pos.value;
-      _posClock
-        ..reset()
-        ..start();
-      _ensurePosTicker();
-    } else {
+    final wasPlaying = _wasPlaying;
+    final prevState = _lastProcessingState;
+    final nowPlaying = player.playing;
+    final proc = player.processingState;
+    _wasPlaying = nowPlaying;
+    _lastProcessingState = proc;
+
+    final canExtrapolate =
+        LyricPlaybackPosition.canExtrapolate(nowPlaying, proc);
+    if (!canExtrapolate) {
+      // 暂停/缓冲/loading/seeking/completed/idle：冻结在最近一次真实 position。
+      _playbackPos.onPlaybackStateChanged(
+        wasPlaying: wasPlaying,
+        previousState: prevState,
+        playing: nowPlaying,
+        state: proc,
+      );
       _posTicker?.stop();
-      _posClock.stop();
-      _anchorPos = _lastRawPos;
-      if (_pos.value != _lastRawPos) _pos.value = _lastRawPos;
+      _posClock
+        ..stop()
+        ..reset();
+      if (_pos.value != _playbackPos.lastRaw) {
+        _pos.value = _playbackPos.lastRaw;
+      }
+      return;
     }
+
+    final active = _playbackPos.onPlaybackStateChanged(
+      wasPlaying: wasPlaying,
+      previousState: prevState,
+      playing: nowPlaying,
+      state: proc,
+    );
+    if (!active) {
+      // 起播、暂停恢复或缓冲恢复：旧锚点作废，等真实回调重新锚定后再外推。
+      _posTicker?.stop();
+      _posClock
+        ..stop()
+        ..reset();
+      if (_pos.value != _playbackPos.lastRaw) {
+        _pos.value = _playbackPos.lastRaw;
+      }
+      return;
+    }
+    if (!_posClock.isRunning) _posClock.start();
+    _ensurePosTicker();
   }
 
   void _ensurePosTicker() {
@@ -225,22 +288,17 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
 
   void _onPositionTick(Duration _) {
     final player = _boundPlayer;
-    if (player == null || !player.playing) {
+    if (player == null ||
+        !_canExtrapolate(player) ||
+        !_playbackPos.hasFreshAnchor) {
       _posTicker?.stop();
       return;
     }
-    var elapsed = _posClock.elapsed;
-    // 真实进度长时间没回调时限制外推量，避免缓冲期间歌词跑飞。
-    if (elapsed > const Duration(milliseconds: 400)) {
-      elapsed = const Duration(milliseconds: 400);
-    }
-    final rate = player.playbackSpeed <= 0 ? 1.0 : player.playbackSpeed;
-    var estimate = _anchorPos + elapsed * rate;
-    if (estimate.isNegative) estimate = Duration.zero;
-    final duration = player.player.duration;
-    if (duration != null && duration > Duration.zero && estimate > duration) {
-      estimate = duration;
-    }
+    final estimate = _playbackPos.estimate(
+      elapsed: _posClock.elapsed,
+      rate: player.playbackSpeed,
+      duration: player.player.duration,
+    );
     if ((estimate - _pos.value).abs() > const Duration(milliseconds: 1)) {
       _pos.value = estimate;
     }
@@ -266,6 +324,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     CoverResolver.instance.resolver.removeListener(_onCoverResolved);
     _boundPlayer?.removeListener(_onPlaybackStateChanged);
     _rawPosSub?.cancel();
+    _seekSub?.cancel();
     _posTicker?.dispose();
     _pos.dispose();
     _hiddenPos.dispose();

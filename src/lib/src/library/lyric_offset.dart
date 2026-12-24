@@ -12,8 +12,8 @@ const int kLyricOffsetMinMs = -10000;
 /// 允许的最大偏移（歌词延后 10 秒）。
 const int kLyricOffsetMaxMs = 10000;
 
-/// 面板每次调整的步长（0.5 秒）。
-const int kLyricOffsetStepMs = 500;
+/// 面板每次调整的步长（0.1 秒）。
+const int kLyricOffsetStepMs = 100;
 
 /// 把任意输入夹到合法范围；null 视为 0。
 int normalizeLyricOffsetMs(int? raw) {

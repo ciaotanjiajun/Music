@@ -549,6 +549,10 @@ class _AddToPlaylistSheet extends StatefulWidget {
 class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   List<Playlist> _playlists = [];
   bool _loading = true;
+  int? _addingPlaylistId;
+  bool _creating = false;
+
+  bool get _busy => _addingPlaylistId != null || _creating;
 
   @override
   void initState() {
@@ -571,26 +575,33 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
 
   Future<void> _addTo(Playlist p) async {
     final api = widget.source;
-    if (!api.canWritePlaylists) return;
+    if (_busy || !api.canWritePlaylists) return;
+    // 在 await 前保存 root ScaffoldMessenger / Navigator：面板关闭后仍能可靠提示。
+    final messenger = ScaffoldMessenger.maybeOf(context);
     final nav = Navigator.of(context);
+    final count = widget.songs.length;
+    setState(() => _addingPlaylistId = p.id);
     try {
       await api.playlistTracks(p.id, widget.songs.map((s) => s.id).toList(),
           add: true);
-      nav.pop();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('已添加 ${widget.songs.length} 首到「${p.name}」')));
-      }
+      if (mounted) nav.pop();
+      messenger?.showSnackBar(SnackBar(
+        content: Text(count == 1
+            ? '已添加到「${p.name}」'
+            : '已添加 $count 首到「${p.name}」'),
+      ));
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('添加失败：$e')));
-      }
+      messenger?.showSnackBar(
+        SnackBar(content: Text('添加到歌单失败：$e')),
+      );
+      if (mounted) setState(() => _addingPlaylistId = null);
     }
   }
 
   Future<void> _createAndAdd() async {
-    if (!widget.source.canWritePlaylists) return;
+    if (_busy || !widget.source.canWritePlaylists) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final nav = Navigator.of(context);
     final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
@@ -614,23 +625,22 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       ),
     );
     if (name == null || name.isEmpty || !mounted) return;
+    setState(() => _creating = true);
     final api = widget.source;
     try {
       final id = await api.playlistCreate(name);
-      if (id != 0) {
-        await api.playlistTracks(id, widget.songs.map((s) => s.id).toList(),
-            add: true);
-      }
-      if (mounted) {
-        Navigator.of(context).pop();
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('已新建「$name」并添加')));
-      }
+      if (id == 0) throw StateError('新建歌单失败');
+      await api.playlistTracks(id, widget.songs.map((s) => s.id).toList(),
+          add: true);
+      if (mounted) nav.pop();
+      messenger?.showSnackBar(
+        SnackBar(content: Text('已新建「$name」并添加')),
+      );
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('新建失败：$e')));
-      }
+      messenger?.showSnackBar(
+        SnackBar(content: Text('新建失败：$e')),
+      );
+      if (mounted) setState(() => _creating = false);
     }
   }
 
@@ -648,8 +658,15 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                       text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
               const Spacer(),
               TextButton.icon(
-                onPressed: TouchFeedback.onTap(_createAndAdd),
-                icon: const Icon(Icons.add_rounded, size: 18),
+                key: const ValueKey('add-playlist-create'),
+                onPressed: _busy ? null : TouchFeedback.onTap(_createAndAdd),
+                icon: _creating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.add_rounded, size: 18),
                 label: const Text('新建歌单'),
               ),
             ],
@@ -662,21 +679,37 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
                   children: [
                     for (final p in _playlists)
-                      ListTile(
-                        leading: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: sourceImage(p.coverUrl,
-                              width: 44,
-                              height: 44,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) =>
-                                  appIconFallback(width: 44, height: 44)),
-                        ),
-                        title: Text(p.name,
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text('${p.trackCount} 首'),
-                        onTap: TouchFeedback.onTap(() => _addTo(p)),
-                      ),
+                      Builder(builder: (_) {
+                        final adding = _addingPlaylistId == p.id;
+                        return ListTile(
+                          key: ValueKey('add-playlist-item-${p.id}'),
+                          enabled: !_busy || adding,
+                          leading: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: sourceImage(p.coverUrl,
+                                width: 44,
+                                height: 44,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) =>
+                                    appIconFallback(width: 44, height: 44)),
+                          ),
+                          title: Text(p.name,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text('${p.trackCount} 首'),
+                          trailing: adding
+                              ? const SizedBox(
+                                  key: ValueKey('add-playlist-spinner'),
+                                  width: 20,
+                                  height: 20,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : null,
+                          onTap: _busy
+                              ? null
+                              : TouchFeedback.onTap(() => _addTo(p)),
+                        );
+                      }),
                     if (_playlists.isEmpty && !_loading)
                       const Padding(
                         padding: EdgeInsets.all(24),

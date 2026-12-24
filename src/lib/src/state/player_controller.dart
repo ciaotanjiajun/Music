@@ -90,11 +90,14 @@ class PlayerController extends ChangeNotifier {
   // 只订阅一次也能在换手后继续工作。
   final _posCtrl = StreamController<Duration>.broadcast();
   final _durCtrl = StreamController<Duration?>.broadcast();
+  final _seekCtrl = StreamController<Duration>.broadcast();
   StreamSubscription<Duration>? _posFwd;
   StreamSubscription<Duration?>? _durFwd;
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<ProcessingState>? _procSub;
   StreamSubscription<Duration>? _fadeSub;
+  bool? _debugPlaying;
+  ProcessingState? _debugProcessingState;
 
   PlayerController(this.api,
       {MusicSource Function(String sourceId)? sourceFor,
@@ -402,6 +405,24 @@ class PlayerController extends ChangeNotifier {
   void debugEmitPosition(Duration position) {
     _lastPosition = position;
     _posCtrl.add(position);
+  }
+
+  /// 测试专用：模拟播放/缓冲状态变化并通知监听者。
+  @visibleForTesting
+  void debugSetPlaybackState({
+    bool? playing,
+    ProcessingState? processingState,
+    bool notify = true,
+  }) {
+    if (playing != null) _debugPlaying = playing;
+    if (processingState != null) _debugProcessingState = processingState;
+    if (notify) notifyListeners();
+  }
+
+  /// 测试专用：模拟一次 seek 发出的事件（与真实 seek 共用同一条信号流）。
+  @visibleForTesting
+  void debugEmitSeek(Duration position) {
+    _seekCtrl.add(position);
   }
 
   /// A 点毫秒（未设置返回 null）。
@@ -1003,7 +1024,9 @@ class PlayerController extends ChangeNotifier {
   Song? get current => (queue.isEmpty || index < 0 || index >= queue.length)
       ? null
       : queue[index];
-  bool get playing => _player.playing || _crossfading;
+  bool get playing => _debugPlaying ?? (_player.playing || _crossfading);
+  ProcessingState get processingState =>
+      _debugProcessingState ?? _player.processingState;
 
   /// 曲目自然播完时拦截（供“播完当前歌曲后停止”使用）。
   /// 返回 true 表示已处理，不再自动切下一首。
@@ -1016,6 +1039,9 @@ class PlayerController extends ChangeNotifier {
 
   Stream<Duration> get positionStream => _posCtrl.stream;
   Stream<Duration?> get durationStream => _durCtrl.stream;
+
+  /// 每次手动 seek 前发出目标位置：播放页用它立即清掉旧外推锚点，等真实位置回调重新锚定。
+  Stream<Duration> get seekStream => _seekCtrl.stream;
 
   // ---------------------------------------------------------------- 播放
 
@@ -1591,6 +1617,7 @@ class PlayerController extends ChangeNotifier {
       _log('ab: cleared by seek');
       notifyListeners();
     }
+    _seekCtrl.add(position);
     return _player.seek(position);
   }
 
@@ -1960,5 +1987,6 @@ class PlayerController extends ChangeNotifier {
     await _preload.dispose();
     await _posCtrl.close();
     await _durCtrl.close();
+    await _seekCtrl.close();
   }
 }

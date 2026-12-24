@@ -5,7 +5,7 @@ import '../state/lyric_controller.dart';
 
 /// 歌词偏移调整面板：底部弹出、Material 3 纯色、无渐变。
 ///
-/// 只影响当前歌曲（按歌曲键记忆，存 `music.json`）；按住面板可连续点 ±0.5s，
+/// 只影响当前歌曲（按歌曲键记忆，存 `music.json`）；按住面板可连续点 ±0.1s，
 /// 每次调整都由 [LyricController.setLyricOffsetMs] 立即重算当前行并刷新悬浮歌词。
 Future<void> showLyricOffsetSheet(
     BuildContext context, LyricController lyric) {
@@ -60,7 +60,7 @@ Future<void> showLyricOffsetSheet(
                           : () => lyric.setLyricOffsetMs(
                               adjustLyricOffsetMs(offset, -kLyricOffsetStepMs)),
                       icon: const Icon(Icons.remove_rounded),
-                      label: const Text('提前 0.5s'),
+                      label: const Text('提前 0.1s'),
                     ),
                     const SizedBox(width: 16),
                     OutlinedButton.icon(
@@ -69,7 +69,7 @@ Future<void> showLyricOffsetSheet(
                           : () => lyric.setLyricOffsetMs(
                               adjustLyricOffsetMs(offset, kLyricOffsetStepMs)),
                       icon: const Icon(Icons.add_rounded),
-                      label: const Text('延后 0.5s'),
+                      label: const Text('延后 0.1s'),
                     ),
                   ],
                 ),
