@@ -106,6 +106,11 @@ class _AccountPageState extends State<AccountPage> {
     final int followeds = detail.followeds;
     final int eventCount = detail.eventCount;
     final recent = detail.recentSongs;
+    final canViewFollows = sourceSupportsFollows(auth.api);
+    final canViewFollowers = sourceSupportsFollowers(auth.api);
+    final canViewEvents = sourceSupportsEvents(auth.api);
+    final hasAnyStat =
+        canViewFollows || canViewFollowers || canViewEvents;
 
     return Scaffold(
       appBar: AppBar(title: const Text('账号信息')),
@@ -212,19 +217,25 @@ class _AccountPageState extends State<AccountPage> {
                             ],
                           ),
                         ),
-                        if (wide) ...[
+                        if (wide && hasAnyStat) ...[
                           const SizedBox(width: 28),
                           _statsRow(follows, followeds, eventCount,
                               profile?.userId ?? 0,
-                              fill: false),
+                              fill: false,
+                              canViewFollows: canViewFollows,
+                              canViewFollowers: canViewFollowers,
+                              canViewEvents: canViewEvents),
                         ],
                       ],
                     ),
-                    if (!wide) ...[
+                    if (!wide && hasAnyStat) ...[
                       const SizedBox(height: 16),
-                      _statsRow(
-                          follows, followeds, eventCount, profile?.userId ?? 0,
-                          fill: true),
+                      _statsRow(follows, followeds, eventCount,
+                          profile?.userId ?? 0,
+                          fill: true,
+                          canViewFollows: canViewFollows,
+                          canViewFollowers: canViewFollowers,
+                          canViewEvents: canViewEvents),
                     ],
                     const SizedBox(height: 24),
                     if (wide) ...[
@@ -329,10 +340,14 @@ class _AccountPageState extends State<AccountPage> {
                     const SizedBox(height: 20),
                     _cookieCard(auth),
                     const SizedBox(height: 16),
-                    OutlinedButton.icon(
-                      onPressed: _confirmLogout,
-                      icon: const Icon(Icons.logout_rounded),
-                      label: const Text('退出登录'),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: _actionButton(
+                        key: const ValueKey('logout-account'),
+                        icon: Icons.logout_rounded,
+                        label: '退出登录',
+                        onPressed: auth.loading ? null : _confirmLogout,
+                      ),
                     ),
                   ],
                 ),
@@ -341,34 +356,75 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
-  /// 关注 / 粉丝 / 动态 三个统计块。fill=true 时均分整行宽度（窄屏用）。
+  /// 关注 / 粉丝 / 动态统计块：只有插件声明对应能力才展示，且都可点击进入
+  /// 对应列表页；三项都不支持时整行不渲染。fill=true 时均分整行宽度（窄屏用）。
   Widget _statsRow(int follows, int followeds, int eventCount, int uid,
-      {required bool fill}) {
-    final blocks = [
-      _statBlock('关注', follows, tappable: true, fill: fill, onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => FollowsPage(uid: uid)),
-        );
-      }),
-      _statBlock('粉丝', followeds, fill: fill),
-      _statBlock('动态', eventCount, fill: fill),
+      {required bool fill,
+      required bool canViewFollows,
+      required bool canViewFollowers,
+      required bool canViewEvents}) {
+    final uidSafe = uid > 0 ? uid : (context.read<AuthController>().profile?.userId ?? 0);
+    final blocks = <Widget>[
+      if (canViewFollows)
+        _statBlock(
+          '关注',
+          follows,
+          tappable: true,
+          fill: fill,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => FollowsPage(
+                      uid: uidSafe,
+                      expectedCount: follows,
+                    )),
+          ),
+        ),
+      if (canViewFollowers)
+        _statBlock(
+          '粉丝',
+          followeds,
+          tappable: true,
+          fill: fill,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => FollowersPage(
+                      uid: uidSafe,
+                      expectedCount: followeds,
+                    )),
+          ),
+        ),
+      if (canViewEvents)
+        _statBlock(
+          '动态',
+          eventCount,
+          tappable: true,
+          fill: fill,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => UserEventsPage(
+                      uid: uidSafe,
+                      expectedCount: eventCount,
+                    )),
+          ),
+        ),
     ];
+    if (blocks.isEmpty) return const SizedBox.shrink();
     if (!fill) {
-      return Row(children: [
-        blocks[0],
-        const SizedBox(width: 12),
-        blocks[1],
-        const SizedBox(width: 12),
-        blocks[2],
+      return Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 0; i < blocks.length; i++) ...[
+          if (i > 0) const SizedBox(width: 12),
+          blocks[i],
+        ],
       ]);
     }
     return Row(children: [
-      Expanded(child: blocks[0]),
-      const SizedBox(width: 12),
-      Expanded(child: blocks[1]),
-      const SizedBox(width: 12),
-      Expanded(child: blocks[2]),
+      for (var i = 0; i < blocks.length; i++) ...[
+        if (i > 0) const SizedBox(width: 12),
+        Expanded(child: blocks[i]),
+      ],
     ]);
   }
 
@@ -450,6 +506,7 @@ class _AccountPageState extends State<AccountPage> {
   Widget _cookieCard(AuthController auth) {
     final saved = SavedCookieStore.load(auth.api.id);
     final scheme = Theme.of(context).colorScheme;
+    final cookieButtons = _cookieButtons(auth, saved);
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -493,9 +550,11 @@ class _AccountPageState extends State<AccountPage> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Cookie 保存失败：${auth.cookieSaveError}',
+                        'Cookie 保存失败\n${auth.cookieSaveError}'.trim(),
                         style: TextStyle(
-                            fontSize: 12.5, color: scheme.onErrorContainer),
+                            fontSize: 12.5,
+                            height: 1.35,
+                            color: scheme.onErrorContainer),
                       ),
                     ),
                     TextButton(
@@ -512,8 +571,11 @@ class _AccountPageState extends State<AccountPage> {
             const SizedBox(height: 10),
             if (saved == null)
               Text(
-                '尚未保存 Cookie | 登录成功后会自动保存当前账号 Cookie',
-                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
+                '尚未保存 Cookie\n登录成功后会自动保存当前账号 Cookie',
+                style: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 12.5,
+                    height: 1.35),
               )
             else ...[
               Text(
@@ -532,39 +594,12 @@ class _AccountPageState extends State<AccountPage> {
               ),
             ],
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FilledButton.tonalIcon(
-                  key: const ValueKey('save-current-cookie'),
-                  onPressed: auth.loading
-                      ? null
-                      : () => _saveCurrentCookie(auth),
-                  icon: const Icon(Icons.save_alt_rounded, size: 18),
-                  label: const Text('保存当前账号 Cookie'),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('export-cookie'),
-                  onPressed: auth.loading
-                      ? null
-                      : () => _exportCookie(auth),
-                  icon: const Icon(Icons.ios_share_rounded, size: 18),
-                  label: const Text('导出 Cookie'),
-                ),
-                if (saved != null) ...[
-                  OutlinedButton.icon(
-                    key: const ValueKey('copy-saved-cookie'),
-                    onPressed: () => _copyCookie(saved.cookie),
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('复制完整 Cookie'),
-                  ),
-                  OutlinedButton.icon(
-                    key: const ValueKey('clear-saved-cookie'),
-                    onPressed: () => _clearSavedCookie(auth),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: const Text('清除已保存 Cookie'),
-                  ),
+                for (var i = 0; i < cookieButtons.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 10),
+                  cookieButtons[i],
                 ],
               ],
             ),
@@ -572,6 +607,99 @@ class _AccountPageState extends State<AccountPage> {
         ),
       ),
     );
+  }
+
+  /// 账号页操作按钮统一尺寸与左对齐：Cookie 卡片按钮和退出登录共用同一套
+  /// 高度、圆角、水平内边距、图标尺寸与图标间距，文字占满剩余宽度且不溢出。
+  ButtonStyle _accountActionStyle() {
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
+    return ButtonStyle(
+      minimumSize: const WidgetStatePropertyAll(Size.fromHeight(52)),
+      padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 20, vertical: 0)),
+      shape: WidgetStatePropertyAll(shape),
+      alignment: Alignment.centerLeft,
+      iconSize: const WidgetStatePropertyAll(20),
+      textStyle: const WidgetStatePropertyAll(
+          TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.2)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
+  Widget _actionIcon(IconData icon) => Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: Icon(icon, size: 20),
+      );
+
+  Widget _actionLabel(String label) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+        ),
+      );
+
+  Widget _actionButton({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    bool tonal = false,
+  }) {
+    final style = _accountActionStyle();
+    final button = tonal
+        ? FilledButton.tonalIcon(
+            key: key,
+            style: style,
+            onPressed: onPressed,
+            icon: _actionIcon(icon),
+            label: _actionLabel(label),
+          )
+        : OutlinedButton.icon(
+            key: key,
+            style: style,
+            onPressed: onPressed,
+            icon: _actionIcon(icon),
+            label: _actionLabel(label),
+          );
+    return SizedBox(width: double.infinity, height: 52, child: button);
+  }
+
+  /// Cookie 卡片的操作按钮：每个按钮外层占满整行，统一高度、圆角、内边距、
+  /// 图标间距并左对齐，窄屏/宽屏都保持等宽且不裁切文字。
+  List<Widget> _cookieButtons(AuthController auth, SavedCookie? saved) {
+    return [
+      _actionButton(
+        key: const ValueKey('save-current-cookie'),
+        icon: Icons.save_alt_rounded,
+        label: '保存当前账号 Cookie',
+        tonal: true,
+        onPressed: auth.loading ? null : () => _saveCurrentCookie(auth),
+      ),
+      _actionButton(
+        key: const ValueKey('export-cookie'),
+        icon: Icons.ios_share_rounded,
+        label: '导出 Cookie',
+        onPressed: auth.loading ? null : () => _exportCookie(auth),
+      ),
+      if (saved != null) ...[
+        _actionButton(
+          key: const ValueKey('copy-saved-cookie'),
+          icon: Icons.copy_rounded,
+          label: '复制完整 Cookie',
+          onPressed: () => _copyCookie(saved.cookie),
+        ),
+        _actionButton(
+          key: const ValueKey('clear-saved-cookie'),
+          icon: Icons.delete_outline_rounded,
+          label: '清除已保存 Cookie',
+          onPressed: () => _clearSavedCookie(auth),
+        ),
+      ],
+    ];
   }
 
   Future<void> _saveCurrentCookie(AuthController auth) async {

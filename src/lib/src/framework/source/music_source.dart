@@ -232,6 +232,55 @@ class SourceUserInfo {
   }
 }
 
+/// 用户动态（关注 / 粉丝 / 动态页共用）。
+class SourceEvent {
+  const SourceEvent({
+    this.id = '',
+    this.type = '',
+    this.text = '',
+    this.timeMs = 0,
+    this.imageUrls = const [],
+  });
+
+  final Object id;
+  final String type;
+  final String text;
+  final int timeMs;
+  final List<String> imageUrls;
+
+  factory SourceEvent.fromJson(Map<String, dynamic> json) {
+    final rawImages = json['imageUrls'] ?? json['pics'];
+    final images = <String>[];
+    if (rawImages is List) {
+      for (final e in rawImages) {
+        String url = '';
+        if (e is String) {
+          url = e.trim();
+        } else if (e is Map) {
+          url = (e['url'] ?? e['imageUrl'] ?? e['originUrl'] ?? '')
+              .toString()
+              .trim();
+        }
+        if (url.isNotEmpty) images.add(url);
+      }
+    }
+    int ms = 0;
+    final rawTime = json['timeMs'] ?? json['timestamp'] ?? json['time'];
+    if (rawTime is num) {
+      ms = rawTime.toInt();
+    } else if (rawTime is String) {
+      ms = int.tryParse(rawTime.trim()) ?? 0;
+    }
+    return SourceEvent(
+      id: (json['id'] ?? json['eventId'] ?? '').toString(),
+      type: (json['type'] ?? '').toString(),
+      text: (json['text'] ?? json['content'] ?? '').toString(),
+      timeMs: ms,
+      imageUrls: List.unmodifiable(images),
+    );
+  }
+}
+
 /// 账号等级与听歌量。
 class SourceUserLevel {
   const SourceUserLevel({
@@ -781,6 +830,14 @@ abstract interface class MusicSource {
   Future<SourceUserLevel> userLevel();
 
   Future<List<SourceUserInfo>> userFollows(int uid,
+      {int limit = 30, int offset = 0});
+
+  /// 当前/指定用户的粉丝列表（插件声明 `user.followers` 时可用）。
+  Future<List<SourceUserInfo>> userFollowers(int uid,
+      {int limit = 30, int offset = 0});
+
+  /// 当前/指定用户发布的动态（插件声明 `user.events` 时可用）。
+  Future<List<SourceEvent>> userEvents(int uid,
       {int limit = 30, int offset = 0});
 
   Future<List<SourceArtist>> subscribedArtists(

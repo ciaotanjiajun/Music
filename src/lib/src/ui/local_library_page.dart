@@ -829,7 +829,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   /// 切换页签时同时清空搜索词，避免出现「换了页签仍显示搜索结果」的错位。
   /// 点页签时驱动 PageView 动画；左右滑时由 PageView 回调，不再反向滚动。
   void _selectTab(int i, {bool fromSwipe = false}) {
-    FocusManager.instance.primaryFocus?.unfocus();
     final changed = i != _tab;
     setState(() {
       _tab = i;
@@ -839,6 +838,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         _query = '';
       }
     });
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!fromSwipe && changed && _page.hasClients) {
       _animatingToTab = i;
       _page
@@ -1205,7 +1205,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('清空播放记录？'),
-        content: const Text('只清掉「听了几次、什么时候听的」，不会删歌曲文件，也不会动歌单。'),
+        content: const Text('只清掉「听了几次、什么时候听的」\n不会删歌曲文件，也不会动歌单。'),
         actions: [
           TextButton(
               onPressed: TouchFeedback.onTap(() => Navigator.pop(c, false)),

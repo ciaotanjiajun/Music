@@ -204,7 +204,7 @@ Future<bool> confirmDeleteLocalTracks(
       final scheme = Theme.of(ctx).colorScheme;
       return AlertDialog(
         title: Text('删除$label？'),
-        content: const Text('将删除磁盘上的音频文件、同名歌词与封面，且无法恢复。'),
+        content: const Text('将删除磁盘上的音频、歌词与封面\n且无法恢复。'),
         actions: [
           TextButton(
             onPressed: TouchFeedback.onTap(
@@ -244,7 +244,7 @@ Future<LocalDeleteOutcome> deleteLocalTracksWithCleanup(
 
 String deleteLocalTracksNotice(LocalDeleteOutcome outcome) {
   if (outcome.deleted.isEmpty && outcome.failed.isNotEmpty) {
-    return '删除失败 | 文件可能被占用或没有写入权限';
+    return '删除失败\n文件可能被占用或没有写入权限';
   }
   if (outcome.failed.isNotEmpty) {
     return '已删除 ${outcome.deleted.length} 首 | ${outcome.failed.length} 首删除失败';

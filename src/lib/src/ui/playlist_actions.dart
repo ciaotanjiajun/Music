@@ -61,7 +61,8 @@ Future<bool> confirmDeletePlaylist(BuildContext context, String name) async {
     context: context,
     builder: (dialogCtx) => AlertDialog(
       title: const Text('删除歌单'),
-      content: Text('删除「$name」？只删歌单列表，不删磁盘上的音乐文件。'),
+      content: Text('删除「$name」？\n只删歌单列表，不删磁盘上的音乐文件。',
+          style: const TextStyle(fontSize: 13, height: 1.4)),
       actions: [
         TextButton(
             onPressed:

@@ -166,9 +166,12 @@ class PlaylistCoverPanel extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '自定义图片会复制一份到数据目录，原图之后移动或删除也能正常显示。',
+            '自定义图片会复制一份到数据目录\n原图之后移动或删除也能正常显示。',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 12, height: 1.4, color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 18),
           FilledButton.tonalIcon(

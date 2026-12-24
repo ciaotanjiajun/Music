@@ -228,8 +228,11 @@ class _FloatStylePanel extends StatelessWidget {
           const Text('悬浮歌词样式',
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
-          Text('悬浮字号独立于上方「歌词字号」，仅作用于悬浮歌词',
-              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+          Text('悬浮字号独立于上方「歌词字号」\n仅作用于悬浮歌词',
+              style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.35,
+                  color: scheme.onSurfaceVariant)),
           const SizedBox(height: 10),
           PageSubTabs(
             labels: styles,
@@ -337,10 +340,14 @@ class _FloatStylePanel extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
             child: Text(
                 android
-                    ? '透明无底框，拖动松手自动吸附边缘与中线；锁定后不拦截触摸，可穿透操作下方界面'
-                    : '透明无底框，拖动松手自动吸附边缘与中线；锁定后歌词主体鼠标穿透，可通过悬停工具条「解锁」或在此处关闭',
-                style:
-                    TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                    ? '透明无底框，拖动松手自动吸附边缘与中线\n锁定后不拦截触摸，可穿透操作下方界面'
+                    : '透明无底框，拖动松手自动吸附边缘与中线\n锁定后鼠标穿透，可在悬停工具条「解锁」或在此关闭',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12.0,
+                    height: 1.4,
+                    color: scheme.onSurfaceVariant)),
           ),
         ],
       ),

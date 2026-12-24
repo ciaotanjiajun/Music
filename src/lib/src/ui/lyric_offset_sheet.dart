@@ -80,10 +80,14 @@ Future<void> showLyricOffsetSheet(
                       : () => lyric.setLyricOffsetMs(0),
                   child: const Text('恢复默认'),
                 ),
-                Text('仅对当前歌曲生效，重启后保持；正偏移让歌词更晚出现',
+                Text('仅对当前歌曲生效，重启后保持\n正偏移让歌词更晚出现',
                     textAlign: TextAlign.center,
-                    style:
-                        TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 11,
+                        height: 1.4,
+                        color: scheme.onSurfaceVariant)),
               ],
             ),
           );

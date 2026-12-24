@@ -119,10 +119,14 @@ class _AbRepeatBodyState extends State<_AbRepeatBody> {
                 child: const Text('清除 A-B'),
               ),
               Text(
-                  '先设 A 点再设 B 点，播到 B 点自动跳回 A 点；至少间隔 1 秒，切歌或把进度拖出片段范围会自动解除',
+                  '先设 A 点再设 B 点，播到 B 点自动跳回 A 点\n至少间隔 1 秒，切歌或把进度拖出片段范围会自动解除',
                   textAlign: TextAlign.center,
-                  style:
-                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 11,
+                      height: 1.4,
+                      color: scheme.onSurfaceVariant)),
             ],
           ),
         );

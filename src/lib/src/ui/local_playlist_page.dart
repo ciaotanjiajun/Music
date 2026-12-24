@@ -352,12 +352,12 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 32),
                     child: Center(
-                      child: Text(
-                        '$missing 首曲目暂时找不到文件 | 可能在未挂载的磁盘上',
+                      child: Text('$missing 首曲目暂时找不到文件\n可能在未挂载的磁盘上',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
+                            fontSize: 12,
+                            height: 1.4,
+                            color: scheme.onSurfaceVariant)),
                     ),
                   ),
                 )
@@ -469,7 +469,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       context: context,
       builder: (dialogCtx) => AlertDialog(
         title: const Text('从歌单移除'),
-        content: Text('把选中的 $count 首从「${p.name}」里移出？'
+        content: Text('把选中的 $count 首从「${p.name}」里移出？\n'
             '不会删除磁盘上的音乐文件。'),
         actions: [
           TextButton(
@@ -874,7 +874,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('清理失效条目'),
-        content: Text('从歌单里去掉这 $n 首？只删歌单条目，不删磁盘上的文件；'
+        content: Text('从歌单里去掉这 $n 首？\n'
+            '只删歌单条目，不删磁盘上的文件。\n'
             '如果只是想等外置盘插回来，选取消。'),
         actions: [
           TextButton(

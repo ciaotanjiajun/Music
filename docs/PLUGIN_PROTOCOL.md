@@ -60,12 +60,14 @@ await musicHost.request({ url, method, headers, body })
 ## 4. RPC 方法（网易云插件实现集合）
 
 - 握手：`handshake` → `{ protocol: 1, plugin, version }`
-- 账号：`auth.state` / `auth.account` / `auth.qr.create` / `auth.qr.poll` / `auth.login.cookie` / `auth.cookie.help` / `auth.cookie.export` / `auth.login.phone` / `auth.sms.send` / `auth.login.sms` / `auth.logout` / `user.detail` / `user.level` / `user.follows` / `user.subscribedArtists` / `user.subscribedAlbums`
+- 账号：`auth.state` / `auth.account` / `auth.qr.create` / `auth.qr.poll` / `auth.login.cookie` / `auth.cookie.help` / `auth.cookie.export` / `auth.login.phone` / `auth.sms.send` / `auth.login.sms` / `auth.logout` / `user.detail` / `user.level` / `user.follows` / `user.followers` / `user.events` / `user.subscribedArtists` / `user.subscribedAlbums`
   - `auth.login.cookie`：入参 `{ cookie }`，值为完整 Cookie 字符串或单字段值。所有实现 `auth.cookie` 登录的插件都必须接受完整 Cookie 字符串，不得要求用户自行拆成单字段再提交。`auth.cookie.help` 的 `mode` 为 `single` 时表示单字段值即可登录，但也必须继续接受整串 Cookie；`mode` 为 `multi` 时表示必须包含 `fields` 指定字段的整串 Cookie，不得要求用户拆成单字段提交。错误提示缺少字段时，必须同时给出粘贴整串 Cookie 的指引。
   - `auth.cookie.help`：无入参，返回 `{ mode: "single" | "multi", fields: [...], summary, steps, placeholder }`。`mode` 为 `single` 表示单字段值即可登录，但也必须继续接受整串 Cookie；`mode` 为 `multi` 表示必须包含 `fields` 指定字段的整串 Cookie，不得要求用户自行拆成单字段提交；`fields` 为必须包含的字段名列表；`summary` 显示在 Cookie 页签顶部提示；`steps` 为获取方法，字符串或字符串数组均可；`placeholder` 为输入框占位文案。旧插件未实现或调用失败时，宿主回退为「请粘贴完整 Cookie，必须包含登录凭证字段」。
   - Cookie 获取说明中的浏览器开发者工具界面名称必须中英文同时标注，格式为「中文 / English」，不使用圆括号，至少覆盖：网络 / Network、文档 / Doc、标头 / Headers、请求标头 / Request Headers、应用 / Application、复制 / Copy。说明文案不得写死其它音源的字段名；各音源按自身登录凭据返回字段与步骤。
   - `auth.cookie.export`：无入参；已登录返回 `{ "cookie": "完整 Cookie 字符串" }`，未登录抛出可读错误「当前未登录，无法导出 Cookie」。宿主在登录成功后、启动恢复已有登录态以及打开账号页时按 `sourceId + accountId` 检查并自动调用保存到本地，已有有效 Cookie 不重复覆盖，缺失或账号变化才补保存；补保存失败记录脱敏日志并在账号页显示可读原因与重试入口。账号页提供脱敏展示、复制完整 Cookie 与清除入口；退出登录不清除已保存 Cookie。插件与宿主均禁止把完整 Cookie 写入日志或上传到任何远端，错误提示也不得回显完整 Cookie。
   - Cookie 输入框必须支持粘贴整串 Cookie，不限制分号、等号和多行粘贴；宿主只清理首尾空白，不拆字段、不截断内部内容。登录页顶部摘要与输入框占位文案以插件 `auth.cookie.help` 返回为准，不写死任何音源字段。
+  - 关注 / 粉丝 / 动态：`user.follows`、`user.followers`、`user.events` 入参均为 `{uid, limit, offset}`。`user.follows` / `user.followers` 返回用户数组，元素字段与 `SourceUserInfo` 一致，至少包含 `uid`、`nickname`、`avatarUrl`、`signature`、`follows`、`followers`；`user.events` 返回动态数组，元素字段与 `SourceEvent` 一致：`id`、`type`、`text`、`timeMs`、`imageUrls`，图片 URL 必须真实可访问，空图片返回空数组。
+  - 插件必须在 `@capabilities` 精确声明 `user.follows` / `user.followers` / `user.events`；宿主只在声明对应能力时显示账号页统计入口并传入 `expectedCount`。未声明时按未支持处理并显示明确提示，不得用占位 0 或空数组伪装成功；接口返回空数组但账号资料计数大于 0 时按拉取失败提示并可重试。
 - 曲目：`search.tracks` / `search.artists` / `search.users` / `track.detail` / `stream.resolve` / `lyric.get` / `mv.detail`
   - Track 可携带 `mvId`（0 表示无 MV）；`mv.detail` 入参 `{id}`，返回 `{id,name,artistName,artistId,coverUrl,durationMs,playCount,publishTime,url,urls,headers}`，其中 `url` 为可直接播放的 mp4 直链。
   - `mv.detail` 的 `headers`（可选，`{ "<name>": "<value>" }`）：拉取视频流需要附带的 HTTP 请求头，如 B 站 CDN 需要的 `Referer`（视频页地址）与 `User-Agent`。宿主打开 MV 时原样带给视频请求：Android 由原生全屏播放器（MediaPlayer）携带，桌面端由宿主本机回环转发代理补上后再交给系统播放器；没有特殊要求时可省略或返回 `{}`。

@@ -180,29 +180,20 @@ class _PlaylistTabState extends State<_PlaylistTab> {
     }
     return Column(
       children: [
-        if (!widget.collected)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Row(
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _createPlaylist,
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('新建歌单'),
-                ),
-              ],
-            ),
-          ),
         Expanded(
           child: RefreshIndicator(
             onRefresh: _load,
             child: ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding:
                   EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
-              itemCount: _playlists.length,
+              itemCount: _playlists.length + (widget.collected ? 0 : 1),
               separatorBuilder: (_, __) => const SizedBox(height: 4),
               itemBuilder: (context, i) {
-                final p = _playlists[i];
+                if (!widget.collected && i == 0) {
+                  return _createPlaylistRow(context);
+                }
+                final p = _playlists[i - (widget.collected ? 0 : 1)];
                 return ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   leading: ClipRRect(
@@ -245,6 +236,28 @@ class _PlaylistTabState extends State<_PlaylistTab> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 「创建的歌单」首行：与歌单行共用左右边线、56dp 封面列和整行点击区域。
+  Widget _createPlaylistRow(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      key: const ValueKey('create-playlist-row'),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+      leading: Container(
+        width: 56,
+        height: 56,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Icon(Icons.add_rounded, color: scheme.primary),
+      ),
+      title: const Text('新建歌单'),
+      subtitle: const Text('创建空白歌单'),
+      onTap: TouchFeedback.onTap(_createPlaylist),
     );
   }
 
@@ -326,7 +339,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('删除歌单'),
-        content: Text('确定删除歌单「${p.name}」？此操作不可恢复。'),
+        content: Text('确定删除歌单「${p.name}」？\n此操作不可恢复。'),
         actions: [
           TextButton(
               onPressed:

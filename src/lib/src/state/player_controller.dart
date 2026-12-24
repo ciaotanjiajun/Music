@@ -397,6 +397,13 @@ class PlayerController extends ChangeNotifier {
   /// 最近一次播放位置（约 16ms 更新一次，供 A/B 设点使用）。
   Duration get position => _lastPosition;
 
+  /// 测试专用：模拟底层播放器上报一个位置，驱动播放页与歌词页更新。
+  @visibleForTesting
+  void debugEmitPosition(Duration position) {
+    _lastPosition = position;
+    _posCtrl.add(position);
+  }
+
   /// A 点毫秒（未设置返回 null）。
   int? get abStartMs => _abA;
 

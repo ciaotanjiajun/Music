@@ -6,8 +6,11 @@ import 'profile_store.dart';
 const String kCookieHelpFallbackSummary = '请粘贴完整 Cookie，必须包含登录凭证字段';
 const String kCookieHelpFallbackPlaceholder = '粘贴完整 Cookie';
 const String kCookieHelpFallbackSteps =
-    '浏览器登录后按 F12 → 网络 / Network → 标头 / Headers → 请求标头 / Request Headers → 复制 / Copy Cookie；'
-    '单字段音源也可在 应用 / Application → Cookies → 复制 / Copy 对应字段';
+    '浏览器登录后按 F12\n'
+    '打开 网络 / Network → 请求标头 / Request Headers\n'
+    '找到 Cookie 请求头并复制整行\n'
+    '单字段音源可打开 应用 / Application → Cookies\n'
+    '复制 / Copy 对应字段';
 
 /// 已登录账号保存下来的 Cookie 快照，按音源分别保存。
 class SavedCookie {
