@@ -59,7 +59,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   final LocalPlaylistService _lists = LocalPlaylistService.instance;
   final TextEditingController _search = TextEditingController();
   final PageController _page = PageController();
-  int? _animatingToTab;
 
   int _tab = 0;
   String _query = '';
@@ -852,7 +851,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   }
 
   /// 切换页签时同时清空搜索词，避免出现「换了页签仍显示搜索结果」的错位。
-  /// 点页签时驱动 PageView 动画；左右滑时由 PageView 回调，不再反向滚动。
+  /// 点页签直接 jumpToPage，选中态与目标页同一帧切换；左右滑时仍由
+  /// PageView 跟手拖动并在回调里同步页签。
   void _selectTab(int i, {bool fromSwipe = false}) {
     final changed = i != _tab;
     setState(() {
@@ -865,22 +865,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     });
     FocusManager.instance.primaryFocus?.unfocus();
     if (!fromSwipe && changed && _page.hasClients) {
-      _animatingToTab = i;
-      _page
-          .animateToPage(
-        i,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      )
-          .whenComplete(() {
-        if (_animatingToTab == i) _animatingToTab = null;
-      });
+      _page.jumpToPage(i);
     }
   }
 
   void _onTabPageChanged(int i) {
-    // 点页签跨多页动画会途经中间页，忽略期间回调，避免高亮在中间页闪一下。
-    if (_animatingToTab != null) return;
     if (i == _tab) return;
     _selectTab(i, fromSwipe: true);
   }

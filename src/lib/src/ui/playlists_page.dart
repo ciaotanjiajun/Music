@@ -32,7 +32,11 @@ class PlaylistsPage extends StatefulWidget {
 
 class _PlaylistsPageState extends State<PlaylistsPage>
     with SingleTickerProviderStateMixin, RefreshScopeBinding<PlaylistsPage> {
-  late final TabController _tab = TabController(length: 4, vsync: this);
+  late final TabController _tab = TabController(
+      length: 4,
+      vsync: this,
+      animationDuration: Duration.zero,
+    );
   final List<RefreshSlot> _subSlots = List.generate(4, (_) => RefreshSlot());
 
   @override
@@ -76,7 +80,7 @@ class _PlaylistsPageState extends State<PlaylistsPage>
                 '收藏的歌手/专辑',
               ],
               selected: _tab.index,
-              onSelected: (i) => _tab.animateTo(i),
+              onSelected: (i) => _tab.index = i,
             ),
           ),
         ),

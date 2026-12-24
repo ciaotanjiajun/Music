@@ -30,7 +30,11 @@ class PodcastsPage extends StatefulWidget {
 
 class _PodcastsPageState extends State<PodcastsPage>
     with SingleTickerProviderStateMixin, RefreshScopeBinding<PodcastsPage> {
-  late final TabController _tab = TabController(length: 4, vsync: this);
+  late final TabController _tab = TabController(
+      length: 4,
+      vsync: this,
+      animationDuration: Duration.zero,
+    );
   final List<RefreshSlot> _subSlots = List.generate(4, (_) => RefreshSlot());
 
   @override
@@ -63,7 +67,7 @@ class _PodcastsPageState extends State<PodcastsPage>
             builder: (context, _) => PageSubTabs(
               labels: const ['播客', '听书', '我的播客', '我的听书'],
               selected: _tab.index,
-              onSelected: (i) => _tab.animateTo(i),
+              onSelected: (i) => _tab.index = i,
             ),
           ),
         ),
@@ -76,7 +80,7 @@ class _PodcastsPageState extends State<PodcastsPage>
               RefreshScope(slot: _subSlots[2], child: const _MyPodcastsTab()),
               RefreshScope(
                   slot: _subSlots[3],
-                  child: _MyBooksTab(onBrowse: () => _tab.animateTo(1))),
+                  child: _MyBooksTab(onBrowse: () => _tab.index = 1)),
             ],
           ),
         ),
