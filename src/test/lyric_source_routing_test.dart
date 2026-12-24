@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:music/src/framework/platform/noop_shell.dart';
@@ -226,6 +227,142 @@ void main() {
     expect(lyric.lines.first.text, '酷狗新歌歌词');
     expect(lyric.lines.any((l) => l.text.contains('迟到')), isFalse);
     expect(netease.calls, isEmpty);
+
+    lyric.dispose();
+    player.dispose();
+  });
+
+  test('跨音源相同 songId 切换重新加载歌词并重置读音探测状态', () async {
+    final netease = _RoutingSource(
+      'netease',
+      const SourceLyric(lrc: '[00:00.00] 网易云原词'),
+      handler: (id, withRomaji) => withRomaji
+          ? const SourceLyric(
+              lrc: '[00:00.00] 网易云原词',
+              romaji: '[00:00.00] netease-reading',
+            )
+          : const SourceLyric(lrc: '[00:00.00] 网易云原词'),
+    );
+    final qq = _RoutingSource(
+      'qqmusic',
+      const SourceLyric(lrc: '[00:00.00] QQ同ID新歌词'),
+      handler: (id, withRomaji) => withRomaji
+          ? const SourceLyric(
+              lrc: '[00:00.00] QQ同ID新歌词',
+              romaji: '[00:00.00] qq-reading',
+            )
+          : const SourceLyric(lrc: '[00:00.00] QQ同ID新歌词'),
+    );
+    MusicSource resolve(String id) => id == 'qqmusic' ? qq : netease;
+    final player = PlayerController(netease, sourceFor: resolve);
+    final songA = _song(888, 'netease', name: '网易云同ID歌曲');
+    final songB = _song(888, 'qqmusic', name: 'QQ同ID歌曲');
+    player.queue = [songA, songB];
+    player.index = 0;
+    final lyric = LyricController(netease, player, sourceFor: resolve);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(lyric.songSourceId, 'netease');
+    expect(lyric.lines.first.text, '网易云原词');
+
+    lyric.prefetchRomaji();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(netease.calls, [(888, false), (888, true)]);
+    expect(lyric.lines.first.romaji, 'netease-reading');
+
+    // 切到另一音源但 songId 完全相同：必须触发重新加载并清空上一首歌词。
+    qq.pending = Completer<SourceLyric>();
+    player.index = 1;
+    player.notifyListeners();
+    expect(lyric.loading, isTrue);
+    expect(lyric.retrying, isFalse);
+    expect(lyric.songSourceId, 'qqmusic');
+    expect(lyric.songId, 888);
+    expect(lyric.lines, isEmpty, reason: '切换 sourceId 必须立即清空旧歌词');
+    expect(qq.calls, [(888, false)]);
+
+    qq.pending!.complete(const SourceLyric(lrc: '[00:00.00] QQ同ID新歌词'));
+    qq.pending = null;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(lyric.loading, isFalse);
+    expect(lyric.lines.first.text, 'QQ同ID新歌词');
+    expect(lyric.lines.first.romaji, isEmpty);
+
+    // 读音缓存按 (sourceId, songId) 记录：同 ID 的新音源仍要重新探测。
+    lyric.prefetchRomaji();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(qq.calls, [(888, false), (888, true)]);
+    expect(lyric.lines.first.romaji, 'qq-reading');
+
+    lyric.dispose();
+    player.dispose();
+  });
+
+  test('同 songId 跨音源旧歌词响应迟到不覆盖，重试状态随切换重置', () async {
+    final logs = <String>[];
+    final oldDebugPrint = debugPrint;
+    debugPrint = (String? message, {int? wrapWidth}) {
+      if (message != null) logs.add(message);
+    };
+    addTearDown(() => debugPrint = oldDebugPrint);
+
+    final netease = _RoutingSource(
+      'netease',
+      const SourceLyric(lrc: ''),
+    );
+    final qq = _RoutingSource(
+      'qqmusic',
+      const SourceLyric(lrc: '[00:00.00] QQ同ID新歌词'),
+    );
+    MusicSource resolve(String id) => id == 'qqmusic' ? qq : netease;
+    final player = PlayerController(netease, sourceFor: resolve);
+    final songA = _song(999, 'netease', name: '网易云同ID歌曲');
+    final songB = _song(999, 'qqmusic', name: 'QQ同ID歌曲');
+    player.queue = [songA, songB];
+    player.index = 0;
+    final lyric = LyricController(netease, player, sourceFor: resolve);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(lyric.songId, 999);
+    expect(lyric.songSourceId, 'netease');
+    expect(lyric.lines, isEmpty);
+
+    // 网易云这首歌进入「重试歌词」请求中，响应先挂起。
+    netease.pending = Completer<SourceLyric>();
+    final retryFuture = lyric.retryLyric();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(lyric.loading, isTrue);
+    expect(lyric.retrying, isTrue);
+
+    // 切到 QQ 音乐相同 ID：重试/加载状态清零，新歌词立即展示。
+    player.index = 1;
+    player.notifyListeners();
+    expect(lyric.loading, isTrue);
+    expect(lyric.retrying, isFalse);
+    expect(lyric.songSourceId, 'qqmusic');
+    expect(lyric.lines, isEmpty);
+    expect(qq.calls, [(999, false)]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(lyric.loading, isFalse);
+    expect(lyric.lines.first.text, 'QQ同ID新歌词');
+
+    // 旧音源同 ID 的迟到响应必须按 (sourceId, songId) 身份丢弃。
+    netease.pending!.complete(const SourceLyric(lrc: '[00:00.00] 网易云迟到歌词'));
+    await retryFuture;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(lyric.songId, 999);
+    expect(lyric.songSourceId, 'qqmusic');
+    expect(lyric.lines.first.text, 'QQ同ID新歌词');
+    expect(lyric.lines.any((l) => l.text.contains('迟到')), isFalse);
+
+    final requestLogs = logs.where((l) => l.contains('歌词请求')).toList();
+    expect(requestLogs, isNotEmpty);
+    for (final line in requestLogs) {
+      expect(line, contains('songId='));
+      expect(line, contains('sourceId='));
+    }
+    final stale = logs.where((l) => l.contains('丢弃过期歌词响应')).toList();
+    expect(stale, isNotEmpty);
+    expect(stale.last, contains('songId=999'));
+    expect(stale.last, contains('sourceId=netease'));
 
     lyric.dispose();
     player.dispose();

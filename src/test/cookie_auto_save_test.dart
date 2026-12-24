@@ -12,13 +12,12 @@ import 'package:music/src/ui/account_page.dart';
 
 class _AutoSaveSource implements MusicSource, CookieAuthSource {
   _AutoSaveSource({
-    this.id = 'netease',
     this.exportValue = 'MUSIC_U=auto-save-secret-cookie',
     this.failMessage,
   });
 
   @override
-  final String id;
+  String get id => 'netease';
   @override
   String get displayName => '网易云音乐';
   @override

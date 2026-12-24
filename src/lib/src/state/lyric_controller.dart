@@ -52,6 +52,9 @@ class LyricController extends ChangeNotifier {
 
   List<LyricLine> lines = [];
   int songId = -1;
+
+  /// 当前加载的歌曲来源；与 [songId] 共同组成歌曲身份，避免跨音源同 ID 串歌词。
+  String songSourceId = '';
   int index = -1;
   bool loading = false;
 
@@ -96,8 +99,9 @@ class LyricController extends ChangeNotifier {
   // 读音歌词按需加载：首屏先不带 rv 快速拿原文+译文；用户开启读音开关时
   // 后台补拉，或在设置关闭时进入完整歌词页触发一次探测。是否显示只由插件
   // 返回的 romaji 是否非空决定，不限制歌词语种。命中缓存后同一首歌不再重复请求。
-  int? _romajiLoadedFor;
-  int? _romajiLoadingFor;
+  // 记录 (sourceId, songId) 身份，切换 sourceId 时旧探测状态失效。
+  String? _romajiLoadedFor;
+  String? _romajiLoadingFor;
   bool _readingProbeRequested = false;
 
   // 悬浮歌词高刷外推：just_audio 的 positionStream 在普通歌曲上约 5Hz
@@ -185,9 +189,19 @@ class LyricController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// 歌词歌曲身份：`(sourceId, songId)`，跨音源同 ID 不会互相复用歌词。
+  String _songIdentityOf(Song song) =>
+      '${song.sourceId.trim()}\u0000${song.id}';
+
+  bool _isCurrentIdentity(Song song) =>
+      songId == song.id && songSourceId == song.sourceId.trim();
+
   bool _isCurrentSong(Song song) {
     final cur = current;
-    return cur != null && cur.id == song.id && cur.filePath == song.filePath;
+    return cur != null &&
+        cur.id == song.id &&
+        cur.sourceId.trim() == song.sourceId.trim() &&
+        cur.filePath == song.filePath;
   }
 
   Future<void> _saveLyricFiles() async {
@@ -266,7 +280,7 @@ class LyricController extends ChangeNotifier {
     final sourceId = song.sourceId.trim();
     if (sourceId.isEmpty) {
       _log('歌词路由 sourceId 为空，回退当前音源 songId=${song.id} '
-          'routed=${_sourceIdOf(api)}');
+          'sourceId=${song.sourceId} routed=${_sourceIdOf(api)}');
       return api;
     }
     final resolved = _sourceResolver?.call(sourceId) ?? api;
@@ -294,7 +308,8 @@ class LyricController extends ChangeNotifier {
   MusicSource? _sourceForReading(Song song) {
     final sourceId = song.sourceId.trim();
     if (sourceId.isEmpty) {
-      _log('读音歌词路由缺少 sourceId，跳过请求 songId=${song.id}');
+      _log('读音歌词路由缺少 sourceId，跳过请求 songId=${song.id} '
+          'sourceId=${song.sourceId}');
       return null;
     }
     final resolved = _sourceResolver?.call(sourceId) ??
@@ -322,14 +337,15 @@ class LyricController extends ChangeNotifier {
   Future<void> _loadRomajiForCurrent() async {
     final song = current;
     if (song == null || song.filePath != null) return;
-    if (songId != song.id || loading) return;
-    if (_romajiLoadedFor == song.id || _romajiLoadingFor == song.id) return;
+    final key = _songIdentityOf(song);
+    if (!_isCurrentIdentity(song) || loading) return;
+    if (_romajiLoadedFor == key || _romajiLoadingFor == key) return;
     final routed = _sourceForReading(song);
     if (routed == null) return;
-    _romajiLoadingFor = song.id;
+    _romajiLoadingFor = key;
     try {
       final m = await routed.lyric(song.id, withRomaji: true);
-      if (songId != song.id) {
+      if (!_isCurrentIdentity(song)) {
         _log('丢弃过期读音歌词响应 songId=${song.id} '
             'sourceId=${song.sourceId} routed=${_sourceIdOf(routed)}');
         return;
@@ -346,7 +362,7 @@ class LyricController extends ChangeNotifier {
       final hasRomaji = parsed.any((l) => l.romaji.trim().isNotEmpty);
       _log('读音歌词请求 songId=${song.id} sourceId=${song.sourceId} '
           'routed=${_sourceIdOf(routed)} hasRomaji=$hasRomaji');
-      _romajiLoadedFor = song.id;
+      _romajiLoadedFor = key;
       if (!hasRomaji || parsed.isEmpty) return;
       lines = parsed;
       index =
@@ -358,7 +374,7 @@ class LyricController extends ChangeNotifier {
           'routed=${_sourceIdOf(routed)} error=${redactCookieText('$e')}');
       // 读音行是副行增强，失败不报错、不打断主歌词展示。
     } finally {
-      if (_romajiLoadingFor == song.id) _romajiLoadingFor = null;
+      if (_romajiLoadingFor == key) _romajiLoadingFor = null;
     }
   }
 
@@ -366,15 +382,18 @@ class LyricController extends ChangeNotifier {
     _syncFloatTicker();
     final song = player.current;
     if (song == null) {
-      if (songId != -1) {
+      if (songId != -1 || songSourceId.isNotEmpty) {
         songId = -1;
+        songSourceId = '';
         lines = [];
         plain = '';
         index = -1;
         offsetMs = 0;
+        error = null;
         message = '';
         loading = false;
         retrying = false;
+        _readingProbeRequested = false;
         _romajiLoadedFor = null;
         _romajiLoadingFor = null;
         notifyListeners();
@@ -382,7 +401,7 @@ class LyricController extends ChangeNotifier {
       }
       return;
     }
-    if (song.id != songId) {
+    if (!_isCurrentIdentity(song)) {
       _load(song);
     } else {
       _pushFloat();
@@ -399,6 +418,7 @@ class LyricController extends ChangeNotifier {
   }
 
   Future<void> _load(Song song, {bool isRetry = false}) async {
+    songSourceId = song.sourceId.trim();
     songId = song.id;
     loading = true;
     retrying = isRetry;
@@ -450,13 +470,13 @@ class LyricController extends ChangeNotifier {
       error = '歌词加载失败';
       requestError = e;
     }
-    if (songId != song.id) {
-      retrying = false;
+    if (!_isCurrentIdentity(song)) {
       if (song.filePath == null) {
         _log('丢弃过期歌词响应 songId=${song.id} sourceId=${song.sourceId} '
+            'currentSongId=$songId currentSourceId=$songSourceId '
             'routed=${routedSource == null ? _sourceIdOf(api) : _sourceIdOf(routedSource)}');
       }
-      return; // 已经切到别的歌
+      return; // 已经切到别的歌或别的音源同 ID 歌曲
     }
     message = lyricMessage;
     lines = LrcParser.parseLyrics(

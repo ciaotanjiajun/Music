@@ -1,5 +1,5 @@
 // 续132 回归：歌词空态原因透传（lyric.get message）、MV 请求头透传
-// （mv.detail headers + 桌面回环转发）、封面为空回退软件应用图标。
+// （mv.detail headers + 桌面回环转发）、封面为空回退动态品牌音符。
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,6 +12,7 @@ import 'package:music/src/framework/source/plugin_music_source.dart';
 import 'package:music/src/models/models.dart';
 import 'package:music/src/services/mv_header_relay.dart';
 import 'package:music/src/state/lyric_controller.dart';
+import 'package:music/src/ui/brand_mark.dart';
 import 'package:music/src/ui/playlist_detail_page.dart';
 import 'package:music/src/ui/source_image.dart';
 
@@ -241,22 +242,23 @@ void main() {
     });
   });
 
-  group('空封面回退软件应用图标', () {
+  group('空封面回退动态品牌音符', () {
     Finder appIconImage() => find.byWidgetPredicate(
           (w) =>
               w is Image &&
               w.image is AssetImage &&
-              (w.image as AssetImage).assetName == appIconAsset,
+              (w.image as AssetImage).assetName == 'assets/app_icon.png',
         );
 
-    testWidgets('sourceImage 在封面为空时显示 assets/app_icon.png 图标', (tester) async {
+    testWidgets('sourceImage 在封面为空时显示 BrandMark 而非静态 app_icon.png',
+        (tester) async {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: Center(child: sourceImage('', width: 110, height: 110)),
         ),
       ));
-      expect(appIconAsset, 'assets/app_icon.png');
-      expect(appIconImage(), findsOneWidget);
+      expect(find.byType(BrandMark), findsOneWidget);
+      expect(appIconImage(), findsNothing);
       expect(find.byIcon(Icons.album), findsNothing);
     });
 
@@ -273,10 +275,12 @@ void main() {
         ),
       ));
       expect(find.byIcon(Icons.person), findsOneWidget);
+      expect(find.byType(BrandMark), findsNothing);
       expect(appIconImage(), findsNothing);
     });
 
-    testWidgets('歌单详情页封面为空（音乐榜）时显示软件图标而非 Icons.album', (tester) async {
+    testWidgets('歌单详情页封面为空（音乐榜）时显示动态品牌音符而非 Icons.album',
+        (tester) async {
       const playlist = Playlist(
         id: 1,
         name: '音乐榜',
@@ -291,7 +295,8 @@ void main() {
         child: const MaterialApp(home: PlaylistDetailPage(playlist: playlist)),
       ));
       await tester.pumpAndSettle();
-      expect(appIconImage(), findsWidgets);
+      expect(find.byType(BrandMark), findsWidgets);
+      expect(appIconImage(), findsNothing);
       expect(find.byIcon(Icons.album), findsNothing);
       expect(tester.takeException(), isNull);
     });
