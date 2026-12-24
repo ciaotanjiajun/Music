@@ -12,6 +12,7 @@ library;
 import 'package:flutter/material.dart';
 
 import 'local_widgets.dart';
+import 'touch_feedback.dart';
 
 class PlaylistTile extends StatelessWidget {
   const PlaylistTile({
@@ -53,7 +54,7 @@ class PlaylistTile extends StatelessWidget {
         : Tooltip(
             message: menuTooltip,
             child: InkResponse(
-              onTap: onMenu,
+              onTap: TouchFeedback.onTap(onMenu),
               radius: 20,
               child: Padding(
                 padding: const EdgeInsets.all(8),
@@ -83,7 +84,7 @@ class PlaylistTile extends StatelessWidget {
         style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
       ),
       trailing: trailing,
-      onTap: onTap,
+      onTap: TouchFeedback.onTap(onTap),
     );
   }
 }

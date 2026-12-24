@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../state/auth_controller.dart';
 import '../state/liked_controller.dart';
+import 'touch_feedback.dart';
 
 /// 红心按钮：喜欢 / 取消喜欢（加入 / 移出「我喜欢的音乐」）。
 class LikeButton extends StatelessWidget {
@@ -49,7 +50,7 @@ class LikeButton extends StatelessWidget {
             : (color ?? scheme.onSurfaceVariant),
       ),
       onPressed: canUse
-          ? () async {
+          ? TouchFeedback.onTap(() async {
               final messenger = ScaffoldMessenger.of(context);
               try {
                 await context
@@ -60,7 +61,7 @@ class LikeButton extends StatelessWidget {
                   const SnackBar(content: Text('操作失败，请重试')),
                 );
               }
-            }
+            }, haptic: TouchHaptic.medium)
           : null,
     );
   }

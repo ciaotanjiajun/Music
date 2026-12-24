@@ -21,6 +21,7 @@ import '../state/player_controller.dart';
 import 'lyric_file_sheet.dart';
 import 'playlist_undo_snackbar.dart';
 import 'track_info_sheet.dart';
+import 'touch_feedback.dart';
 
 /// 打开曲目「更多」菜单。[tracks] 是要操作的目标（一首或多首）。
 Future<void> showLocalTrackMenu(
@@ -67,7 +68,7 @@ Future<void> showLocalTrackMenu(
                     ? '排到当前曲之后，不打断正在播的'
                     : '${tracks.length} 首按顺序排到当前曲之后',
               ),
-              onTap: () => Navigator.of(sheetCtx).pop('next'),
+              onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('next')),
             ),
             ListTile(
               key: const ValueKey('local-menu-add-queue'),
@@ -78,27 +79,27 @@ Future<void> showLocalTrackMenu(
                     ? '加到队列末尾，不打断正在播的'
                     : '${tracks.length} 首按顺序加到队列末尾',
               ),
-              onTap: () => Navigator.of(sheetCtx).pop('queue'),
+              onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('queue')),
             ),
             ListTile(
               leading: const Icon(Icons.playlist_add_rounded),
               title: const Text('添加到歌单…'),
               subtitle: const Text('已存在会自动跳过'),
-              onTap: () => Navigator.of(sheetCtx).pop('add'),
+              onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('add')),
             ),
             if (tracks.length == 1)
               ListTile(
                 leading: const Icon(Icons.lyrics_outlined),
                 title: const Text('歌词文件…'),
                 subtitle: const Text('为这首歌指定外部 .lrc / .txt 歌词'),
-                onTap: () => Navigator.of(sheetCtx).pop('lyric'),
+                onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('lyric')),
               ),
             if (tracks.length == 1)
               ListTile(
                 leading: const Icon(Icons.info_outline_rounded),
                 title: const Text('歌曲百科'),
                 subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
-                onTap: () => Navigator.of(sheetCtx).pop('info'),
+                onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('info')),
               ),
             ListTile(
               key: const ValueKey('local-menu-delete'),
@@ -110,7 +111,7 @@ Future<void> showLocalTrackMenu(
                     ? '删除磁盘上的音频、同名歌词与封面'
                     : '删除这 ${tracks.length} 首的音频、同名歌词与封面',
               ),
-              onTap: () => Navigator.of(sheetCtx).pop('delete'),
+              onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('delete')),
             ),
             const SizedBox(height: 8),
           ],
@@ -206,7 +207,8 @@ Future<bool> confirmDeleteLocalTracks(
         content: const Text('将删除磁盘上的音频文件、同名歌词与封面，且无法恢复。'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.of(ctx).pop(false)),
             child: const Text('取消'),
           ),
           FilledButton(
@@ -214,7 +216,9 @@ Future<bool> confirmDeleteLocalTracks(
               backgroundColor: scheme.error,
               foregroundColor: scheme.onError,
             ),
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.of(ctx).pop(true),
+                haptic: TouchHaptic.heavy),
             child: const Text('删除'),
           ),
         ],
@@ -358,10 +362,12 @@ Future<String?> _askName(BuildContext context) async {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.of(dialogCtx).pop()),
             child: const Text('取消')),
         FilledButton(
-          onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
+          onPressed: TouchFeedback.onTap(
+              () => Navigator.of(dialogCtx).pop(ctrl.text)),
           child: const Text('创建'),
         ),
       ],
@@ -399,8 +405,8 @@ Future<Object?> _pickPlaylistSheet(
                         ?.copyWith(fontWeight: FontWeight.w700)),
                 const Spacer(),
                 TextButton.icon(
-                  onPressed: () =>
-                      Navigator.of(sheetCtx).pop(_PlaylistPick.create),
+                  onPressed: TouchFeedback.onTap(
+                      () => Navigator.of(sheetCtx).pop(_PlaylistPick.create)),
                   icon: const Icon(Icons.add_rounded, size: 18),
                   label: const Text('新建歌单'),
                 ),
@@ -439,7 +445,8 @@ Future<Object?> _pickPlaylistSheet(
                                     fontSize: 11,
                                     color: scheme.onSurfaceVariant))
                             : null,
-                        onTap: () => Navigator.of(sheetCtx).pop(p),
+                        onTap: TouchFeedback.onTap(
+                            () => Navigator.of(sheetCtx).pop(p)),
                       );
                     },
                   ),

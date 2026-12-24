@@ -10,6 +10,7 @@
 /// 业务代码一行不改。
 library;
 
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'platform_shell.dart';
@@ -35,6 +36,19 @@ class NoopShell extends PlatformShell {
 
   @override
   bool get hasSystemIdle => false;
+
+  Future<bool> _openWith(String executable, List<String> args) async {
+    try {
+      await Process.start(
+        executable,
+        args,
+        mode: ProcessStartMode.detached,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   bool singleInstance() => true;
@@ -126,4 +140,24 @@ class NoopShell extends PlatformShell {
 
   @override
   void quietA11y() {}
+
+  @override
+  Future<bool> openExternalUrl(String url) async {
+    final target = url.trim();
+    if (target.isEmpty) return false;
+    return _openWith('open', <String>[target]);
+  }
+
+  @override
+  Future<bool> openDirectory(String path) async {
+    final target = path.trim();
+    if (target.isEmpty) return false;
+    return _openWith('open', <String>[target]);
+  }
+}
+
+/// macOS 壳层：尚无原生媒体会话，但外部链接与目录用系统 `open` 打开。
+class MacosShell extends NoopShell {
+  @override
+  String get id => 'macos';
 }

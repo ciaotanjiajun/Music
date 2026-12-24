@@ -34,6 +34,7 @@ import 'relink_preview_sheet.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover_sheet.dart';
 import 'page_chrome.dart';
+import 'touch_feedback.dart';
 
 class LocalPlaylistPage extends StatefulWidget {
   const LocalPlaylistPage({super.key, required this.playlistId});
@@ -472,14 +473,17 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
             '不会删除磁盘上的音乐文件。'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              onPressed: TouchFeedback.onTap(
+                  () => Navigator.of(dialogCtx).pop(false)),
               child: const Text('取消')),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(dialogCtx).colorScheme.error,
               foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
             ),
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.of(dialogCtx).pop(true),
+                haptic: TouchHaptic.heavy),
             child: const Text('移除'),
           ),
         ],
@@ -673,7 +677,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
             ListTile(
               leading: const Icon(Icons.remove_circle_outline_rounded),
               title: const Text('从歌单移除'),
-              onTap: () => Navigator.of(sheetCtx).pop('remove'),
+              onTap: TouchFeedback.onTap(
+                  () => Navigator.of(sheetCtx).pop('remove')),
             ),
             const SizedBox(height: 8),
           ],
@@ -873,14 +878,16 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
             '如果只是想等外置盘插回来，选取消。'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c, false),
+              onPressed: TouchFeedback.onTap(() => Navigator.pop(c, false)),
               child: const Text('取消')),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(c).colorScheme.error,
               foregroundColor: Theme.of(c).colorScheme.onError,
             ),
-            onPressed: () => Navigator.pop(c, true),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.pop(c, true),
+                haptic: TouchHaptic.heavy),
             child: const Text('清理'),
           ),
         ],

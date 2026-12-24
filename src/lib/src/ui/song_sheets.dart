@@ -17,6 +17,7 @@ import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
 import 'ab_repeat_sheet.dart';
 import 'source_image.dart';
+import 'touch_feedback.dart';
 import 'song_source_route.dart';
 import 'artist_page.dart';
 import 'song_artists_text.dart';
@@ -101,10 +102,10 @@ void showSongActions(BuildContext context, Song song,
                   return ListTile(
                     leading: const Icon(Icons.smart_display_rounded),
                     title: const Text('观看 MV'),
-                    onTap: () {
+                    onTap: TouchFeedback.onTap(() {
                       Navigator.of(sheetCtx).pop();
                       playSongMv(context, song);
-                    },
+                    }),
                   );
                 },
               ),
@@ -112,10 +113,10 @@ void showSongActions(BuildContext context, Song song,
               ListTile(
                 leading: const Icon(Icons.playlist_add_rounded),
                 title: const Text('添加到歌单'),
-                onTap: () {
+                onTap: TouchFeedback.onTap(() {
                   Navigator.of(sheetCtx).pop();
                   showAddToPlaylist(context, song, source: src);
-                },
+                }),
               ),
             if (song.filePath == null)
               ListTile(
@@ -126,7 +127,7 @@ void showSongActions(BuildContext context, Song song,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontSize: 11, color: scheme.onSurfaceVariant)),
-                onTap: () async {
+                onTap: TouchFeedback.onTap(() async {
                   Navigator.of(sheetCtx).pop();
                   final api = resolveSongSourceOrNull(context, song,
                       preferred: src, action: '下载');
@@ -144,7 +145,7 @@ void showSongActions(BuildContext context, Song song,
                   DownloadManager.instance.enqueue(song, api);
                   ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text('已加入下载队列：${song.name}')));
-                },
+                }),
               ),
             if (isCurrentSong)
               ListTile(
@@ -153,10 +154,10 @@ void showSongActions(BuildContext context, Song song,
                 subtitle: Text(abSummary(player.abStartMs, player.abEndMs),
                     style: TextStyle(
                         fontSize: 11, color: scheme.onSurfaceVariant)),
-                onTap: () {
+                onTap: TouchFeedback.onTap(() {
                   Navigator.of(sheetCtx).pop();
                   showAbRepeatSheet(context, player);
-                },
+                }),
               ),
             if (isCurrentSong)
               ListTile(
@@ -165,10 +166,10 @@ void showSongActions(BuildContext context, Song song,
                 subtitle: Text(lyricOffsetDescription(lyric.offsetMs),
                     style: TextStyle(
                         fontSize: 11, color: scheme.onSurfaceVariant)),
-                onTap: () {
+                onTap: TouchFeedback.onTap(() {
                   Navigator.of(sheetCtx).pop();
                   showLyricOffsetSheet(context, lyric);
-                },
+                }),
               ),
             if (song.filePath != null && song.filePath!.trim().isNotEmpty)
               ListTile(
@@ -183,25 +184,25 @@ void showSongActions(BuildContext context, Song song,
                   style:
                       TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                 ),
-                onTap: () {
+                onTap: TouchFeedback.onTap(() {
                   Navigator.of(sheetCtx).pop();
                   showLyricFileSheet(context, song);
-                },
+                }),
               ),
             ListTile(
               leading: const Icon(Icons.info_outline_rounded),
               title: const Text('歌曲百科'),
-              onTap: () {
+              onTap: TouchFeedback.onTap(() {
                 Navigator.of(sheetCtx).pop();
                 showSongInfo(context, song, source: src);
-              },
+              }),
             ),
             if (ownPlaylist && playlistId != null)
               ListTile(
                 leading: Icon(Icons.remove_circle_outline_rounded,
                     color: scheme.error),
                 title: Text('从歌单移除', style: TextStyle(color: scheme.error)),
-                onTap: () async {
+                onTap: TouchFeedback.onTap(() async {
                   Navigator.of(sheetCtx).pop();
                   final api = resolveSongSourceOrNull(context, song,
                       preferred: src, action: '从歌单移除');
@@ -218,7 +219,7 @@ void showSongActions(BuildContext context, Song song,
                           .showSnackBar(SnackBar(content: Text('移除失败：$e')));
                     }
                   }
-                },
+                }),
               ),
             const SizedBox(height: 8),
           ],
@@ -472,7 +473,7 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
                     ? Align(
                         alignment: Alignment.centerRight,
                         child: InkWell(
-                          onTap: onTap,
+                          onTap: TouchFeedback.onTap(onTap),
                           borderRadius: BorderRadius.circular(8),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -597,10 +598,12 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(),
+              onPressed: TouchFeedback.onTap(
+                  () => Navigator.of(dialogCtx).pop()),
               child: const Text('取消')),
           FilledButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text.trim()),
+              onPressed: TouchFeedback.onTap(
+                  () => Navigator.of(dialogCtx).pop(ctrl.text.trim())),
               child: const Text('创建')),
         ],
       ),
@@ -640,7 +643,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                       text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
               const Spacer(),
               TextButton.icon(
-                onPressed: _createAndAdd,
+                onPressed: TouchFeedback.onTap(_createAndAdd),
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text('新建歌单'),
               ),
@@ -667,7 +670,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                         title: Text(p.name,
                             maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text('${p.trackCount} 首'),
-                        onTap: () => _addTo(p),
+                        onTap: TouchFeedback.onTap(() => _addTo(p)),
                       ),
                     if (_playlists.isEmpty && !_loading)
                       const Padding(

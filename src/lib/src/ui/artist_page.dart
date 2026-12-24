@@ -8,6 +8,7 @@ import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
 import 'page_chrome.dart';
+import 'touch_feedback.dart';
 
 /// 歌手信息页：歌手简介 + 热门歌曲 / 全部歌曲（分页加载）。
 class ArtistPage extends StatefulWidget {
@@ -212,13 +213,14 @@ class _ArtistPageState extends State<ArtistPage> {
                               icon:
                                   const Icon(Icons.more_vert_rounded, size: 20),
                               tooltip: '更多操作',
-                              onPressed: () => showSongActions(context, song),
+                              onPressed: TouchFeedback.onTap(
+                                  () => showSongActions(context, song)),
                             ),
                           ],
                         ),
-                        onTap: () => context
+                        onTap: TouchFeedback.onTap(() => context
                             .read<PlayerController>()
-                            .playQueue(songs, i),
+                            .playQueue(songs, i)),
                       );
                     }),
                     if (_showAll && _allMore)

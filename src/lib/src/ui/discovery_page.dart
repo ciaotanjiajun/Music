@@ -11,6 +11,7 @@ import 'charts_page.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'song_sheets.dart';
+import 'touch_feedback.dart';
 
 /// “发现”页：每日推荐 + 推荐歌单。
 class DiscoveryPage extends StatefulWidget {
@@ -111,7 +112,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       borderRadius: BorderRadius.circular(20),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: onTap,
+        onTap: TouchFeedback.onTap(onTap),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           child: Row(
@@ -309,8 +310,10 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                   runSpacing: 16,
                   children: [
                     for (final p in _recommend)
-                      GestureDetector(
+                      AppPressable(
                         key: ValueKey('playlist-card-${p.id}'),
+                        borderRadius: BorderRadius.circular(18),
+                        splashColor: scheme.primary.withValues(alpha: 0.10),
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -364,7 +367,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => context.read<PlayerController>().playQueue(_daily, index),
+        onTap: TouchFeedback.onTap(
+            () => context.read<PlayerController>().playQueue(_daily, index)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
           child: Row(
@@ -401,7 +405,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                 IconButton(
                   tooltip: '添加到歌单',
                   icon: const Icon(Icons.playlist_add_rounded, size: 21),
-                  onPressed: () => showAddToPlaylist(context, song),
+                  onPressed: TouchFeedback.onTap(
+                      () => showAddToPlaylist(context, song)),
                 ),
             ],
           ),

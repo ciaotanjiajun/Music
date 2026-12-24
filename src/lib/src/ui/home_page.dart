@@ -22,6 +22,7 @@ import 'page_chrome.dart';
 import 'plugin_page.dart';
 import 'settings_page.dart';
 import 'sleep_timer_sheet.dart';
+import 'touch_feedback.dart';
 
 /// 主页：MD3 自适应布局（Window Size Classes）。
 ///
@@ -92,6 +93,7 @@ class HomeBottomNav extends StatelessWidget {
           surfaceTintColor: Colors.transparent,
           selectedIndex: selected,
           onDestinationSelected: (i) {
+            TouchFeedback.fire(TouchHaptic.selection);
             switch (i) {
               case 0:
                 onLocalTap();
@@ -363,7 +365,7 @@ class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton>
           onHighlightChanged: (v) {
             if (_pressed != v && mounted) setState(() => _pressed = v);
           },
-          onTap: _toggleMenu,
+          onTap: TouchFeedback.onTap(_toggleMenu),
           child: SizedBox(
             height: 36,
             child: Padding(
@@ -530,7 +532,7 @@ class _SourceMenuRow extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
+        onTap: TouchFeedback.onTap(onTap),
         hoverColor: selected
             ? scheme.onPrimaryContainer.withValues(alpha: 0.06)
             : scheme.onSurface.withValues(alpha: 0.06),
@@ -980,16 +982,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(),
+              onPressed: TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop()),
               child: const Text('暂不更新'),
             ),
             FilledButton(
-              onPressed: () {
+              onPressed: TouchFeedback.onTap(() {
                 Navigator.of(dialogCtx).pop();
                 if (!mounted) return;
                 setState(() => _pendingUpdate = info);
                 _select(_settingsKey);
-              },
+              }),
               child: const Text('去更新'),
             ),
           ],
@@ -1202,7 +1204,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final selected = navItems.indexWhere((n) => n.key == _tabKey);
     return NavigationRail(
       selectedIndex: selected < 0 ? 0 : selected,
-      onDestinationSelected: (i) => _select(navItems[i].key),
+      onDestinationSelected: (i) {
+        TouchFeedback.fire(TouchHaptic.selection);
+        _select(navItems[i].key);
+      },
       extended: false,
       leading: Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1287,7 +1292,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => _select(item.key),
+        onTap: TouchFeedback.onTap(() => _select(item.key)),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1342,16 +1347,18 @@ class _SideUser extends StatelessWidget {
         return InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: canAuth
-              ? () {
+              ? TouchFeedback.onTap(() {
                   final auth = context.read<AuthController>();
                   _onTap(context, auth, phase);
-                }
-              : () => ScaffoldMessenger.of(context).showSnackBar(
+                })
+              : TouchFeedback.onTap(
+                  () => ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text('当前在线源暂不支持账号登录'),
                       behavior: SnackBarBehavior.floating,
                     ),
                   ),
+                ),
           child: Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
@@ -1502,7 +1509,7 @@ class _TopAccount extends StatelessWidget {
                   : (profile?.nickname ?? signInLabel)),
           child: InkWell(
             customBorder: const CircleBorder(),
-            onTap: () {
+            onTap: TouchFeedback.onTap(() {
               if (!canAuth) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -1527,7 +1534,7 @@ class _TopAccount extends StatelessWidget {
                 case AuthAction.none:
                   break;
               }
-            },
+            }),
             child: SizedBox.square(
               dimension: 36,
               child: hasAvatar
@@ -1630,13 +1637,14 @@ class UserMenu extends StatelessWidget {
                       : '确定退出「${profile?.nickname ?? ''}」吗？'),
                   actions: [
                     TextButton(
-                        onPressed: () => Navigator.pop(ctx),
+                        onPressed:
+                            TouchFeedback.onTap(() => Navigator.pop(ctx)),
                         child: const Text('取消')),
                     FilledButton(
-                      onPressed: () {
+                      onPressed: TouchFeedback.onTap(() {
                         Navigator.pop(ctx);
                         auth.logout();
-                      },
+                      }),
                       child: const Text('退出'),
                     ),
                   ],

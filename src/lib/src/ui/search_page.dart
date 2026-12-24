@@ -10,6 +10,7 @@ import 'page_chrome.dart';
 import 'song_sheets.dart';
 import 'song_tags.dart';
 import 'source_image.dart';
+import 'touch_feedback.dart';
 
 /// “搜索”页：网易云综合搜索（歌曲 / 歌手 / 用户）+ 各分类分页加载更多。
 ///
@@ -643,7 +644,8 @@ class _SearchPageState extends State<SearchPage> {
           ? Tooltip(
               message: '添加到歌单',
               child: InkResponse(
-                onTap: () => showAddToPlaylist(context, song),
+                onTap: TouchFeedback.onTap(
+                    () => showAddToPlaylist(context, song)),
                 radius: 20,
                 child: Padding(
                   padding: const EdgeInsets.all(8),
@@ -653,7 +655,8 @@ class _SearchPageState extends State<SearchPage> {
               ),
             )
           : null,
-      onTap: () => context.read<PlayerController>().playQueue(_songs, i),
+      onTap: TouchFeedback.onTap(
+          () => context.read<PlayerController>().playQueue(_songs, i)),
     );
   }
 
@@ -697,14 +700,14 @@ class _SearchPageState extends State<SearchPage> {
       ),
       trailing: Icon(Icons.chevron_right_rounded,
           size: 20, color: scheme.onSurfaceVariant),
-      onTap: () => Navigator.of(context).push(
+      onTap: TouchFeedback.onTap(() => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => Provider<MusicSource>.value(
             value: source,
             child: ArtistPage(artistId: artist.id, artistName: artist.name),
           ),
         ),
-      ),
+      )),
     );
   }
 

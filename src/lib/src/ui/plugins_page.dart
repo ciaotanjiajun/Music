@@ -13,6 +13,7 @@ import '../framework/plugin/plugin_update_center.dart';
 import '../services/app_settings.dart';
 import 'path_prompt.dart';
 import 'page_chrome.dart';
+import 'touch_feedback.dart';
 
 /// 插件管理。
 ///
@@ -444,11 +445,12 @@ class _PluginsPageState extends State<PluginsPage> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: TouchFeedback.onTap(() => Navigator.of(ctx).pop()),
             child: const Text('取消'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.of(ctx).pop(ctrl.text)),
             child: const Text('导入'),
           ),
         ],

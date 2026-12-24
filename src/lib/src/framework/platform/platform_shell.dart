@@ -17,6 +17,8 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'dart:io';
+
 import 'android_shell.dart';
 import 'linux_shell.dart';
 import 'noop_shell.dart';
@@ -33,6 +35,7 @@ abstract class PlatformShell {
     if (windowsShellSupported) return WindowsShell();
     if (androidShellSupported) return AndroidShell();
     if (linuxShellSupported) return LinuxShell();
+    if (Platform.isMacOS) return MacosShell();
     return NoopShell();
   }
 

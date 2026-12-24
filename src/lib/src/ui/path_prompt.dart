@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'touch_feedback.dart';
+
 /// 弹一个「路径输入」对话框。返回绝对路径；取消返回 null。
 ///
 /// [mustExist] 为 true 时校验文件存在（导入场景），否则只校验非空（导出场景）。
@@ -107,8 +109,10 @@ class _PathPromptDialogState extends State<_PathPromptDialog> {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
-        FilledButton(onPressed: _submit, child: const Text('确定')),
+            onPressed: TouchFeedback.onTap(() => Navigator.of(context).pop()),
+            child: const Text('取消')),
+        FilledButton(
+            onPressed: TouchFeedback.onTap(_submit), child: const Text('确定')),
       ],
     );
   }
