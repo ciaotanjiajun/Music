@@ -22,6 +22,16 @@ class AuthController extends ChangeNotifier {
   bool loading = false;
   String? error;
 
+  /// 最近一次账号 Cookie 保存/补保存失败的脱敏原因；成功后清空。
+  ///
+  /// 不参与登录流程成败，但必须显示在账号页并保留重试入口，不能静默吞掉。
+  String? cookieSaveError;
+
+  /// 最近一次成功保存账号 Cookie 的时间（自动、登录、手动共用）。
+  DateTime? cookieSaveAt;
+
+  Future<bool>? _cookieSaveFuture;
+
   bool get isLoggedIn => profile != null;
 
   /// 本地是否还留着会话（cookie）。**不联网**。
@@ -62,6 +72,8 @@ class AuthController extends ChangeNotifier {
       if (a.loggedIn) {
         profile = _toProfile(a);
         notifyListeners();
+        // 启动恢复已有登录态时补保存一次；已有当前账号有效 Cookie 时不会覆盖。
+        await _ensureCookieSavedForAccount(a);
       }
     } catch (_) {
       // 网络异常时保持未登录状态，稍后可重试。
@@ -94,19 +106,108 @@ class AuthController extends ChangeNotifier {
     return false;
   }
 
-  /// 登录成功后自动向插件导出 Cookie 并按当前音源保存；失败静默，不阻塞登录。
-  /// 日志与状态中绝不输出完整 Cookie。
+  /// 登录成功后自动向插件导出 Cookie 并按当前音源保存；失败不阻塞登录。
+  /// 日志与状态中绝不输出完整 Cookie，失败原因保存在 [cookieSaveError]。
   Future<void> _saveCookieAfterLogin(SourceAccount account) async {
     if (api is! CookieAuthSource) return;
-    final source = api as CookieAuthSource;
+    await _runCookieSave(account, force: true, manual: false);
+  }
+
+  /// 按当前登录态构造轻量账号对象，供补保存与账号页复用。
+  SourceAccount _accountFromProfile() {
+    final p = profile;
+    return SourceAccount(
+      loggedIn: p != null,
+      userId: p?.userId ?? 0,
+      nickname: p?.nickname ?? '',
+      avatarUrl: p?.avatarUrl ?? '',
+      vip: (p?.vipType ?? 0) > 0,
+    );
+  }
+
+  String _accountKey(SourceAccount account) {
+    if (account.userId != 0) return '${account.userId}';
+    if (account.nickname.isNotEmpty) return account.nickname;
+    return '${profile?.userId ?? ''}';
+  }
+
+  /// 是否已有当前 `sourceId + accountId` 且内容有效的已保存 Cookie。
+  bool hasSavedCookieFor(SourceAccount account) {
+    final saved = SavedCookieStore.load(api.id);
+    return saved != null &&
+        saved.accountId == _accountKey(account) &&
+        saved.cookie.trim().isNotEmpty;
+  }
+
+  /// 已登录态启动、重试账号或打开账号页时调用：缺失或账号变化才补保存。
+  ///
+  /// 与登录成功、手动保存共用 [_persistCookieForAccount]，已存在有效 Cookie
+  /// 时不重复导出覆盖。
+  Future<bool> ensureCurrentAccountCookieSaved({SourceAccount? account}) =>
+      _ensureCookieSavedForAccount(account);
+
+  Future<bool> _ensureCookieSavedForAccount(SourceAccount? account) async {
+    if (api is! CookieAuthSource) return false;
+    var target = account;
+    if (target == null) {
+      if (profile != null) {
+        target = _accountFromProfile();
+      } else {
+        try {
+          target = await api.account();
+        } on SourceException catch (e) {
+          _recordCookieFailure(redactCookieText(e.message), manual: false);
+          return false;
+        } catch (e) {
+          _recordCookieFailure(
+              redactCookieText('获取账号信息失败：$e'), manual: false);
+          return false;
+        }
+      }
+    }
+    if (!target.loggedIn) return false;
+    if (hasSavedCookieFor(target)) {
+      cookieSaveError = null;
+      return true;
+    }
+    return _runCookieSave(target, force: false, manual: false);
+  }
+
+  Future<bool> _runCookieSave(
+    SourceAccount account, {
+    required bool force,
+    required bool manual,
+  }) {
+    final active = _cookieSaveFuture;
+    if (active != null) return active;
+    final future = _persistCookieForAccount(
+      account,
+      force: force,
+      manual: manual,
+    );
+    _cookieSaveFuture = future;
+    return future.whenComplete(() {
+      if (identical(_cookieSaveFuture, future)) _cookieSaveFuture = null;
+    });
+  }
+
+  Future<bool> _persistCookieForAccount(
+    SourceAccount account, {
+    required bool force,
+    required bool manual,
+  }) async {
+    final accountId = _accountKey(account);
+    if (!force) {
+      final existing = SavedCookieStore.load(api.id);
+      if (existing != null &&
+          existing.accountId == accountId &&
+          existing.cookie.trim().isNotEmpty) {
+        cookieSaveError = null;
+        return true;
+      }
+    }
     try {
-      final cookie = (await source.exportCookie()).trim();
-      if (cookie.isEmpty) return;
-      final accountId = account.userId != 0
-          ? '${account.userId}'
-          : (account.nickname.isNotEmpty
-              ? account.nickname
-              : '${profile?.userId ?? ''}');
+      final cookie = await exportCookie();
       await SavedCookieStore.save(SavedCookie(
         sourceId: api.id,
         accountId: accountId,
@@ -116,9 +217,30 @@ class AuthController extends ChangeNotifier {
         cookie: cookie,
         savedAt: DateTime.now(),
       ));
-    } catch (_) {
-      // 旧插件不支持 auth.cookie.export 或导出失败：不影响已完成的登录。
+      cookieSaveError = null;
+      cookieSaveAt = DateTime.now();
+      if (manual) error = null;
+      debugPrint('[AuthController] Cookie 已保存 source=${api.id} '
+          'mode=${manual ? 'manual' : (force ? 'login' : 'auto')}');
+      notifyListeners();
+      return true;
+    } on SourceException catch (e) {
+      _recordCookieFailure(redactCookieText(e.message), manual: manual);
+      return false;
+    } catch (e) {
+      _recordCookieFailure(
+          redactCookieText('保存 Cookie 失败：$e'), manual: manual);
+      return false;
     }
+  }
+
+  void _recordCookieFailure(String message, {required bool manual}) {
+    final safe = redactCookieText(message);
+    cookieSaveError = safe;
+    if (manual) error = safe;
+    debugPrint('[AuthController] Cookie ${manual ? '手动保存' : '自动补保存'}失败 '
+        'source=${api.id} error=$safe');
+    notifyListeners();
   }
 
   /// 主动导出当前登录账号完整 Cookie；失败抛可读 [SourceException]。
@@ -140,43 +262,31 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  /// 账号页「保存当前账号 Cookie」：导出并覆盖保存到 [SavedCookieStore]。
+  /// 账号页「保存当前账号 Cookie」：与自动补保存、登录保存共用同一逻辑。
   Future<bool> saveCurrentAccountCookie() async {
     error = null;
+    cookieSaveError = null;
     try {
-      var account = profile == null
-          ? await api.account()
-          : SourceAccount(
-              loggedIn: true,
-              userId: profile!.userId,
-              nickname: profile!.nickname,
-              avatarUrl: profile!.avatarUrl,
-              vip: profile!.vipType > 0,
-            );
+      final account =
+          profile == null ? await api.account() : _accountFromProfile();
       if (!account.loggedIn) {
         throw const SourceException('当前未登录，无法导出 Cookie');
       }
-      final cookie = await exportCookie();
-      final accountId = account.userId != 0
-          ? '${account.userId}'
-          : (account.nickname.isNotEmpty ? account.nickname : '${profile?.userId ?? ''}');
-      await SavedCookieStore.save(SavedCookie(
-        sourceId: api.id,
-        accountId: accountId,
-        nickname: account.nickname.isNotEmpty
-            ? account.nickname
-            : (profile?.nickname ?? ''),
-        cookie: cookie,
-        savedAt: DateTime.now(),
-      ));
-      notifyListeners();
-      return true;
+      final ok = await _runCookieSave(account, force: true, manual: true);
+      if (!ok) error = cookieSaveError;
+      return ok;
     } on SourceException catch (e) {
-      error = redactCookieText(e.message);
+      final msg = redactCookieText(e.message);
+      cookieSaveError = msg;
+      error = msg;
+      debugPrint('[AuthController] Cookie 手动保存失败 source=${api.id} error=$msg');
       notifyListeners();
       return false;
     } catch (e) {
-      error = redactCookieText('保存 Cookie 失败：$e');
+      final msg = redactCookieText('获取账号信息失败：$e');
+      cookieSaveError = msg;
+      error = msg;
+      debugPrint('[AuthController] Cookie 手动保存失败 source=${api.id} error=$msg');
       notifyListeners();
       return false;
     }
@@ -270,6 +380,7 @@ class AuthController extends ChangeNotifier {
   Future<void> logout() async {
     await api.logout();
     profile = null;
+    cookieSaveError = null;
     _clearMvCacheIfNetease();
     notifyListeners();
   }
