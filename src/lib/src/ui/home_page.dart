@@ -662,8 +662,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return e == null ? null : _authForEntry(e);
   }
 
-  /// 与插件内二级页签一致的横滑过渡：点导航 / 横滑切大页签时，
-  /// PageView 用同一套 300ms、ease 曲线做水平推入，页面保活不重载。
+  /// 点底部导航 / 音源菜单切大页签时立即跳转：选中态与目标页内容同一帧
+  /// 切换，页面保活不重载；不再等待 300ms 的翻页动画。
   void _select(String key) {
     if (key == _tabKey) return;
     final items = _buildNavItems(PluginHost.instance.ready);
@@ -674,11 +674,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (key.startsWith(_pluginPrefix)) _lastPluginKey = key;
     });
     if (_page.hasClients) {
-      _page.animateToPage(
-        target,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.ease,
-      );
+      _page.jumpToPage(target);
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _page.hasClients) _page.jumpToPage(target);

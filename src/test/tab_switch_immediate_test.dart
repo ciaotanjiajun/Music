@@ -24,6 +24,8 @@ import 'package:music/src/ui/local_library_page.dart';
 import 'package:music/src/ui/page_chrome.dart';
 import 'package:music/src/ui/playlists_page.dart';
 import 'package:music/src/ui/plugin_page.dart';
+import 'package:music/src/ui/podcasts_page.dart';
+import 'package:music/src/ui/search_page.dart';
 
 TextStyle _tabStyle(WidgetTester tester, Type tabsType, String label) {
   final text = tester.widget<Text>(find.descendant(
@@ -71,6 +73,64 @@ class _PendingPlaylistSource implements MusicSource {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _AllTabsPendingSource extends _PendingPlaylistSource {
+  _AllTabsPendingSource()
+      : super(
+          capabilities: const {
+            'recommend',
+            'auth',
+            'playlist',
+            'podcast',
+            'search',
+          },
+          pendingLiked: true,
+        );
+
+  final Completer<List<Song>> daily = Completer<List<Song>>();
+  final Completer<List<Playlist>> hot = Completer<List<Playlist>>();
+  final Completer<List<SourcePodcastEpisode>> podcasts =
+      Completer<List<SourcePodcastEpisode>>();
+
+  @override
+  Future<List<Song>> dailySongs() => daily.future;
+
+  @override
+  Future<List<Playlist>> hotPlaylists({int limit = 30, int offset = 0}) =>
+      hot.future;
+
+  @override
+  Future<List<Playlist>> recommendPlaylists() => hot.future;
+
+  @override
+  Future<List<SourcePodcastEpisode>> recommendPodcasts({int limit = 20}) =>
+      podcasts.future;
+
+  @override
+  Future<List<SourcePodcastEpisode>> recentPodcastVoices({int limit = 50}) async =>
+      const [];
+
+  @override
+  Future<List<SourcePodcastShow>> subscribedPodcasts(
+          {int limit = 30, int offset = 0}) async =>
+      const [];
+
+  @override
+  Future<SourcePage<SourcePodcastShow>> searchPodcastShows(
+    String keyword, {
+    int limit = 30,
+    int offset = 0,
+  }) async =>
+      const SourcePage<SourcePodcastShow>(items: []);
+
+  @override
+  Future<SourcePage<Playlist>> searchPlaylists(
+    String keyword, {
+    int limit = 30,
+    int offset = 0,
+  }) async =>
+      const SourcePage<Playlist>(items: []);
 }
 
 class _PendingPluginProcess implements PluginProcessHandle {
@@ -329,7 +389,7 @@ void main() {
     expect(find.text('二级内容'), findsOneWidget);
   });
 
-  testWidgets('播客页二级标签：接口未完成时滑块与高亮立即切到目标页签',
+  testWidgets('歌单页二级标签：接口未完成时内容区与高亮立即切到目标页签',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -354,9 +414,11 @@ void main() {
       child: const MaterialApp(home: Scaffold(body: PlaylistsPage())),
     ));
     await tester.pump(const Duration(milliseconds: 100));
-    final indicator =
-        find.byKey(const ValueKey('page-sub-tabs-indicator'));
-    final start = tester.getCenter(indicator);
+    final firstLoad = api.playlistCalls.first;
+    firstLoad.complete(const []);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('还没有喜欢的歌曲'), findsOneWidget);
     expect(api.playlistCalls.length, greaterThanOrEqualTo(1));
 
     await tester.tap(find.descendant(
@@ -364,10 +426,12 @@ void main() {
       matching: find.text('创建的歌单'),
     ));
     await tester.pump();
+    // 点击当帧：高亮和内容区都已切到「创建的歌单」，不再停留在「我喜欢的」。
     expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight,
         FontWeight.w700);
-    await tester.pump(const Duration(milliseconds: 80));
-    expect(tester.getCenter(indicator).dx, greaterThan(start.dx + 5));
+    expect(tester.widget<TabBarView>(find.byType(TabBarView)).controller!.index,
+        1);
+    expect(find.text('还没有喜欢的歌曲'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsWidgets);
 
     final target = api.playlistCalls.last;
@@ -381,20 +445,15 @@ void main() {
         subscribed: false,
       ),
     ]);
-    if (api.playlistCalls.isNotEmpty &&
-        !identical(api.playlistCalls.first, target) &&
-        !api.playlistCalls.first.isCompleted) {
-      api.playlistCalls.first.complete(const []);
-    }
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 280));
+    await tester.pump();
     expect(find.text('新歌单标题'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 20));
   });
 
-  testWidgets('PluginPage 一级标签：目标页慢加载时第一帧高亮与滑块目标已切换',
+  testWidgets('PluginPage 一级标签：目标页慢加载时第一帧内容与高亮同时切换',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -412,7 +471,7 @@ void main() {
       home: Scaffold(body: PluginPage(source: api, auth: auth)),
     ));
     await tester.pump();
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(find.byType(PageTabs), findsOneWidget);
     final indicator = find.byKey(const ValueKey('page-tabs-indicator'));
     expect(indicator, findsOneWidget);
@@ -423,17 +482,14 @@ void main() {
       matching: find.text('歌单'),
     ));
     await tester.pump();
-    // 点击当帧：目标一级页签已高亮，滑块目标位置已切到「歌单」，
-    // 目标页内容区只在自己的范围内显示加载指示器。
+    // 点击当帧：目标一级页签已高亮、控制器已跳转、歌单页内容已在画面内，
+    // 慢接口只让歌单页自己显示加载指示器。
     expect(_tabStyle(tester, PageTabs, '歌单').fontWeight, FontWeight.w700);
     expect(_tabStyle(tester, PageTabs, '发现').fontWeight, FontWeight.w500);
     expect(tester.widget<AnimatedPositioned>(indicator).left!,
         greaterThan(startLeft + 10));
-
-    await tester.pump(const Duration(milliseconds: 80));
-    expect(tester.getCenter(indicator).dx, greaterThan(startLeft + 10));
-    expect(find.byType(TabBarView), findsWidgets);
-    expect(tester.widget<TabBarView>(find.byType(TabBarView).first).controller!.index,
+    expect(
+        tester.widget<TabBarView>(find.byType(TabBarView).first).controller!.index,
         1);
     expect(find.byType(PlaylistsPage), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsWidgets);
@@ -442,7 +498,121 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('本地曲库标签：点击选中态与 PageView 同时立即开始切换',
+  testWidgets('PluginPage 顶部歌单、播客、搜索点击当帧立即切换内容',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _AllTabsPendingSource();
+    final auth = AuthController(api)
+      ..profile = const UserProfile(
+          userId: 7, nickname: '测试账号', avatarUrl: '', vipType: 0);
+    addTearDown(auth.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: PluginPage(source: api, auth: auth)),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(PageTabs), findsOneWidget);
+
+    TabBarView outerView() =>
+        tester.widget<TabBarView>(find.byType(TabBarView).first);
+
+    await tester.tap(find.descendant(
+      of: find.byType(PageTabs),
+      matching: find.text('歌单'),
+    ));
+    await tester.pump();
+    expect(outerView().controller!.index, 1);
+    expect(_tabStyle(tester, PageTabs, '歌单').fontWeight, FontWeight.w700);
+    expect(find.byType(PlaylistsPage), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsWidgets);
+
+    await tester.tap(find.descendant(
+      of: find.byType(PageTabs),
+      matching: find.text('播客'),
+    ));
+    await tester.pump();
+    expect(outerView().controller!.index, 2);
+    expect(_tabStyle(tester, PageTabs, '播客').fontWeight, FontWeight.w700);
+    expect(find.byType(PodcastsPage), findsOneWidget);
+    expect(find.text('听书'), findsOneWidget);
+
+    await tester.tap(find.descendant(
+      of: find.byType(PageTabs),
+      matching: find.text('搜索'),
+    ));
+    await tester.pump();
+    expect(outerView().controller!.index, 3);
+    expect(_tabStyle(tester, PageTabs, '搜索').fontWeight, FontWeight.w700);
+    expect(find.byType(SearchPage), findsOneWidget);
+    expect(find.text('搜索歌曲'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    if (!api.daily.isCompleted) api.daily.complete(const []);
+    if (!api.hot.isCompleted) api.hot.complete(const []);
+    if (!api.podcasts.isCompleted) api.podcasts.complete(const []);
+    for (final c in api.playlistCalls) {
+      if (!c.isCompleted) c.complete(const []);
+    }
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('播客页二级标签与去听书：点击当帧切到听书页', (tester) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _AllTabsPendingSource();
+    final auth = AuthController(api)
+      ..profile = const UserProfile(
+        userId: 7,
+        nickname: '测试账号',
+        avatarUrl: '',
+        vipType: 0,
+      );
+    final player = PlayerController(api);
+    addTearDown(auth.dispose);
+    addTearDown(player.dispose);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider<MusicSource>.value(value: api),
+        ChangeNotifierProvider<AuthController>.value(value: auth),
+        ChangeNotifierProvider<PlayerController>.value(value: player),
+      ],
+      child: const MaterialApp(home: Scaffold(body: PodcastsPage())),
+    ));
+    await tester.pump();
+    await tester.pump();
+    TabBarView view() => tester.widget<TabBarView>(find.byType(TabBarView));
+
+    await tester.tap(find.descendant(
+      of: find.byType(PageSubTabs),
+      matching: find.text('我的听书'),
+    ));
+    await tester.pump();
+    expect(view().controller!.index, 3);
+    expect(_tabStyle(tester, PageSubTabs, '我的听书').fontWeight,
+        FontWeight.w700);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('去听书'), findsOneWidget);
+
+    await tester.tap(find.text('去听书'));
+    await tester.pump();
+    expect(view().controller!.index, 1);
+    expect(_tabStyle(tester, PageSubTabs, '听书').fontWeight, FontWeight.w700);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    if (!api.podcasts.isCompleted) api.podcasts.complete(const []);
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('本地曲库标签：点击当帧内容区与 PageView 直接切到目标页',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -460,8 +630,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(PageTabs), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 20));
-    final indicator = find.byKey(const ValueKey('page-tabs-indicator'));
-    final start = tester.getCenter(indicator);
     final rootPageView = find.byType(PageView);
     expect(rootPageView, findsOneWidget);
     final controller = tester.widget<PageView>(rootPageView).controller!;
@@ -474,18 +642,14 @@ void main() {
     await tester.pump();
     expect(_tabStyle(tester, PageTabs, '专辑').fontWeight, FontWeight.w700);
     expect(_tabStyle(tester, PageTabs, '歌曲').fontWeight, FontWeight.w500);
-    await tester.pump(const Duration(milliseconds: 60));
-    expect(tester.getCenter(indicator).dx, greaterThan(start.dx + 4));
-    expect(controller.page, greaterThan(0.05));
-    expect(controller.page, lessThan(1));
-    await tester.pump(const Duration(milliseconds: 300));
     expect(controller.page, 1);
+    expect(find.byKey(const ValueKey('local-tab-1')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 20));
   });
 
-  testWidgets('底部导航：选中指示与 PageView 立即切换，插件页加载不阻塞',
+  testWidgets('底部导航：选中指示与 PageView 同帧切换，插件页加载不阻塞',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -519,18 +683,14 @@ void main() {
 
     await tester.tap(find.text('音源'));
     await tester.pump();
-    // 一帧内底部导航已经高亮音源，目标插件页开始进入视口并显示加载占位。
+    // 一帧内底部导航高亮音源，PageView 已直接跳到插件页，插件只在自己的
+    // 内容区显示加载态。
     expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
         1);
-    await tester.pump(const Duration(milliseconds: 90));
-    expect(controller.page, greaterThan(0.05));
-    expect(controller.page, lessThan(1));
-    expect(find.byType(CircularProgressIndicator), findsWidgets);
-    await tester.pump(const Duration(milliseconds: 260));
     expect(controller.page, 1);
     expect(find.text('演示音源'), findsWidgets);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsWidgets);
 
     process.completeAll(const [
       {

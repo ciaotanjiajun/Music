@@ -117,6 +117,7 @@ class _PluginPageState extends State<PluginPage>
     _tab = TabController(
       length: _tabs.isEmpty ? 1 : _tabs.length,
       vsync: this,
+      animationDuration: Duration.zero,
     );
   }
 
@@ -169,20 +170,19 @@ class _PluginPageState extends State<PluginPage>
     return out;
   }
 
-  /// 一级页签复用二级页签同一套 TabBarView 横滑过渡。外层 TabBarView 禁用
+  /// 一级页签复用二级页签同一套 TabBarView 横滑切换。外层 TabBarView 禁用
   /// 直接拖动，由底层 Listener 统一协调与二级页签的边界手势：二级还能滑时
-  /// 归二级，滑到头才切一级或交给首页。高亮与内容来自同一个 TabController，
-  /// 快速连点不串页、每页保活。
+  /// 归二级，滑到头才切一级或交给首页。点击页签直接 jumpTo，选中态与目标页
+  /// 内容同一帧切换；快速连点不串页、每页保活。
   void _select(int i) {
     final tab = _tab;
     if (tab == null || i < 0 || i >= _tabs.length || i == tab.index) return;
-    // 先用控制器同步提交目标索引与选中态，并立即启动页签过渡动画；
-    // 目标页懒构建和异步加载都在下一帧进行，不能反过来阻塞滑块。
-    // TabBarView 在转换动画期间不会重写 children，所以懒构建信号通过
-    // 独立 notifier 通知槽位，避免目标页在动画结束前一直是空白占位。
+    // 先同步标记目标槽位已构建并立即跳转控制器（index 赋值即无动画切换），
+    // 选中态和目标页在同一帧切换；目标页自己的异步加载只影响它内部，
+    // 不阻塞页签与内容切换。
     final added = _built.add(i);
     if (added) _builtRevision.value++;
-    tab.animateTo(i);
+    tab.index = i;
     if (added && mounted) setState(() {});
   }
 
@@ -275,32 +275,26 @@ class _PluginPageState extends State<PluginPage>
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 )
-              : RefreshIndicator(
-                  key: const ValueKey('plugin-refresh'),
-                  onRefresh: _onRefreshCurrent,
-                  notificationPredicate: (notification) =>
-                      notification.metrics.axis == Axis.vertical,
-                  child: Listener(
-                    behavior: HitTestBehavior.translucent,
-                    onPointerDown: _onPointerDown,
-                    onPointerUp: _onPointerUp,
-                    onPointerCancel: _onPointerCancel,
-                    child: ClipRect(
-                      child: TabBarView(
-                        controller: tab,
-                        physics: const NeverScrollableScrollPhysics(),
-                        children: [
-                          for (var i = 0; i < _tabs.length; i++)
-                            _LazyTabSlot(
-                              revision: _builtRevision,
-                              built: _built.contains,
-                              index: i,
-                              sourceId: widget.source.id,
-                              builder: _tabs[i].builder,
-                              refreshSlot: _refreshSlots[i],
-                            ),
-                        ],
-                      ),
+              : Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: _onPointerDown,
+                  onPointerUp: _onPointerUp,
+                  onPointerCancel: _onPointerCancel,
+                  child: ClipRect(
+                    child: TabBarView(
+                      controller: tab,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: [
+                        for (var i = 0; i < _tabs.length; i++)
+                          _LazyTabSlot(
+                            revision: _builtRevision,
+                            built: _built.contains,
+                            index: i,
+                            sourceId: widget.source.id,
+                            builder: _tabs[i].builder,
+                            refreshSlot: _refreshSlots[i],
+                          ),
+                      ],
                     ),
                   ),
                 ),
