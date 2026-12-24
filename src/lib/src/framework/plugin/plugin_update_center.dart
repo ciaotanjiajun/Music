@@ -5,6 +5,59 @@
 /// 可脱离 Flutter 宿主直接验证（`dart run tool/verify_plugin_update_center.dart`）。
 library;
 
+/// 单个插件自动更新动作的结果类型。
+enum PluginUpdateAction { updated, upToDate, failed, blocked }
+
+/// 自动更新 / 立即检查更新的单插件结果，用于页面提示与最近状态记录。
+class PluginUpdateResult {
+  const PluginUpdateResult({
+    required this.action,
+    required this.message,
+    this.version,
+    this.error,
+  });
+
+  factory PluginUpdateResult.updated(String version) => PluginUpdateResult(
+        action: PluginUpdateAction.updated,
+        message: '已更新到 $version',
+        version: version,
+      );
+
+  factory PluginUpdateResult.upToDate() => const PluginUpdateResult(
+        action: PluginUpdateAction.upToDate,
+        message: '已是最新版本',
+      );
+
+  factory PluginUpdateResult.failed(String error) => PluginUpdateResult(
+        action: PluginUpdateAction.failed,
+        message: '自动更新失败：$error',
+        error: error,
+      );
+
+  factory PluginUpdateResult.blocked(String message) => PluginUpdateResult(
+        action: PluginUpdateAction.blocked,
+        message: message,
+        error: message,
+      );
+
+  final PluginUpdateAction action;
+  final String message;
+
+  /// 更新成功时的目标版本。
+  final String? version;
+
+  /// 失败 / 被阻止时的具体原因。
+  final String? error;
+
+  bool get ok =>
+      action == PluginUpdateAction.updated ||
+      action == PluginUpdateAction.upToDate;
+
+  bool get failed =>
+      action == PluginUpdateAction.failed ||
+      action == PluginUpdateAction.blocked;
+}
+
 /// 一个已发现新版本的插件：插件名 + 当前版本 → 新版本。
 class PluginUpdateItem {
   const PluginUpdateItem({

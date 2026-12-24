@@ -38,7 +38,7 @@
 
 ## 特性概览
 
-- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Windows、Android 与 Linux 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 | 启用、卸载「可选清理数据」、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件目录集中维护在根目录 [`official_plugins.json`](official_plugins.json)，当前包含网易云音乐、哔哩哔哩、QQ音乐、酷狗音乐与 YouTube Music 五个官方插件；每个官方插件独立仓库维护，详情见[官方插件](#官方插件)。
+- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Windows、Android 与 Linux 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 | 启用、卸载「可选清理数据」、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件目录集中维护在根目录 [`official_plugins.json`](official_plugins.json)，当前包含网易云音乐、哔哩哔哩、QQ音乐、酷狗音乐与 YouTube Music 五个官方插件；列表统一按显示名称首字母排序为哔哩哔哩、酷狗音乐、QQ音乐、网易云音乐、YouTube Music；每个官方插件独立仓库维护，详情见[官方插件](#官方插件)。
 - **登录与账号**：按插件能力提供扫码、短信、密码与 Cookie 登录；宿主通过 `auth.cookie.help` 动态渲染每个音源的 Cookie 字段、说明与获取步骤，登录框支持粘贴整串 Cookie 与多行粘贴且只清理首尾空白；登录成功后经 `auth.cookie.export` 按音源保存 Cookie，账号页可脱敏查看、复制完整 Cookie 与清除，Cookie 登录页可直接使用已保存 Cookie 登录；账号态由插件持久化保存。
 - **歌单与收藏**：在线歌单查看 | 订阅 | 新建 | 编辑 | 排序 | 增删曲目，喜欢歌曲、收藏歌单与每日推荐；本地歌单同样支持新建 | 重命名 | 删除 | 排序 | 加入其他歌单 | 移除 | 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
 - **播放体验**：播放队列、随机 | 单曲循环 | 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡「预加载下一首无缝切歌」与淡入淡出「两者互斥」、定时关闭「预设 | 自定义分钟 | 播完当前曲 | 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定」、听歌打卡、下载管理与下载任务「`.part` 原子落盘」。
@@ -52,7 +52,7 @@
 - **Windows 系统集成**：系统媒体卡「SMTC」、全局媒体键、托盘常驻与关闭到托盘、单实例「第二次启动唤起窗口并转交音频文件」、桌面悬浮歌词「置顶、可拖动、悬停显示设置」、音频文件关联与默认播放器「`.mp3 .flac .wav .m4a .aac .ogg .opus .wma`」、键盘快捷键、媒体会话诊断页。
 - **Android 系统集成**：媒体会话 | 通知 | 前台服务、SAF 目录授权「`.js` 文件与音乐目录」、系统悬浮歌词「逐行卡拉 OK 高亮、可拖动」、「允许与其他应用同时播放」「音频焦点策略」、睡眠声音监测「智能关闭」、MV 原生全屏播放。
 - **Linux 系统集成**：托盘常驻、关闭到托盘与托盘菜单、MPRIS 系统媒体控件、桌面悬浮歌词「逐字卡拉 OK、置顶、可拖动、锁定鼠标穿透、右键菜单」、`xdg-open` 打开外部链接与系统播放器播放 MV、桌面菜单项、图标与默认音频播放器注册。
-- **双通道更新「应用与插件共用」**：设置内可切换稳定版 | 测试版渠道；稳定版只接收正式版本，测试版可额外接收测试版更新，应用与插件更新均遵循当前渠道。应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本，下载后按 `SHA256SUMS.txt` 校验再静默覆盖安装；启动 10 秒后静默检查一次，同一版本只提示一次。
+- **双通道更新「应用与插件共用」**：设置内可切换稳定版 | 测试版渠道；稳定版只接收正式版本，测试版可额外接收测试版更新，应用与插件更新均遵循当前渠道。应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本：Windows 下载 `Music-Setup` 或 `Music-Portable`，Android 只选 APK，Linux 只选 `Music-Linux-...-amd64.deb`，下载后按 `SHA256SUMS.txt` 校验再安装；启动 10 秒后静默检查一次主程序更新，同一版本只提示一次。插件宿主 ready 后立即静默执行一次自动同步，应用从后台回到前台且距上次检查超过 1 小时再检查一次。
 
 ## 插件系统
 
@@ -97,6 +97,9 @@
 - 应用内插件页右上角「＋」：从 `.js` 文件导入或从网址安装；官方插件可在「官方插件」卡片逐个一键安装 | 更新「每个官方插件对应自己的独立仓库，从该仓库最新 Release 自动拉取脚本并安装」；
 - 官方插件目录不写死在主程序里：启动时后台刷新、插件页打开 | 手动刷新时强制拉取主仓库根目录的 [`official_plugins.json`](official_plugins.json)「GitHub API 为主、raw 地址兜底」，本地缓存并保留内置目录兜底；后续新增官方源只需更新这份 JSON 与对应插件仓库，具备远程目录能力的旧版主程序不需要再升级即可看到新插件；
 - 插件页支持禁用 | 启用、卸载、热更新与检查更新；插件更新同样遵守「设置 → 更新渠道」：稳定版只接收正式版本，测试版可接收测试版更新；
+- 插件卡把「自动更新」紧凑开关放在版本号同一行右侧，说明文案「启动时自动升级到新版本；关闭后仅手动检查更新」放在悬停提示与插件详情弹窗；打开开关后立即按当前渠道检查并安装该插件更新，提示「已更新到 x」「已是最新版本」或具体失败原因；
+- 插件宿主 ready 后立即静默同步已开启自动更新的插件，不固定等待 10 秒；应用从后台回到前台且距上次检查超过 1 小时再检查一次；最近检查时间、最近失败原因与最近结果记录在插件卡提示和详情弹窗；更新成功后立即重启插件并刷新插件卡版本号、主导航标题与已打开的插件页面；
+- 测试版渠道检查失败时记录具体原因，不静默回退旧稳定版；已安装未来日期版本「2026.12.25、2026.12.26、2026.12.27」的设备不自动降级，提示手动卸载后重装修正后的 `2026.12.24.x` 版本；
 - 每个源独占 `<数据根>/plugins/<id>/` 文件夹「`plugin.js` | `manifest.json` | `state.json`」，Windows、Android 与 Linux 完全同构；
 - 更新保留 `state.json`「登录态与插件数据」；卸载默认保留同目录状态，勾选清理数据才删除整个源目录；
 - 每个就绪插件在主导航「底部导航栏 | 侧栏 | 导航 rail」中独占一个一级入口，内部按能力生成页签；无插件时只有本地曲库与设置。
@@ -115,14 +118,19 @@
 
 | 资产 | 说明 |
 | --- | --- |
-| `music-setup-<version>.exe` | Windows 安装版「推荐」：Inno Setup 安装包，自动创建快捷方式、文件关联与默认播放器 ProgId |
-| `music-android-<version>-arm64.apk` | Android arm64-v8a 安装包 |
-| `music-linux-<version>-amd64.deb` | Linux amd64 安装包，适用于 glibc 2.35 及以上的 x86_64 桌面发行版，安装后提供 `music` 命令、桌面菜单项与图标 |
-| `SHA256SUMS.txt` | 各资产 SHA-256 校验和，应用内自动更新用它验证完整性 |
+| `Music-Setup-<version>-x64.exe` | Windows x64 安装版「推荐」：Inno Setup 安装包，自动创建快捷方式、文件关联与默认播放器 ProgId |
+| `Music-Portable-<version>-x64.zip` | Windows x64 便携版：解压到任意目录后直接运行 `music.exe` |
+| `Music-Android-<version>-arm64.apk` | Android arm64-v8a 安装包 |
+| `Music-Linux-<version>-amd64.deb` | Linux amd64 安装包，适用于 glibc 2.35 及以上的 x86_64 桌面发行版，安装后提供 `music` 命令、桌面菜单项与图标 |
+| `Music-Linux-Portable-<version>-amd64.tar.gz` | Linux amd64 便携版：完整运行目录打包，保留可执行权限，解压后为单一顶层目录 |
+| `SHA256SUMS.txt` | 三平台安装包与两个便携包的 SHA-256 校验和，应用内自动更新用它验证完整性 |
 
-- Windows 安装包支持静默安装「`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`」；应用内自动更新以 `/SILENT /CLOSEAPPLICATIONS` 覆盖安装。
-- Windows 安装版包含 `music.exe`、`music_core.dll`、QuickJS 与 media_kit 运行库、`data/`；部分历史版本另提供 `music-win64-<version>.zip` 便携版。
-- Linux 使用 `sudo apt install ./music-linux-<version>-amd64.deb` 安装；`Depends` 声明的 GTK、libmpv、GLU、ALSA、`xdg-utils` 与托盘依赖会由包管理器自动解析。
+- 全部资产文件名首字母大写为 `Music`，并显式标注实际构建架构：Windows 用 `x64`，Android 用 `arm64`，Linux 用 `amd64`；Android 只发布 APK，不提供便携包；所有发布必须同时上传上述五类安装包与便携包，缺任意一个直接判定发版失败。
+- Windows 安装包支持静默安装「`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`」；应用内自动更新以 `/SILENT /CLOSEAPPLICATIONS` 覆盖安装，便携包作为手动下载项。
+- Windows 安装版包含 `music.exe`、`music_core.dll`、QuickJS 与 media_kit 运行库、`data/`；便携版与安装版使用同一份运行目录，无需安装即可运行。
+- Linux 使用 `sudo apt install ./Music-Linux-<version>-amd64.deb` 安装；`Depends` 声明的 GTK、libmpv、GLU、ALSA、`xdg-utils` 与托盘依赖会由包管理器自动解析。
+- Linux 便携版解压运行：`tar -xzf Music-Linux-Portable-<version>-amd64.tar.gz`，进入解压出的单一顶层目录后执行 `./music`；压缩包保留可执行权限与资源文件，无需安装。
+- 应用内 Linux 更新：设置页更新卡片只选择 `Music-Linux-...-amd64.deb`「不会误选 Windows 安装包，也不会把 Linux 便携 tar.gz 当更新包」；下载并校验 SHA256 后优先调用系统包管理器安装，例如 `pkexec apt install` 或 `dpkg`，没有 `pkexec` 或安装失败时打开 deb 所在目录或调用 `xdg-open` 并提示手动确认安装；Linux 分支不会调用 Windows 安装器参数、`explorer.exe`，也不会下载后直接退出应用。启动静默检查与设置页手动检查共用同一套平台选择逻辑，测试版渠道同样支持带 Linux deb 的 Pre-release。
 
 ### 关于发布者与代码签名
 
@@ -135,6 +143,10 @@
 各版本的更新内容与下载见 GitHub [Releases](https://github.com/ciaotanjiajun/Music/releases)。
 
 「设置 → 更新渠道」可在稳定版与测试版之间切换，应用与插件共用该设置。稳定版仅接收正式版本；测试版可能包含尚未稳定的改动，会额外接收测试版更新。
+
+- **主程序更新**：启动 10 秒后静默检查一次，同一版本只提示一次；设置页「关于与更新」可手动检查并下载安装。Windows 选 `Music-Setup`，缺失时退回 `Music-Portable`；Android 只选 APK；Linux 只选 `Music-Linux-...-amd64.deb`；没有对应平台资产或没有 Linux deb 的 Release 不参与该平台更新选择。
+- **Linux 安装分支**：校验 SHA256 后独立处理 deb 安装，不使用 Windows 安装器；自动安装失败时回退为打开安装包位置供手动确认。
+- **插件自动更新**：插件卡紧凑开关打开后立即检查并更新；启动同步在插件宿主 ready 后立即静默执行；回到前台距上次检查超过 1 小时再检查一次；最近检查时间、失败原因与结果可在插件卡提示和详情弹窗查看；失败不会静默吞掉，测试版检查失败也不会退回旧稳定版。
 
 ## 编译与开发
 
@@ -189,6 +201,8 @@ flutter pub get
 flutter build linux --release
 # 产物：build/linux/x64/release/bundle/
 ```
+
+Linux 打包输出统一命名为 `Music-Linux-<version>-amd64.deb` 与 `Music-Linux-Portable-<version>-amd64.tar.gz`；便携包把 `build/linux/x64/release/bundle/` 完整打包并保留可执行权限，解压后为单一顶层目录，进入后直接运行 `./music`。Windows 端安装包输出 `Music-Setup-<version>-x64.exe`，便携包输出 `Music-Portable-<version>-x64.zip`；Android 只输出 `Music-Android-<version>-arm64.apk`。发布时五个包与 `SHA256SUMS.txt` 必须齐全，发布脚本在创建 Release 前校验清单与哈希，缺任意一个直接失败。
 
 #### 自检
 

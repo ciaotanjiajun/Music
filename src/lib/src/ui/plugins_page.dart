@@ -8,6 +8,7 @@ import '../framework/platform/platform_facts.dart';
 import '../framework/platform/platform_shell.dart';
 import '../framework/plugin/plugin_host.dart';
 import '../framework/plugin/plugin_manifest.dart';
+import '../framework/plugin/plugin_sort.dart';
 import '../framework/plugin/plugin_update_center.dart';
 import '../services/app_settings.dart';
 import 'path_prompt.dart';
@@ -177,11 +178,22 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _setAutoUpdate(PluginEntry e, bool on) async {
+    if (on) {
+      setState(() => _notice = '正在按当前渠道检查 ${e.manifest.name} 的更新…');
+    }
     final future = PluginHost.instance.setAutoUpdate(e, on);
     // ProfileStore 在调用瞬间已同步写入内存，先刷新界面让开关立即反馈。
     if (mounted) setState(() {});
     try {
-      await future;
+      final result = await future;
+      if (!mounted) return;
+      setState(() {
+        if (result != null) {
+          _notice = result.message;
+        } else if (!on) {
+          _notice = '已关闭 ${e.manifest.name} 的自动更新';
+        }
+      });
     } catch (err) {
       if (mounted) setState(() => _notice = '切换自动更新失败：$err');
     }
@@ -454,10 +466,15 @@ class _PluginsPageState extends State<PluginsPage> {
     final updatableCount =
         _entries.where((e) => e.manifest.canUpdate).length;
     final installedIds = _entries.map((e) => e.id).toSet();
-    final missingOfficial = [
-      for (final official in PluginHost.officialPlugins)
-        if (!installedIds.contains(official.id)) official,
-    ];
+    final missingOfficial = sortPluginDisplayOrder(
+      [
+        for (final official in PluginHost.officialPlugins)
+          if (!installedIds.contains(official.id)) official,
+      ],
+      runningOf: (_) => false,
+      idOf: (o) => o.id,
+      nameOf: (o) => o.name,
+    );
     return Scaffold(
       appBar: AppBar(
         title: const Text('插件'),
@@ -713,9 +730,13 @@ class _PluginsPageState extends State<PluginsPage> {
               Icon(Icons.extension_rounded, size: 20, color: scheme.primary),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(m.name,
-                    style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w600)),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _showPluginDetails(context, e),
+                  child: Text(m.name,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -737,10 +758,61 @@ class _PluginsPageState extends State<PluginsPage> {
             ],
           ),
           Padding(
-            padding: const EdgeInsets.only(left: 30),
-            child: Text('v${m.version}',
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+            padding: const EdgeInsets.only(left: 30, right: 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('v${m.version}',
+                      style: TextStyle(
+                          fontSize: 13, color: scheme.onSurfaceVariant)),
+                ),
+                Tooltip(
+                  message: '启动时自动升级到新版本；关闭后仅手动检查更新',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('自动更新',
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
+                      const SizedBox(width: 2),
+                      SizedBox(
+                        height: 30,
+                        width: 46,
+                        child: FittedBox(
+                          fit: BoxFit.contain,
+                          child: Switch(
+                            key: ValueKey('plugin-auto-update-${e.id}'),
+                            value: e.autoUpdate,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            onChanged:
+                                _busy ? null : (v) => _setAutoUpdate(e, v),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
+          if (e.futureVersionHint != null) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 30, right: 8),
+              child: Text(e.futureVersionHint!,
+                  style: TextStyle(
+                      fontSize: 12, color: scheme.error, height: 1.4)),
+            ),
+          ] else if (e.lastUpdateError != null) ...[
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.only(left: 30, right: 8),
+              child: Text('最近失败：${e.lastUpdateError}',
+                  style: TextStyle(
+                      fontSize: 12, color: scheme.error, height: 1.4)),
+            ),
+          ],
           if (m.description.isNotEmpty) ...[
             const SizedBox(height: 6),
             Padding(
@@ -791,35 +863,6 @@ class _PluginsPageState extends State<PluginsPage> {
             const SizedBox(height: 8),
             Text(e.error!, style: TextStyle(fontSize: 13, color: scheme.error)),
           ],
-          const SizedBox(height: 2),
-          Padding(
-            padding: const EdgeInsets.only(left: 30),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('自动更新',
-                          style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSurface)),
-                      Text('启动时自动升级到新版本；关闭后仅手动检查更新',
-                          style: TextStyle(
-                              fontSize: 11.5,
-                              height: 1.35,
-                              color: scheme.onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-                Switch(
-                  value: e.autoUpdate,
-                  onChanged: _busy ? null : (v) => _setAutoUpdate(e, v),
-                ),
-              ],
-            ),
-          ),
           Row(
             children: [
               if (e.availableUpdate != null)
@@ -860,9 +903,17 @@ class _PluginsPageState extends State<PluginsPage> {
     );
   }
 
+  String _formatCheckTime(DateTime? t) {
+    if (t == null) return '尚未检查';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.year}-${two(t.month)}-${two(t.day)} '
+        '${two(t.hour)}:${two(t.minute)}';
+  }
+
   Future<void> _showPluginDetails(
       BuildContext context, PluginEntry e) async {
     final m = e.manifest;
+    final scheme = Theme.of(context).colorScheme;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -874,10 +925,36 @@ class _PluginsPageState extends State<PluginsPage> {
             children: [
               Text('版本 ${m.version}',
                   style: TextStyle(
-                      fontSize: 13,
-                      color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+                      fontSize: 13, color: scheme.onSurfaceVariant)),
               const SizedBox(height: 12),
               Text(m.description.isEmpty ? '暂无插件说明' : m.description),
+              const SizedBox(height: 14),
+              Text('自动更新：${e.autoUpdate ? '已开启' : '已关闭'}',
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text('启动时自动升级到新版本；关闭后仅手动检查更新',
+                  style: TextStyle(
+                      fontSize: 12, color: scheme.onSurfaceVariant)),
+              if (e.futureVersionHint != null) ...[
+                const SizedBox(height: 6),
+                Text(e.futureVersionHint!,
+                    style: TextStyle(fontSize: 12, color: scheme.error)),
+              ],
+              const SizedBox(height: 8),
+              Text('最近检查：${_formatCheckTime(e.lastUpdateCheckAt)}',
+                  style: TextStyle(
+                      fontSize: 12, color: scheme.onSurfaceVariant)),
+              if (e.lastUpdateError != null) ...[
+                const SizedBox(height: 4),
+                Text('最近失败：${e.lastUpdateError}',
+                    style: TextStyle(fontSize: 12, color: scheme.error)),
+              ] else if (e.lastUpdateResult != null) ...[
+                const SizedBox(height: 4),
+                Text('最近结果：${e.lastUpdateResult}',
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant)),
+              ],
             ],
           ),
         ),

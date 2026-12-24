@@ -126,16 +126,40 @@ void main() {
   });
 
   group('统一插件排序比较器', () {
-    test('五个官方插件按显示名称首字母排序为 B K W Q Y', () {
+    test('五个官方插件统一按显示名称首字母排序为 B K Q W Y', () {
       final entries = _officialFive();
       final sorted = sortPluginEntries(entries);
       expect(
         sorted.map((e) => e.manifest.name).toList(),
-        ['哔哩哔哩', '酷狗音乐', '网易云音乐', 'QQ音乐', 'YouTube Music'],
+        ['哔哩哔哩', '酷狗音乐', 'QQ音乐', '网易云音乐', 'YouTube Music'],
       );
       expect(
         sorted.map((e) => pluginDisplayInitial(e.manifest.name, e.id)).toList(),
-        ['B', 'K', 'W', 'Q', 'Y'],
+        ['B', 'K', 'Q', 'W', 'Y'],
+      );
+    });
+
+    test('新增中英文插件也统一按首字母排序，不再按中英文分组', () {
+      final sorted = sortPluginDisplayOrder(
+        const [
+          ('qqmusic', 'QQ音乐'),
+          ('netease', '网易云音乐'),
+          ('alpha', 'Apple Music'),
+          ('kugou', '酷狗音乐'),
+          ('zebra', 'Zebra 音乐'),
+          ('bilibili', '哔哩哔哩'),
+        ],
+        runningOf: (_) => true,
+        idOf: (e) => e.$1,
+        nameOf: (e) => e.$2,
+      );
+      expect(
+        sorted.map((e) => e.$1).toList(),
+        ['alpha', 'bilibili', 'kugou', 'qqmusic', 'netease', 'zebra'],
+      );
+      expect(
+        sorted.map((e) => pluginDisplayInitial(e.$2, e.$1)).toList(),
+        ['A', 'B', 'K', 'Q', 'W', 'Z'],
       );
     });
 
@@ -190,8 +214,8 @@ void main() {
       expect(_ids(sorted), [
         'bilibili',
         'kugou',
-        'netease',
         'qqmusic',
+        'netease',
         'ytmusic',
       ]);
       expect(
@@ -201,7 +225,7 @@ void main() {
           idB: 'qqmusic',
           nameB: 'QQ音乐',
         ),
-        lessThan(0),
+        greaterThan(0),
       );
     });
 
@@ -211,8 +235,8 @@ void main() {
       expect(_ids(PluginHost.instance.ready), [
         'bilibili',
         'kugou',
-        'netease',
         'qqmusic',
+        'netease',
         'ytmusic',
       ]);
       final emitted = <List<PluginEntry>>[];
@@ -222,15 +246,15 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(_ids(PluginHost.instance.entries), [
         'kugou',
-        'netease',
         'qqmusic',
+        'netease',
         'ytmusic',
         'bilibili',
       ]);
       expect(_ids(PluginHost.instance.ready), [
         'kugou',
-        'netease',
         'qqmusic',
+        'netease',
         'ytmusic',
       ]);
       expect(emitted, isNotEmpty);
@@ -252,8 +276,8 @@ void main() {
       _expectVerticalOrder(tester, [
         find.text('哔哩哔哩'),
         find.text('酷狗音乐'),
-        find.text('网易云音乐'),
         find.text('QQ音乐'),
+        find.text('网易云音乐'),
         find.text('YouTube Music'),
       ]);
       expect(find.text('运行中'), findsNWidgets(5));
@@ -264,8 +288,8 @@ void main() {
       await tester.pump();
       _expectVerticalOrder(tester, [
         find.text('酷狗音乐'),
-        find.text('网易云音乐'),
         find.text('QQ音乐'),
+        find.text('网易云音乐'),
         find.text('YouTube Music'),
         find.text('哔哩哔哩'),
       ]);
@@ -280,8 +304,62 @@ void main() {
       _expectVerticalOrder(tester, [
         find.text('哔哩哔哩'),
         find.text('酷狗音乐'),
-        find.text('网易云音乐'),
         find.text('QQ音乐'),
+        find.text('网易云音乐'),
+        find.text('YouTube Music'),
+      ]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('插件页待安装官方区必须按统一比较器排序后再渲染',
+        (tester) async {
+      PlatformShell.debugOverride(NoopShell());
+      PluginHost.instance.debugSetReadyEntriesForTest(const []);
+      PluginHost.debugSetOfficialPluginsForTest(const [
+        OfficialPluginInfo(
+          id: 'ytmusic',
+          name: 'YouTube Music',
+          repo: 'a/y',
+          asset: 'y.js',
+        ),
+        OfficialPluginInfo(
+          id: 'netease',
+          name: '网易云音乐',
+          repo: 'a/n',
+          asset: 'n.js',
+        ),
+        OfficialPluginInfo(
+          id: 'qqmusic',
+          name: 'QQ音乐',
+          repo: 'a/q',
+          asset: 'q.js',
+        ),
+        OfficialPluginInfo(
+          id: 'bilibili',
+          name: '哔哩哔哩',
+          repo: 'a/b',
+          asset: 'b.js',
+        ),
+        OfficialPluginInfo(
+          id: 'kugou',
+          name: '酷狗音乐',
+          repo: 'a/k',
+          asset: 'k.js',
+        ),
+      ]);
+      addTearDown(() {
+        PluginHost.debugSetOfficialPluginsForTest(null);
+      });
+      await tester.pumpWidget(const MaterialApp(
+        home: PluginsPage(debugEntries: []),
+      ));
+      await tester.pump();
+      _expectVerticalOrder(tester, [
+        find.text('哔哩哔哩'),
+        find.text('酷狗音乐'),
+        find.text('QQ音乐'),
+        find.text('网易云音乐'),
         find.text('YouTube Music'),
       ]);
       expect(tester.takeException(), isNull);
@@ -307,8 +385,8 @@ void main() {
       expect(button.items.map((e) => e.$1).toList(), [
         'plugin:bilibili',
         'plugin:kugou',
-        'plugin:netease',
         'plugin:qqmusic',
+        'plugin:netease',
         'plugin:ytmusic',
       ]);
       expect(button.currentKey, 'plugin:bilibili');
@@ -320,8 +398,8 @@ void main() {
         for (final id in [
           'bilibili',
           'kugou',
-          'netease',
           'qqmusic',
+          'netease',
           'ytmusic'
         ])
           find.byKey(ValueKey('home-source-menu-item-plugin:$id')),
@@ -344,8 +422,8 @@ void main() {
         for (final id in [
           'bilibili',
           'kugou',
-          'netease',
           'qqmusic',
+          'netease',
           'ytmusic'
         ])
           find.byKey(ValueKey('source-sheet-item-plugin:$id')),
@@ -363,8 +441,8 @@ void main() {
       expect(button.currentKey, 'plugin:netease');
       expect(button.items.map((e) => e.$1).toList(), [
         'plugin:kugou',
-        'plugin:netease',
         'plugin:qqmusic',
+        'plugin:netease',
         'plugin:ytmusic',
       ]);
       expect(find.text('网易云音乐'), findsOneWidget);
@@ -387,8 +465,8 @@ void main() {
       _expectVerticalOrder(tester, [
         find.text('哔哩哔哩'),
         find.text('酷狗音乐'),
-        find.text('网易云音乐'),
         find.text('QQ音乐'),
+        find.text('网易云音乐'),
         find.text('YouTube Music'),
       ]);
       expect(find.byType(HomeSourceMenuButton), findsNothing);

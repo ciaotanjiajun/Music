@@ -4,9 +4,9 @@ import 'plugin_pinyin_data.dart';
 ///
 /// 排序口径：
 /// 1. 运行中（ready 且已启用）的插件整体排在未运行、已停用、异常插件之前；
-/// 2. 同状态组内，中文名称按拼音首字母排在前面，英文名称按 A-Z（忽略大小写）
-///    排在后面；当前五个官方插件顺序即：
-///    哔哩哔哩 B → 酷狗音乐 K → 网易云音乐 W → QQ音乐 Q → YouTube Music Y；
+/// 2. 同状态组内，全部插件统一按显示名称首字母 A-Z 排序：中文名称取拼音首字母，
+///    英文名称取首字母并忽略大小写，不再按中英文分组；当前五个官方插件顺序即：
+///    哔哩哔哩 B → 酷狗音乐 K → QQ音乐 Q → 网易云音乐 W → YouTube Music Y；
 /// 3. 首字母相同，按显示名称字数从少到多、名称字典序、插件 id 字典序排序，
 ///    保证顺序稳定。
 int comparePluginDisplayOrder({
@@ -18,10 +18,6 @@ int comparePluginDisplayOrder({
   required String nameB,
 }) {
   if (runningA != runningB) return runningA ? -1 : 1;
-
-  final kindA = _pluginNameKind(nameA);
-  final kindB = _pluginNameKind(nameB);
-  if (kindA != kindB) return kindA.compareTo(kindB);
 
   final initialA = pluginDisplayInitial(nameA, idA);
   final initialB = pluginDisplayInitial(nameB, idB);
@@ -79,16 +75,6 @@ List<T> sortPluginDisplayOrder<T>(
         nameB: nameOf(b),
       ));
   return list;
-}
-
-/// 0 = 中文名称，1 = 以英文字母开头的名称，2 = 其它名称。
-int _pluginNameKind(String name) {
-  final trimmed = name.trim();
-  if (trimmed.isEmpty) return 2;
-  final unit = trimmed.codeUnitAt(0);
-  if (_isHanzi(unit)) return 0;
-  if (_isAsciiLetter(unit)) return 1;
-  return 2;
 }
 
 bool _isAsciiLetter(int unit) =>

@@ -165,6 +165,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _checking = false;
   bool _downloading = false;
   bool _verifying = false;
+  bool _installing = false;
   double _progress = 0;
   UpdateInfo? _latest;
   String? _updateError;
@@ -194,6 +195,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   String get _updateTitle {
     if (_verifying) return '正在校验安装包…';
+    if (_installing) return '正在安装更新…';
     if (_downloading) {
       return _progress > 0
           ? '正在下载 ${(_progress * 100).toStringAsFixed(0)}%'
@@ -210,8 +212,7 @@ class _SettingsPageState extends State<SettingsPage> {
   String? get _updateValue {
     final info = _latest;
     if (info == null) return 'v${AppVersion.full}';
-    final asset =
-        Platform.isAndroid ? info.androidApk : (info.setup ?? info.portable);
+    final asset = info.currentAsset;
     final size = asset?.sizeText ?? '';
     return size.isEmpty ? '点击更新' : '$size | 点击更新';
   }
@@ -256,11 +257,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _startUpdate() async {
     final info = _latest;
-    if (info == null || _downloading || _verifying) return;
-    final isAndroid = Platform.isAndroid;
-    final asset = isAndroid ? info.androidApk : (info.setup ?? info.portable);
+    if (info == null || _downloading || _verifying || _installing) return;
+    final platform = UpdateInfo.currentPlatform;
+    final asset = info.assetFor(platform);
     if (asset == null) {
-      if (isAndroid) {
+      if (platform == UpdatePlatform.android) {
         final ok = await PlatformShell.instance.openExternalUrl(info.pageUrl);
         if (!ok && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -299,7 +300,7 @@ class _SettingsPageState extends State<SettingsPage> {
         });
         return;
       }
-      if (isAndroid) {
+      if (platform == UpdatePlatform.android) {
         setState(() {
           _verifying = false;
           _downloading = false;
@@ -311,6 +312,26 @@ class _SettingsPageState extends State<SettingsPage> {
           'permission' => '请在「安装未知应用」中允许本应用，返回后自动继续安装',
           'missing' => '安装包文件不存在，请重新下载',
           _ => '无法打开系统安装器，请到 GitHub Releases 手动下载',
+        };
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
+        return;
+      }
+      if (platform == UpdatePlatform.linux) {
+        // Linux 独立安装分支：不调用 Inno 安装器 / explorer.exe / exit(0)。
+        setState(() {
+          _verifying = false;
+          _downloading = false;
+          _installing = true;
+        });
+        final outcome = await UpdateService.instance.installLinuxDeb(file);
+        if (!mounted) return;
+        setState(() => _installing = false);
+        final msg = switch (outcome) {
+          LinuxDebInstallOutcome.installed => '更新已安装，请重启应用生效',
+          LinuxDebInstallOutcome.manualOpened => '已打开安装包，请手动确认安装',
+          LinuxDebInstallOutcome.manualPath =>
+            '无法自动打开安装包，请手动安装 ${file.path}',
         };
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(msg)));
@@ -333,6 +354,7 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         _verifying = false;
         _downloading = false;
+        _installing = false;
         _updateError = '下载失败：$e';
       });
     }
@@ -581,7 +603,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       icon: Icons.system_update_alt_rounded,
                       title: _updateTitle,
                       value: _updateValue,
-                      trailing: _checking || _downloading || _verifying
+                      trailing: _checking || _downloading || _verifying || _installing
                           ? SizedBox(
                               width: 20,
                               height: 20,
@@ -592,7 +614,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                       : null,
                                   color: scheme.primary))
                           : null,
-                      onTap: _checking || _downloading || _verifying
+                      onTap: _checking || _downloading || _verifying || _installing
                           ? null
                           : (_latest != null
                               ? _startUpdate
