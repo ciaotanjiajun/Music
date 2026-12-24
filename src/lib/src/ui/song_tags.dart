@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../state/mv_availability.dart';
 import 'mv_player.dart';
+import 'song_source_route.dart';
 
 /// 曲目标签（原曲 / VIP / SQ / Hi-Res）——参考网易云在歌名旁挂的小标。
 ///
@@ -103,11 +103,7 @@ class _MvBadgeState extends State<MvBadge> {
   String? _probeKey;
 
   MusicSource? _readSource() {
-    try {
-      return context.read<MusicSource>();
-    } catch (_) {
-      return null;
-    }
+    return resolveSongSourceOrNull(context, widget.song, action: 'MV');
   }
 
   @override
@@ -120,8 +116,11 @@ class _MvBadgeState extends State<MvBadge> {
   @override
   void didUpdateWidget(covariant MvBadge oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.song.mvId != widget.song.mvId) {
+    if (oldWidget.song.mvId != widget.song.mvId ||
+        oldWidget.song.sourceId != widget.song.sourceId ||
+        oldWidget.song.id != widget.song.id) {
       _probeKey = null;
+      _source = _readSource();
       _ensureProbe();
     }
   }

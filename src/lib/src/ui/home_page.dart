@@ -6,7 +6,6 @@ import 'package:provider/provider.dart';
 
 import '../app_version.dart';
 import '../framework/plugin/plugin_host.dart';
-import '../framework/plugin/plugin_nav_order.dart';
 import '../framework/source/music_source.dart';
 import 'brand_mark.dart';
 import '../services/profile_store.dart';
@@ -748,11 +747,7 @@ class _HomePageState extends State<HomePage> {
   static String _pluginKey(PluginEntry e) => '$_pluginPrefix${e.id}';
 
   List<_NavItemData> _pluginNavItems(List<PluginEntry> plugins) => [
-        for (final e in sortPluginNavOrder(
-          plugins,
-          idOf: (e) => e.id,
-          nameOf: (e) => e.manifest.name,
-        ))
+        for (final e in sortPluginEntries(plugins))
           _NavItemData(_pluginKey(e), Icons.queue_music_outlined,
               Icons.queue_music_rounded, e.manifest.name),
       ];

@@ -5,23 +5,31 @@ import 'package:provider/provider.dart';
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import 'artist_page.dart';
+import 'song_source_route.dart';
 
 typedef ArtistTapCallback = void Function(
     BuildContext context, int artistId, String artistName);
 
 /// 打开指定歌手页（默认导航方式：在当前 Navigator 上 push）。
 /// 捕获当前作用域的在线源，避免多插件并存时新路由落回全局 active 源。
-void openArtistPage(BuildContext context, int artistId, String artistName) {
+void openArtistPage(BuildContext context, int artistId, String artistName,
+    {Song? song, MusicSource? source}) {
   if (artistId == 0) return;
-  MusicSource? source;
-  try {
-    source = context.read<MusicSource>();
-  } catch (_) {}
+  MusicSource? resolved = source;
+  if (resolved == null && song != null) {
+    resolved = resolveSongSourceOrNull(context, song, action: '歌手页');
+  }
+  if (resolved == null) {
+    try {
+      resolved = context.read<MusicSource>();
+    } catch (_) {}
+  }
+  final pageSource = resolved;
   final page = ArtistPage(artistId: artistId, artistName: artistName);
   Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => source == null
+    builder: (_) => pageSource == null
         ? page
-        : Provider<MusicSource>.value(value: source, child: page),
+        : Provider<MusicSource>.value(value: pageSource, child: page),
   ));
 }
 
@@ -87,8 +95,12 @@ class _SongArtistsTextState extends State<SongArtistsText> {
       active.add(i);
       final rec = _recognizers.putIfAbsent(i, TapGestureRecognizer.new);
       rec.onTap = () {
-        final cb = widget.onOpenArtist ?? openArtistPage;
-        cb(context, id, name);
+        final cb = widget.onOpenArtist;
+        if (cb != null) {
+          cb(context, id, name);
+        } else {
+          openArtistPage(context, id, name, song: song);
+        }
       };
       spans.add(TextSpan(text: name, style: linkStyle, recognizer: rec));
     }

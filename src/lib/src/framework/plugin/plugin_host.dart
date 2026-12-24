@@ -16,6 +16,7 @@ import 'official_plugin_catalog.dart';
 import 'plugin_manifest.dart';
 import 'plugin_process.dart';
 import 'plugin_release.dart';
+import 'plugin_sort.dart';
 import 'plugin_update_center.dart';
 
 export 'official_plugin_catalog.dart' show OfficialPluginInfo;
@@ -51,6 +52,20 @@ class PluginEntry {
   /// 关闭后启动同步会跳过该插件，只能到插件页「一键检查更新」后手动更新。
   bool get autoUpdate =>
       ProfileStore.instance.getBool('plugin.${manifest.id}.auto_update') ?? true;
+}
+
+/// 插件条目是否处于运行中状态；未运行、已停用、异常条目都排在后面。
+bool pluginEntryRunning(PluginEntry entry) =>
+    entry.state == PluginState.ready && entry.enabled;
+
+/// 使用统一比较器排序插件条目：运行中优先，再按显示名称首字母与稳定兜底。
+List<PluginEntry> sortPluginEntries(Iterable<PluginEntry> entries) {
+  return sortPluginDisplayOrder(
+    entries,
+    runningOf: pluginEntryRunning,
+    idOf: (e) => e.id,
+    nameOf: (e) => e.manifest.name,
+  );
 }
 
 /// 拉取 GitHub API 发布列表的结果：区分「成功但列表为空」与「请求失败」。
@@ -140,7 +155,20 @@ class PluginHost {
     for (final e in entries) {
       e.state = PluginState.ready;
     }
-    if (notify) _changes.add(List.unmodifiable(_order));
+    _order.sort(_compareEntries);
+    if (notify) _emit();
+  }
+
+  /// 测试用：修改已注入条目的运行状态并广播重排结果。
+  void debugSetEntryStateForTest(
+    String id,
+    PluginState state, {
+    bool notify = true,
+  }) {
+    final entry = _entries[id];
+    if (entry == null) return;
+    entry.state = state;
+    if (notify) _emit();
   }
 
   static void _ensureOfficialCatalogLoaded() {
@@ -224,18 +252,15 @@ class PluginHost {
     return null;
   }
 
-  int _officialRank(String id) {
-    for (var i = 0; i < officialPlugins.length; i++) {
-      if (officialPlugins[i].id == id) return i;
-    }
-    return officialPlugins.length;
-  }
-
   int _compareEntries(PluginEntry a, PluginEntry b) {
-    final ra = _officialRank(a.id);
-    final rb = _officialRank(b.id);
-    if (ra != rb) return ra.compareTo(rb);
-    return a.manifest.name.compareTo(b.manifest.name);
+    return comparePluginDisplayOrder(
+      runningA: pluginEntryRunning(a),
+      idA: a.id,
+      nameA: a.manifest.name,
+      runningB: pluginEntryRunning(b),
+      idB: b.id,
+      nameB: b.manifest.name,
+    );
   }
 
   /// 测试版渠道下取某个官方插件仓库的最新发布（含 Pre-release）。
@@ -391,7 +416,8 @@ class PluginHost {
 
   /// 启动所有已启用插件；单个失败不影响其它。
   Future<void> startEnabled() async {
-    for (final entry in _order) {
+    // 启动/就绪会触发 _emit 重排 _order，先快照避免迭代期间列表被排序打断。
+    for (final entry in List<PluginEntry>.of(_order)) {
       if (!entry.enabled) continue;
       if (entry.state == PluginState.ready && entry.process != null) continue;
       try {
@@ -1165,6 +1191,9 @@ class PluginHost {
   }
 
   void _emit() {
+    // 启动、停止、安装、卸载、更新都会走到这里：先按统一规则重排，
+    // 再广播新顺序；界面按插件 id 保持当前选中的音源不受位置变化影响。
+    _order.sort(_compareEntries);
     if (!_changes.isClosed) _changes.add(List.unmodifiable(_order));
   }
 }

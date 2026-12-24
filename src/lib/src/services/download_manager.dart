@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../framework/platform/platform_shell.dart';
 import '../framework/source/music_source.dart';
+import '../framework/source/song_source_router.dart';
 import '../library/download_http.dart';
 import '../library/download_metadata.dart';
 import '../library/download_rules.dart';
@@ -48,6 +49,29 @@ class DownloadTask {
 class DownloadManager extends ChangeNotifier {
   DownloadManager._();
   static final DownloadManager instance = DownloadManager._();
+
+  SongSourceRouter? _sourceRouter;
+
+  /// 装配统一歌曲来源路由；下载请求按 `Song.sourceId` 发给所属插件。
+  void attachSourceRouter(SongSourceRouter router) => _sourceRouter = router;
+
+  MusicSource _apiForSong(Song song, MusicSource fallback) {
+    final router = _sourceRouter;
+    if (router != null) {
+      return router.resolve(song, preferred: fallback, action: '下载');
+    }
+    final id = song.sourceId.trim();
+    if (id.isEmpty) return fallback;
+    String fallbackId = '';
+    try {
+      fallbackId = fallback.id;
+    } catch (_) {}
+    if (fallbackId != id) {
+      debugPrint('[song-route] 下载 未找到来源插件，回退当前音源 '
+          'songId=${song.id} sourceId=$id active=$fallbackId');
+    }
+    return fallback;
+  }
 
   static const _prefsKey = 'app_download_dir';
   static const Duration _urlResolveTimeout = Duration(seconds: 20);
@@ -171,6 +195,7 @@ class DownloadManager extends ChangeNotifier {
     if (song.filePath != null) return; // 本地歌无需下载
     if (tasks.any((t) =>
         t.song.id == song.id &&
+        t.song.sourceId == song.sourceId &&
         t.status != DownloadStatus.error &&
         t.status != DownloadStatus.canceled)) {
       return;
@@ -258,7 +283,8 @@ class DownloadManager extends ChangeNotifier {
       ..progress = 0;
     notifyListeners();
     try {
-      final urls = await api
+      final routedApi = _apiForSong(t.song, api);
+      final urls = await routedApi
           .songUrls([t.song.id], br: AppSettings.instance.qualityBr).timeout(
         _urlResolveTimeout,
         onTimeout: () => throw const DownloadException('获取下载地址超时 | 20 秒'),
@@ -289,7 +315,7 @@ class DownloadManager extends ChangeNotifier {
       final meta = await const DownloadMetadataWriter().write(
         audioPath: outcome.path,
         song: t.song,
-        api: api,
+        api: routedApi,
       );
       if (token.isCanceled) throw const DownloadCanceled();
       t

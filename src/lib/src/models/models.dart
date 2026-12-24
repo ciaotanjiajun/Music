@@ -107,6 +107,7 @@ class Song {
       coverUrl: _firstNonEmpty([json['coverUrl'], json['albumCoverUrl']]),
       durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
       mvId: (json['mvId'] as num?)?.toInt() ?? 0,
+      sourceId: (json['sourceId'] ?? '').toString().trim(),
       tags: _parseTags(json['tags']),
     );
   }
@@ -136,6 +137,7 @@ class Song {
         'coverUrl': coverUrl,
         'durationMs': durationMs,
         'mvId': mvId,
+        if (sourceId.trim().isNotEmpty) 'sourceId': sourceId.trim(),
       };
 }
 

@@ -163,17 +163,17 @@ void main() {
       );
     });
 
-    test('首字母相同按名称字数从少到多，再按名称稳定排序', () {
+    test('首字母相同按名称字数从少到多，再按名称字典序稳定排序', () {
       final sorted = sortPluginNavOrder(
         const [
           ('apple', '苹果音乐'),
-          ('acfun', 'AcFun'),
-          ('alipay', '支付宝'),
+          ('pear', '苹果'),
+          ('peach', '葡萄'),
         ],
         idOf: (e) => e.$1,
         nameOf: (e) => e.$2,
       );
-      expect(sorted.map((e) => e.$1).toList(), ['alipay', 'apple', 'acfun']);
+      expect(sorted.map((e) => e.$1).toList(), ['pear', 'peach', 'apple']);
     });
 
     test('不同首字母优先于字数', () {

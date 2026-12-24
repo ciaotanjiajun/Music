@@ -110,9 +110,24 @@ class PlayerController extends ChangeNotifier {
   }
 
   MusicSource _apiFor(Song song) {
-    final id = song.sourceId;
-    if (id.isEmpty) return api;
-    return _sourceResolver?.call(id) ?? api;
+    String idOf(MusicSource source) {
+      try {
+        return source.id;
+      } catch (_) {
+        return '';
+      }
+    }
+
+    final id = song.sourceId.trim();
+    if (id.isEmpty) {
+      return api;
+    }
+    final resolved = _sourceResolver?.call(id) ?? api;
+    if (idOf(resolved) != id) {
+      _log('取流路由未找到来源插件，回退当前音源 songId=${song.id} '
+          'sourceId=$id active=${idOf(api)} routed=${idOf(resolved)}');
+    }
+    return resolved;
   }
 
   // ------------------------------------------------------------ 均衡器

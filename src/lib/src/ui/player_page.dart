@@ -20,7 +20,6 @@ import '../library/playback_speed.dart';
 import '../library/lyric_offset.dart';
 import '../library/next_preview.dart';
 import '../models/models.dart';
-import '../framework/plugin/plugin_host.dart';
 import '../framework/source/music_source.dart';
 import '../services/app_settings.dart';
 import '../services/cover_resolver.dart';
@@ -43,6 +42,7 @@ import 'volume_sheet.dart';
 import 'queue_sheet.dart';
 import 'song_artists_text.dart';
 import 'song_sheets.dart';
+import 'song_source_route.dart';
 import 'song_tags.dart';
 import 'home_page.dart' show formatDuration;
 import 'settings_subpages.dart';
@@ -83,9 +83,12 @@ void _openAlbumForSong(BuildContext context, Song song) {
     }
   }
   if (song.albumId != 0) {
+    final source = resolveSongSource(context, song, action: '专辑页');
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) =>
-          AlbumPage(albumId: song.albumId, albumName: song.album),
+      builder: (_) => Provider<MusicSource>.value(
+        value: source,
+        child: AlbumPage(albumId: song.albumId, albumName: song.album),
+      ),
     ));
   }
 }
@@ -97,8 +100,10 @@ bool _canOpenAlbum(Song song) => song.filePath != null || song.albumId != 0;
 String _coverOf(Song song) {
   if (song.coverUrl.isNotEmpty) return song.coverUrl;
   if (song.filePath == null && song.id > 0) {
-    CoverResolver.instance.ensureCover(song.id);
-    return CoverResolver.instance.coverFor(song.id) ?? '';
+    CoverResolver.instance.ensureCover(song.id, sourceId: song.sourceId);
+    return CoverResolver.instance
+            .coverFor(song.id, sourceId: song.sourceId) ??
+        '';
   }
   return song.coverUrl;
 }
@@ -337,10 +342,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       );
     }
     final lines = lyric.lines;
-    final activeSource = context.read<MusicSource>();
-    final songSource = song.sourceId.isEmpty
-        ? activeSource
-        : (PluginHost.instance.sourceById(song.sourceId) ?? activeSource);
+    final songSource = _sourceForSong(song);
     final coverUrl = _coverOf(song);
     final mqSize = MediaQuery.sizeOf(context);
     final wide = mqSize.width >= 840;
@@ -1648,9 +1650,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
 
   /// 当前歌曲真正所属的在线源（多插件并存时按 Song.sourceId 路由）。
   MusicSource _sourceForSong(Song song) {
-    final active = context.read<MusicSource>();
-    if (song.sourceId.isEmpty) return active;
-    return PluginHost.instance.sourceById(song.sourceId) ?? active;
+    return resolveSongSource(context, song, action: '播放页');
   }
 
   /// 仅当歌曲所属源与全局账号 / 红心路由源一致，且源声明了账号+歌单能力时才可红心。
@@ -1735,7 +1735,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         // 红心 + 添加到歌单：宽屏(PC)放在 AppBar；窄屏(手机竖版)放在歌名行。
         // 播放页只保留这一个「添加到歌单」入口，更多操作面板不再重复。
         if (song.filePath == null && wide) ...[
-          if (_canLike(song)) LikeButton(songId: song.id, size: 26),
+          if (_canLike(song)) LikeButton(songId: song.id, sourceId: song.sourceId, size: 26),
           if (_canManagePlaylist(song))
             IconButton(
               tooltip: '添加到歌单',
@@ -1754,7 +1754,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             tooltip: '评论',
             icon: const Icon(Icons.chat_bubble_outline_rounded),
             onPressed: () => CommentsSheet.show(context, song.id, song.name,
-                source: _sourceForSong(song)),
+                source: _sourceForSong(song), sourceId: song.sourceId),
           ),
         ],
         IconButton(
@@ -2078,7 +2078,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                   ),
                   if (song.filePath == null) ...[
                     if (_canLike(song))
-                      LikeButton(songId: song.id, size: 23),
+                      LikeButton(songId: song.id, sourceId: song.sourceId, size: 23),
                     _plainControl(
                       icon: Icons.chat_bubble_outline_rounded,
                       tooltip: '评论',
@@ -2087,7 +2087,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                       touch: 40,
                       onTap: () => CommentsSheet.show(
                           context, song.id, song.name,
-                          source: _sourceForSong(song)),
+                          source: _sourceForSong(song),
+                          sourceId: song.sourceId),
                     ),
                     if (_canManagePlaylist(song))
                       _plainControl(
@@ -3044,6 +3045,7 @@ class _LyricsPageState extends State<_LyricsPage> {
               if (canLike)
                 LikeButton(
                   songId: song.id,
+                  sourceId: song.sourceId,
                   size: 21,
                   color: lyricBright.withValues(alpha: 0.86),
                 ),
@@ -3054,7 +3056,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                   color: lyricBright.withValues(alpha: 0.82),
                   size: 20,
                   onTap: () => CommentsSheet.show(context, song.id, song.name,
-                      source: pageSource),
+                      source: pageSource, sourceId: song.sourceId),
                 ),
               _headerIcon(
                 icon: Icons.tune_rounded,

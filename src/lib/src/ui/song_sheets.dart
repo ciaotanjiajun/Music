@@ -17,6 +17,7 @@ import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
 import 'ab_repeat_sheet.dart';
 import 'source_image.dart';
+import 'song_source_route.dart';
 import 'artist_page.dart';
 import 'song_artists_text.dart';
 import 'album_page.dart';
@@ -55,8 +56,9 @@ void showSongActions(BuildContext context, Song song,
   final cur = lyric.current;
   final isCurrentSong =
       cur != null && cur.id == song.id && cur.filePath == song.filePath;
-  final src = source ?? _readSource(context);
-  MusicSource? mvSource = src;
+  final src =
+      resolveSongSourceOrNull(context, song, preferred: source, action: '歌曲操作');
+  MusicSource? mvSource = song.mvId > 0 ? src : null;
   if (mvSource != null && song.mvId > 0) {
     unawaited(MvAvailability.instance.ensure(mvSource, song.mvId));
   }
@@ -132,7 +134,9 @@ void showSongActions(BuildContext context, Song song,
                         fontSize: 11, color: scheme.onSurfaceVariant)),
                 onTap: () async {
                   Navigator.of(sheetCtx).pop();
-                  final api = src ?? context.read<MusicSource>();
+                  final api = resolveSongSourceOrNull(context, song,
+                      preferred: src, action: '下载');
+                  if (api == null) return;
                   final ok =
                       await DownloadManager.instance.ensureWritableAccess();
                   if (!context.mounted) return;
@@ -205,7 +209,9 @@ void showSongActions(BuildContext context, Song song,
                 title: Text('从歌单移除', style: TextStyle(color: scheme.error)),
                 onTap: () async {
                   Navigator.of(sheetCtx).pop();
-                  final api = src ?? context.read<MusicSource>();
+                  final api = resolveSongSourceOrNull(context, song,
+                      preferred: src, action: '从歌单移除');
+                  if (api == null) return;
                   try {
                     await api.playlistTracks(playlistId, [song.id], add: false);
                     if (context.mounted) {
@@ -267,7 +273,8 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
     if (song.filePath != null || song.id <= 0) return;
     setState(() => _wikiLoading = true);
     try {
-      final api = widget.source ?? context.read<MusicSource>();
+      final api = resolveSongSource(context, song,
+          preferred: widget.source, action: '歌曲百科');
       final wiki = await api.songWiki(song.id);
       if (!mounted) return;
       setState(() {
@@ -342,7 +349,8 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final albumId = song.albumId;
-    final pageSource = widget.source ?? context.read<MusicSource>();
+    final pageSource = resolveSongSource(context, song,
+        preferred: widget.source, action: '歌曲百科');
 
     void goAlbum() {
       if (albumId == 0) return;
@@ -503,7 +511,14 @@ void showAddToPlaylist(BuildContext context, Song song, {MusicSource? source}) =
 /// 批量版：一次把多首歌加进歌单。
 void showAddToPlaylistSongs(BuildContext context, List<Song> songs,
     {MusicSource? source}) {
-  final src = source ?? _readSource(context);
+  if (songs.isEmpty) return;
+  final routeSong = songs.firstWhere(
+    (s) => s.sourceId.trim().isNotEmpty,
+    orElse: () => songs.first,
+  );
+  final src = resolveSongSourceOrNull(context, routeSong,
+          preferred: source, action: '添加到歌单') ??
+      _readSource(context);
   if (src == null ||
       !src.supports('auth') ||
       !src.supports('playlist')) {

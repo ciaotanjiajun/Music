@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -19,7 +20,10 @@ import 'page_chrome.dart';
 /// MusicFree / 落雪音乐「自定义源」交互）：**从文件导入**、**从地址导入**，
 /// 以及官方插件一键安装；插件可独立开关、更新、卸载，不需要重装主程序。
 class PluginsPage extends StatefulWidget {
-  const PluginsPage({super.key});
+  const PluginsPage({super.key, this.debugEntries});
+
+  /// 测试用：跳过磁盘扫描与远程目录刷新，直接渲染给定条目。
+  final List<PluginEntry>? debugEntries;
 
   @override
   State<PluginsPage> createState() => _PluginsPageState();
@@ -29,6 +33,7 @@ enum _InstallOrigin { local, url }
 
 class _PluginsPageState extends State<PluginsPage> {
   List<PluginEntry> _entries = const [];
+  StreamSubscription<List<PluginEntry>>? _hostSub;
   bool _busy = false;
   String? _notice;
 
@@ -40,7 +45,34 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   void initState() {
     super.initState();
-    _reload(refreshCatalog: true);
+    // 插件启动/停止/安装/卸载/更新后宿主会广播新顺序，插件页实时重排。
+    _hostSub = PluginHost.instance.changes.listen(_onHostChanged);
+    final initial = widget.debugEntries;
+    if (initial != null) {
+      _entries = sortPluginEntries(initial);
+    } else {
+      _reload(refreshCatalog: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _hostSub?.cancel();
+    super.dispose();
+  }
+
+  void _onHostChanged(List<PluginEntry> entries) {
+    if (!mounted) return;
+    final sorted = sortPluginEntries(entries);
+    final prev = _updateSummary;
+    setState(() {
+      _entries = sorted;
+      _updateSummary = prev == null
+          ? null
+          : reconcilePluginUpdateSummary(prev, availableUpdateById: {
+              for (final e in sorted) e.id: e.availableUpdate,
+            });
+    });
   }
 
   /// 重扫磁盘并按需刷新远程官方插件目录；所有变更都会发布到界面与主导航。
@@ -53,7 +85,7 @@ class _PluginsPageState extends State<PluginsPage> {
       }
       await host.scan();
       if (!mounted) return;
-      final entries = host.entries;
+      final entries = sortPluginEntries(host.entries);
       final prev = _updateSummary;
       setState(() {
         _entries = entries;

@@ -8,6 +8,7 @@ import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../state/mv_availability.dart';
 import '../state/player_controller.dart';
+import 'song_source_route.dart';
 
 /// 播放某首歌的 MV：
 /// 先向在线源取 MV 详情与 mp4 直链 → 暂停歌曲 → Android 进原生全屏 Activity /
@@ -21,7 +22,7 @@ Future<void> playSongMv(BuildContext context, Song song) async {
     messenger.showSnackBar(const SnackBar(content: Text('该歌曲暂无 MV')));
     return;
   }
-  final api = context.read<MusicSource>();
+  final api = resolveSongSource(context, song, action: 'MV');
   final player = context.read<PlayerController>();
   SourceMv mv;
   final cached = MvAvailability.instance.cachedDetail(api.id, mvid);
