@@ -17,6 +17,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'touch_feedback.dart';
+
 /// 页面左右统一内边距。
 const double kPageGutter = 16;
 
@@ -583,7 +585,7 @@ class _SoftTab extends StatelessWidget {
       borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: onTap,
+        onTap: TouchFeedback.onTap(onTap),
         borderRadius: radius,
         child: Padding(
           padding: EdgeInsets.symmetric(

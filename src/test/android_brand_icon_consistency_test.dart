@@ -169,10 +169,25 @@ void main() {
         "Image.asset('assets/app_icon.png')",
         'Image.asset("assets/app_icon.png")',
       ]) {
-        if (text.contains(forbidden)) hits.add('${entity.path}: $forbidden');
+        if (text.contains(forbidden)) {
+          // 设置项「关于与更新」保留 38dp 中性底座 + 主题色音符的普通设置图标，
+          // 不属于品牌标识，但设置页绝不能渲染 BrandMark。
+          final hasSettingsRowIcon = entity.path.endsWith('settings_page.dart') &&
+          text.contains('SettingsIconBox(Icons.music_note_rounded)');
+          final isSettingsRowIcon = hasSettingsRowIcon &&
+              (forbidden == 'Icons.music_note_rounded' ||
+                  forbidden == 'Icons.music_note');
+          if (!isSettingsRowIcon) hits.add('${entity.path}: $forbidden');
+        }
       }
     }
     expect(hits, isEmpty, reason: '品牌占位/logo 必须统一使用 BrandMark 或 BrandMarkMono：$hits');
+    final settings = File('lib/src/ui/settings_page.dart').readAsStringSync();
+    expect(settings.contains('BrandMark('), isFalse,
+        reason: '设置项图标行不得渲染 BrandMark，应使用 SettingsIconBox(Icons.music_note_rounded)');
+    expect(settings, contains('SettingsIconBox(Icons.music_note_rounded)'));
+    expect(RegExp(r'Icons\.music_note(?!_rounded)').hasMatch(settings), isFalse,
+        reason: '设置页只允许这一个中性音乐图标，且不得使用裸 Icons.music_note');
   });
 
   test('BrandMarkMono 与品牌单音符几何同源，所有通知图标保持单色', () {

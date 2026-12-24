@@ -7,6 +7,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'touch_feedback.dart';
+
 /// 问一个歌单名。返回 trim 后的非空串；取消或留空一律返回 null。
 ///
 /// 返回 null 时调用方**不要**落库：`LocalPlaylistService.rename` 会自己再
@@ -34,10 +36,12 @@ Future<String?> askPlaylistName(
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
+            onPressed:
+                TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop()),
             child: const Text('取消')),
         FilledButton(
-          onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
+          onPressed: TouchFeedback.onTap(
+              () => Navigator.of(dialogCtx).pop(ctrl.text)),
           child: Text(confirmLabel),
         ),
       ],
@@ -60,14 +64,17 @@ Future<bool> confirmDeletePlaylist(BuildContext context, String name) async {
       content: Text('删除「$name」？只删歌单列表，不删磁盘上的音乐文件。'),
       actions: [
         TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            onPressed:
+                TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop(false)),
             child: const Text('取消')),
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: Theme.of(dialogCtx).colorScheme.error,
             foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
           ),
-          onPressed: () => Navigator.of(dialogCtx).pop(true),
+          onPressed: TouchFeedback.onTap(
+              () => Navigator.of(dialogCtx).pop(true),
+              haptic: TouchHaptic.heavy),
           child: const Text('删除'),
         ),
       ],

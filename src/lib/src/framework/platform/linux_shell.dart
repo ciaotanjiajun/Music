@@ -21,9 +21,25 @@ bool get linuxShellSupported => Platform.isLinux;
 /// 悬浮歌词由原生独立透明置顶 GTK 窗（Cairo/Pango 逐字卡拉 OK）实现，
 /// 与 Windows 版对齐：拖动吸附、锁定鼠标穿透、右键菜单、样式配置回传。
 class LinuxShell extends NoopShell {
-  LinuxShell() {
+  LinuxShell({
+    Future<void> Function(String executable, List<String> arguments)?
+        startDetached,
+  }) : _startDetached = startDetached ?? _defaultStartDetached {
     _channel.setMethodCallHandler(_onNativeCall);
   }
+
+  final Future<void> Function(String executable, List<String> arguments)
+      _startDetached;
+
+  static Future<void> _defaultStartDetached(
+    String executable,
+    List<String> arguments,
+  ) =>
+      Process.start(
+        executable,
+        arguments,
+        mode: ProcessStartMode.detached,
+      );
 
   static const MethodChannel _channel = MethodChannel('music/linux_shell');
 
@@ -195,20 +211,32 @@ class LinuxShell extends NoopShell {
     unawaited(_invoke<void>('mediaShutdown'));
   }
 
+  /// 依次尝试 freedesktop 工具：xdg-open 优先，其次 gio open、kde-open5、
+  /// exo-open。Process.start 成功只代表进程已启动，全部失败才返回 false。
   Future<bool> _xdgOpen(String target) async {
     final t = target.trim();
     if (t.isEmpty) return false;
-    try {
-      await Process.start(
-        'xdg-open',
-        [t],
-        mode: ProcessStartMode.detached,
-      );
-      return true;
-    } catch (_) {
-      return false;
+    const candidates = <(String, List<String> Function(String))>[
+      ('xdg-open', _singleTarget),
+      ('gio', _gioOpenArgs),
+      ('kde-open5', _singleTarget),
+      ('exo-open', _singleTarget),
+    ];
+    for (final (exe, buildArgs) in candidates) {
+      try {
+        await _startDetached(exe, buildArgs(t));
+        return true;
+      } on ProcessException {
+        continue;
+      } catch (_) {
+        continue;
+      }
     }
+    return false;
   }
+
+  static List<String> _singleTarget(String target) => <String>[target];
+  static List<String> _gioOpenArgs(String target) => <String>['open', target];
 
   // ---------------------------------------------------------------- 悬浮歌词
 

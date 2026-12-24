@@ -12,6 +12,7 @@ import '../utils/region_codes.dart';
 import 'brand_mark.dart';
 import 'follows_page.dart';
 import 'page_chrome.dart';
+import 'touch_feedback.dart';
 
 /// 账号信息页（PC / 横屏样式）：左「资料」右「最近在听」两栏，
 /// 顶部为头像 / 昵称 / 等级 / 关注统计横向铺开，适配宽屏。
@@ -634,13 +635,14 @@ class _AccountPageState extends State<AccountPage> {
             : '确定退出「${profile?.nickname ?? ''}」吗？'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+              onPressed: TouchFeedback.onTap(() => Navigator.pop(ctx)),
+              child: const Text('取消')),
           FilledButton(
-            onPressed: () {
+            onPressed: TouchFeedback.onTap(() {
               Navigator.pop(ctx);
               auth.logout();
               Navigator.pop(context);
-            },
+            }),
             child: const Text('退出'),
           ),
         ],
@@ -652,7 +654,7 @@ class _AccountPageState extends State<AccountPage> {
       {bool tappable = false, VoidCallback? onTap, bool fill = false}) {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: tappable ? onTap : null,
+      onTap: tappable ? TouchFeedback.onTap(onTap) : null,
       child: Container(
         width: fill ? null : 92,
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),

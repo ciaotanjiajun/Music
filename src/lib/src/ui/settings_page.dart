@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_version.dart';
+import '../framework/platform/platform_links.dart';
 import '../framework/platform/platform_shell.dart';
 import '../framework/source/music_source.dart';
 import '../library/lyric_font_size.dart';
@@ -18,7 +19,6 @@ import '../utils/quality_labels.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import 'download_dir_sheet.dart';
-import 'brand_mark.dart';
 import 'equalizer_sheet.dart';
 import 'keyboard_shortcuts_sheet.dart';
 import 'page_chrome.dart';
@@ -26,6 +26,7 @@ import 'playback_speed_sheet.dart';
 import 'plugins_page.dart';
 import 'settings_subpages.dart';
 import 'settings_widgets.dart';
+import 'touch_feedback.dart';
 import 'volume_sheet.dart';
 
 /// 设置行只展示目录末尾两级，完整路径在保存位置面板里看。
@@ -339,7 +340,25 @@ class _SettingsPageState extends State<SettingsPage> {
         return;
       }
       if (info.setup == null) {
-        await Process.start('explorer.exe', ['/select,', file.path]);
+        if (Platform.isWindows) {
+          try {
+            await Process.start('explorer.exe', ['/select,', file.path]);
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('无法打开保存位置：$e')),
+              );
+            }
+          }
+        } else {
+          final ok =
+              await PlatformShell.instance.openDirectory(file.parent.path);
+          if (!ok && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('无法打开保存位置：${file.parent.path}')),
+            );
+          }
+        }
         if (!mounted) return;
         setState(() {
           _verifying = false;
@@ -565,8 +584,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           horizontal: 8, vertical: 9),
                       child: Row(
                         children: [
-                          // 与其它设置项共用同一 38dp 图标底座尺寸与行内边线。
-                          const BrandMark(size: 38),
+                          // 与其它设置项共用同一 38dp 圆形图标底座，不使用 BrandMark。
+                          const SettingsIconBox(Icons.music_note_rounded),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
@@ -680,6 +699,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 style:
                     TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
             onTap: () async {
+              TouchFeedback.fire(TouchHaptic.selection);
               Navigator.of(sheetContext).pop();
               await api.setUpdateChannel(value);
               if (mounted) {
@@ -757,6 +777,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: Text(label),
                   onChanged: (v) {
                     if (v == null) return;
+                    TouchFeedback.fire(TouchHaptic.selection);
                     final effective = effectiveQualityBr(v, isVip: isVip);
                     api.setQualityBr(effective);
                     Navigator.of(sheetContext).pop();
@@ -832,23 +853,14 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _launchSettings(String uri) async {
-    if (Platform.isAndroid) {
-      final ok = await PlatformShell.instance.openExternalUrl(uri);
-      if (!ok && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('无法打开链接：$uri')),
-        );
-      }
-      return;
-    }
-    try {
-      await Process.start('explorer.exe', [uri]);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('无法打开系统设置：$e')),
-      );
-    }
+    final result = await openPlatformLink(uri);
+    if (result.ok || !mounted) return;
+    final message = usesWindowsExplorer
+        ? '无法打开系统设置：${result.error ?? uri}'
+        : '无法打开链接：$uri';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   void _showDownloads(BuildContext context) {
@@ -888,7 +900,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: InkWell(
                     key: const Key('downloads-dir-row'),
                     borderRadius: BorderRadius.circular(12),
-                    onTap: () => showDownloadDirSheet(context),
+                    onTap: TouchFeedback.onTap(
+                        () => showDownloadDirSheet(context)),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 10),

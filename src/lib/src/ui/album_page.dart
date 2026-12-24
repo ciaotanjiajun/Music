@@ -8,6 +8,7 @@ import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
 import 'page_chrome.dart';
+import 'touch_feedback.dart';
 
 /// 专辑信息页：专辑简介 + 曲目列表。
 class AlbumPage extends StatefulWidget {
@@ -150,13 +151,14 @@ class _AlbumPageState extends State<AlbumPage> {
                               icon:
                                   const Icon(Icons.more_vert_rounded, size: 20),
                               tooltip: '更多操作',
-                              onPressed: () => showSongActions(context, song),
+                              onPressed: TouchFeedback.onTap(
+                                  () => showSongActions(context, song)),
                             ),
                           ],
                         ),
-                        onTap: () => context
+                        onTap: TouchFeedback.onTap(() => context
                             .read<PlayerController>()
-                            .playQueue(_songs, i),
+                            .playQueue(_songs, i)),
                       );
                     }),
                   ],

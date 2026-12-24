@@ -50,6 +50,7 @@ import 'settings_subpages.dart';
 import 'sleep_timer_sheet.dart';
 import 'theme.dart' show AppCurve;
 import 'tick.dart';
+import 'touch_feedback.dart';
 
 /// 打开当前歌曲的专辑页：本地歌曲进本地专辑页，在线歌曲按 albumId 进在线专辑页。
 void _openAlbumForSong(BuildContext context, Song song) {
@@ -877,9 +878,13 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                 : scheme
                                                                     .onSurfaceVariant;
                                                             return GestureDetector(
-                                                              onTap: () =>
-                                                                  player.seek(
-                                                                      line.time),
+                                                              onTap: TouchFeedback.onTap(
+                                                                  () => player
+                                                                      .seek(
+                                                                          line
+                                                                              .time),
+                                                                  haptic: TouchHaptic
+                                                                      .medium),
                                                               child:
                                                                   AnimatedContainer(
                                                                 duration:
@@ -1217,7 +1222,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                     ? Icon(Icons.check_rounded,
                         color: Theme.of(context).colorScheme.primary)
                     : null,
-                onTap: () async {
+                onTap: TouchFeedback.onTap(() async {
                   final effective = effectiveQualityBr(br, isVip: vip);
                   await api.setQualityBr(effective);
                   if (ctx.mounted) Navigator.of(ctx).pop();
@@ -1231,7 +1236,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                       ),
                     );
                   }
-                },
+                }),
               ),
             const SizedBox(height: 10),
           ],
@@ -1248,6 +1253,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     String? tooltip,
     double size = 22,
     double touch = 44,
+    TouchHaptic haptic = TouchHaptic.selection,
   }) {
     return IconButton(
       tooltip: tooltip,
@@ -1256,7 +1262,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       padding: EdgeInsets.zero,
       constraints: BoxConstraints.tightFor(width: touch, height: touch),
       visualDensity: VisualDensity.compact,
-      onPressed: onTap,
+      onPressed: TouchFeedback.onTap(onTap, haptic: haptic),
     );
   }
 
@@ -1283,7 +1289,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       padding: const EdgeInsets.only(top: 8),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        onTap: pv.tappable ? () => player.next() : null,
+        onTap: pv.tappable
+            ? TouchFeedback.onTap(player.next, haptic: TouchHaptic.medium)
+            : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           child: Row(
@@ -1375,8 +1383,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   }) {
     final playSize = compact ? 62.0 : 74.0;
     final auxColor = scheme.onSurfaceVariant;
-    final play = GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final play = AppPressable(
+      key: const ValueKey('player-play-toggle'),
+      shape: const CircleBorder(),
+      haptic: TouchHaptic.medium,
+      splashColor: scheme.onSurface.withValues(alpha: 0.16),
       onTap: player.toggle,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
@@ -1424,6 +1435,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
               color: scheme.onSurface,
               size: compact ? 32 : 36,
               touch: compact ? 46 : 52,
+              haptic: TouchHaptic.medium,
               onTap: player.previous,
             ),
             SizedBox(width: compact ? 26 : 30),
@@ -1435,6 +1447,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
               color: scheme.onSurface,
               size: compact ? 32 : 36,
               touch: compact ? 46 : 52,
+              haptic: TouchHaptic.medium,
               onTap: player.next,
             ),
           ],
@@ -1502,7 +1515,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         child: Slider(
           value: posMs.toDouble(),
           max: maxMs > 0 ? maxMs : 1,
+          onChangeStart: (_) => TouchFeedback.fire(TouchHaptic.light),
           onChanged: (v) => player.seek(Duration(milliseconds: v.round())),
+          onChangeEnd: (_) => TouchFeedback.fire(TouchHaptic.medium),
         ),
       ),
     );
@@ -1678,7 +1693,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         tooltip: '返回',
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-        onPressed: () => Navigator.of(context).maybePop(),
+        onPressed: TouchFeedback.onTap(() => Navigator.of(context).maybePop()),
       ),
       title: compact
           ? Text(song.name,
@@ -1704,7 +1719,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                       : Icons.picture_in_picture_alt_outlined,
                   color: floating ? scheme.primary : null,
                 ),
-                onPressed: () async {
+                onPressed: TouchFeedback.onTap(() async {
                   final ok = await lyricCtl.setFloating(!floating);
                   if (!ok && context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1713,7 +1728,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                               '悬浮歌词创建失败，请重试')),
                     );
                   }
-                },
+                }),
               );
             },
           ),
@@ -1726,34 +1741,34 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             IconButton(
               tooltip: '添加到歌单',
               icon: const Icon(Icons.playlist_add_rounded),
-              onPressed: () => showAddToPlaylist(context, song,
-                  source: _sourceForSong(song)),
+              onPressed: TouchFeedback.onTap(() => showAddToPlaylist(context, song,
+                  source: _sourceForSong(song)), haptic: TouchHaptic.medium),
             ),
         ],
         if (wide) ...[
           IconButton(
             tooltip: '音量',
             icon: Icon(volumeIconFor(player.volume, muted: player.muted)),
-            onPressed: () => showVolumeSheet(context, player),
+            onPressed: TouchFeedback.onTap(() => showVolumeSheet(context, player)),
           ),
           IconButton(
             tooltip: '评论',
             icon: const Icon(Icons.chat_bubble_outline_rounded),
-            onPressed: () => CommentsSheet.show(context, song.id, song.name,
-                source: _sourceForSong(song), sourceId: song.sourceId),
+            onPressed: TouchFeedback.onTap(() => CommentsSheet.show(context, song.id, song.name,
+                source: _sourceForSong(song), sourceId: song.sourceId)),
           ),
         ],
         IconButton(
           tooltip: '播放列表',
           visualDensity: compact ? VisualDensity.compact : null,
           icon: const Icon(Icons.queue_music_rounded),
-          onPressed: () => showPlayQueue(context),
+          onPressed: TouchFeedback.onTap(() => showPlayQueue(context)),
         ),
         IconButton(
           tooltip: '更多操作',
           visualDensity: compact ? VisualDensity.compact : null,
           icon: const Icon(Icons.more_vert_rounded),
-          onPressed: () => showSongActions(
+          onPressed: TouchFeedback.onTap(() => showSongActions(
             context,
             song,
             source: _sourceForSong(song),
@@ -1761,7 +1776,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             // 没有该按钮，保留更多面板这一处入口。
             includeAddToPlaylist:
                 song.filePath != null && _canManagePlaylist(song),
-          ),
+          )),
         ),
       ],
     );
@@ -2136,7 +2151,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         key: key,
         message: tooltip,
         child: InkResponse(
-          onTap: onTap,
+          onTap: TouchFeedback.onTap(onTap),
           radius: 22,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
@@ -2853,7 +2868,7 @@ class _LyricsPageState extends State<_LyricsPage> {
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 40, height: 40),
       visualDensity: VisualDensity.compact,
-      onPressed: onTap,
+      onPressed: TouchFeedback.onTap(onTap),
     );
   }
 
@@ -2882,7 +2897,7 @@ class _LyricsPageState extends State<_LyricsPage> {
         message: tooltip,
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
-          onTap: onTap,
+          onTap: TouchFeedback.onTap(onTap),
           child: AnimatedContainer(
             key: ValueKey('$keyName-$keySuffix'),
             duration: const Duration(milliseconds: 160),
@@ -3183,7 +3198,9 @@ class _LyricsPageState extends State<_LyricsPage> {
                                             dimColor: lyricDim,
                                           );
                                     return GestureDetector(
-                                      onTap: () => player.seek(line.time),
+                                      onTap: TouchFeedback.onTap(
+                                        () => player.seek(line.time),
+                                        haptic: TouchHaptic.medium),
                                       child: Column(
                                         mainAxisAlignment:
                                             MainAxisAlignment.center,

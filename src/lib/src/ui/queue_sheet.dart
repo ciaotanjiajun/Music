@@ -5,6 +5,7 @@ import '../library/queue_clear.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'source_image.dart';
+import 'touch_feedback.dart';
 import 'song_sheets.dart';
 import 'song_tags.dart';
 
@@ -195,7 +196,8 @@ class _QueueAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return TextButton(
-      onPressed: onPressed,
+      onPressed: TouchFeedback.onTap(onPressed,
+          haptic: label == '移除' ? TouchHaptic.heavy : TouchHaptic.selection),
       style: TextButton.styleFrom(
         padding: padding,
         minimumSize: const Size(0, 32),
@@ -238,7 +240,7 @@ class QueueRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: TouchFeedback.onTap(onTap),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
             child: Row(

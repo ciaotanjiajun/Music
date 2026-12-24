@@ -10,6 +10,7 @@ import 'like_button.dart';
 import 'song_sheets.dart';
 import 'song_tags.dart';
 import 'page_chrome.dart';
+import 'touch_feedback.dart';
 
 /// 歌单详情页：曲目列表 + 播放全部。
 /// 自有歌单支持「排序」（拖动调序，实时保存）与「批量管理」（多选下载/加歌单/移除）。
@@ -246,7 +247,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                         ),
                                       ],
                                     ),
-                                    onTap: () {
+                                    onTap: TouchFeedback.onTap(() {
                                       if (_mode == 2) {
                                         _toggle(song.id);
                                       } else {
@@ -254,7 +255,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                             .read<PlayerController>()
                                             .playQueue(_songs, i);
                                       }
-                                    },
+                                    }),
                                   );
                                 }),
                               ],
@@ -299,8 +300,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 FilledButton.icon(
                   onPressed: _songs.isEmpty
                       ? null
-                      : () =>
+                      : TouchFeedback.onTap(() =>
                           context.read<PlayerController>().playQueue(_songs, 0),
+                          haptic: TouchHaptic.medium),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: const Text('播放全部'),
                 ),

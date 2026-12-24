@@ -11,6 +11,7 @@ import 'auth_route.dart';
 import 'like_button.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
+import 'touch_feedback.dart';
 
 /// 「我喜欢的音乐」特殊歌单判定。
 /// 官方口径：这是系统自建的特殊歌单，归入「我喜欢」，不放进「创建的歌单」。
@@ -233,11 +234,11 @@ class _PlaylistTabState extends State<_PlaylistTab> {
                             PopupMenuItem(value: 'delete', child: Text('删除歌单')),
                           ],
                   ),
-                  onTap: () => Navigator.push(
+                  onTap: TouchFeedback.onTap(() => Navigator.push(
                     context,
                     MaterialPageRoute(
                         builder: (_) => PlaylistDetailPage(playlist: p)),
-                  ),
+                  )),
                 );
               },
             ),
@@ -259,9 +260,12 @@ class _PlaylistTabState extends State<_PlaylistTab> {
             decoration: const InputDecoration(hintText: '歌单名称')),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(d).pop(), child: const Text('取消')),
+              onPressed:
+                  TouchFeedback.onTap(() => Navigator.of(d).pop()),
+              child: const Text('取消')),
           FilledButton(
-              onPressed: () => Navigator.of(d).pop(ctrl.text.trim()),
+              onPressed: TouchFeedback.onTap(
+                  () => Navigator.of(d).pop(ctrl.text.trim())),
               child: const Text('创建')),
         ],
       ),
@@ -291,9 +295,12 @@ class _PlaylistTabState extends State<_PlaylistTab> {
         content: TextField(controller: ctrl, autofocus: true),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(d).pop(), child: const Text('取消')),
+              onPressed:
+                  TouchFeedback.onTap(() => Navigator.of(d).pop()),
+              child: const Text('取消')),
           FilledButton(
-              onPressed: () => Navigator.of(d).pop(ctrl.text.trim()),
+              onPressed: TouchFeedback.onTap(
+                  () => Navigator.of(d).pop(ctrl.text.trim())),
               child: const Text('保存')),
         ],
       ),
@@ -322,12 +329,15 @@ class _PlaylistTabState extends State<_PlaylistTab> {
         content: Text('确定删除歌单「${p.name}」？此操作不可恢复。'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(d).pop(false),
+              onPressed:
+                  TouchFeedback.onTap(() => Navigator.of(d).pop(false)),
               child: const Text('取消')),
           FilledButton(
               style: FilledButton.styleFrom(
                   backgroundColor: Theme.of(context).colorScheme.error),
-              onPressed: () => Navigator.of(d).pop(true),
+              onPressed: TouchFeedback.onTap(
+                  () => Navigator.of(d).pop(true),
+                  haptic: TouchHaptic.heavy),
               child: const Text('删除')),
         ],
       ),
@@ -482,8 +492,8 @@ class _LikedTabState extends State<_LikedTab> {
                 subtitle: Text(s.artistText,
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 trailing: LikeButton(songId: s.id, sourceId: s.sourceId, size: 22),
-                onTap: () =>
-                    context.read<PlayerController>().playQueue(songs, i),
+                onTap: TouchFeedback.onTap(
+                    () => context.read<PlayerController>().playQueue(songs, i)),
               );
             },
           ),

@@ -36,6 +36,7 @@ import 'playlist_tile.dart';
 import 'playlist_undo_snackbar.dart';
 import 'search_syntax_sheet.dart';
 import 'tick.dart';
+import 'touch_feedback.dart';
 
 /// 本地曲库（播放器主体）。
 ///
@@ -354,7 +355,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                       final p = list[i];
                       final ago = resumeSavedLabel(p.savedAtMs);
                       return InkWell(
-                        onTap: () => Navigator.of(ctx).pop(p),
+                        onTap: TouchFeedback.onTap(
+                            () => Navigator.of(ctx).pop(p)),
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                           child: Column(
@@ -1206,10 +1208,12 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         content: const Text('只清掉「听了几次、什么时候听的」，不会删歌曲文件，也不会动歌单。'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c, false),
+              onPressed: TouchFeedback.onTap(() => Navigator.pop(c, false)),
               child: const Text('取消')),
           FilledButton(
-              onPressed: () => Navigator.pop(c, true), child: const Text('清空')),
+              onPressed: TouchFeedback.onTap(() => Navigator.pop(c, true),
+                  haptic: TouchHaptic.heavy),
+              child: const Text('清空')),
         ],
       ),
     );
@@ -1375,17 +1379,20 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
             ListTile(
               leading: const Icon(Icons.image_outlined),
               title: const Text('歌单封面…'),
-              onTap: () => Navigator.of(sheetCtx).pop('cover'),
+              onTap: TouchFeedback.onTap(
+                  () => Navigator.of(sheetCtx).pop('cover')),
             ),
             ListTile(
               leading: const Icon(Icons.drive_file_rename_outline_rounded),
               title: const Text('重命名歌单'),
-              onTap: () => Navigator.of(sheetCtx).pop('rename'),
+              onTap: TouchFeedback.onTap(
+                  () => Navigator.of(sheetCtx).pop('rename')),
             ),
             ListTile(
               leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
               title: Text('删除歌单', style: TextStyle(color: scheme.error)),
-              onTap: () => Navigator.of(sheetCtx).pop('delete'),
+              onTap: TouchFeedback.onTap(
+                  () => Navigator.of(sheetCtx).pop('delete')),
             ),
             const SizedBox(height: 8),
           ],
@@ -1514,10 +1521,12 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(),
+              onPressed: TouchFeedback.onTap(
+                  () => Navigator.of(dialogCtx).pop()),
               child: const Text('取消')),
           FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.of(dialogCtx).pop(ctrl.text)),
             child: const Text('创建'),
           ),
         ],
@@ -1652,7 +1661,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.tonalIcon(
-                        onPressed: pickFromSystem,
+                        onPressed: TouchFeedback.onTap(pickFromSystem),
                         icon: const Icon(Icons.folder_open_rounded, size: 20),
                         label: const Text('打开文件管理器选择文件夹'),
                       ),
@@ -1673,7 +1682,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                         ),
                         const SizedBox(width: 8),
                         FilledButton.tonal(
-                            onPressed: add, child: const Text('添加')),
+                            onPressed: TouchFeedback.onTap(add),
+                            child: const Text('添加')),
                       ],
                     ),
                   if (hint != null) ...[
@@ -1723,7 +1733,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                  onPressed: TouchFeedback.onTap(
+                      () => Navigator.of(dialogCtx).pop()),
                   child: const Text('关闭')),
             ],
           );
@@ -1747,7 +1758,7 @@ class _AlbumCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
       borderRadius: BorderRadius.circular(16),
-      onTap: onTap,
+      onTap: TouchFeedback.onTap(onTap),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 
 import '../library/local_track.dart';
 import 'brand_mark.dart';
+import 'touch_feedback.dart';
 
 /// 本地封面：读盘渲染，缺失/损坏一律退回占位图标。
 ///
@@ -126,13 +127,14 @@ class LocalTrackTile extends StatelessWidget {
       if (showAlbum && track.album.isNotEmpty) track.album,
       if (note != null && note!.isNotEmpty) note!,
     ].join(' | ');
+    final tapWithFeedback = TouchFeedback.onTap(onTap);
     Widget? leading;
     if (checked != null) {
       leading = SizedBox(
         width: 40,
         child: Checkbox(
           value: checked,
-          onChanged: (_) => onTap(),
+          onChanged: (_) => tapWithFeedback?.call(),
           visualDensity: VisualDensity.compact,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
@@ -191,7 +193,7 @@ class LocalTrackTile extends StatelessWidget {
       trailing: onMenu == null
           ? null
           : InkResponse(
-              onTap: onMenu,
+              onTap: TouchFeedback.onTap(onMenu),
               radius: 20,
               child: Padding(
                 padding: const EdgeInsets.all(8),
@@ -204,8 +206,14 @@ class LocalTrackTile extends StatelessWidget {
                 ),
               ),
             ),
-      onTap: onTap,
-      onLongPress: onLongPress,
+      onTap: tapWithFeedback,
+      enableFeedback: false,
+      onLongPress: onLongPress == null
+          ? null
+          : () {
+              TouchFeedback.fire(TouchHaptic.heavy);
+              onLongPress!();
+            },
     );
   }
 }

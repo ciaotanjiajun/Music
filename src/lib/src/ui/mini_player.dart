@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../state/player_controller.dart';
 import 'player_page.dart';
+import 'touch_feedback.dart';
 
 /// 迷你播放条：胶囊造型 + 细进度线，点击进全屏。
 class MiniPlayer extends StatelessWidget {
@@ -25,10 +26,10 @@ class MiniPlayer extends StatelessWidget {
             borderRadius: BorderRadius.circular(28),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const PlayerPage()),
-              ),
+              onTap: TouchFeedback.onTap(() => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const PlayerPage()),
+                  )),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -67,8 +68,13 @@ class MiniPlayer extends StatelessWidget {
                             ],
                           ),
                         ),
-                        // 圆形播放/暂停
-                        GestureDetector(
+                        // 圆形播放/暂停：Material InkWell 水波纹 + 按压缩放 + 中等震动
+                        AppPressable(
+                          key: const ValueKey('mini-player-play'),
+                          shape: const CircleBorder(),
+                          haptic: TouchHaptic.medium,
+                          splashColor: scheme.onPrimaryContainer
+                              .withValues(alpha: 0.16),
                           onTap: player.toggle,
                           child: Container(
                             width: 44,
@@ -86,7 +92,9 @@ class MiniPlayer extends StatelessWidget {
                           ),
                         ),
                         IconButton(
-                          onPressed: player.next,
+                          tooltip: '下一首',
+                          onPressed: TouchFeedback.onTap(player.next,
+                              haptic: TouchHaptic.medium),
                           icon: const Icon(Icons.skip_next_rounded),
                         ),
                       ],

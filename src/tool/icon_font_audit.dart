@@ -138,6 +138,7 @@ Map<String, int> parseIconsDart(String source) {
 /// 少这些不会让代码报错，但运行时会画空白（例如 AppBar 默认返回键、PopupMenuButton
 /// 默认的 more 图标）。`_setup\make_icon_font.ps1` 的 `$extra` 必须与这里保持同步。
 const List<String> sdkImplicitIconNames = <String>[
+  'notifications_active_rounded',
   'arrow_back', 'arrow_back_ios_new_rounded', 'arrow_back_ios', 'arrow_back_rounded',
   'arrow_forward', 'arrow_forward_ios', 'arrow_drop_down', 'arrow_drop_up',
   'more_vert', 'more_horiz', 'more_vert_rounded', 'more_horiz_rounded',

@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import 'playlist_detail_page.dart';
 import 'page_chrome.dart';
+import 'touch_feedback.dart';
 
 /// 排行榜页：官方榜 / 特色榜 / 场景榜，点进任意榜单就是歌单详情（可直接播放）。
 class ChartsPage extends StatefulWidget {
@@ -102,14 +103,14 @@ class _ChartsPageState extends State<ChartsPage> {
                       final f = i < _freq.length ? _freq[i] : '';
                       return InkWell(
                         borderRadius: BorderRadius.circular(18),
-                        onTap: () => Navigator.push(
+                        onTap: TouchFeedback.onTap(() => Navigator.push(
                           context,
                           MaterialPageRoute(
                               builder: (_) => Provider<MusicSource>.value(
                                     value: source,
                                     child: PlaylistDetailPage(playlist: p),
                                   )),
-                        ),
+                        )),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'touch_feedback.dart';
+
 /// 设置页统一分组卡片：无描边 tonal 卡，标题与列表共用左右 20dp 内边线。
 /// 所有设置行的行高、图标底座与文字基线在这里统一，避免排布忽高忽低。
 class SettingsSectionCard extends StatelessWidget {
@@ -85,7 +87,7 @@ class SettingsNavRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
       borderRadius: BorderRadius.circular(16),
-      onTap: onTap,
+      onTap: TouchFeedback.onTap(onTap),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
         child: Row(
@@ -151,7 +153,10 @@ class SettingsSwitchRow extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 15)),
           ),
-          Switch(value: value, onChanged: onChanged),
+          Switch(
+            value: value,
+            onChanged: TouchFeedback.onChanged(onChanged),
+          ),
         ],
       ),
     );

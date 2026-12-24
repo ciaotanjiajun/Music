@@ -12,6 +12,7 @@ import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import 'auth_route.dart';
 import 'song_source_route.dart';
+import 'touch_feedback.dart';
 
 /// 歌曲评论区：热门评论 + 最新评论，滑到底自动加载更多。
 class CommentsSheet extends StatefulWidget {
@@ -230,12 +231,15 @@ class _CommentsSheetState extends State<CommentsSheet> {
         content: const Text('删除后这条评论会从歌曲下移除，且无法恢复。'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.of(ctx).pop(false)),
             child: const Text('取消'),
           ),
           FilledButton(
             key: const ValueKey('comment-withdraw-confirm'),
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: TouchFeedback.onTap(
+                () => Navigator.of(ctx).pop(true),
+                haptic: TouchHaptic.heavy),
             child: const Text('删除'),
           ),
         ],
