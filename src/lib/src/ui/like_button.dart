@@ -30,14 +30,16 @@ class LikeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final auth = context.watch<AuthController>();
+    if (auth.api.supports('playlist.readOnly')) {
+      return const SizedBox.shrink();
+    }
     final loggedIn = auth.isLoggedIn;
     final isLiked = context.watch<LikedController>().isLiked(songId);
     final canUse = enabled && loggedIn;
     return IconButton(
       tooltip: !loggedIn
           ? authNeedLoginText(auth.phase,
-              signIn: '登录后可添加到我喜欢的音乐',
-              offline: '离线中，暂时加不了喜欢')
+              signIn: '登录后可添加到我喜欢的音乐', offline: '离线中，暂时加不了喜欢')
           : isLiked
               ? '取消喜欢'
               : '添加到我喜欢的音乐',
@@ -45,9 +47,7 @@ class LikeButton extends StatelessWidget {
       splashRadius: size,
       icon: Icon(
         isLiked ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
-        color: isLiked
-            ? scheme.error
-            : (color ?? scheme.onSurfaceVariant),
+        color: isLiked ? scheme.error : (color ?? scheme.onSurfaceVariant),
       ),
       onPressed: canUse
           ? TouchFeedback.onTap(() async {

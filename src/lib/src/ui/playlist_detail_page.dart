@@ -10,6 +10,7 @@ import 'like_button.dart';
 import 'song_sheets.dart';
 import 'song_tags.dart';
 import 'page_chrome.dart';
+import 'pull_refresh.dart';
 import 'touch_feedback.dart';
 
 /// 歌单详情页：曲目列表 + 播放全部。
@@ -26,6 +27,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   List<Song> _songs = [];
   bool _loading = true;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   /// 0=普通 1=排序 2=批量多选。
   int _mode = 0;
@@ -62,14 +64,30 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     if (mounted) setState(() => _loading = false);
   }
 
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final api = context.read<MusicSource>();
+        try {
+          final detail = await api.playlistDetail(widget.playlist.id);
+          if (!mounted) return;
+          setState(() {
+            _songs = detail.tracks;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
+
   Future<void> _reorder(int oldIndex, int newIndex) async {
     if (newIndex > oldIndex) newIndex -= 1;
+    final api = context.read<MusicSource>();
+    if (!api.canWritePlaylists) return;
     setState(() {
       final s = _songs.removeAt(oldIndex);
       _songs.insert(newIndex, s);
     });
     try {
-      await context.read<MusicSource>().playlistReorder(
+      await api.playlistReorder(
           widget.playlist.id, _songs.map((s) => s.id).toList());
     } catch (e) {
       if (mounted) {
@@ -92,7 +110,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final source = context.read<MusicSource>();
-    final canLike = source.supports('auth') && source.supports('playlist');
+    final canLike = source.supports('auth') && source.canWritePlaylists;
     final canManagePlaylist = canLike;
     return Scaffold(
       appBar: AppBar(
@@ -101,13 +119,13 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
           if (_mode != 0)
             TextButton(onPressed: _exitMode, child: const Text('完成'))
           else ...[
-            if (_own && _songs.isNotEmpty)
+            if (_own && canManagePlaylist && _songs.isNotEmpty)
               IconButton(
                 tooltip: '排序 | 拖动调整顺序',
                 icon: const Icon(Icons.swap_vert_rounded),
                 onPressed: () => setState(() => _mode = 1),
               ),
-            if (_own && _songs.isNotEmpty)
+            if (_own && canManagePlaylist && _songs.isNotEmpty)
               IconButton(
                 tooltip: '批量管理',
                 icon: const Icon(Icons.checklist_rounded),
@@ -120,8 +138,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 itemBuilder: (_) {
                   if (p.subscribed) {
                     return const [
-                      PopupMenuItem(
-                          value: 'unsubscribe', child: Text('取消收藏')),
+                      PopupMenuItem(value: 'unsubscribe', child: Text('取消收藏')),
                     ];
                   }
                   return [
@@ -129,7 +146,8 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                       const PopupMenuItem(value: 'rename', child: Text('重命名')),
                     if (_own)
                       const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
-                    const PopupMenuItem(value: 'subscribe', child: Text('收藏歌单')),
+                    const PopupMenuItem(
+                        value: 'subscribe', child: Text('收藏歌单')),
                   ];
                 },
               ),
@@ -137,9 +155,15 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? RefreshableStateView(
+              refreshKey: const ValueKey('playlist-detail-refresh'),
+              onRefresh: _onRefresh,
+              child: const CircularProgressIndicator(),
+            )
           : _error != null
-              ? Center(
+              ? RefreshableStateView(
+                  refreshKey: const ValueKey('playlist-detail-refresh'),
+                  onRefresh: _onRefresh,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -149,119 +173,130 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                     ],
                   ),
                 )
-              : Column(
-                  children: [
-                    if (_mode == 0) _header(text, scheme),
-                    if (_mode == 1)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                        child: Row(
-                          children: [
-                            Icon(Icons.swap_vert_rounded,
-                                size: 18, color: scheme.primary),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text('拖动歌曲调整顺序，松手即保存',
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color: scheme.onSurfaceVariant)),
-                            ),
-                          ],
+              : RefreshIndicator(
+                  key: const ValueKey('playlist-detail-refresh'),
+                  onRefresh: _onRefresh,
+                  child: Column(
+                    children: [
+                      if (_mode == 0) _header(text, scheme),
+                      if (_mode == 1)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                          child: Row(
+                            children: [
+                              Icon(Icons.swap_vert_rounded,
+                                  size: 18, color: scheme.primary),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text('拖动歌曲调整顺序，松手即保存',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onSurfaceVariant)),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    if (_mode == 2) _selectBar(scheme),
-                    Expanded(
-                      child: _mode == 1
-                          ? ReorderableListView.builder(
-                              padding: EdgeInsets.fromLTRB(
-                                  16, 4, 16, pageBottomInset(context, 24)),
-                              itemCount: _songs.length,
-                              onReorder: _reorder,
-                              itemBuilder: (_, i) {
-                                final song = _songs[i];
-                                return ListTile(
-                                  key: ValueKey('${song.id}-$i'),
-                                  contentPadding: EdgeInsets.zero,
-                                  leading:
-                                      const Icon(Icons.drag_handle_rounded),
-                                  title: SongTitle(song: song),
-                                  subtitle: Text(song.artistText,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis),
-                                  trailing: Text(
-                                    _fmtDuration(song.duration),
-                                    style: text.bodySmall,
-                                  ),
-                                );
-                              },
-                            )
-                          : ListView(
-                              padding: EdgeInsets.fromLTRB(16, _listTopGap, 16,
-                                  pageBottomInset(context, 24)),
-                              children: [
-                                ..._songs.asMap().entries.map((entry) {
-                                  final i = entry.key;
-                                  final song = entry.value;
-                                  final checked = _selected.contains(song.id);
+                      if (_mode == 2) _selectBar(scheme),
+                      Expanded(
+                        child: _mode == 1
+                            ? ReorderableListView.builder(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: EdgeInsets.fromLTRB(
+                                    16, 4, 16, pageBottomInset(context, 24)),
+                                itemCount: _songs.length,
+                                onReorder: _reorder,
+                                itemBuilder: (_, i) {
+                                  final song = _songs[i];
                                   return ListTile(
+                                    key: ValueKey('${song.id}-$i'),
                                     contentPadding: EdgeInsets.zero,
-                                    leading: _mode == 2
-                                        ? Checkbox(
-                                            value: checked,
-                                            onChanged: (_) => _toggle(song.id),
-                                          )
-                                        : SizedBox(
-                                            width: 32,
-                                            child: Center(
-                                              child: Text('${i + 1}',
-                                                  style: text.bodyMedium),
-                                            ),
-                                          ),
+                                    leading:
+                                        const Icon(Icons.drag_handle_rounded),
                                     title: SongTitle(song: song),
                                     subtitle: Text(song.artistText,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis),
-                                    trailing: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (_mode == 0) ...[
-                                          if (canLike) LikeButton(songId: song.id, sourceId: song.sourceId, size: 22),
-                                          const SizedBox(width: 4),
-                                          IconButton(
-                                            icon: const Icon(
-                                                Icons.more_vert_rounded,
-                                                size: 20),
-                                            tooltip: '更多操作',
-                                            onPressed: () => showSongActions(
-                                              context,
-                                              song,
-                                              playlistId: p.id,
-                                              ownPlaylist: _own,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                        ],
-                                        Text(
-                                          _fmtDuration(song.duration),
-                                          style: text.bodySmall,
-                                        ),
-                                      ],
+                                    trailing: Text(
+                                      _fmtDuration(song.duration),
+                                      style: text.bodySmall,
                                     ),
-                                    onTap: TouchFeedback.onTap(() {
-                                      if (_mode == 2) {
-                                        _toggle(song.id);
-                                      } else {
-                                        context
-                                            .read<PlayerController>()
-                                            .playQueue(_songs, i);
-                                      }
-                                    }),
                                   );
-                                }),
-                              ],
-                            ),
-                    ),
-                  ],
+                                },
+                              )
+                            : ListView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: EdgeInsets.fromLTRB(16, _listTopGap,
+                                    16, pageBottomInset(context, 24)),
+                                children: [
+                                  ..._songs.asMap().entries.map((entry) {
+                                    final i = entry.key;
+                                    final song = entry.value;
+                                    final checked = _selected.contains(song.id);
+                                    return ListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: _mode == 2
+                                          ? Checkbox(
+                                              value: checked,
+                                              onChanged: (_) =>
+                                                  _toggle(song.id),
+                                            )
+                                          : SizedBox(
+                                              width: 32,
+                                              child: Center(
+                                                child: Text('${i + 1}',
+                                                    style: text.bodyMedium),
+                                              ),
+                                            ),
+                                      title: SongTitle(song: song),
+                                      subtitle: Text(song.artistText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (_mode == 0) ...[
+                                            if (canLike)
+                                              LikeButton(
+                                                  songId: song.id,
+                                                  sourceId: song.sourceId,
+                                                  size: 22),
+                                            const SizedBox(width: 4),
+                                            IconButton(
+                                              icon: const Icon(
+                                                  Icons.more_vert_rounded,
+                                                  size: 20),
+                                              tooltip: '更多操作',
+                                              onPressed: () => showSongActions(
+                                                context,
+                                                song,
+                                                playlistId: p.id,
+                                                ownPlaylist: _own,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                          ],
+                                          Text(
+                                            _fmtDuration(song.duration),
+                                            style: text.bodySmall,
+                                          ),
+                                        ],
+                                      ),
+                                      onTap: TouchFeedback.onTap(() {
+                                        if (_mode == 2) {
+                                          _toggle(song.id);
+                                        } else {
+                                          context
+                                              .read<PlayerController>()
+                                              .playQueue(_songs, i);
+                                        }
+                                      }),
+                                    );
+                                  }),
+                                ],
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
       bottomNavigationBar: _mode == 2 ? _batchBar(scheme) : null,
     );
@@ -300,8 +335,10 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 FilledButton.icon(
                   onPressed: _songs.isEmpty
                       ? null
-                      : TouchFeedback.onTap(() =>
-                          context.read<PlayerController>().playQueue(_songs, 0),
+                      : TouchFeedback.onTap(
+                          () => context
+                              .read<PlayerController>()
+                              .playQueue(_songs, 0),
                           haptic: TouchHaptic.medium),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: const Text('播放全部'),
@@ -350,6 +387,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   /// 批量模式底部操作条。
   Widget _batchBar(ColorScheme scheme) {
     final has = _selected.isNotEmpty;
+    final canWrite = context.read<MusicSource>().canWritePlaylists;
     final picked = _songs.where((s) => _selected.contains(s.id)).toList();
     return SafeArea(
       child: Container(
@@ -360,14 +398,16 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
         ),
         child: Row(
           children: [
-            Expanded(
-              child: TextButton.icon(
-                onPressed:
-                    has ? () => showAddToPlaylistSongs(context, picked) : null,
-                icon: const Icon(Icons.playlist_add_rounded, size: 20),
-                label: const Text('加入歌单'),
+            if (canWrite)
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: has
+                      ? () => showAddToPlaylistSongs(context, picked)
+                      : null,
+                  icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                  label: const Text('加入歌单'),
+                ),
               ),
-            ),
             Expanded(
               child: TextButton.icon(
                 onPressed: has
@@ -394,12 +434,13 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 label: const Text('下载'),
               ),
             ),
-            if (_own)
+            if (_own && canWrite)
               Expanded(
                 child: TextButton.icon(
                   onPressed: has
                       ? () async {
                           final api = context.read<MusicSource>();
+                          if (!api.canWritePlaylists) return;
                           try {
                             await api.playlistTracks(widget.playlist.id,
                                 picked.map((s) => s.id).toList(),
@@ -434,6 +475,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   Future<void> _menuAction(String v) async {
     final p = widget.playlist;
     final api = context.read<MusicSource>();
+    if (!api.canWritePlaylists) return;
     try {
       if (v == 'subscribe') {
         await api.playlistSubscribe(p.id, t: 1);

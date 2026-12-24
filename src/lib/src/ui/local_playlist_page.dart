@@ -34,6 +34,7 @@ import 'relink_preview_sheet.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover_sheet.dart';
 import 'page_chrome.dart';
+import 'pull_refresh.dart';
 import 'touch_feedback.dart';
 
 class LocalPlaylistPage extends StatefulWidget {
@@ -49,6 +50,16 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   /// 多选模式：选中集合按**小写路径**存（大小写不敏感，与歌单去重口径一致）。
   bool _selecting = false;
   final Set<String> _selected = <String>{};
+  final _refreshGate = RefreshGate();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        try {
+          await LocalPlaylistService.instance.reload();
+          if (mounted) setState(() {});
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   /// 续66：已经安排了「因撤销新建而退回」，同一帧多次重建不再重复 pop。
   bool _leavingAfterUndoCreate = false;
@@ -215,200 +226,207 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                   ),
                 )
               : null,
-          body: CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                sliver: SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          LocalCover(
-                            path: resolvePlaylistCover(
-                              p.coverPath,
-                              tracks.isEmpty ? '' : tracks.first.coverPath,
+          body: RefreshIndicator(
+            key: const ValueKey('local-playlist-refresh'),
+            onRefresh: _onRefresh,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            LocalCover(
+                              path: resolvePlaylistCover(
+                                p.coverPath,
+                                tracks.isEmpty ? '' : tracks.first.coverPath,
+                              ),
+                              size: 150,
+                              radius: 20,
                             ),
-                            size: 150,
-                            radius: 20,
-                          ),
-                          const SizedBox(width: 20),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(p.name,
-                                    style: text.titleLarge,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis),
-                                const SizedBox(height: 6),
-                                Text(meta,
-                                    style: text.bodySmall?.copyWith(
-                                        color: scheme.onSurfaceVariant)),
-                                if (missing > 0) ...[
-                                  const SizedBox(height: 4),
-                                  // 只报个数等于「知道坏了但没法修」：给一条能点开的清单。
-                                  TextButton.icon(
-                                    style: TextButton.styleFrom(
-                                      visualDensity: VisualDensity.compact,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6),
-                                      foregroundColor: scheme.error,
+                            const SizedBox(width: 20),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(p.name,
+                                      style: text.titleLarge,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis),
+                                  const SizedBox(height: 6),
+                                  Text(meta,
+                                      style: text.bodySmall?.copyWith(
+                                          color: scheme.onSurfaceVariant)),
+                                  if (missing > 0) ...[
+                                    const SizedBox(height: 4),
+                                    // 只报个数等于「知道坏了但没法修」：给一条能点开的清单。
+                                    TextButton.icon(
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6),
+                                        foregroundColor: scheme.error,
+                                      ),
+                                      onPressed: () => _openMissing(context, p),
+                                      icon: Icon(Icons.help_outline_rounded,
+                                          size: 16, color: scheme.error),
+                                      label: Text('$missing 首找不到文件 | 查看 / 清理',
+                                          style: const TextStyle(fontSize: 12)),
                                     ),
-                                    onPressed: () => _openMissing(context, p),
-                                    icon: Icon(Icons.help_outline_rounded,
-                                        size: 16, color: scheme.error),
-                                    label: Text('$missing 首找不到文件 | 查看 / 清理',
-                                        style: const TextStyle(fontSize: 12)),
-                                  ),
-                                ],
-                                if (tracks.length >= 2) ...[
-                                  const SizedBox(height: 4),
-                                  Row(
+                                  ],
+                                  if (tracks.length >= 2) ...[
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        Icon(Icons.drag_indicator_rounded,
+                                            size: 14,
+                                            color: scheme.onSurfaceVariant),
+                                        const SizedBox(width: 2),
+                                        Text('长按任意一行可拖动排序',
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                color:
+                                                    scheme.onSurfaceVariant)),
+                                      ],
+                                    ),
+                                  ],
+                                  const SizedBox(height: 14),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
                                     children: [
-                                      Icon(Icons.drag_indicator_rounded,
-                                          size: 14,
-                                          color: scheme.onSurfaceVariant),
-                                      const SizedBox(width: 2),
-                                      Text('长按任意一行可拖动排序',
-                                          style: TextStyle(
-                                              fontSize: 11,
-                                              color: scheme.onSurfaceVariant)),
+                                      FilledButton.icon(
+                                        onPressed: tracks.isEmpty
+                                            ? null
+                                            : () => _play(context, tracks, 0),
+                                        icon: const Icon(
+                                            Icons.play_arrow_rounded),
+                                        label: const Text('播放全部'),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: tracks.isEmpty
+                                            ? null
+                                            : () => _shuffle(context, tracks),
+                                        icon: const Icon(Icons.shuffle_rounded,
+                                            size: 18),
+                                        label: const Text('随机播放'),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: tracks.isEmpty || _selecting
+                                            ? null
+                                            : () => setState(() {
+                                                  _selecting = true;
+                                                  _selected.clear();
+                                                }),
+                                        icon: const Icon(
+                                            Icons.checklist_rounded,
+                                            size: 18),
+                                        label: const Text('多选'),
+                                      ),
                                     ],
                                   ),
                                 ],
-                                const SizedBox(height: 14),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    FilledButton.icon(
-                                      onPressed: tracks.isEmpty
-                                          ? null
-                                          : () => _play(context, tracks, 0),
-                                      icon:
-                                          const Icon(Icons.play_arrow_rounded),
-                                      label: const Text('播放全部'),
-                                    ),
-                                    OutlinedButton.icon(
-                                      onPressed: tracks.isEmpty
-                                          ? null
-                                          : () => _shuffle(context, tracks),
-                                      icon: const Icon(Icons.shuffle_rounded,
-                                          size: 18),
-                                      label: const Text('随机播放'),
-                                    ),
-                                    OutlinedButton.icon(
-                                      onPressed: tracks.isEmpty || _selecting
-                                          ? null
-                                          : () => setState(() {
-                                                _selecting = true;
-                                                _selected.clear();
-                                              }),
-                                      icon: const Icon(Icons.checklist_rounded,
-                                          size: 18),
-                                      label: const Text('多选'),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Divider(height: 1, color: scheme.outlineVariant),
-                      const SizedBox(height: 8),
-                    ],
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        Divider(height: 1, color: scheme.outlineVariant),
+                        const SizedBox(height: 8),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              if (tracks.isEmpty && p.count == 0)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: Column(
-                        children: [
-                          Icon(Icons.queue_music_rounded,
-                              size: 48, color: scheme.onSurfaceVariant),
-                          const SizedBox(height: 10),
-                          const Text('歌单还是空的',
-                              style: TextStyle(fontWeight: FontWeight.w700)),
-                          const SizedBox(height: 4),
-                          Text('在曲库任意曲目行尾点「⋯」→ 添加到歌单',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.onSurfaceVariant)),
-                        ],
+                if (tracks.isEmpty && p.count == 0)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            Icon(Icons.queue_music_rounded,
+                                size: 48, color: scheme.onSurfaceVariant),
+                            const SizedBox(height: 10),
+                            const Text('歌单还是空的',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            Text('在曲库任意曲目行尾点「⋯」→ 添加到歌单',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: scheme.onSurfaceVariant)),
+                          ],
+                        ),
                       ),
                     ),
+                  )
+                else if (tracks.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 32),
+                      child: Center(
+                        child: Text('$missing 首曲目暂时找不到文件\n可能在未挂载的磁盘上',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: 12,
+                                height: 1.4,
+                                color: scheme.onSurfaceVariant)),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverReorderableList(
+                      itemCount: tracks.length,
+                      onReorder: (oldIndex, newIndex) =>
+                          _onReorder(tracks, oldIndex, newIndex),
+                      proxyDecorator: (child, index, animation) => Material(
+                        color: scheme.surfaceContainerHigh,
+                        elevation: 6,
+                        shadowColor: scheme.shadow,
+                        borderRadius: BorderRadius.circular(12),
+                        child: child,
+                      ),
+                      itemBuilder: (context, i) {
+                        final t = tracks[i];
+                        final key = ValueKey<String>(t.path.toLowerCase());
+                        final tile = LocalTrackTile(
+                          key: key,
+                          track: t,
+                          playing: currentPath != null &&
+                              currentPath.toLowerCase() == t.path.toLowerCase(),
+                          indexLabel: '${i + 1}',
+                          checked: _selecting
+                              ? _selected.contains(t.path.toLowerCase())
+                              : null,
+                          onTap: _selecting
+                              ? () => _toggle(t)
+                              : () => _play(context, tracks, i),
+                          onMenu: _selecting
+                              ? null
+                              : () => _trackMenu(context, p, tracks, i),
+                        );
+                        if (_selecting) return tile;
+                        // 整行长按拖动：不新增尾部按钮（release 下尾部并排控件会只剩
+                        // 第一个可见，见交接文档红线 22），序号的命中区顺手放大到整行。
+                        return ReorderableDelayedDragStartListener(
+                          key: key,
+                          index: i,
+                          child: tile,
+                        );
+                      },
+                    ),
                   ),
-                )
-              else if (tracks.isEmpty)
                 SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 32),
-                    child: Center(
-                      child: Text('$missing 首曲目暂时找不到文件\n可能在未挂载的磁盘上',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 12,
-                            height: 1.4,
-                            color: scheme.onSurfaceVariant)),
-                    ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverReorderableList(
-                    itemCount: tracks.length,
-                    onReorder: (oldIndex, newIndex) =>
-                        _onReorder(tracks, oldIndex, newIndex),
-                    proxyDecorator: (child, index, animation) => Material(
-                      color: scheme.surfaceContainerHigh,
-                      elevation: 6,
-                      shadowColor: scheme.shadow,
-                      borderRadius: BorderRadius.circular(12),
-                      child: child,
-                    ),
-                    itemBuilder: (context, i) {
-                      final t = tracks[i];
-                      final key = ValueKey<String>(t.path.toLowerCase());
-                      final tile = LocalTrackTile(
-                        key: key,
-                        track: t,
-                        playing: currentPath != null &&
-                            currentPath.toLowerCase() == t.path.toLowerCase(),
-                        indexLabel: '${i + 1}',
-                        checked: _selecting
-                            ? _selected.contains(t.path.toLowerCase())
-                            : null,
-                        onTap: _selecting
-                            ? () => _toggle(t)
-                            : () => _play(context, tracks, i),
-                        onMenu: _selecting
-                            ? null
-                            : () => _trackMenu(context, p, tracks, i),
-                      );
-                      if (_selecting) return tile;
-                      // 整行长按拖动：不新增尾部按钮（release 下尾部并排控件会只剩
-                      // 第一个可见，见交接文档红线 22），序号的命中区顺手放大到整行。
-                      return ReorderableDelayedDragStartListener(
-                        key: key,
-                        index: i,
-                        child: tile,
-                      );
-                    },
-                  ),
+                  child: SizedBox(height: pageBottomInset(context, 24)),
                 ),
-              SliverToBoxAdapter(
-                child: SizedBox(height: pageBottomInset(context, 24)),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -473,8 +491,8 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
             '不会删除磁盘上的音乐文件。'),
         actions: [
           TextButton(
-              onPressed: TouchFeedback.onTap(
-                  () => Navigator.of(dialogCtx).pop(false)),
+              onPressed:
+                  TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop(false)),
               child: const Text('取消')),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -886,8 +904,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
               backgroundColor: Theme.of(c).colorScheme.error,
               foregroundColor: Theme.of(c).colorScheme.onError,
             ),
-            onPressed: TouchFeedback.onTap(
-                () => Navigator.pop(c, true),
+            onPressed: TouchFeedback.onTap(() => Navigator.pop(c, true),
                 haptic: TouchHaptic.heavy),
             child: const Text('清理'),
           ),

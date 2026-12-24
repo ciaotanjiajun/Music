@@ -9,6 +9,7 @@ import '../state/player_controller.dart';
 import 'auth_route.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
+import 'pull_refresh.dart';
 
 /// 播客 / 听书页：
 /// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目；
@@ -28,8 +29,13 @@ class PodcastsPage extends StatefulWidget {
 }
 
 class _PodcastsPageState extends State<PodcastsPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, RefreshScopeBinding<PodcastsPage> {
   late final TabController _tab = TabController(length: 4, vsync: this);
+  final List<RefreshSlot> _subSlots = List.generate(4, (_) => RefreshSlot());
+
+  @override
+  Future<void> onPullRefresh() =>
+      _subSlots[_tab.index.clamp(0, _subSlots.length - 1)].trigger();
 
   @override
   void initState() {
@@ -65,10 +71,12 @@ class _PodcastsPageState extends State<PodcastsPage>
           child: TabBarView(
             controller: _tab,
             children: [
-              const _DjTab(),
-              const _AudiobookTab(),
-              const _MyPodcastsTab(),
-              _MyBooksTab(onBrowse: () => _tab.animateTo(1)),
+              RefreshScope(slot: _subSlots[0], child: const _DjTab()),
+              RefreshScope(slot: _subSlots[1], child: const _AudiobookTab()),
+              RefreshScope(slot: _subSlots[2], child: const _MyPodcastsTab()),
+              RefreshScope(
+                  slot: _subSlots[3],
+                  child: _MyBooksTab(onBrowse: () => _tab.animateTo(1))),
             ],
           ),
         ),
@@ -86,13 +94,32 @@ class _DjTab extends StatefulWidget {
   State<_DjTab> createState() => _DjTabState();
 }
 
-class _DjTabState extends State<_DjTab> with AutomaticKeepAliveClientMixin {
+class _DjTabState extends State<_DjTab>
+    with AutomaticKeepAliveClientMixin, RefreshScopeBinding<_DjTab> {
   List<SourcePodcastEpisode> _items = [];
   bool _loading = true;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  Future<void> onPullRefresh() => _onRefresh();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final api = context.read<MusicSource>();
+        try {
+          final list = await api.recommendPodcasts(limit: 20);
+          if (!mounted) return;
+          setState(() {
+            _items = list;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   @override
   void initState() {
@@ -123,12 +150,19 @@ class _DjTabState extends State<_DjTab> with AutomaticKeepAliveClientMixin {
   Widget build(BuildContext context) {
     super.build(context);
     if (_loading && _items.isEmpty) {
-      return _PodcastSkeleton(
-        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      return RefreshableStateView(
+        refreshKey: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
+        child: _PodcastSkeleton(
+          padding:
+              EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+        ),
       );
     }
     if (_error != null && _items.isEmpty) {
-      return Center(
+      return RefreshableStateView(
+        refreshKey: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -144,7 +178,8 @@ class _DjTabState extends State<_DjTab> with AutomaticKeepAliveClientMixin {
     }
     if (_items.isEmpty) {
       return RefreshIndicator(
-        onRefresh: _load,
+        key: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.symmetric(vertical: 64, horizontal: 24),
@@ -160,7 +195,8 @@ class _DjTabState extends State<_DjTab> with AutomaticKeepAliveClientMixin {
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      key: const ValueKey('podcasts-tab-refresh'),
+      onRefresh: _onRefresh,
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
@@ -279,16 +315,41 @@ class _AudiobookTab extends StatefulWidget {
 }
 
 class _AudiobookTabState extends State<_AudiobookTab>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, RefreshScopeBinding<_AudiobookTab> {
   final _controller = TextEditingController(text: '有声书');
   List<Playlist> _playlists = [];
   List<SourcePodcastShow> _radios = [];
   bool _loading = true;
   bool _hasSearched = false;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  Future<void> onPullRefresh() => _onRefresh();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final kw = _controller.text.trim();
+        if (kw.isEmpty) return;
+        final api = context.read<MusicSource>();
+        try {
+          final results = await Future.wait<Object>([
+            api.searchPlaylists(kw, limit: 30),
+            api.searchPodcastShows(kw, limit: 15),
+          ]);
+          if (!mounted) return;
+          setState(() {
+            _playlists = (results[0] as SourcePage<Playlist>).items;
+            _radios = (results[1] as SourcePage<SourcePodcastShow>).items;
+            _error = null;
+            _hasSearched = true;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   @override
   void initState() {
@@ -345,7 +406,8 @@ class _AudiobookTabState extends State<_AudiobookTab>
     final bottomPad = homeScrollBottom(context, 24);
     final hasResult = _playlists.isNotEmpty || _radios.isNotEmpty;
     return RefreshIndicator(
-      onRefresh: _search,
+      key: const ValueKey('podcasts-audiobook-refresh'),
+      onRefresh: _onRefresh,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
@@ -599,14 +661,33 @@ class _MyBooksTab extends StatefulWidget {
 }
 
 class _MyBooksTabState extends State<_MyBooksTab>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, RefreshScopeBinding<_MyBooksTab> {
   List<SourcePodcastEpisode> _items = [];
   bool _loading = true;
   bool _wasLoggedIn = false;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  Future<void> onPullRefresh() => _onRefresh();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        if (!context.read<AuthController>().isLoggedIn) return;
+        final api = context.read<MusicSource>();
+        try {
+          final list = await api.recentPodcastVoices(limit: 50);
+          if (!mounted) return;
+          setState(() {
+            _items = list;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   @override
   void didChangeDependencies() {
@@ -684,12 +765,19 @@ class _MyBooksTabState extends State<_MyBooksTab>
       );
     }
     if (_loading && _items.isEmpty) {
-      return _PodcastSkeleton(
-        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      return RefreshableStateView(
+        refreshKey: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
+        child: _PodcastSkeleton(
+          padding:
+              EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+        ),
       );
     }
     if (_error != null && _items.isEmpty) {
-      return Center(
+      return RefreshableStateView(
+        refreshKey: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -705,7 +793,8 @@ class _MyBooksTabState extends State<_MyBooksTab>
     }
     if (_items.isEmpty) {
       return RefreshIndicator(
-        onRefresh: _load,
+        key: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.symmetric(vertical: 64, horizontal: 24),
@@ -726,7 +815,8 @@ class _MyBooksTabState extends State<_MyBooksTab>
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      key: const ValueKey('podcasts-tab-refresh'),
+      onRefresh: _onRefresh,
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
@@ -784,14 +874,33 @@ class _MyPodcastsTab extends StatefulWidget {
 }
 
 class _MyPodcastsTabState extends State<_MyPodcastsTab>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, RefreshScopeBinding<_MyPodcastsTab> {
   List<SourcePodcastShow> _items = [];
   bool _loading = true;
   bool _wasLoggedIn = false;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  Future<void> onPullRefresh() => _onRefresh();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        if (!context.read<AuthController>().isLoggedIn) return;
+        final api = context.read<MusicSource>();
+        try {
+          final list = await api.subscribedPodcasts(limit: 50);
+          if (!mounted) return;
+          setState(() {
+            _items = list;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   @override
   void didChangeDependencies() {
@@ -869,12 +978,19 @@ class _MyPodcastsTabState extends State<_MyPodcastsTab>
       );
     }
     if (_loading && _items.isEmpty) {
-      return _PodcastSkeleton(
-        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      return RefreshableStateView(
+        refreshKey: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
+        child: _PodcastSkeleton(
+          padding:
+              EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+        ),
       );
     }
     if (_error != null && _items.isEmpty) {
-      return Center(
+      return RefreshableStateView(
+        refreshKey: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -890,7 +1006,8 @@ class _MyPodcastsTabState extends State<_MyPodcastsTab>
     }
     if (_items.isEmpty) {
       return RefreshIndicator(
-        onRefresh: _load,
+        key: const ValueKey('podcasts-tab-refresh'),
+        onRefresh: _onRefresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.symmetric(vertical: 64, horizontal: 24),
@@ -904,7 +1021,8 @@ class _MyPodcastsTabState extends State<_MyPodcastsTab>
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      key: const ValueKey('podcasts-tab-refresh'),
+      onRefresh: _onRefresh,
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),

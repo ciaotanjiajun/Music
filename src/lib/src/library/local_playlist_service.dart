@@ -42,6 +42,22 @@ class LocalPlaylistService extends ChangeNotifier {
   int _seq = 0;
 
   bool get loaded => _loaded;
+  int _loadSeq = 0;
+
+  /// 下拉刷新：重新读取磁盘上的歌单数据；成功才整体替换，失败保留旧数据。
+  Future<void> reload() async {
+    final seq = ++_loadSeq;
+    final data = await _file.load();
+    if (seq != _loadSeq) return;
+    _items
+      ..clear()
+      ..addAll(data);
+    _loaded = true;
+    if (LibraryService.instance.loaded) {
+      await backfillSnapshots();
+    }
+    notifyListeners();
+  }
 
   /// 全部歌单（最近更新的排前面：用户刚加完歌就想看到它）。
   List<model.LocalPlaylist> get playlists {
@@ -79,7 +95,8 @@ class LocalPlaylistService extends ChangeNotifier {
   ///
   /// `appliedOldToNew` 只应包含**真正改成功**的那些（`relinkTracks` 的返回值筛出来），
   /// 否则会把没动过的条目反向改坏。逐条走同一条 `replaceTrackPath`，只落盘一次。
-  Future<int> undoRelink(String id, Map<String, String> appliedOldToNew) async =>
+  Future<int> undoRelink(
+          String id, Map<String, String> appliedOldToNew) async =>
       (await undoRelinkDetailed(id, appliedOldToNew)).length;
 
   /// 与 [undoRelink] 同一套规则，但**带回真的撤回的旧路径**（续57）。
@@ -151,7 +168,8 @@ class LocalPlaylistService extends ChangeNotifier {
   /// 清理时按路径匹配（[removeTracks]），不受下标在删除过程中前移的影响。
   List<String> missingPathsOf(model.LocalPlaylist p) {
     final lib = LibraryService.instance;
-    return model.unresolvedTracks(p.tracks, (path) => lib.trackOf(path) != null);
+    return model.unresolvedTracks(
+        p.tracks, (path) => lib.trackOf(path) != null);
   }
 
   Future<model.LocalPlaylist> create(String name,
@@ -309,7 +327,8 @@ class LocalPlaylistService extends ChangeNotifier {
   /// 歌单不在或一条都没新增 → 返回空表、不落盘不通知；有新增才为**新增的那几条**
   /// 记「加入时快照」（续50：已有快照不覆盖——记录的是最初加入那一刻，不该被后来
   /// 重扫改掉）并落盘。
-  Future<List<String>> addTracksDetailed(String id, Iterable<String> paths) async {
+  Future<List<String>> addTracksDetailed(
+      String id, Iterable<String> paths) async {
     final p = byId(id);
     if (p == null) return const [];
     final added = model.addTracksDetailed(p, paths,
@@ -366,8 +385,8 @@ class LocalPlaylistService extends ChangeNotifier {
   Future<bool> moveTrack(String id, int from, int to) async {
     final p = byId(id);
     if (p == null) return false;
-    final ok =
-        model.moveTrack(p, from, to, nowMs: DateTime.now().millisecondsSinceEpoch);
+    final ok = model.moveTrack(p, from, to,
+        nowMs: DateTime.now().millisecondsSinceEpoch);
     if (ok) await _persist();
     return ok;
   }
@@ -517,11 +536,13 @@ class LocalPlaylistService extends ChangeNotifier {
       }
     }
     if (keep.isEmpty) {
-      return M3uImportResult(playlist: null, total: entries.length, skipped: skipped);
+      return M3uImportResult(
+          playlist: null, total: entries.length, skipped: skipped);
     }
     final base = _baseNameOf(filePath);
     final p = await create(_uniqueName(base), tracks: keep);
-    return M3uImportResult(playlist: p, total: entries.length, skipped: skipped);
+    return M3uImportResult(
+        playlist: p, total: entries.length, skipped: skipped);
   }
 
   /// 同名歌单已存在时补「（2）」——导入两次不应该得到两个一模一样的名字。
@@ -545,7 +566,7 @@ class LocalPlaylistService extends ChangeNotifier {
   String _fileNameOf(String path) => _baseNameOf(path);
 
   /// 删除本地文件后，把路径从所有歌单里移除并落盘（不是暂时失联，而是用户
-/// 明确删除了文件，留着只会变成永远修不回来的失效条目）。
+  /// 明确删除了文件，留着只会变成永远修不回来的失效条目）。
   Future<int> removeTracksEverywhere(Iterable<String> paths) async {
     await ensureLoaded();
     final keys = <String>{

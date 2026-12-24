@@ -65,8 +65,10 @@ void showSongActions(BuildContext context, Song song,
   }
   final canPlaylist = src != null &&
       src.supports('auth') &&
-      src.supports('playlist') &&
+      src.canWritePlaylists &&
       (song.sourceId.isEmpty || song.sourceId == src.id);
+  final canManagePlaylist =
+      src != null && src.canWritePlaylists && ownPlaylist && playlistId != null;
   showModalBottomSheet<void>(
     context: context,
     useSafeArea: true,
@@ -80,9 +82,7 @@ void showSongActions(BuildContext context, Song song,
               leading: ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: sourceImage(song.coverUrl,
-                    width: 48,
-                    height: 48,
-                    fit: BoxFit.cover),
+                    width: 48, height: 48, fit: BoxFit.cover),
               ),
               title:
                   Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -137,8 +137,7 @@ void showSongActions(BuildContext context, Song song,
                   if (!context.mounted) return;
                   if (!ok) {
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text(
-                          '未授予「所有文件访问权限」\n无法保存到 Music 文件夹，请授权或更改位置'),
+                      content: Text('未授予「所有文件访问权限」\n无法保存到 Music 文件夹，请授权或更改位置'),
                     ));
                     return;
                   }
@@ -197,7 +196,7 @@ void showSongActions(BuildContext context, Song song,
                 showSongInfo(context, song, source: src);
               }),
             ),
-            if (ownPlaylist && playlistId != null)
+            if (canManagePlaylist)
               ListTile(
                 leading: Icon(Icons.remove_circle_outline_rounded,
                     color: scheme.error),
@@ -424,8 +423,7 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
                     nav.push(MaterialPageRoute<void>(
                         builder: (_) => Provider<MusicSource>.value(
                               value: pageSource,
-                              child: ArtistPage(
-                                  artistId: id, artistName: name),
+                              child: ArtistPage(artistId: id, artistName: name),
                             )));
                   },
                 )),
@@ -500,7 +498,8 @@ class _SongInfoSheetState extends State<_SongInfoSheet> {
 }
 
 /// 添加到歌单面板：列出我的歌单（指定哪个加哪个），顶部可新建歌单。
-void showAddToPlaylist(BuildContext context, Song song, {MusicSource? source}) =>
+void showAddToPlaylist(BuildContext context, Song song,
+        {MusicSource? source}) =>
     showAddToPlaylistSongs(context, [song], source: source);
 
 /// 批量版：一次把多首歌加进歌单。
@@ -514,11 +513,15 @@ void showAddToPlaylistSongs(BuildContext context, List<Song> songs,
   final src = resolveSongSourceOrNull(context, routeSong,
           preferred: source, action: '添加到歌单') ??
       _readSource(context);
-  if (src == null ||
-      !src.supports('auth') ||
-      !src.supports('playlist')) {
+  if (src == null || !src.supports('auth') || !src.supports('playlist')) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       const SnackBar(content: Text('当前在线源暂不支持歌单管理')),
+    );
+    return;
+  }
+  if (!src.canWritePlaylists) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('当前音源仅支持浏览歌单')),
     );
     return;
   }
@@ -568,6 +571,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
 
   Future<void> _addTo(Playlist p) async {
     final api = widget.source;
+    if (!api.canWritePlaylists) return;
     final nav = Navigator.of(context);
     try {
       await api.playlistTracks(p.id, widget.songs.map((s) => s.id).toList(),
@@ -586,6 +590,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   }
 
   Future<void> _createAndAdd() async {
+    if (!widget.source.canWritePlaylists) return;
     final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
@@ -598,8 +603,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
         ),
         actions: [
           TextButton(
-              onPressed: TouchFeedback.onTap(
-                  () => Navigator.of(dialogCtx).pop()),
+              onPressed:
+                  TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop()),
               child: const Text('取消')),
           FilledButton(
               onPressed: TouchFeedback.onTap(

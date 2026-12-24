@@ -10,6 +10,7 @@ import 'auth_route.dart';
 import 'charts_page.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
+import 'pull_refresh.dart';
 import 'song_sheets.dart';
 import 'touch_feedback.dart';
 
@@ -30,6 +31,30 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   // 避免「每日推荐」卡一直空着、播放按钮消失。
   bool _dailyLoadedForLogin = false;
   bool _reloadScheduled = false;
+  final _refreshGate = RefreshGate();
+  RefreshSlot? _refreshSlot;
+  Future<void> Function()? _boundRefresh;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final slot = RefreshScope.maybeSlotOf(context);
+    if (identical(slot, _refreshSlot)) return;
+    final old = _refreshSlot;
+    final bound = _boundRefresh;
+    if (old != null && bound != null) old.unbind(bound);
+    _refreshSlot = slot;
+    _boundRefresh = _onRefresh;
+    slot?.bind(_onRefresh);
+  }
+
+  @override
+  void dispose() {
+    final slot = _refreshSlot;
+    final bound = _boundRefresh;
+    if (slot != null && bound != null) slot.unbind(bound);
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -81,6 +106,62 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     _dailyLoadedForLogin = !canDaily || !dailyNeedsLogin || loggedIn;
     if (mounted) setState(() => _loading = false);
   }
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final api = context.read<MusicSource>();
+        final canDaily = api.supports('recommend.daily');
+        final supportsAuth = api.supports('auth');
+        final dailyNeedsLogin =
+            canDaily && supportsAuth && !api.supports('recommend.public');
+        final loggedIn =
+            supportsAuth && context.read<AuthController>().isLoggedIn;
+        const requestTimeout = Duration(seconds: 15);
+        String? dailyError;
+        String? recommendError;
+        Future<List<Song>?> loadDaily() async {
+          if (!canDaily) return const [];
+          if (dailyNeedsLogin && !loggedIn) return const [];
+          try {
+            return await api.dailySongs().timeout(requestTimeout);
+          } catch (e) {
+            dailyError = '$e';
+            return null;
+          }
+        }
+
+        Future<List<Playlist>?> loadRecommend() async {
+          try {
+            return loggedIn
+                ? await api.recommendPlaylists().timeout(requestTimeout)
+                : await api.hotPlaylists().timeout(requestTimeout);
+          } catch (e) {
+            recommendError = '$e';
+            return null;
+          }
+        }
+
+        final results = await Future.wait<Object?>([
+          loadDaily(),
+          loadRecommend(),
+        ]);
+        if (!mounted) return;
+        final daily = results[0] as List<Song>?;
+        final recommend = results[1] as List<Playlist>?;
+        setState(() {
+          if (daily != null) {
+            _daily = daily;
+            _dailyLoadedForLogin = !canDaily || !dailyNeedsLogin || loggedIn;
+            _error = null;
+          } else if (canDaily) {
+            _error = '每日推荐加载失败：$dailyError';
+          }
+          if (recommend != null) _recommend = recommend;
+        });
+        if (dailyError != null || recommendError != null) {
+          final detail = recommendError ?? dailyError ?? '请稍后重试';
+          showRefreshFailure(context, '刷新失败：$detail');
+        }
+      });
 
   /// 私人FM / FM推荐：连拉几批攒成队列播完一批自动续，每批约 3 首。
   Future<void> _playFm({String label = '私人FM'}) async {
@@ -177,11 +258,17 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       });
     }
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return RefreshableStateView(
+        refreshKey: const ValueKey('discovery-refresh'),
+        onRefresh: _onRefresh,
+        child: const CircularProgressIndicator(),
+      );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      key: const ValueKey('discovery-refresh'),
+      onRefresh: _onRefresh,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
         children: [
           // 每日推荐主视觉卡：仅插件声明 recommend.daily 时渲染
@@ -269,9 +356,8 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                       ),
                     ),
                 ];
-                final width = tiles.length <= 1
-                    ? box.maxWidth
-                    : (box.maxWidth - 12) / 2;
+                final width =
+                    tiles.length <= 1 ? box.maxWidth : (box.maxWidth - 12) / 2;
                 return Wrap(
                   spacing: 12,
                   runSpacing: 12,
@@ -362,7 +448,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   Widget _dailyRow(BuildContext context, Song song, int index) {
     final scheme = Theme.of(context).colorScheme;
     final source = context.read<MusicSource>();
-    final canPlaylist = source.supports('auth') && source.supports('playlist');
+    final canPlaylist = source.supports('auth') && source.canWritePlaylists;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: InkWell(
@@ -376,9 +462,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: sourceImage(song.coverUrl,
-                    width: 48,
-                    height: 48,
-                    fit: BoxFit.cover),
+                    width: 48, height: 48, fit: BoxFit.cover),
               ),
               const SizedBox(width: 12),
               Expanded(

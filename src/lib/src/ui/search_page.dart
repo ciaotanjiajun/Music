@@ -7,6 +7,7 @@ import '../state/player_controller.dart';
 import 'artist_page.dart';
 import 'comments_sheet.dart';
 import 'page_chrome.dart';
+import 'pull_refresh.dart';
 import 'song_sheets.dart';
 import 'song_tags.dart';
 import 'source_image.dart';
@@ -36,6 +37,9 @@ class _SearchPageState extends State<SearchPage> {
   bool _loading = false;
   bool _searched = false;
   int _token = 0;
+  final _refreshGate = RefreshGate();
+  RefreshSlot? _refreshSlot;
+  Future<void> Function()? _boundRefresh;
 
   final List<Song> _songs = [];
   int _songTotal = 0;
@@ -62,8 +66,24 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final slot = RefreshScope.maybeSlotOf(context);
+    if (identical(slot, _refreshSlot)) return;
+    final old = _refreshSlot;
+    final bound = _boundRefresh;
+    if (old != null && bound != null) old.unbind(bound);
+    _refreshSlot = slot;
+    _boundRefresh = _onRefresh;
+    slot?.bind(_onRefresh);
+  }
+
+  @override
   void dispose() {
     _token++;
+    final slot = _refreshSlot;
+    final bound = _boundRefresh;
+    if (slot != null && bound != null) slot.unbind(bound);
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _controller.dispose();
@@ -251,6 +271,106 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final kw = _keyword.trim().isNotEmpty
+            ? _keyword.trim()
+            : _controller.text.trim();
+        if (kw.isEmpty) return;
+        final token = ++_token;
+        final api = context.read<MusicSource>();
+        Future<(List<Song>?, int, bool)> fetchSongs() async {
+          try {
+            final p = await api.searchTracks(kw, limit: _pageSize, offset: 0);
+            return (
+              p.items,
+              p.total > 0 ? p.total : p.items.length,
+              p.hasMore && p.items.isNotEmpty,
+            );
+          } catch (_) {
+            return (null, 0, false);
+          }
+        }
+
+        Future<(List<SourceArtist>?, int, bool)> fetchArtists() async {
+          try {
+            final p = await api.searchArtists(kw, limit: _pageSize, offset: 0);
+            return (
+              p.items,
+              p.total > 0 ? p.total : p.items.length,
+              p.hasMore && p.items.isNotEmpty,
+            );
+          } catch (_) {
+            return (null, 0, false);
+          }
+        }
+
+        Future<(List<SourceUserInfo>?, int, bool)> fetchUsers() async {
+          try {
+            final p = await api.searchUsers(kw, limit: _pageSize, offset: 0);
+            return (
+              p.items,
+              p.total > 0 ? p.total : p.items.length,
+              p.hasMore && p.items.isNotEmpty,
+            );
+          } catch (_) {
+            return (null, 0, false);
+          }
+        }
+
+        final results = await Future.wait<Object?>([
+          fetchSongs(),
+          fetchArtists(),
+          fetchUsers(),
+        ]);
+        if (!mounted || token != _token) return;
+        final songRes = results[0] as (List<Song>?, int, bool);
+        final artistRes = results[1] as (List<SourceArtist>?, int, bool);
+        final userRes = results[2] as (List<SourceUserInfo>?, int, bool);
+        final failed = <String>[];
+        if (songRes.$1 == null) failed.add('歌曲');
+        if (artistRes.$1 == null) failed.add('歌手');
+        if (userRes.$1 == null) failed.add('用户');
+        if (failed.length == 3) {
+          if (mounted) showRefreshFailure(context, '刷新失败：请检查网络后重试');
+          return;
+        }
+        setState(() {
+          if (songRes.$1 != null) {
+            _songs
+              ..clear()
+              ..addAll(songRes.$1!);
+            _songTotal = songRes.$2;
+            _songHasMore = songRes.$3;
+            _songFailed = false;
+          } else if (_songs.isEmpty) {
+            _songFailed = true;
+          }
+          if (artistRes.$1 != null) {
+            _artists
+              ..clear()
+              ..addAll(artistRes.$1!);
+            _artistTotal = artistRes.$2;
+            _artistHasMore = artistRes.$3;
+            _artistFailed = false;
+          } else if (_artists.isEmpty) {
+            _artistFailed = true;
+          }
+          if (userRes.$1 != null) {
+            _users
+              ..clear()
+              ..addAll(userRes.$1!);
+            _userTotal = userRes.$2;
+            _userHasMore = userRes.$3;
+            _userFailed = false;
+          } else if (_users.isEmpty) {
+            _userFailed = true;
+          }
+        });
+        if (failed.isNotEmpty && mounted) {
+          showRefreshFailure(context, '刷新失败：${failed.join('、')}未更新');
+        }
+      });
+
   void _clear() {
     _token++;
     _controller.clear();
@@ -288,19 +408,29 @@ class _SearchPageState extends State<SearchPage> {
                 ),
         ),
         if (_searched && !_loading && _hasAnyResult) _categoryBar(scheme),
-        Expanded(child: _body(context, scheme)),
+        Expanded(
+          child: RefreshIndicator(
+            key: const ValueKey('search-refresh'),
+            onRefresh: _onRefresh,
+            child: _body(context, scheme),
+          ),
+        ),
       ],
     );
   }
+
+  Widget _fillScroll(Widget child) => CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverFillRemaining(hasScrollBody: false, child: child),
+        ],
+      );
 
   Widget _categoryBar(ColorScheme scheme) {
     final items = <(_SearchCategory, String)>[
       (_SearchCategory.all, '综合'),
       (_SearchCategory.songs, _songTotal > 0 ? '歌曲 $_songTotal' : '歌曲'),
-      (
-        _SearchCategory.artists,
-        _artistTotal > 0 ? '歌手 $_artistTotal' : '歌手'
-      ),
+      (_SearchCategory.artists, _artistTotal > 0 ? '歌手 $_artistTotal' : '歌手'),
       (_SearchCategory.users, _userTotal > 0 ? '用户 $_userTotal' : '用户'),
     ];
     return SizedBox(
@@ -340,17 +470,17 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _body(BuildContext context, ColorScheme scheme) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return _fillScroll(const Center(child: CircularProgressIndicator()));
     }
     if (!_searched) {
-      return const PageEmptyState(
+      return _fillScroll(const PageEmptyState(
         icon: Icons.search_rounded,
         title: '搜索歌曲',
         subtitle: '输入歌名、歌手，按回车开始搜索',
-      );
+      ));
     }
     if (_allFailed) {
-      return PageEmptyState(
+      return _fillScroll(PageEmptyState(
         icon: Icons.cloud_off_rounded,
         title: '搜索失败',
         subtitle: '请检查网络后重试',
@@ -361,14 +491,14 @@ class _SearchPageState extends State<SearchPage> {
             label: const Text('重试'),
           ),
         ],
-      );
+      ));
     }
     if (!_hasAnyResult) {
-      return const PageEmptyState(
+      return _fillScroll(const PageEmptyState(
         icon: Icons.search_off_rounded,
         title: '没有找到相关歌曲',
         subtitle: '换个关键词再试试',
-      );
+      ));
     }
     switch (_category) {
       case _SearchCategory.all:
@@ -440,6 +570,7 @@ class _SearchPageState extends State<SearchPage> {
     }
     return ListView(
       controller: _scroll,
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
       children: children,
     );
@@ -447,14 +578,15 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _buildSongs(BuildContext context, ColorScheme scheme) {
     if (_songs.isEmpty) {
-      return const PageEmptyState(
+      return _fillScroll(const PageEmptyState(
         icon: Icons.search_off_rounded,
         title: '没有找到相关歌曲',
         subtitle: '换个关键词再试试',
-      );
+      ));
     }
     return ListView.builder(
       controller: _scroll,
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
       itemCount: _songs.length + 1,
       itemBuilder: (context, i) {
@@ -472,14 +604,15 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _buildArtists(BuildContext context, ColorScheme scheme) {
     if (_artists.isEmpty) {
-      return PageEmptyState(
+      return _fillScroll(PageEmptyState(
         icon: Icons.search_off_rounded,
         title: '没有找到相关歌手',
         subtitle: _artistFailed ? '歌手搜索失败，请检查网络' : '换个关键词再试试',
-      );
+      ));
     }
     return ListView.builder(
       controller: _scroll,
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
       itemCount: _artists.length + 1,
       itemBuilder: (context, i) {
@@ -497,14 +630,15 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _buildUsers(BuildContext context, ColorScheme scheme) {
     if (_users.isEmpty) {
-      return PageEmptyState(
+      return _fillScroll(PageEmptyState(
         icon: Icons.search_off_rounded,
         title: '没有找到相关用户',
         subtitle: _userFailed ? '用户搜索失败，请检查网络' : '换个关键词再试试',
-      );
+      ));
     }
     return ListView.builder(
       controller: _scroll,
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
       itemCount: _users.length + 1,
       itemBuilder: (context, i) {
@@ -614,7 +748,7 @@ class _SearchPageState extends State<SearchPage> {
   Widget _songTile(BuildContext context, Song song, int i) {
     final scheme = Theme.of(context).colorScheme;
     final source = context.read<MusicSource>();
-    final canPlaylist = source.supports('auth') && source.supports('playlist');
+    final canPlaylist = source.supports('auth') && source.canWritePlaylists;
     final artist = song.artistText;
     return ListTile(
       dense: true,
@@ -644,8 +778,8 @@ class _SearchPageState extends State<SearchPage> {
           ? Tooltip(
               message: '添加到歌单',
               child: InkResponse(
-                onTap: TouchFeedback.onTap(
-                    () => showAddToPlaylist(context, song)),
+                onTap:
+                    TouchFeedback.onTap(() => showAddToPlaylist(context, song)),
                 radius: 20,
                 child: Padding(
                   padding: const EdgeInsets.all(8),
@@ -701,13 +835,13 @@ class _SearchPageState extends State<SearchPage> {
       trailing: Icon(Icons.chevron_right_rounded,
           size: 20, color: scheme.onSurfaceVariant),
       onTap: TouchFeedback.onTap(() => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => Provider<MusicSource>.value(
-            value: source,
-            child: ArtistPage(artistId: artist.id, artistName: artist.name),
-          ),
-        ),
-      )),
+            MaterialPageRoute<void>(
+              builder: (_) => Provider<MusicSource>.value(
+                value: source,
+                child: ArtistPage(artistId: artist.id, artistName: artist.name),
+              ),
+            ),
+          )),
     );
   }
 
