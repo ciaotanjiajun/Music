@@ -18,6 +18,7 @@ import '../utils/quality_labels.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import 'download_dir_sheet.dart';
+import 'brand_mark.dart';
 import 'equalizer_sheet.dart';
 import 'keyboard_shortcuts_sheet.dart';
 import 'page_chrome.dart';
@@ -565,7 +566,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       child: Row(
                         children: [
                           // 与其它设置项共用同一 38dp 图标底座尺寸与行内边线。
-                          const SettingsIconBox(Icons.music_note_rounded),
+                          const BrandMark(size: 38),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(

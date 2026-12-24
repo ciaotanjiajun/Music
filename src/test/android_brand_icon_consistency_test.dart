@@ -105,6 +105,76 @@ void main() {
     }
   });
 
+  test('BrandMark 符头第二段 cubicTo 顺序正确，无左下角回折尖刺', () {
+    final expected = RegExp(
+      r'kxy\(-kappa \* rx, ry\)\.dx,\s*'
+      r'kxy\(-kappa \* rx, ry\)\.dy,\s*'
+      r'kxy\(-rx, kappa \* ry\)\.dx,\s*'
+      r'kxy\(-rx, kappa \* ry\)\.dy,\s*'
+      r'kx\(-rx\)\.dx,\s*'
+      r'kx\(-rx\)\.dy',
+    );
+    expect(brandMark, matches(expected),
+        reason: '符头第二段必须依次为控制点1、控制点2、终点');
+    expect(
+        brandMark.contains(
+            'kx(-rx).dx,\n        kx(-rx).dy, kxy(-rx, kappa * ry)'),
+        isFalse,
+        reason: '旧参数顺序会把终点写成控制点并造成尖角');
+  });
+
+  test('BrandMark 符干与旗面/符头共用 p() 缩放坐标且顶部收进旗面', () {
+    expect(brandMark, contains('final stemTopLeft = p(505, 220);'));
+    expect(brandMark, contains('final stemBottomRight = p(593, 710);'));
+    expect(brandMark, contains('Radius.circular(44 * k * brandNoteScale)'));
+    expect(brandMark.contains('505 * k + dx * k'), isFalse,
+        reason: '符干不能绕过 p() 直接乘 k');
+    // 符干顶部不能高于旗面顶部（p(505,189)），底边与左右边沿用 p() 同一中心。
+    expect(brandMark.contains('p(505, 220)'), isTrue);
+    expect(brandMark.contains('p(593, 710)'), isTrue);
+  });
+
+  test('Android 矢量关键节点与 BrandMark 修正后的几何一致', () {
+    for (final xml in [foreground, statMusic]) {
+      // 符干与 BrandMark 同为 x=505..593、y=220..710、r=44 的圆角胶囊：
+      // x 映射 11.8359..13.8984，y 映射 5.15625..16.6406，半径 1.03125。
+      expect(xml, contains('M11.8359,6.1875 A1.03125,1.03125 0 0 1 13.8984,6.1875'));
+      expect(xml, contains('L13.8984,15.6094 A1.03125,1.03125 0 0 1 11.8359,15.6094 Z'));
+      expect(xml.contains('10.8047'), isFalse,
+          reason: '旧 Android 符干左缘多出 44 半径偏移，比 BrandMark 宽且偏左');
+      expect(xml.contains('11.8359,3.9609'), isFalse,
+          reason: '仍是旧符干顶部坐标，会露出圆帽');
+      // 旗面、符头关键坐标与 BrandMark 的 1024 基准一致。
+      expect(xml, contains('11.8359,4.4297'));
+      expect(xml, contains('19.2422,11.2266'));
+      expect(xml, contains('android:pivotX="9.4219"'));
+      expect(xml, contains('android:rotation="-22"'));
+    }
+    final launcher =
+        _read('android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml');
+    final round = _read(
+        'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml');
+    expect(launcher, contains('<monochrome android:drawable="@drawable/ic_launcher_foreground" />'));
+    expect(round, contains('<monochrome android:drawable="@drawable/ic_launcher_foreground" />'));
+  });
+
+  test('应用内品牌位置不再使用 Icons.music_note 或静态 app_icon.png 冒充 logo', () {
+    final hits = <String>[];
+    for (final entity in Directory('lib/src/ui').listSync(recursive: true)) {
+      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      final text = entity.readAsStringSync();
+      for (final forbidden in const [
+        'Icons.music_note',
+        'Icons.music_note_rounded',
+        "Image.asset('assets/app_icon.png')",
+        'Image.asset("assets/app_icon.png")',
+      ]) {
+        if (text.contains(forbidden)) hits.add('${entity.path}: $forbidden');
+      }
+    }
+    expect(hits, isEmpty, reason: '品牌占位/logo 必须统一使用 BrandMark 或 BrandMarkMono：$hits');
+  });
+
   test('BrandMarkMono 与品牌单音符几何同源，所有通知图标保持单色', () {
     expect(brandMark.contains('class BrandMarkMono'), isTrue);
     expect(brandMark.contains('brandNotePath(s)'), isTrue);

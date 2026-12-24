@@ -249,13 +249,7 @@ class QueueRow extends StatelessWidget {
                   child: sourceImage(song.coverUrl,
                       width: 46,
                       height: 46,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                            width: 46,
-                            height: 46,
-                            color: scheme.surfaceContainerHighest,
-                            child: const Icon(Icons.music_note, size: 22),
-                          )),
+                      fit: BoxFit.cover),
                 ),
                 const SizedBox(width: 12),
                 Expanded(

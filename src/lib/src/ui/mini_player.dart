@@ -43,10 +43,7 @@ class MiniPlayer extends StatelessWidget {
                               width: 44,
                               height: 44,
                               fit: BoxFit.cover,
-                              gaplessPlayback: false,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                  Icons.music_note_rounded,
-                                  size: 28)),
+                              gaplessPlayback: false),
                         ),
                         const SizedBox(width: 12),
                         Expanded(

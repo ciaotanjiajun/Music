@@ -625,14 +625,6 @@ class _SearchPageState extends State<SearchPage> {
           width: 44,
           height: 44,
           fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => Container(
-            width: 44,
-            height: 44,
-            color: scheme.surfaceContainerHighest,
-            alignment: Alignment.center,
-            child: Icon(Icons.music_note_rounded,
-                size: 22, color: scheme.onSurfaceVariant),
-          ),
         ),
       ),
       title: SongTitle(

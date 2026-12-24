@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../library/local_track.dart';
+import 'brand_mark.dart';
 
 /// 本地封面：读盘渲染，缺失/损坏一律退回占位图标。
 ///
@@ -33,19 +34,24 @@ class LocalCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final br = BorderRadius.circular(circular ? size / 2 : radius);
-    Widget fallback = Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: br,
-      ),
-      child: Icon(
-        circular ? Icons.person_rounded : Icons.music_note_rounded,
-        size: size * 0.45,
-        color: scheme.onSurfaceVariant,
-      ),
-    );
+    Widget fallback = circular
+        ? Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: br,
+            ),
+            child: Icon(
+              Icons.person_rounded,
+              size: size * 0.45,
+              color: scheme.onSurfaceVariant,
+            ),
+          )
+        : ClipRRect(
+            borderRadius: br,
+            child: BrandMark(size: size),
+          );
     if (path.isEmpty) return fallback;
     final file = File(path);
     if (!file.existsSync()) return fallback;

@@ -64,14 +64,17 @@ Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
         p(505, 307).dx, p(505, 307).dy)
     ..close();
 
-  // 符干：圆角竖条，底部埋进符头里消除拼缝。
+  // 符干：圆角竖条，全部经 p() 与旗面/符头共用中心与 brandNoteScale 缩放；
+  // 顶部收进旗面覆盖区（y=220 在旗面 189..307 内），避免圆帽从旗面上方露出。
+  final stemTopLeft = p(505, 220);
+  final stemBottomRight = p(593, 710);
   final stem = Path()
     ..addRRect(RRect.fromLTRBR(
-      505 * k + dx * k,
-      169 * k + dy * k,
-      593 * k + dx * k,
-      710 * k + dy * k,
-      Radius.circular(44 * k),
+      stemTopLeft.dx,
+      stemTopLeft.dy,
+      stemBottomRight.dx,
+      stemBottomRight.dy,
+      Radius.circular(44 * k * brandNoteScale),
     ));
 
   // 符头：-22° 倾斜椭圆（4 段三次贝塞尔，避免多边形折线）。
@@ -94,8 +97,13 @@ Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
     ..moveTo(a.dx, a.dy)
     ..cubicTo(kxy(rx, kappa * ry).dx, kxy(rx, kappa * ry).dy,
         kxy(kappa * rx, ry).dx, kxy(kappa * rx, ry).dy, ky(ry).dx, ky(ry).dy)
-    ..cubicTo(kxy(-kappa * rx, ry).dx, kxy(-kappa * rx, ry).dy, kx(-rx).dx,
-        kx(-rx).dy, kxy(-rx, kappa * ry).dx, kxy(-rx, kappa * ry).dy)
+    ..cubicTo(
+        kxy(-kappa * rx, ry).dx,
+        kxy(-kappa * rx, ry).dy,
+        kxy(-rx, kappa * ry).dx,
+        kxy(-rx, kappa * ry).dy,
+        kx(-rx).dx,
+        kx(-rx).dy)
     ..cubicTo(
         kxy(-rx, -kappa * ry).dx,
         kxy(-rx, -kappa * ry).dy,

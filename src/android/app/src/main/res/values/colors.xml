@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 8–11 静态配色：品牌紫底 + 白色音符；
+    <!-- Android 8–11 静态日间配色：浅紫底 #EADDFF + 深藕荷音符 #625B71，
+         与 Windows、Linux 的日间品牌图标同一套 Material 3 配色；
          Android 12+ 由 values-v31 / values-night-v31 覆盖为系统莫奈取色。 -->
-    <color name="ic_launcher_background">#FF6750A4</color>
-    <color name="ic_launcher_foreground">#FFFFFFFF</color>
+    <color name="ic_launcher_background">#FFEADDFF</color>
+    <color name="ic_launcher_foreground">#FF625B71</color>
 </resources>
