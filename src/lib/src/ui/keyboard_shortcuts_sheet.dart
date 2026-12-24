@@ -92,7 +92,7 @@ class KeyboardShortcutsPanel extends StatelessWidget {
                       ],
                       const SizedBox(height: 14),
                       Text(
-                        'macOS 上用 Command 代替 Ctrl；窗口在后台时请使用系统媒体键或托盘菜单。',
+                        'macOS 上用 Command 代替 Ctrl\n窗口在后台时请使用系统媒体键或托盘菜单。',
                         style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ],

@@ -117,10 +117,14 @@ Future<void> showLyricFontSizeSheet(
                       : () => settings.setLyricFontSize(kLyricFontSizeDefault),
                   child: const Text('恢复默认 17 px'),
                 ),
-                Text('字号范围 14–30 px，重启后保持；悬浮歌词字号在悬浮歌词设置里单独调整',
+                Text('字号范围 14–30 px，重启后保持\n悬浮歌词字号在悬浮歌词设置里单独调整',
                     textAlign: TextAlign.center,
-                    style:
-                        TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 11,
+                        height: 1.4,
+                        color: scheme.onSurfaceVariant)),
               ],
             ),
           );

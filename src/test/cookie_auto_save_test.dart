@@ -161,7 +161,8 @@ void main() {
     expect(logs.join('\n'), isNot(contains('super-secret-auto-cookie')));
 
     expect(find.byKey(const ValueKey('cookie-save-error')), findsOneWidget);
-    expect(find.textContaining('Cookie 保存失败：'), findsOneWidget);
+    expect(find.textContaining('Cookie 保存失败\n导出手动账号 Cookie 失败'),
+        findsOneWidget);
     expect(
         find.byKey(const ValueKey('retry-save-cookie')), findsOneWidget);
     expect(find.textContaining('super-secret-auto-cookie'), findsNothing);

@@ -376,7 +376,7 @@ void main() {
       await tester.tap(find.text('演示插件').first);
       await tester.pumpAndSettle();
       expect(find.text('自动更新：已开启'), findsOneWidget);
-      expect(find.text('启动时自动升级到新版本；关闭后仅手动检查更新'),
+      expect(find.text('启动时自动升级到新版本\n关闭后仅手动检查更新'),
           findsOneWidget);
       expect(find.textContaining('最近检查：'), findsOneWidget);
       expect(find.textContaining('最近失败：GitHub API HTTP 403'), findsWidgets);

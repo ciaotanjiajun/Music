@@ -380,7 +380,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                           ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                   content: Text(
-                                      '未授予「所有文件访问权限」| 无法保存到系统 Music 文件夹，请授权后重试或在设置里更改下载位置')));
+                                      '未授予「所有文件访问权限」\n无法保存到 Music 文件夹，请授权或更改位置')));
                           return;
                         }
                         for (final s in picked) {
@@ -477,7 +477,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
           context: context,
           builder: (d) => AlertDialog(
             title: const Text('删除歌单'),
-            content: Text('确定删除歌单「${p.name}」？'),
+            content: Text('确定删除歌单「${p.name}」？\n此操作不可恢复。'),
             actions: [
               TextButton(
                   onPressed: () => Navigator.of(d).pop(false),

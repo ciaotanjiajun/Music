@@ -245,6 +245,16 @@ class HostMusicSource implements MusicSource, CookieAuthSource {
       _require().userFollows(uid, limit: limit, offset: offset);
 
   @override
+  Future<List<SourceUserInfo>> userFollowers(int uid,
+          {int limit = 30, int offset = 0}) =>
+      _require().userFollowers(uid, limit: limit, offset: offset);
+
+  @override
+  Future<List<SourceEvent>> userEvents(int uid,
+          {int limit = 30, int offset = 0}) =>
+      _require().userEvents(uid, limit: limit, offset: offset);
+
+  @override
   Future<List<SourceArtist>> subscribedArtists(
           {int limit = 30, int offset = 0}) =>
       _require().subscribedArtists(limit: limit, offset: offset);

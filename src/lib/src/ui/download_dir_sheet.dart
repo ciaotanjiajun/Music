@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../framework/platform/platform_shell.dart';
@@ -14,18 +13,18 @@ Future<void> showDownloadDirSheet(BuildContext context) {
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => const _DownloadDirSheet(),
+    builder: (_) => const DownloadDirSheet(),
   );
 }
 
-class _DownloadDirSheet extends StatefulWidget {
-  const _DownloadDirSheet();
+class DownloadDirSheet extends StatefulWidget {
+  const DownloadDirSheet({super.key});
 
   @override
-  State<_DownloadDirSheet> createState() => _DownloadDirSheetState();
+  State<DownloadDirSheet> createState() => _DownloadDirSheetState();
 }
 
-class _DownloadDirSheetState extends State<_DownloadDirSheet> {
+class _DownloadDirSheetState extends State<DownloadDirSheet> {
   late final TextEditingController _controller;
   String? _error;
   bool _saving = false;
@@ -90,7 +89,8 @@ class _DownloadDirSheetState extends State<_DownloadDirSheet> {
       _error = null;
     });
     try {
-      if (Platform.isAndroid && _needsAndroidPermission(raw)) {
+      final android = defaultTargetPlatform == TargetPlatform.android;
+      if (android && _needsAndroidPermission(raw)) {
         final shell = PlatformShell.instance;
         if (!await shell.hasAllFilesAccess()) {
           final granted = await shell.requestAllFilesAccess();
@@ -98,7 +98,7 @@ class _DownloadDirSheetState extends State<_DownloadDirSheet> {
           if (!granted) {
             setState(() {
               _saving = false;
-              _error = '未授予「所有文件访问权限」| 无法写入该文件夹，请授权后重试或改用默认位置';
+              _error = '未授予「所有文件访问权限」\n无法写入该文件夹，请授权后重试或改用默认位置';
             });
             return;
           }
@@ -110,7 +110,7 @@ class _DownloadDirSheetState extends State<_DownloadDirSheet> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(const SnackBar(
-          content: Text('已保存下载位置 | 后续下载的歌曲会存到这里'),
+          content: Text('已保存下载位置\n后续下载的歌曲会存到这里'),
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: 2),
         ));
@@ -124,7 +124,7 @@ class _DownloadDirSheetState extends State<_DownloadDirSheet> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = '保存失败 | $e';
+        _error = '保存失败\n$e';
       });
     }
   }
@@ -167,7 +167,7 @@ class _DownloadDirSheetState extends State<_DownloadDirSheet> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: Text(
-                '下载的歌曲、同名封面与歌词会保存到这个文件夹，并自动加入本地曲库。',
+                '下载的歌曲、同名封面与歌词会保存到这个文件夹\n并自动加入本地曲库。',
                 style: TextStyle(
                   fontSize: 12.5,
                   height: 1.4,
@@ -186,7 +186,7 @@ class _DownloadDirSheetState extends State<_DownloadDirSheet> {
                 enableSuggestions: false,
                 decoration: InputDecoration(
                   labelText: '文件夹路径',
-                  hintText: Platform.isAndroid
+                  hintText: defaultTargetPlatform == TargetPlatform.android
                       ? '/storage/emulated/0/Music'
                       : r'C:\Users\<用户名>\Music',
                   prefixIcon: const Icon(Icons.folder_outlined),
@@ -222,9 +222,10 @@ class _DownloadDirSheetState extends State<_DownloadDirSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
                 child: Text(
-                  _error!,
+                  _error!.trim(),
                   style: TextStyle(
                     fontSize: 12.5,
+                    height: 1.4,
                     fontWeight: FontWeight.w600,
                     color: scheme.error,
                   ),

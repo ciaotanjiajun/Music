@@ -324,7 +324,7 @@ class _KeepAlivePageState extends State<KeepAlivePage>
 ///
 /// 2026-12-19：去掉 SegmentedButton 的外框与竖分割线，改成无边框胶囊页签，
 /// 选中只铺一层柔和底色，避免把页面「切开」。窄屏横向滚动，不做省略号。
-class PageTabs extends StatefulWidget {
+class PageTabs extends StatelessWidget {
   const PageTabs({
     super.key,
     required this.labels,
@@ -342,46 +342,201 @@ class PageTabs extends StatefulWidget {
   final bool compact;
 
   @override
-  State<PageTabs> createState() => _PageTabsState();
+  Widget build(BuildContext context) => _SlidingSoftTabs(
+        labels: labels,
+        selected: selected,
+        onSelected: onSelected,
+        compact: compact,
+        gap: 4,
+        duration: const Duration(milliseconds: 220),
+        indicatorKey: const ValueKey('page-tabs-indicator'),
+      );
 }
 
-class _PageTabsState extends State<PageTabs> {
+/// 页面内二级分段（歌单页的四组、播客页的播客/听书）与设置页小切换共用。
+class PageSubTabs extends StatelessWidget {
+  const PageSubTabs({
+    super.key,
+    required this.labels,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) => _SlidingSoftTabs(
+        labels: labels,
+        selected: selected,
+        onSelected: onSelected,
+        compact: true,
+        gap: 6,
+        duration: const Duration(milliseconds: 200),
+        indicatorKey: const ValueKey('page-sub-tabs-indicator'),
+      );
+}
+
+/// 无边框胶囊页签 + 独立滑动指示滑块。
+///
+/// 选中态先在本地同步提交，再通知父级；即使父级要等接口加载完才重建，
+/// 滑块与文字高亮也会在点击当帧立即开始反馈。横向滚动只负责把当前项
+/// 滚进视口，不参与高亮和滑块定位。
+class _SlidingSoftTabs extends StatefulWidget {
+  const _SlidingSoftTabs({
+    required this.labels,
+    required this.selected,
+    required this.onSelected,
+    required this.compact,
+    required this.gap,
+    required this.duration,
+    required this.indicatorKey,
+  });
+
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onSelected;
+  final bool compact;
+  final double gap;
+  final Duration duration;
+  final Key indicatorKey;
+
+  @override
+  State<_SlidingSoftTabs> createState() => _SlidingSoftTabsState();
+}
+
+class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
   final ScrollController _scroll = ScrollController();
   final GlobalKey _viewportKey = GlobalKey();
+  final GlobalKey _stackKey = GlobalKey();
   List<GlobalKey> _keys = const [];
+  List<GlobalKey> _tabKeys = const [];
+  int _visualIndex = 0;
+  Rect? _indicatorRect;
+
+  int _clamp(int i) {
+    final max = widget.labels.length - 1;
+    if (max < 0) return 0;
+    return i.clamp(0, max);
+  }
 
   @override
   void initState() {
     super.initState();
+    _visualIndex = _clamp(widget.selected);
     _syncKeys();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(false));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncIndicator(animate: false);
+      _reveal(false);
+    });
   }
 
   @override
-  void didUpdateWidget(covariant PageTabs oldWidget) {
+  void didUpdateWidget(covariant _SlidingSoftTabs oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final lengthChanged =
+        oldWidget.labels.length != widget.labels.length;
     _syncKeys();
-    if (oldWidget.selected != widget.selected ||
-        oldWidget.labels.length != widget.labels.length) {
-      _reveal(true);
+    if (lengthChanged) {
+      _visualIndex = _clamp(widget.selected);
+      _indicatorRect = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _syncIndicator(animate: false);
+      });
+      _reveal(false);
+      return;
+    }
+    // 只有父级明确改变了 selected 才同步外部选择。父级为了显示 loading
+    // 重建但 selected 还没更新时，不能把已经点亮的页签和滑块拽回旧位置。
+    if (widget.selected != oldWidget.selected) {
+      final target = _clamp(widget.selected);
+      if (target != _visualIndex) {
+        _visualIndex = target;
+        final rect = _measureTab(target);
+        if (rect != null) {
+          _indicatorRect = rect;
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _syncIndicator(animate: true);
+          });
+        }
+        _reveal(true);
+      }
     }
   }
 
   void _syncKeys() {
     if (_keys.length == widget.labels.length) return;
     _keys = List.generate(widget.labels.length, (_) => GlobalKey());
+    _tabKeys = List.generate(widget.labels.length, (_) => GlobalKey());
   }
 
-  /// 切页签后只滚动本页签自己的 ScrollController，把选中胶囊滚到视口中间
+  Rect? _measureTab(int i) {
+    if (i < 0 || i >= _tabKeys.length) return null;
+    final stackBox =
+        _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    final tabBox =
+        _tabKeys[i].currentContext?.findRenderObject() as RenderBox?;
+    if (stackBox == null || tabBox == null || !tabBox.hasSize) return null;
+    final offset = tabBox.localToGlobal(Offset.zero, ancestor: stackBox);
+    return offset & tabBox.size;
+  }
+
+  void _syncIndicator({required bool animate}) {
+    final rect = _measureTab(_visualIndex);
+    if (rect == null) return;
+    if (_indicatorRect == rect) return;
+    if (!animate) {
+      setState(() => _indicatorRect = rect);
+      return;
+    }
+    // 目标与当前已一致时不必重建。
+    final old = _indicatorRect;
+    if (old != null &&
+        (old.left - rect.left).abs() < 0.05 &&
+        (old.top - rect.top).abs() < 0.05 &&
+        (old.width - rect.width).abs() < 0.05 &&
+        (old.height - rect.height).abs() < 0.05) {
+      return;
+    }
+    setState(() => _indicatorRect = rect);
+  }
+
+  void _handleTap(int i) {
+    if (i < 0 || i >= widget.labels.length) return;
+    final rect = _measureTab(i);
+    if (i != _visualIndex) {
+      setState(() {
+        _visualIndex = i;
+        if (rect != null) _indicatorRect = rect;
+      });
+    } else if (rect != null && _indicatorRect == null) {
+      setState(() => _indicatorRect = rect);
+    }
+    // 先同步提交本地选中态与滑块目标，再通知父级启动页面/Tab 切换。
+    widget.onSelected(i);
+    _reveal(true);
+    if (rect == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncIndicator(animate: true);
+      });
+    }
+  }
+
+  /// 切页签后只滚动本页签自己的 ScrollController，把选中项滚到视口中间
   /// （居中靠边时自动夹在 0 / max）。不能用 Scrollable.ensureVisible：
   /// 它会连同外层首页 PageView / 插件页 TabBarView 一起做 ensureVisible，
   /// 点插件页一级标签时会把外层横向 PageView 往左带一下、短暂露出本地页。
+  /// 这里只负责把选中项滚入视口，不决定选中高亮。
   void _reveal(bool animate) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || widget.labels.isEmpty || !_scroll.hasClients) return;
-      final tabBox = _keys[widget.selected.clamp(0, _keys.length - 1)]
-          .currentContext
-          ?.findRenderObject() as RenderBox?;
+      final index = _visualIndex.clamp(0, _keys.length - 1);
+      final tabBox =
+          _keys[index].currentContext?.findRenderObject() as RenderBox?;
       final viewportBox =
           _viewportKey.currentContext?.findRenderObject() as RenderBox?;
       if (tabBox == null || viewportBox == null) return;
@@ -396,7 +551,7 @@ class _PageTabsState extends State<PageTabs> {
       if (animate) {
         _scroll.animateTo(
           target,
-          duration: const Duration(milliseconds: 220),
+          duration: widget.duration,
           curve: Curves.easeOutCubic,
         );
       } else {
@@ -416,142 +571,54 @@ class _PageTabsState extends State<PageTabs> {
     final labels = widget.labels;
     if (labels.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
-    final index = widget.selected.clamp(0, labels.length - 1);
+    final index = _clamp(_visualIndex);
+    final radius = BorderRadius.circular(widget.compact ? 14 : 18);
+    final indicator = _indicatorRect;
     return SingleChildScrollView(
       key: _viewportKey,
       controller: _scroll,
       scrollDirection: Axis.horizontal,
-      child: Row(
+      child: Stack(
+        key: _stackKey,
         children: [
-          for (var i = 0; i < labels.length; i++)
-            Padding(
-              key: _keys[i],
-              padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 4),
-              child: _SoftTab(
-                label: labels[i],
-                selected: i == index,
-                compact: widget.compact,
-                onTap: () {
-                  widget.onSelected(i);
-                  _reveal(true);
-                },
-                background: scheme.secondaryContainer,
-                foreground: scheme.onSecondaryContainer,
-                idleForeground: scheme.onSurfaceVariant,
+          if (indicator != null)
+            AnimatedPositioned(
+              key: widget.indicatorKey,
+              duration: widget.duration,
+              curve: Curves.easeOutCubic,
+              left: indicator.left,
+              top: indicator.top,
+              width: indicator.width,
+              height: indicator.height,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: radius,
+                  ),
+                ),
               ),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 页面内二级分段（歌单页的四组、播客页的播客/听书）与设置页小切换共用。
-class PageSubTabs extends StatefulWidget {
-  const PageSubTabs({
-    super.key,
-    required this.labels,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final List<String> labels;
-  final int selected;
-  final ValueChanged<int> onSelected;
-
-  @override
-  State<PageSubTabs> createState() => _PageSubTabsState();
-}
-
-class _PageSubTabsState extends State<PageSubTabs> {
-  final ScrollController _scroll = ScrollController();
-  final GlobalKey _viewportKey = GlobalKey();
-  List<GlobalKey> _keys = const [];
-
-  @override
-  void initState() {
-    super.initState();
-    _syncKeys();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(false));
-  }
-
-  @override
-  void didUpdateWidget(covariant PageSubTabs oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncKeys();
-    if (oldWidget.selected != widget.selected ||
-        oldWidget.labels.length != widget.labels.length) {
-      _reveal(true);
-    }
-  }
-
-  void _syncKeys() {
-    if (_keys.length == widget.labels.length) return;
-    _keys = List.generate(widget.labels.length, (_) => GlobalKey());
-  }
-
-  void _reveal(bool animate) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.labels.isEmpty || !_scroll.hasClients) return;
-      final tabBox = _keys[widget.selected.clamp(0, _keys.length - 1)]
-          .currentContext
-          ?.findRenderObject() as RenderBox?;
-      final viewportBox =
-          _viewportKey.currentContext?.findRenderObject() as RenderBox?;
-      if (tabBox == null || viewportBox == null) return;
-      final viewportLeft = viewportBox.localToGlobal(Offset.zero).dx;
-      final tabLeft = tabBox.localToGlobal(Offset.zero).dx;
-      final target = (_scroll.offset +
-              (tabLeft - viewportLeft) +
-              tabBox.size.width / 2 -
-              viewportBox.size.width / 2)
-          .clamp(0.0, _scroll.position.maxScrollExtent)
-          .toDouble();
-      if (animate) {
-        _scroll.animateTo(
-          target,
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-        );
-      } else {
-        _scroll.jumpTo(target);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final labels = widget.labels;
-    final scheme = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      key: _viewportKey,
-      controller: _scroll,
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Padding(
-              key: _keys[i],
-              padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 6),
-              child: _SoftTab(
-                label: labels[i],
-                selected: i == widget.selected,
-                onTap: () {
-                  widget.onSelected(i);
-                  _reveal(true);
-                },
-                background: scheme.secondaryContainer,
-                foreground: scheme.onSecondaryContainer,
-                idleForeground: scheme.onSurfaceVariant,
-                compact: true,
-              ),
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < labels.length; i++)
+                Padding(
+                  key: _keys[i],
+                  padding: EdgeInsets.only(
+                      right: i == labels.length - 1 ? 0 : widget.gap),
+                  child: _SoftTab(
+                    key: _tabKeys[i],
+                    label: labels[i],
+                    selected: i == index,
+                    compact: widget.compact,
+                    onTap: () => _handleTap(i),
+                    foreground: scheme.onSecondaryContainer,
+                    idleForeground: scheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -560,10 +627,10 @@ class _PageSubTabsState extends State<PageSubTabs> {
 
 class _SoftTab extends StatelessWidget {
   const _SoftTab({
+    super.key,
     required this.label,
     required this.selected,
     required this.onTap,
-    required this.background,
     required this.foreground,
     required this.idleForeground,
     this.compact = false,
@@ -572,7 +639,6 @@ class _SoftTab extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final Color background;
   final Color foreground;
   final Color idleForeground;
   final bool compact;
@@ -581,7 +647,7 @@ class _SoftTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(compact ? 14 : 18);
     return Material(
-      color: selected ? background : Colors.transparent,
+      color: Colors.transparent,
       borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: InkWell(

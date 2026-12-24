@@ -47,11 +47,42 @@ class _PluginTab {
   final NestedTabHandle? nested;
 }
 
+class _LazyTabSlot extends StatelessWidget {
+  const _LazyTabSlot({
+    required this.revision,
+    required this.built,
+    required this.index,
+    required this.sourceId,
+    required this.builder,
+  });
+
+  final ValueNotifier<int> revision;
+  final bool Function(int index) built;
+  final int index;
+  final String sourceId;
+  final WidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: revision,
+        builder: (context, _, __) {
+          if (!built(index)) return const SizedBox.shrink();
+          return KeepAlivePage(
+            child: KeyedSubtree(
+              key: ValueKey('$sourceId-sub-$index'),
+              child: Builder(builder: builder),
+            ),
+          );
+        },
+      );
+}
+
 class _PluginPageState extends State<PluginPage>
     with SingleTickerProviderStateMixin {
   late List<_PluginTab> _tabs;
   TabController? _tab;
   final Set<int> _built = <int>{};
+  final ValueNotifier<int> _builtRevision = ValueNotifier<int>(0);
   final _playlistsNested = NestedTabHandle();
   final _podcastsNested = NestedTabHandle();
   int? _swipePointer;
@@ -67,6 +98,7 @@ class _PluginPageState extends State<PluginPage>
     _built
       ..clear()
       ..addAll([if (_tabs.isNotEmpty) 0]);
+    _builtRevision.value++;
     _tab?.dispose();
     _tab = TabController(
       length: _tabs.isEmpty ? 1 : _tabs.length,
@@ -83,6 +115,7 @@ class _PluginPageState extends State<PluginPage>
   @override
   void dispose() {
     _tab?.dispose();
+    _builtRevision.dispose();
     super.dispose();
   }
 
@@ -129,10 +162,14 @@ class _PluginPageState extends State<PluginPage>
   void _select(int i) {
     final tab = _tab;
     if (tab == null || i < 0 || i >= _tabs.length || i == tab.index) return;
-    if (!_built.contains(i)) {
-      setState(() => _built.add(i));
-    }
+    // 先用控制器同步提交目标索引与选中态，并立即启动页签过渡动画；
+    // 目标页懒构建和异步加载都在下一帧进行，不能反过来阻塞滑块。
+    // TabBarView 在转换动画期间不会重写 children，所以懒构建信号通过
+    // 独立 notifier 通知槽位，避免目标页在动画结束前一直是空白占位。
+    final added = _built.add(i);
+    if (added) _builtRevision.value++;
     tab.animateTo(i);
+    if (added && mounted) setState(() {});
   }
 
   // 左右滑切一级页签。
@@ -233,14 +270,13 @@ class _PluginPageState extends State<PluginPage>
                       physics: const NeverScrollableScrollPhysics(),
                       children: [
                         for (var i = 0; i < _tabs.length; i++)
-                          _built.contains(i)
-                              ? KeepAlivePage(
-                                  child: KeyedSubtree(
-                                    key: ValueKey('${widget.source.id}-sub-$i'),
-                                    child: Builder(builder: _tabs[i].builder),
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
+                          _LazyTabSlot(
+                            revision: _builtRevision,
+                            built: _built.contains,
+                            index: i,
+                            sourceId: widget.source.id,
+                            builder: _tabs[i].builder,
+                          ),
                       ],
                     ),
                   ),

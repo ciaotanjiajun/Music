@@ -161,7 +161,7 @@ class _PluginsPageState extends State<PluginsPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice =
-          '官方插件「${official.name}」安装失败：$e\n可改用「＋ → 从地址导入」或「从文件导入」安装 .js 脚本');
+          '官方插件「${official.name}」安装失败\n$e\n可改用「＋ → 从地址导入」或「从文件导入」安装 .js 脚本');
     } finally {
       await _reload();
     }
@@ -279,7 +279,7 @@ class _PluginsPageState extends State<PluginsPage> {
       final updated = await PluginHost.instance.updatePlugin(e);
       if (!mounted) return;
       setState(() => _notice = updated == null
-          ? '${e.manifest.name} 更新没装成 | 下载或校验失败，已保持原版'
+          ? '${e.manifest.name} 更新没装成\n下载或校验失败，已保持原版'
           : '已更新 ${updated.manifest.name} 到 ${updated.manifest.version}');
     } catch (err) {
       if (mounted) setState(() => _notice = '更新失败：$err');
@@ -396,7 +396,7 @@ class _PluginsPageState extends State<PluginsPage> {
       }
       try {
         if (file.lengthSync() > PluginHost.maxScriptBytes) {
-          setState(() => _notice = '脚本文件过大 | 超过 2MB');
+          setState(() => _notice = '脚本文件过大 · 超过 2MB');
           return;
         }
         script = await file.readAsString();
@@ -575,9 +575,11 @@ class _PluginsPageState extends State<PluginsPage> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(_notice!,
+                    child: Text(_notice!.trim(),
                         style: TextStyle(
-                            fontSize: 13, color: scheme.onSecondaryContainer)),
+                            fontSize: 13,
+                            height: 1.4,
+                            color: scheme.onSecondaryContainer)),
                   ),
                 ],
               ),
@@ -769,7 +771,7 @@ class _PluginsPageState extends State<PluginsPage> {
                           fontSize: 13, color: scheme.onSurfaceVariant)),
                 ),
                 Tooltip(
-                  message: '启动时自动升级到新版本；关闭后仅手动检查更新',
+                  message: '启动时自动升级到新版本\n关闭后仅手动检查更新',
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -935,9 +937,11 @@ class _PluginsPageState extends State<PluginsPage> {
                   style: const TextStyle(
                       fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
-              Text('启动时自动升级到新版本；关闭后仅手动检查更新',
+              Text('启动时自动升级到新版本\n关闭后仅手动检查更新',
                   style: TextStyle(
-                      fontSize: 12, color: scheme.onSurfaceVariant)),
+                      fontSize: 12,
+                      height: 1.4,
+                      color: scheme.onSurfaceVariant)),
               if (e.futureVersionHint != null) ...[
                 const SizedBox(height: 6),
                 Text(e.futureVersionHint!,

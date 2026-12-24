@@ -581,6 +581,27 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   }
 
   @override
+  Future<List<SourceUserInfo>> userFollowers(int uid,
+      {int limit = 30, int offset = 0}) async {
+    final raw = await _call(
+        'user.followers', {'uid': uid, 'limit': limit, 'offset': offset});
+    return [
+      for (final m in _asMapList(raw))
+        SourceUserInfo.fromJson(m, sourceId: manifestId),
+    ];
+  }
+
+  @override
+  Future<List<SourceEvent>> userEvents(int uid,
+      {int limit = 30, int offset = 0}) async {
+    final raw = await _call(
+        'user.events', {'uid': uid, 'limit': limit, 'offset': offset});
+    return [
+      for (final m in _asMapList(raw)) SourceEvent.fromJson(m),
+    ];
+  }
+
+  @override
   Future<List<SourceArtist>> subscribedArtists(
       {int limit = 30, int offset = 0}) async {
     final raw = await _call(

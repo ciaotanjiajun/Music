@@ -228,7 +228,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('删除评论'),
-        content: const Text('删除后这条评论会从歌曲下移除，且无法恢复。'),
+        content: const Text('删除后这条评论会从歌曲下移除\n且无法恢复。'),
         actions: [
           TextButton(
             onPressed: TouchFeedback.onTap(

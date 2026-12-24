@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../framework/ipc/json_rpc.dart';
 import '../framework/source/music_source.dart';
 import '../framework/source/source_exception.dart';
 import '../services/saved_cookie_store.dart';
 import '../state/auth_controller.dart';
 import 'brand_mark.dart';
+import 'copy_layout.dart';
 import 'page_chrome.dart';
 
 /// 登录方式页签。
@@ -332,6 +334,33 @@ class QrLoginTab extends StatefulWidget {
   State<QrLoginTab> createState() => _QrLoginTabState();
 }
 
+bool _isQrRiskMessage(String message) {
+  if (message.contains('安全风险') ||
+      message.contains('风控') ||
+      message.contains('行为验证') ||
+      message.contains('8812') ||
+      message.contains('8821') ||
+      message.contains('8822')) {
+    return true;
+  }
+  if (message.contains('版本限制') ||
+      message.contains('版本受限') ||
+      message.contains('版本过低') ||
+      message.contains('版本不支持')) {
+    return true;
+  }
+  return message.contains('版本') &&
+      (message.contains('限制') ||
+          message.contains('受限') ||
+          message.contains('过低') ||
+          message.contains('升级') ||
+          message.contains('不支持'));
+}
+
+String _qrFailureHint(String message) => _isQrRiskMessage(message)
+    ? '网易风控拦截，请稍后再试或改用其他登录方式。'
+    : '二维码登录失败，请刷新二维码重试';
+
 class _QrLoginTabState extends State<QrLoginTab> {
   String? _key;
   String? _qrData;
@@ -358,6 +387,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
   Future<void> _refresh() async {
     if (_refreshing && _key != null) return;
     _poll?.cancel();
+    _poll = null;
     setState(() {
       _key = null;
       _qrData = null;
@@ -379,14 +409,40 @@ class _QrLoginTabState extends State<QrLoginTab> {
       });
       _poll =
           Timer.periodic(const Duration(milliseconds: 3000), (_) => _check());
+    } on SourceException catch (e) {
+      if (!mounted) return;
+      final message = e.message.trim();
+      final detail =
+          message.isEmpty ? '获取二维码失败，请检查网络后重试' : message;
+      setState(() {
+        _refreshing = false;
+        _error = detail;
+        _status = _isQrRiskMessage(detail)
+            ? _qrFailureHint(detail)
+            : '请点击「刷新二维码」重试';
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _refreshing = false;
         _error = '获取二维码失败，请检查网络后重试';
-        _status = '获取失败：$e';
+        _status = '请点击「刷新二维码」重试';
       });
     }
+  }
+
+  void _stopPollingWithFailure(String rawMessage,
+      {String fallback = '二维码登录失败'}) {
+    _poll?.cancel();
+    _poll = null;
+    final message = rawMessage.trim();
+    final detail = message.isEmpty ? fallback : message;
+    if (!mounted) return;
+    setState(() {
+      _error = detail;
+      _status = _qrFailureHint(detail);
+      _captchaUrl = null;
+    });
   }
 
   Future<void> _check() async {
@@ -432,33 +488,44 @@ class _QrLoginTabState extends State<QrLoginTab> {
           });
           await _refresh();
         case QrStatus.failed:
-          break;
+          _stopPollingWithFailure(json.message ?? '',
+              fallback: '二维码登录失败，请刷新二维码重试');
       }
     } on SourceException catch (e) {
-      _failCount++;
-      if (mounted && e.verificationUrl != null) {
-        // 源侧风控：触发人机验证，打开验证页面完成后继续轮询即可。
-        setState(() {
-          _captchaUrl = e.verificationUrl;
-          _error = '触发人机验证，请在浏览器完成验证后回来，或改用「Cookie」登录';
-          _status = e.message;
-        });
-      } else if (mounted && _failCount >= 3) {
-        if (_failCount == 3) {
-          // 连续失败：清掉可能已损坏的会话 cookie 后自动重试。
-          try {
-            await context.read<AuthController>().api.logout();
-          } catch (_) {}
+      final message = e.message.trim();
+      if (mounted &&
+          e.verificationUrl == null &&
+          (_isQrRiskMessage(message) ||
+              e.code == RpcErrorCode.notSupported ||
+              e.code == RpcErrorCode.notLoggedIn)) {
+        _stopPollingWithFailure(message,
+            fallback: '二维码登录失败，请刷新二维码重试');
+      } else {
+        _failCount++;
+        if (mounted && e.verificationUrl != null) {
+          // 源侧风控：触发人机验证，打开验证页面完成后继续轮询即可。
+          setState(() {
+            _captchaUrl = e.verificationUrl;
+            _error = '触发人机验证，请在浏览器完成验证后回来\n或改用「Cookie」登录';
+            _status = e.message;
+          });
+        } else if (mounted && _failCount >= 3) {
+          if (_failCount == 3) {
+            // 连续失败：清掉可能已损坏的会话 cookie 后自动重试。
+            try {
+              await context.read<AuthController>().api.logout();
+            } catch (_) {}
+          }
+          setState(() {
+            _error = '网络异常，正在自动重试…';
+            _status = '网络异常：$e';
+          });
         }
-        setState(() {
-          _error = '网络异常，正在自动重试…';
-          _status = '网络异常：$e';
-        });
-      }
-      if (_failCount >= 8) {
-        // 长时间失败：换个新二维码重新来过。
-        _failCount = 0;
-        await _refresh();
+        if (_failCount >= 8) {
+          // 长时间失败：换个新二维码重新来过。
+          _failCount = 0;
+          await _refresh();
+        }
       }
     } catch (e) {
       _failCount++;
@@ -506,16 +573,20 @@ class _QrLoginTabState extends State<QrLoginTab> {
           if (_error != null)
             Container(
               margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: Text(
-                _error!,
+                _error!.trim(),
                 textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    color: Theme.of(context).colorScheme.onErrorContainer),
+                    color: Theme.of(context).colorScheme.onErrorContainer,
+                    fontSize: 13,
+                    height: 1.35),
               ),
             ),
           Text(_status, textAlign: TextAlign.center),
@@ -657,10 +728,12 @@ class _SmsLoginTabState extends State<SmsLoginTab> {
           ),
           const SizedBox(height: 12),
           Text(
-            '提示：扫码被风控「8821」时，用短信验证码登录最稳',
+            '若提示安全风险，请稍后再试或改用扫码、Cookie 等方式登录',
+            textAlign: TextAlign.center,
             style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 12),
+                fontSize: 12,
+                height: 1.35),
           ),
         ],
       ),
@@ -881,12 +954,16 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
     final scheme = Theme.of(context).colorScheme;
     final auth = context.watch<AuthController>();
     final help = _help;
-    final summary = (help?.summary.trim().isNotEmpty ?? false)
-        ? help!.summary.trim()
-        : kCookieHelpFallbackSummary;
-    final steps = (help?.steps.trim().isNotEmpty ?? false)
-        ? help!.steps.trim()
-        : kCookieHelpFallbackSteps;
+    final summary = cookieSummaryText(
+      (help?.summary.trim().isNotEmpty ?? false)
+          ? help!.summary.trim()
+          : kCookieHelpFallbackSummary,
+    );
+    final steps = cookieStepLines(
+      (help?.steps.trim().isNotEmpty ?? false)
+          ? help!.steps.trim()
+          : kCookieHelpFallbackSteps,
+    );
     final placeholder = (help?.placeholder.trim().isNotEmpty ?? false)
         ? help!.placeholder.trim()
         : kCookieHelpFallbackPlaceholder;
@@ -962,6 +1039,9 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
                 Expanded(
                   child: Text(
                     summary,
+                    key: const ValueKey('cookie-help-summary'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         color: scheme.onSecondaryContainer,
                         fontSize: 13,
@@ -972,11 +1052,54 @@ class _CookieLoginTabState extends State<CookieLoginTab> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          Text(
-            '获取方法：$steps',
-            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
-          ),
+          if (steps.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Column(
+              key: const ValueKey('cookie-help-steps'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '获取方法：',
+                  style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 12.5,
+                      height: 1.45,
+                      fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 1),
+                for (var i = 0; i < steps.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 12,
+                          child: Text(
+                            '·',
+                            key: ValueKey('cookie-help-step-bullet-$i'),
+                            style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 12.5,
+                                height: 1.45),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            steps[i],
+                            key: ValueKey('cookie-help-step-$i'),
+                            style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 12.5,
+                                height: 1.45),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
           TextField(
             key: const ValueKey('cookie-input'),

@@ -82,9 +82,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       style: Theme.of(sheetCtx).textTheme.titleLarge),
                   const SizedBox(height: 8),
                   Text(
-                    '在线歌曲播放时自动在后台存一份，下次播放直接本地秒开。'
-                    '已缓存 ${cache.count} 首 | ${_formatCacheSize(cache.totalBytes)}，'
-                    '上限 ${cache.limitMb} MB；超出后自动淘汰最久未播放的歌曲。',
+                    '在线歌曲播放时自动在后台存一份\n下次播放直接本地秒开。'
+                    '已缓存 ${cache.count} 首 · ${_formatCacheSize(cache.totalBytes)}\n'
+                    '上限 ${cache.limitMb} MB，超出后自动淘汰最久未播放的歌曲',
                     style: Theme.of(sheetCtx).textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant, height: 1.4),
                   ),
@@ -267,7 +267,7 @@ class _SettingsPageState extends State<SettingsPage> {
         final ok = await PlatformShell.instance.openExternalUrl(info.pageUrl);
         if (!ok && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('无法打开浏览器，请手动访问 ${info.pageUrl}')));
+              SnackBar(content: Text('无法打开浏览器\n请手动访问 ${info.pageUrl}')));
         }
       } else {
         await _launchSettings(info.pageUrl);
@@ -298,7 +298,7 @@ class _SettingsPageState extends State<SettingsPage> {
         setState(() {
           _verifying = false;
           _downloading = false;
-          _updateError = '安装包校验失败，已中止 | 请到 Release 页手动下载';
+          _updateError = '安装包校验失败，已中止\n请到 Release 页手动下载';
         });
         return;
       }
@@ -740,7 +740,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 option(
                   value: AppSettings.updateChannelBeta,
                   title: '测试版',
-                  desc: '应用与插件提前接收预发布「Pre-release」更新',
+                  desc: '应用与插件提前接收\n预发布「Pre-release」更新',
                 ),
               ],
             ),

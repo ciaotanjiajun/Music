@@ -288,9 +288,10 @@ void main() {
     await tester.tap(find.text('Cookie'));
     await tester.pumpAndSettle();
     expect(api.cookieHelpCalls, 1);
-    expect(find.text('填写 SESSDATA 值即可 | 也可以粘贴整串 Cookie'),
-        findsOneWidget);
-    expect(find.textContaining('应用 / Application'), findsOneWidget);
+    expect(find.text('填写 SESSDATA 值即可\n也可以粘贴整串 Cookie'), findsOneWidget);
+    expect(find.text('应用 / Application'), findsOneWidget);
+    expect(find.text('获取方法：'), findsOneWidget);
+    expect(find.textContaining('→'), findsNothing);
     expect(find.textContaining('MUSIC_U'), findsNothing);
     final field = tester.widget<TextField>(
         find.byKey(const ValueKey('cookie-input')));
@@ -328,7 +329,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('login-tab-cookie')));
     await tester.pumpAndSettle();
     expect(find.text('必须粘贴包含 uid 与 token 的整串 Cookie'), findsOneWidget);
-    expect(find.textContaining('应用 / Application'), findsOneWidget);
+    expect(find.text('应用 / Application'), findsOneWidget);
+    expect(find.text('获取方法：'), findsOneWidget);
     expect(find.textContaining('MUSIC_U'), findsNothing);
     expect(find.textContaining('SESSDATA'), findsNothing);
     final field = tester.widget<TextField>(

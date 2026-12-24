@@ -2714,6 +2714,15 @@ class _SpinningCoverState extends State<_SpinningCover>
   }
 }
 
+/// 完整歌词页某一行的高斯模糊强度。
+///
+/// 当前行与已经播放过的行清晰（0）；尚未播放的行随距离渐进模糊，最重 3.2。
+/// `activeIndex < 0`（还没唱到第一句或未定位）时所有行都按未播放处理。
+double lyricsLineBlurSigma(int index, int activeIndex) {
+  if (index <= activeIndex) return 0;
+  return (1.6 + (index - activeIndex) * 0.35).clamp(1.6, 3.2).toDouble();
+}
+
 /// 完整歌词视图（手机播放页内原地切换）：多行滚动 + 卡拉OK逐字/逐词填充 + 译文 + 点击跳转。
 ///
 /// 性能约定：外层播放页的模糊背景与歌词页共用，不在本页重复做全屏高斯模糊；
@@ -3197,7 +3206,9 @@ class _LyricsPageState extends State<_LyricsPage> {
                                             brightColor: lyricBright,
                                             dimColor: lyricDim,
                                           );
-                                    return GestureDetector(
+                                    final targetSigma =
+                                        lyricsLineBlurSigma(li, activeIndex);
+                                    final row = GestureDetector(
                                       onTap: TouchFeedback.onTap(
                                         () => player.seek(line.time),
                                         haptic: TouchHaptic.medium),
@@ -3250,6 +3261,26 @@ class _LyricsPageState extends State<_LyricsPage> {
                                             ),
                                         ],
                                       ),
+                                    );
+                                    return TweenAnimationBuilder<double>(
+                                      key: ValueKey('lyric-blur-$li'),
+                                      tween: Tween<double>(
+                                          begin: targetSigma,
+                                          end: targetSigma),
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: Curves.easeOut,
+                                      builder: (context, sigma, child) {
+                                        if (sigma <= 0.001) return child!;
+                                        return ImageFiltered(
+                                          key: ValueKey(
+                                              'lyric-blur-filter-$li'),
+                                          imageFilter: ui.ImageFilter.blur(
+                                              sigmaX: sigma, sigmaY: sigma),
+                                          child: child,
+                                        );
+                                      },
+                                      child: row,
                                     );
                                   },
                                 );
