@@ -28,6 +28,7 @@ import 'path_prompt.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'local_widgets.dart';
+import 'mini_player.dart';
 import 'missing_tracks_sheet.dart';
 import 'playlist_undo_snackbar.dart';
 import 'relink_preview_sheet.dart';
@@ -188,44 +189,46 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                     const SizedBox(width: 4),
                   ],
                 ),
-          bottomNavigationBar: _selecting
-              ? SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: selectedCount == 0
-                                ? null
-                                : () => _batchAddToPlaylist(p),
-                            icon: const Icon(Icons.playlist_add_rounded,
-                                size: 20),
-                            label: const Text('加入其他歌单'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: scheme.errorContainer,
-                              foregroundColor: scheme.onErrorContainer,
+          bottomNavigationBar: PushedMiniPlayerBar(
+            batchBar: _selecting
+                ? SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: selectedCount == 0
+                                  ? null
+                                  : () => _batchAddToPlaylist(p),
+                              icon: const Icon(Icons.playlist_add_rounded,
+                                  size: 20),
+                              label: const Text('加入其他歌单'),
                             ),
-                            onPressed: selectedCount == 0
-                                ? null
-                                : () => _batchRemove(p, selectedCount),
-                            icon: const Icon(
-                                Icons.remove_circle_outline_rounded,
-                                size: 20),
-                            label: const Text('从歌单移除'),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: scheme.errorContainer,
+                                foregroundColor: scheme.onErrorContainer,
+                              ),
+                              onPressed: selectedCount == 0
+                                  ? null
+                                  : () => _batchRemove(p, selectedCount),
+                              icon: const Icon(
+                                  Icons.remove_circle_outline_rounded,
+                                  size: 20),
+                              label: const Text('从歌单移除'),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                )
-              : null,
+                  )
+                : null,
+          ),
           body: RefreshIndicator(
             key: const ValueKey('local-playlist-refresh'),
             onRefresh: _onRefresh,

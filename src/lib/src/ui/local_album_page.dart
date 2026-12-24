@@ -12,6 +12,7 @@ import '../library/local_track.dart';
 import '../state/player_controller.dart';
 import 'local_track_menu.dart';
 import 'local_widgets.dart';
+import 'mini_player.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
 
@@ -90,6 +91,7 @@ class _LocalAlbumPageState extends State<LocalAlbumPage> {
     ].join(' | ');
 
     return Scaffold(
+      bottomNavigationBar: const PushedMiniPlayerBar(),
       appBar: AppBar(
         title: Text(album.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),

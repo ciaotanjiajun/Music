@@ -8,6 +8,8 @@ import '../framework/source/source_exception.dart';
 import '../models/models.dart';
 import '../services/saved_cookie_store.dart';
 import '../state/auth_controller.dart';
+import '../state/player_controller.dart';
+import 'mini_player.dart';
 import '../utils/region_codes.dart';
 import 'brand_mark.dart';
 import 'follows_page.dart';
@@ -143,6 +145,7 @@ class _AccountPageState extends State<AccountPage> {
     final hasAnyStat = canViewFollows || canViewFollowers || canViewEvents;
 
     return Scaffold(
+      bottomNavigationBar: const PushedMiniPlayerBar(),
       appBar: AppBar(title: const Text('账号信息')),
       body: _loading
           ? RefreshableStateView(
@@ -341,7 +344,8 @@ class _AccountPageState extends State<AccountPage> {
                                                       child: (r * 3 + c) <
                                                               recent.length
                                                           ? _songTile(
-                                                              recent[r * 3 + c])
+                                                              recent[r * 3 + c],
+                                                              recent)
                                                           : const SizedBox
                                                               .shrink(),
                                                     ),
@@ -418,14 +422,20 @@ class _AccountPageState extends State<AccountPage> {
           follows,
           tappable: true,
           fill: fill,
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-                builder: (_) => FollowsPage(
-                      uid: uidSafe,
-                      expectedCount: follows,
-                    )),
-          ),
+          onTap: () {
+            final source = context.read<MusicSource>();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => Provider<MusicSource>.value(
+                        value: source,
+                        child: FollowsPage(
+                          uid: uidSafe,
+                          expectedCount: follows,
+                        ),
+                      )),
+            );
+          },
         ),
       if (canViewFollowers)
         _statBlock(
@@ -433,14 +443,20 @@ class _AccountPageState extends State<AccountPage> {
           followeds,
           tappable: true,
           fill: fill,
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-                builder: (_) => FollowersPage(
-                      uid: uidSafe,
-                      expectedCount: followeds,
-                    )),
-          ),
+          onTap: () {
+            final source = context.read<MusicSource>();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => Provider<MusicSource>.value(
+                        value: source,
+                        child: FollowersPage(
+                          uid: uidSafe,
+                          expectedCount: followeds,
+                        ),
+                      )),
+            );
+          },
         ),
       if (canViewEvents)
         _statBlock(
@@ -448,14 +464,20 @@ class _AccountPageState extends State<AccountPage> {
           eventCount,
           tappable: true,
           fill: fill,
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-                builder: (_) => UserEventsPage(
-                      uid: uidSafe,
-                      expectedCount: eventCount,
-                    )),
-          ),
+          onTap: () {
+            final source = context.read<MusicSource>();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => Provider<MusicSource>.value(
+                        value: source,
+                        child: UserEventsPage(
+                          uid: uidSafe,
+                          expectedCount: eventCount,
+                        ),
+                      )),
+            );
+          },
         ),
     ];
     if (blocks.isEmpty) return const SizedBox.shrink();
@@ -505,7 +527,7 @@ class _AccountPageState extends State<AccountPage> {
                 if (c > 0) const SizedBox(width: 12),
                 Expanded(
                   child: (r * columns + c) < recent.length
-                      ? _songTile(recent[r * columns + c])
+                      ? _songTile(recent[r * columns + c], recent)
                       : const SizedBox.shrink(),
                 ),
               ],
@@ -516,36 +538,50 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
-  Widget _songTile(Song s) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          const BrandMarkMono(size: 20),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(s.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(s.artistText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
-              ],
-            ),
+  Widget _songTile(Song s, List<Song> queue) {
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: TouchFeedback.onTap(() {
+          final index = queue.indexWhere((e) => identical(e, s));
+          context
+              .read<PlayerController>()
+              .playQueue(queue, index < 0 ? 0 : index);
+        }),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              const BrandMarkMono(size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(s.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    Text(s.artistText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              Icon(Icons.play_arrow_rounded,
+                  size: 20,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

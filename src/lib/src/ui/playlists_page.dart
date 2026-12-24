@@ -9,6 +9,8 @@ import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import '../state/liked_controller.dart';
 import '../state/player_controller.dart';
+import 'album_page.dart';
+import 'artist_page.dart';
 import 'auth_route.dart';
 import 'like_button.dart';
 import 'page_chrome.dart';
@@ -236,8 +238,8 @@ class _PlaylistTabState extends State<_PlaylistTab>
         final api = context.read<MusicSource>();
         try {
           final list = await api.userPlaylists(uid);
-          final filtered = _filterRegularPlaylists(list,
-              collected: widget.collected);
+          final filtered =
+              _filterRegularPlaylists(list, collected: widget.collected);
           if (!mounted) return;
           setState(() {
             _playlists = filtered;
@@ -341,11 +343,18 @@ class _PlaylistTabState extends State<_PlaylistTab>
                                 ],
                         )
                       : null,
-                  onTap: TouchFeedback.onTap(() => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => PlaylistDetailPage(playlist: p)),
-                      )),
+                  onTap: TouchFeedback.onTap(() {
+                    final source = context.read<MusicSource>();
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => Provider<MusicSource>.value(
+                          value: source,
+                          child: PlaylistDetailPage(playlist: p),
+                        ),
+                      ),
+                    );
+                  }),
                 );
               },
             ),
@@ -705,16 +714,14 @@ class _LikedTabState extends State<_LikedTab>
     final sourceId = api.id;
     final uid = auth.profile?.userId ?? 0;
     final canWrite = api.canWritePlaylists;
-    final collectionLoaded = likedCtl?.loadedFor(
-            sourceId: sourceId, uid: uid) ??
-        false;
+    final collectionLoaded =
+        likedCtl?.loadedFor(sourceId: sourceId, uid: uid) ?? false;
     final collectionError = likedCtl?.errorFor(sourceId: sourceId, uid: uid);
     // 仅当前来源集合已加载成功才按集合过滤；未加载或加载失败时直接展示已拉到的
     // 歌曲，绝不能把成功拉到的列表过滤成空。取消喜欢后集合即时更新，列表随即隐藏。
     final songs = collectionLoaded
         ? _songs
-            .where((s) => likedCtl!
-                .isLiked(s.id, sourceId: sourceId, uid: uid))
+            .where((s) => likedCtl!.isLiked(s.id, sourceId: sourceId, uid: uid))
             .toList()
         : List<Song>.of(_songs);
     if (songs.isEmpty) {
@@ -766,8 +773,7 @@ class _LikedTabState extends State<_LikedTab>
                           color: Theme.of(context).colorScheme.error),
                     ),
                   ),
-                  TextButton(
-                      onPressed: _retryAll, child: const Text('重试')),
+                  TextButton(onPressed: _retryAll, child: const Text('重试')),
                 ],
               ),
             ),
@@ -927,6 +933,19 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
               a.name,
               '专辑 ${a.albumCount} | MV ${a.mvCount}',
               Icons.person_rounded,
+              key: ValueKey('sub-artist-${a.id}'),
+              onTap: () {
+                final source = context.read<MusicSource>();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => Provider<MusicSource>.value(
+                      value: source,
+                      child: ArtistPage(artistId: a.id, artistName: a.name),
+                    ),
+                  ),
+                );
+              },
             ),
           const SizedBox(height: 16),
           Text('收藏的专辑 | ${_albums.length}',
@@ -935,13 +954,32 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
           const SizedBox(height: 8),
           if (_albums.isEmpty) const Text('暂无收藏的专辑'),
           for (final a in _albums)
-            _card(a.coverUrl, a.name, a.artistName, Icons.album_rounded),
+            _card(
+              a.coverUrl,
+              a.name,
+              a.artistName,
+              Icons.album_rounded,
+              key: ValueKey('sub-album-${a.id}'),
+              onTap: () {
+                final source = context.read<MusicSource>();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => Provider<MusicSource>.value(
+                      value: source,
+                      child: AlbumPage(albumId: a.id, albumName: a.name),
+                    ),
+                  ),
+                );
+              },
+            ),
         ],
       ),
     );
   }
 
-  Widget _card(String pic, String title, String sub, IconData icon) {
+  Widget _card(String pic, String title, String sub, IconData icon,
+      {Key? key, required VoidCallback onTap}) {
     // 卡片之间留出 8dp 间距，避免圆角卡片上下贴在一起像连成一整块。
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -949,6 +987,7 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
         child: ListTile(
+          key: key,
           leading: ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: sourceImage(pic,
@@ -959,6 +998,8 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
           ),
           title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: TouchFeedback.onTap(onTap),
         ),
       ),
     );

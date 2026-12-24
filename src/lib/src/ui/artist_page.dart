@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../state/player_controller.dart';
 import 'like_button.dart';
+import 'mini_player.dart';
 import 'song_sheets.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
@@ -118,6 +119,7 @@ class _ArtistPageState extends State<ArtistPage> {
     final brief = _artist?.briefDesc ?? '';
     final songs = _songs;
     return Scaffold(
+      bottomNavigationBar: const PushedMiniPlayerBar(),
       appBar: AppBar(
           title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
       body: _loading

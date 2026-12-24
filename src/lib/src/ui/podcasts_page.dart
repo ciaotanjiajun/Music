@@ -11,6 +11,7 @@ import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
 import 'theme.dart' show AppCurve;
+import 'touch_feedback.dart';
 
 /// 播客 / 听书页：
 /// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目；
@@ -258,22 +259,42 @@ class _DjTabState extends State<_DjTab>
 
   String _min(int ms) => (ms / 60000).toStringAsFixed(1);
 
-  Future<void> _openRadio(int showId, String title) async {
-    if (showId == 0) return;
-    final api = context.read<MusicSource>();
-    List<SourcePodcastEpisode> episodes = [];
-    try {
-      episodes = await api.podcastEpisodes(showId,
-          limit: 50, offset: 0, asc: true, showName: title);
-    } catch (_) {}
-    if (!mounted) return;
+  Future<void> _openRadio(int showId, String title) =>
+      loadAndShowEpisodes(context, showId: showId, title: title, asc: true);
+}
+
+/// 拉取节目单后弹出底部面板；失败时打开明确的错误 + 重试面板，绝不把网络
+/// 异常伪装成「暂无节目」的空态。
+Future<void> loadAndShowEpisodes(
+  BuildContext context, {
+  required int showId,
+  required String title,
+  bool asc = true,
+}) async {
+  if (showId == 0) return;
+  final api = context.read<MusicSource>();
+  try {
+    final episodes = await api.podcastEpisodes(showId,
+        limit: 50, offset: 0, asc: asc, showName: title);
+    if (!context.mounted) return;
     showEpisodesSheet(context, title, episodes);
+  } catch (e) {
+    if (!context.mounted) return;
+    showEpisodesSheet(context, title, const [],
+        error: '节目加载失败：$e',
+        onRetry: () => loadAndShowEpisodes(context,
+            showId: showId, title: title, asc: asc));
   }
 }
 
 /// 节目单底部弹层（播客页 / 听书页共用）。
 void showEpisodesSheet(
-    BuildContext context, String title, List<SourcePodcastEpisode> episodes) {
+  BuildContext context,
+  String title,
+  List<SourcePodcastEpisode> episodes, {
+  String? error,
+  VoidCallback? onRetry,
+}) {
   showModalBottomSheet<void>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -288,29 +309,57 @@ void showEpisodesSheet(
                       fontSize: 16, fontWeight: FontWeight.w700)),
             ),
             Expanded(
-              child: episodes.isEmpty
-                  ? const Center(child: Text('暂无节目'))
-                  : ListView.builder(
-                      itemCount: episodes.length,
-                      itemBuilder: (ctx2, i) {
-                        final song = episodes[i].song;
-                        return ListTile(
-                          dense: true,
-                          leading:
-                              const Icon(Icons.play_circle_outline_rounded),
-                          title: Text(song.name,
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(
-                              '${song.durationMs / 60000}'
-                                  .replaceAll(RegExp(r'\.0$'), ''),
-                              maxLines: 1),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            ctx.read<PlayerController>().playQueue([song], 0);
+              child: error != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.cloud_off_rounded,
+                                size: 42,
+                                color: Theme.of(ctx).colorScheme.error),
+                            const SizedBox(height: 12),
+                            Text(error, textAlign: TextAlign.center),
+                            if (onRetry != null) ...[
+                              const SizedBox(height: 14),
+                              FilledButton(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  onRetry();
+                                },
+                                child: const Text('重试'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    )
+                  : episodes.isEmpty
+                      ? const Center(child: Text('暂无节目'))
+                      : ListView.builder(
+                          itemCount: episodes.length,
+                          itemBuilder: (ctx2, i) {
+                            final song = episodes[i].song;
+                            return ListTile(
+                              dense: true,
+                              leading:
+                                  const Icon(Icons.play_circle_outline_rounded),
+                              title: Text(song.name,
+                                  maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text(
+                                  '${song.durationMs / 60000}'
+                                      .replaceAll(RegExp(r'\.0$'), ''),
+                                  maxLines: 1),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                ctx
+                                    .read<PlayerController>()
+                                    .playQueue([song], 0);
+                              },
+                            );
                           },
-                        );
-                      },
-                    ),
+                        ),
             ),
           ],
         ),
@@ -528,10 +577,18 @@ class _AudiobookTabState extends State<_AudiobookTab>
           subtitle: Text('${p.trackCount} 首 | ${p.creatorName}',
               maxLines: 1, overflow: TextOverflow.ellipsis),
           trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => PlaylistDetailPage(playlist: p)),
-          ),
+          onTap: TouchFeedback.onTap(() {
+            final source = context.read<MusicSource>();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => Provider<MusicSource>.value(
+                  value: source,
+                  child: PlaylistDetailPage(playlist: p),
+                ),
+              ),
+            );
+          }),
         ),
       ),
     );
@@ -561,17 +618,8 @@ class _AudiobookTabState extends State<_AudiobookTab>
     );
   }
 
-  Future<void> _openRadio(int showId, String title) async {
-    if (showId == 0) return;
-    final api = context.read<MusicSource>();
-    List<SourcePodcastEpisode> episodes = [];
-    try {
-      episodes = await api.podcastEpisodes(showId,
-          limit: 50, offset: 0, asc: true, showName: title);
-    } catch (_) {}
-    if (!mounted) return;
-    showEpisodesSheet(context, title, episodes);
-  }
+  Future<void> _openRadio(int showId, String title) =>
+      loadAndShowEpisodes(context, showId: showId, title: title, asc: true);
 }
 
 class _SectionTitle extends StatelessWidget {
@@ -739,17 +787,8 @@ class _MyBooksTabState extends State<_MyBooksTab>
     if (mounted) setState(() => _loading = false);
   }
 
-  Future<void> _openShow(int showId, String title) async {
-    if (showId == 0) return;
-    final api = context.read<MusicSource>();
-    List<SourcePodcastEpisode> episodes = [];
-    try {
-      episodes = await api.podcastEpisodes(showId,
-          limit: 50, offset: 0, asc: false, showName: title);
-    } catch (_) {}
-    if (!mounted) return;
-    showEpisodesSheet(context, title, episodes);
-  }
+  Future<void> _openShow(int showId, String title) =>
+      loadAndShowEpisodes(context, showId: showId, title: title, asc: false);
 
   @override
   Widget build(BuildContext context) {
@@ -952,17 +991,8 @@ class _MyPodcastsTabState extends State<_MyPodcastsTab>
     if (mounted) setState(() => _loading = false);
   }
 
-  Future<void> _openShow(SourcePodcastShow show) async {
-    if (show.id == 0) return;
-    final api = context.read<MusicSource>();
-    List<SourcePodcastEpisode> episodes = [];
-    try {
-      episodes = await api.podcastEpisodes(show.id,
-          limit: 50, offset: 0, asc: false, showName: show.name);
-    } catch (_) {}
-    if (!mounted) return;
-    showEpisodesSheet(context, show.name, episodes);
-  }
+  Future<void> _openShow(SourcePodcastShow show) => loadAndShowEpisodes(context,
+      showId: show.id, title: show.name, asc: false);
 
   @override
   Widget build(BuildContext context) {

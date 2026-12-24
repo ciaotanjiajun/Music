@@ -112,8 +112,7 @@ void main() {
     }
   });
 
-  testWidgets('完整歌词页：当前行清晰，上方与下方行都整行模糊且切换后保持',
-      (tester) async {
+  testWidgets('完整歌词页：当前行清晰，上方与下方行都整行模糊且切换后保持', (tester) async {
     tester.view.physicalSize = const Size(392, 873);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -148,19 +147,16 @@ void main() {
     expect(find.text('译文二'), findsOneWidget);
     // 整行 Column 被 ImageFiltered 包住：主歌词与译文都在滤镜内。
     expect(
-      find.ancestor(
-          of: find.text('第二行'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('第二行'), matching: find.byType(ImageFiltered)),
       findsOneWidget,
     );
     expect(
-      find.ancestor(
-          of: find.text('译文二'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('译文二'), matching: find.byType(ImageFiltered)),
       findsOneWidget,
     );
     // 当前行没有模糊滤镜。
     expect(
-      find.ancestor(
-          of: find.text('第一行'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('第一行'), matching: find.byType(ImageFiltered)),
       findsNothing,
     );
 
@@ -177,18 +173,15 @@ void main() {
     expect(find.byKey(const ValueKey('lyric-blur-filter-2')), findsOneWidget,
         reason: '当前行下方歌词应出现 lyric-blur-filter');
     expect(
-      find.ancestor(
-          of: find.text('第一行'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('第一行'), matching: find.byType(ImageFiltered)),
       findsOneWidget,
     );
     expect(
-      find.ancestor(
-          of: find.text('第二行'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('第二行'), matching: find.byType(ImageFiltered)),
       findsNothing,
     );
     expect(
-      find.ancestor(
-          of: find.text('第三行'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('第三行'), matching: find.byType(ImageFiltered)),
       findsOneWidget,
     );
 
@@ -203,18 +196,15 @@ void main() {
     expect(find.byKey(const ValueKey('lyric-blur-filter-2')), findsNothing);
     expect(find.byKey(const ValueKey('lyric-blur-filter-3')), findsOneWidget);
     expect(
-      find.ancestor(
-          of: find.text('第二行'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('第二行'), matching: find.byType(ImageFiltered)),
       findsOneWidget,
     );
     expect(
-      find.ancestor(
-          of: find.text('第三行'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('第三行'), matching: find.byType(ImageFiltered)),
       findsNothing,
     );
     expect(
-      find.ancestor(
-          of: find.text('第四行'), matching: find.byType(ImageFiltered)),
+      find.ancestor(of: find.text('第四行'), matching: find.byType(ImageFiltered)),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox());
@@ -252,6 +242,121 @@ void main() {
           of: find.text('稍后第一行'), matching: find.byType(ImageFiltered)),
       findsOneWidget,
     );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 50));
+  });
+
+  testWidgets('桌面宽屏右侧歌词：上下对称渐进模糊，当前行清晰且切换后同步更新', (tester) async {
+    tester.view.physicalSize = const Size(1280, 960);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await AppSettings.instance.setShowTranslation(true);
+
+    final api = _BlurSource();
+    final player = PlayerController(api);
+    final lyric = LyricController(api, player);
+    player.queue = const [_song];
+    player.index = 0;
+    await _pumpPlayer(tester, api: api, player: player, lyric: lyric);
+
+    lyric.lines = const [
+      LyricLine(Duration(seconds: 0), '桌面行0', '桌面译文0'),
+      LyricLine(Duration(seconds: 4), '桌面行1', '桌面译文1'),
+      LyricLine(Duration(seconds: 8), '桌面行2', '桌面译文2'),
+      LyricLine(Duration(seconds: 12), '桌面行3', '桌面译文3'),
+      LyricLine(Duration(seconds: 16), '桌面行4', '桌面译文4'),
+      LyricLine(Duration(seconds: 20), '桌面行5', '桌面译文5'),
+      LyricLine(Duration(seconds: 24), '桌面行6', '桌面译文6'),
+      LyricLine(Duration(seconds: 28), '桌面行7', '桌面译文7'),
+    ];
+    // ignore: invalid_use_of_protected_member
+    lyric.notifyListeners();
+    player.debugEmitPosition(const Duration(seconds: 5));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // 5s：第 1 行是当前行，必须清晰；上方第 0 行与下方第 2 行都必须模糊。
+    expect(
+        find.byKey(const ValueKey('desktop-lyric-blur-filter-1')), findsNothing,
+        reason: '桌面当前行不能有模糊滤镜');
+    expect(find.byKey(const ValueKey('desktop-lyric-blur-filter-0')),
+        findsOneWidget,
+        reason: '桌面当前行上方歌词也应模糊');
+    expect(find.byKey(const ValueKey('desktop-lyric-blur-filter-2')),
+        findsOneWidget,
+        reason: '桌面当前行下方歌词也应模糊');
+    expect(
+      find.ancestor(
+          of: find.text('桌面行1'), matching: find.byType(ImageFiltered)),
+      findsNothing,
+    );
+    // 整行内容一起模糊：主歌词与译文都位于同一个 ImageFiltered 之下。
+    expect(
+      find.ancestor(
+          of: find.text('桌面行0'), matching: find.byType(ImageFiltered)),
+      findsOneWidget,
+    );
+    expect(
+      find.ancestor(
+          of: find.text('桌面译文0'), matching: find.byType(ImageFiltered)),
+      findsOneWidget,
+    );
+
+    final double sigma0 = tester
+        .widget<TweenAnimationBuilder<double>>(
+            find.byKey(const ValueKey('desktop-lyric-blur-0')))
+        .tween
+        .end!;
+    final double sigma2 = tester
+        .widget<TweenAnimationBuilder<double>>(
+            find.byKey(const ValueKey('desktop-lyric-blur-2')))
+        .tween
+        .end!;
+    expect(sigma0, closeTo(0.6, 1e-9));
+    expect(sigma2, closeTo(0.6, 1e-9), reason: '上下对称，距离相同 sigma 相同');
+    expect(sigma0, greaterThan(0));
+    expect(sigma0, lessThanOrEqualTo(1.6));
+    // 远距离行上限 1.6。
+    final distant = tester
+        .widget<TweenAnimationBuilder<double>>(
+            find.byKey(const ValueKey('desktop-lyric-blur-7')))
+        .tween
+        .end!;
+    expect(distant, lessThanOrEqualTo(1.6));
+    expect(distant, closeTo(1.6, 1e-9));
+
+    // 切到 17s：第 4 行清晰；它上方第 0~3 行与下方第 5~7 行都模糊。
+    player.debugEmitPosition(const Duration(seconds: 17));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('desktop-lyric-blur-filter-4')),
+        findsNothing);
+    for (final li in [0, 1, 2, 3, 5, 6, 7]) {
+      expect(
+          find.byKey(ValueKey('desktop-lyric-blur-filter-$li')), findsOneWidget,
+          reason: '切换当前行后第 $li 行应出现桌面模糊滤镜');
+      final double sigma = tester
+          .widget<TweenAnimationBuilder<double>>(
+              find.byKey(ValueKey('desktop-lyric-blur-$li')))
+          .tween
+          .end!;
+      expect(sigma, greaterThan(0));
+      expect(sigma, lessThanOrEqualTo(1.6));
+    }
+    final double above2 = tester
+        .widget<TweenAnimationBuilder<double>>(
+            find.byKey(const ValueKey('desktop-lyric-blur-2')))
+        .tween
+        .end!;
+    final double below6 = tester
+        .widget<TweenAnimationBuilder<double>>(
+            find.byKey(const ValueKey('desktop-lyric-blur-6')))
+        .tween
+        .end!;
+    expect(above2, closeTo(below6, 1e-9), reason: '切换后当前行上下距离相同应同 sigma');
+
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));
   });

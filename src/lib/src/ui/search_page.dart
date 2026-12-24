@@ -494,6 +494,20 @@ class _SearchPageState extends State<SearchPage> {
       ));
     }
     if (!_hasAnyResult) {
+      if (_songFailed) {
+        return _fillScroll(PageEmptyState(
+          icon: Icons.cloud_off_rounded,
+          title: '搜索失败',
+          subtitle: '歌曲结果加载失败，请重试',
+          actions: [
+            FilledButton.icon(
+              onPressed: () => _search(_keyword),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('重试'),
+            ),
+          ],
+        ));
+      }
       return _fillScroll(const PageEmptyState(
         icon: Icons.search_off_rounded,
         title: '没有找到相关歌曲',
@@ -562,9 +576,20 @@ class _SearchPageState extends State<SearchPage> {
       children.add(_sectionHeader(context, '歌曲', 0));
       children.add(Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        child: Text(
-          _songFailed ? '歌曲搜索失败，请重试' : '没有找到相关歌曲',
-          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _songFailed ? '歌曲搜索失败，请重试' : '没有找到相关歌曲',
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              ),
+            ),
+            if (_songFailed)
+              TextButton(
+                onPressed: () => _search(_keyword),
+                child: const Text('重试'),
+              ),
+          ],
         ),
       ));
     }
@@ -578,10 +603,19 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _buildSongs(BuildContext context, ColorScheme scheme) {
     if (_songs.isEmpty) {
-      return _fillScroll(const PageEmptyState(
-        icon: Icons.search_off_rounded,
-        title: '没有找到相关歌曲',
-        subtitle: '换个关键词再试试',
+      return _fillScroll(PageEmptyState(
+        icon: _songFailed ? Icons.cloud_off_rounded : Icons.search_off_rounded,
+        title: _songFailed ? '歌曲搜索失败' : '没有找到相关歌曲',
+        subtitle: _songFailed ? '请检查网络后重试' : '换个关键词再试试',
+        actions: _songFailed
+            ? [
+                FilledButton.icon(
+                  onPressed: () => _search(_keyword),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重试'),
+                ),
+              ]
+            : const [],
       ));
     }
     return ListView.builder(
@@ -605,9 +639,19 @@ class _SearchPageState extends State<SearchPage> {
   Widget _buildArtists(BuildContext context, ColorScheme scheme) {
     if (_artists.isEmpty) {
       return _fillScroll(PageEmptyState(
-        icon: Icons.search_off_rounded,
-        title: '没有找到相关歌手',
-        subtitle: _artistFailed ? '歌手搜索失败，请检查网络' : '换个关键词再试试',
+        icon:
+            _artistFailed ? Icons.cloud_off_rounded : Icons.search_off_rounded,
+        title: _artistFailed ? '歌手搜索失败' : '没有找到相关歌手',
+        subtitle: _artistFailed ? '请检查网络后重试' : '换个关键词再试试',
+        actions: _artistFailed
+            ? [
+                FilledButton.icon(
+                  onPressed: () => _search(_keyword),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重试'),
+                ),
+              ]
+            : const [],
       ));
     }
     return ListView.builder(
@@ -631,9 +675,18 @@ class _SearchPageState extends State<SearchPage> {
   Widget _buildUsers(BuildContext context, ColorScheme scheme) {
     if (_users.isEmpty) {
       return _fillScroll(PageEmptyState(
-        icon: Icons.search_off_rounded,
-        title: '没有找到相关用户',
-        subtitle: _userFailed ? '用户搜索失败，请检查网络' : '换个关键词再试试',
+        icon: _userFailed ? Icons.cloud_off_rounded : Icons.search_off_rounded,
+        title: _userFailed ? '用户搜索失败' : '没有找到相关用户',
+        subtitle: _userFailed ? '请检查网络后重试' : '换个关键词再试试',
+        actions: _userFailed
+            ? [
+                FilledButton.icon(
+                  onPressed: () => _search(_keyword),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重试'),
+                ),
+              ]
+            : const [],
       ));
     }
     return ListView.builder(

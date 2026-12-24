@@ -7,6 +7,7 @@ import '../framework/source/music_source.dart';
 import '../services/download_manager.dart';
 import '../state/player_controller.dart';
 import 'like_button.dart';
+import 'mini_player.dart';
 import 'song_sheets.dart';
 import 'song_tags.dart';
 import 'page_chrome.dart';
@@ -298,7 +299,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                     ],
                   ),
                 ),
-      bottomNavigationBar: _mode == 2 ? _batchBar(scheme) : null,
+      bottomNavigationBar: PushedMiniPlayerBar(
+        batchBar: _mode == 2 ? _batchBar(scheme) : null,
+      ),
     );
   }
 
