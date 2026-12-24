@@ -21,6 +21,7 @@ import 'package:music/src/ui/page_chrome.dart';
 import 'package:music/src/ui/plugin_page.dart';
 import 'package:music/src/ui/search_page.dart';
 import 'package:music/src/ui/settings_subpages.dart';
+import 'package:music/src/ui/source_image.dart';
 
 class _FakeSource implements MusicSource {
   @override
@@ -184,6 +185,67 @@ void main() {
     expect(b.$1, green.primaryContainer);
     expect(b.$2, green.onPrimaryContainer);
     expect(a.$1, isNot(b.$1));
+  });
+
+  testWidgets('appIconFallback 随主题 primaryContainer 动态取色并按短边适配',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(160, 160);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Future<(Color bg, Color fg)> render(ColorScheme scheme) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(useMaterial3: true, colorScheme: scheme),
+          home: Scaffold(
+            body: Center(
+              child: RepaintBoundary(
+                key: key,
+                child: appIconFallback(width: 64, height: 64),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return _sample(tester, key);
+    }
+
+    final blue = ColorScheme.fromSeed(seedColor: const Color(0xFF1565C0));
+    final green = ColorScheme.fromSeed(seedColor: const Color(0xFF2E7D32));
+
+    final a = await render(blue);
+    expect(a.$1, blue.primaryContainer,
+        reason: '空封面回退底色应跟随当前主题的 primaryContainer');
+    expect(a.$2, blue.onPrimaryContainer);
+
+    final b = await render(green);
+    expect(b.$1, green.primaryContainer);
+    expect(b.$2, green.onPrimaryContainer);
+    expect(a.$1, isNot(b.$1), reason: '切换主题后回退颜色必须同步刷新');
+    expect(find.byType(BrandMark), findsOneWidget);
+
+    // 非方形封面按宽高短边取方形品牌块，不溢出、不保留静态 PNG。
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(child: appIconFallback(width: 80, height: 56)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(BrandMark)), const Size(56, 56));
+    expect(
+      find.byWidgetPredicate((w) =>
+          w is Image &&
+          w.image is AssetImage &&
+          (w.image as AssetImage).assetName == 'assets/app_icon.png'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('在线搜索页：共享空态 / 搜索框，输入时高度不跳，清除后回到初始态', (tester) async {

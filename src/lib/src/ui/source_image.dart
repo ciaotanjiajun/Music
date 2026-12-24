@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io' as io;
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+
+import 'brand_mark.dart';
 
 /// 通用图片请求头（不带任何具体音乐源的域名或 Referer）。
 const Map<String, String> sourceImgHeaders = {
@@ -189,28 +192,33 @@ bool isLocalImagePath(String u) {
   }
 }
 
-/// 软件应用图标 PNG 资源（1024×1024 圆角母版，随包打包）。
-const String appIconAsset = 'assets/app_icon.png';
-
-/// 应用图标回退：封面地址为空（或未提供 errorBuilder 且加载失败）时，
-/// 用软件自己的图标填满封面区域，代替 `Icons.album` / 音符这类通用占位。
+/// 动态应用图标回退：封面地址为空（或未提供 errorBuilder 且加载失败）时，
+/// 用应用内 [BrandMark] 填满封面区域，颜色跟随当前莫奈主题的
+/// `primaryContainer` / `onPrimaryContainer`，不再是写死紫色的静态 PNG。
 ///
-/// 母版四角是透明的圆角方形；这里放大 1.20 倍把外圈透明圆角裁掉（由 [ClipRect]
-/// 裁齐），放在圆角卡片 / 详情页封面里就是满铺的紫色图标，不露透明角。
+/// 保留宽高参数与裁切；宽高不一致时按短边取方形品牌块并居中适配。
+/// 静态 `assets/app_icon.png` 仅用于启动器 / 系统图标，不参与应用内封面渲染。
 Widget appIconFallback({double? width, double? height}) {
   return SizedBox(
     width: width,
     height: height,
-    child: ClipRect(
-      child: Transform.scale(
-        scale: 1.20,
-        child: Image.asset(
-          appIconAsset,
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          filterQuality: FilterQuality.medium,
-        ),
-      ),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final w = width ??
+            (constraints.hasBoundedWidth ? constraints.maxWidth : null);
+        final h = height ??
+            (constraints.hasBoundedHeight ? constraints.maxHeight : null);
+        final rawSide = w != null && h != null
+            ? math.min(w, h)
+            : (w ?? h ?? 96.0);
+        final side = rawSide > 0 && rawSide.isFinite ? rawSide : 96.0;
+        return ClipRect(
+          child: FittedBox(
+            fit: BoxFit.contain,
+            child: BrandMark(size: side),
+          ),
+        );
+      },
     ),
   );
 }
