@@ -9,6 +9,7 @@ import '../models/models.dart';
 import '../services/saved_cookie_store.dart';
 import '../state/auth_controller.dart';
 import '../utils/region_codes.dart';
+import 'brand_mark.dart';
 import 'follows_page.dart';
 import 'page_chrome.dart';
 
@@ -420,7 +421,7 @@ class _AccountPageState extends State<AccountPage> {
       ),
       child: Row(
         children: [
-          const Icon(Icons.music_note_rounded, size: 20),
+          const BrandMarkMono(size: 20),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

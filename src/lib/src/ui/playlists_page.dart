@@ -475,9 +475,7 @@ class _LikedTabState extends State<_LikedTab> {
                   child: sourceImage(s.coverUrl,
                       width: 48,
                       height: 48,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) =>
-                          const Icon(Icons.music_note_rounded, size: 40)),
+                      fit: BoxFit.cover),
                 ),
                 title:
                     Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),

@@ -374,9 +374,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                 child: sourceImage(song.coverUrl,
                     width: 48,
                     height: 48,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) =>
-                        const Icon(Icons.music_note_rounded, size: 30)),
+                    fit: BoxFit.cover),
               ),
               const SizedBox(width: 12),
               Expanded(

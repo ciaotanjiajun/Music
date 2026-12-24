@@ -31,6 +31,7 @@ import '../state/sleep_timer_controller.dart';
 import '../utils/lrc_parser.dart';
 import '../utils/quality_labels.dart';
 import 'album_page.dart';
+import 'brand_mark.dart';
 import 'comments_sheet.dart';
 import 'ab_repeat_sheet.dart';
 import 'lyric_text.dart';
@@ -754,9 +755,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                 MainAxisSize
                                                                     .min,
                                                             children: [
-                                                              Icon(
-                                                                  Icons
-                                                                      .music_note_rounded,
+                                                              BrandMarkMono(
                                                                   size: 72,
                                                                   color: scheme
                                                                       .onSurfaceVariant),
