@@ -92,7 +92,7 @@ class AppSettings extends ChangeNotifier {
   /// 歌词译文显示。
   bool get showTranslation => _showTranslation;
 
-  /// 歌词罗马音显示（日语/带 romalrc 的歌曲）。
+  /// 歌词读音行显示（由插件 `lyric.get` 返回的读音行决定，不限语种）。
   bool get showRomaji => _showRomaji;
 
   /// 歌词基准字号（14–30 px，默认 17；播放页/竖屏歌词条/完整歌词页共用）。
@@ -202,7 +202,8 @@ class AppSettings extends ChangeNotifier {
     _localSearchHistory = search_history
         .decodeLocalSearchHistory(p.getString(_kLocalSearchHistory));
     _audioCacheEnabled = p.getBool(_kAudioCacheEnabled) ?? false;
-    _audioCacheLimitMb = (p.getInt(_kAudioCacheLimitMb) ?? 2048).clamp(128, 16384).toInt();
+    _audioCacheLimitMb =
+        (p.getInt(_kAudioCacheLimitMb) ?? 2048).clamp(128, 16384).toInt();
   }
 
   Future<void> setQualityBr(int v) async {

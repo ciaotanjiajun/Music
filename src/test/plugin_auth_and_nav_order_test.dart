@@ -298,6 +298,53 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Cookie 登录页按 multi 帮助动态展示，整串多行 Cookie 只清理首尾并原样提交',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeSource(
+      id: 'newmusic',
+      displayName: '新音源',
+      capabilities: const {'auth', 'auth.cookie'},
+      cookieHelpResult: const CookieHelp(
+        mode: 'multi',
+        fields: ['uid', 'token'],
+        summary: '必须粘贴包含 uid 与 token 的整串 Cookie',
+        steps: '打开开发者工具 → 应用 / Application → Cookies → 复制 / Copy 整行',
+        placeholder: '整串 Cookie | 含 uid 与 token',
+      ),
+    );
+    final auth = AuthController(api);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MusicSource>.value(value: api),
+          ChangeNotifierProvider<AuthController>.value(value: auth),
+        ],
+        child: const MaterialApp(home: LoginPage()),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('login-tab-cookie')));
+    await tester.pumpAndSettle();
+    expect(find.text('必须粘贴包含 uid 与 token 的整串 Cookie'), findsOneWidget);
+    expect(find.textContaining('应用 / Application'), findsOneWidget);
+    expect(find.textContaining('MUSIC_U'), findsNothing);
+    expect(find.textContaining('SESSDATA'), findsNothing);
+    final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('cookie-input')));
+    expect(field.decoration?.hintText, '整串 Cookie | 含 uid 与 token');
+
+    const multiline = '\n uid=42; token=abc=def;\n extra=line2 \n ';
+    await tester.enterText(
+        find.byKey(const ValueKey('cookie-input')), multiline);
+    await tester.tap(find.byKey(const ValueKey('cookie-submit')));
+    await tester.pumpAndSettle();
+    expect(api.cookieLogins, ['uid=42; token=abc=def;\n extra=line2']);
+    expect(auth.isLoggedIn, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Cookie help 失败或旧插件回退通用提示，多行粘贴只清理首尾且自动保存导出 Cookie',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
