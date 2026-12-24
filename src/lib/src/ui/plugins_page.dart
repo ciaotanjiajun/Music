@@ -13,6 +13,7 @@ import '../framework/plugin/plugin_update_center.dart';
 import '../services/app_settings.dart';
 import 'path_prompt.dart';
 import 'page_chrome.dart';
+import 'pull_refresh.dart';
 import 'touch_feedback.dart';
 
 /// 插件管理。
@@ -43,6 +44,7 @@ class _PluginsPageState extends State<PluginsPage> {
   PluginUpdateSummary? _updateSummary;
   bool _checkingUpdates = false;
   bool _updatingAll = false;
+  final _refreshGate = RefreshGate();
 
   @override
   void initState() {
@@ -76,6 +78,45 @@ class _PluginsPageState extends State<PluginsPage> {
             });
     });
   }
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final initial = widget.debugEntries;
+        if (initial != null) {
+          if (!mounted) return;
+          setState(() {
+            _entries = sortPluginEntries(initial);
+            _notice = null;
+          });
+          return;
+        }
+        final host = PluginHost.instance;
+        setState(() {
+          _busy = true;
+          _checkingUpdates = true;
+        });
+        try {
+          await host.refreshOfficialCatalog(force: true);
+          await host.scan();
+          final entries = sortPluginEntries(host.entries);
+          final summary = await host.checkAllPluginUpdates();
+          if (!mounted) return;
+          setState(() {
+            _entries = entries;
+            _updateSummary = summary;
+            _notice = null;
+            _busy = false;
+            _checkingUpdates = false;
+          });
+        } catch (e) {
+          if (!mounted) return;
+          setState(() {
+            _busy = false;
+            _checkingUpdates = false;
+            _notice = '刷新失败：$e';
+          });
+          showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   /// 重扫磁盘并按需刷新远程官方插件目录；所有变更都会发布到界面与主导航。
   Future<void> _reload({bool refreshCatalog = false}) async {
@@ -204,8 +245,7 @@ class _PluginsPageState extends State<PluginsPage> {
   /// 一键检查全部已装插件的更新：只检查、不安装，结果汇总在顶部「插件更新」卡片。
   Future<void> _checkAllUpdates() async {
     if (_checkingUpdates) return;
-    final channel =
-        AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
+    final channel = AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
     setState(() {
       _busy = true;
       _checkingUpdates = true;
@@ -449,8 +489,8 @@ class _PluginsPageState extends State<PluginsPage> {
             child: const Text('取消'),
           ),
           FilledButton(
-            onPressed: TouchFeedback.onTap(
-                () => Navigator.of(ctx).pop(ctrl.text)),
+            onPressed:
+                TouchFeedback.onTap(() => Navigator.of(ctx).pop(ctrl.text)),
             child: const Text('导入'),
           ),
         ],
@@ -465,8 +505,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final isDesktop = PlatformFacts.current().isDesktop;
-    final updatableCount =
-        _entries.where((e) => e.manifest.canUpdate).length;
+    final updatableCount = _entries.where((e) => e.manifest.canUpdate).length;
     final installedIds = _entries.map((e) => e.id).toSet();
     final missingOfficial = sortPluginDisplayOrder(
       [
@@ -531,100 +570,107 @@ class _PluginsPageState extends State<PluginsPage> {
             ),
         ],
       ),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(20, 8, 20, pageBottomInset(context, 28)),
-        children: [
-          if (_busy) ...[
-            const SizedBox(height: 4),
-            LinearProgressIndicator(
-              minHeight: 2,
-              color: scheme.primary,
-              backgroundColor: scheme.surfaceContainerHighest,
-            ),
-          ],
-          if (updatableCount > 0) ...[
-            const SizedBox(height: 8),
-            _updateCard(context),
-          ],
-          if (missingOfficial.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _card(context, '官方插件', [
-              for (var i = 0; i < missingOfficial.length; i++)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                      16, 2, 16, i == missingOfficial.length - 1 ? 16 : 6),
-                  child: _officialRow(context, missingOfficial[i]),
-                ),
-            ]),
-          ],
-          if (_notice != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: scheme.secondaryContainer,
-                borderRadius: BorderRadius.circular(16),
+      body: RefreshIndicator(
+        key: const ValueKey('plugins-refresh'),
+        onRefresh: _onRefresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(20, 8, 20, pageBottomInset(context, 28)),
+          children: [
+            if (_busy) ...[
+              const SizedBox(height: 4),
+              LinearProgressIndicator(
+                minHeight: 2,
+                color: scheme.primary,
+                backgroundColor: scheme.surfaceContainerHighest,
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+            ],
+            if (updatableCount > 0) ...[
+              const SizedBox(height: 8),
+              _updateCard(context),
+            ],
+            if (missingOfficial.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _card(context, '官方插件', [
+                for (var i = 0; i < missingOfficial.length; i++)
                   Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: Icon(Icons.info_outline_rounded,
-                        size: 18, color: scheme.onSecondaryContainer),
+                    padding: EdgeInsets.fromLTRB(
+                        16, 2, 16, i == missingOfficial.length - 1 ? 16 : 6),
+                    child: _officialRow(context, missingOfficial[i]),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(_notice!.trim(),
-                        style: TextStyle(
-                            fontSize: 13,
-                            height: 1.4,
-                            color: scheme.onSecondaryContainer)),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          if (_entries.isEmpty)
-            _card(context, '已安装', [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 18),
-                child: Column(
+              ]),
+            ],
+            if (_notice != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('还没有安装任何插件',
-                        style: text.titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        FilledButton.icon(
-                          onPressed: _busy ? null : _importLocal,
-                          icon: const Icon(Icons.upload_file_rounded, size: 18),
-                          label: const Text('从文件导入'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _importUrl,
-                          icon: const Icon(Icons.link_rounded, size: 18),
-                          label: const Text('从地址导入'),
-                        ),
-                      ],
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(Icons.info_outline_rounded,
+                          size: 18, color: scheme.onSecondaryContainer),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(_notice!.trim(),
+                          style: TextStyle(
+                              fontSize: 13,
+                              height: 1.4,
+                              color: scheme.onSecondaryContainer)),
                     ),
                   ],
                 ),
               ),
-            ])
-          else
-            _card(context, '已安装', [
-              for (var i = 0; i < _entries.length; i++) ...[
-                if (i > 0) const SizedBox(height: 6),
-                _entryTile(context, _entries[i]),
-              ],
-            ]),
-        ],
+            ],
+            const SizedBox(height: 16),
+            if (_entries.isEmpty)
+              _card(context, '已安装', [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('还没有安装任何插件',
+                          style: text.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _busy ? null : _importLocal,
+                            icon:
+                                const Icon(Icons.upload_file_rounded, size: 18),
+                            label: const Text('从文件导入'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _importUrl,
+                            icon: const Icon(Icons.link_rounded, size: 18),
+                            label: const Text('从地址导入'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ])
+            else
+              _card(context, '已安装', [
+                for (var i = 0; i < _entries.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  _entryTile(context, _entries[i]),
+                ],
+              ]),
+          ],
+        ),
       ),
     );
   }
@@ -637,8 +683,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final summary = _updateSummary ?? _pendingSummary;
-    final channel =
-        AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
+    final channel = AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
     return _card(context, '插件更新', [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
@@ -914,8 +959,7 @@ class _PluginsPageState extends State<PluginsPage> {
         '${two(t.hour)}:${two(t.minute)}';
   }
 
-  Future<void> _showPluginDetails(
-      BuildContext context, PluginEntry e) async {
+  Future<void> _showPluginDetails(BuildContext context, PluginEntry e) async {
     final m = e.manifest;
     final scheme = Theme.of(context).colorScheme;
     await showDialog<void>(
@@ -928,8 +972,8 @@ class _PluginsPageState extends State<PluginsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('版本 ${m.version}',
-                  style: TextStyle(
-                      fontSize: 13, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               const SizedBox(height: 12),
               Text(m.description.isEmpty ? '暂无插件说明' : m.description),
               const SizedBox(height: 14),
@@ -949,8 +993,8 @@ class _PluginsPageState extends State<PluginsPage> {
               ],
               const SizedBox(height: 8),
               Text('最近检查：${_formatCheckTime(e.lastUpdateCheckAt)}',
-                  style: TextStyle(
-                      fontSize: 12, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
               if (e.lastUpdateError != null) ...[
                 const SizedBox(height: 4),
                 Text('最近失败：${e.lastUpdateError}',

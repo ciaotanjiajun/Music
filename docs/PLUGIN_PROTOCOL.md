@@ -75,6 +75,7 @@ await musicHost.request({ url, method, headers, body })
   - 宿主歌词加载：`lyric.get` 为空时宿主优先显示插件返回的 `message`，空才回退通用文案；仅全屏歌词页的空态与失败态提供「重试歌词」按钮并复用当前歌曲的歌词加载流程，重试期间禁用按钮避免重复请求；主播放页不显示重试按钮。
   - 插件 `@capabilities` 需包含 `mv`。
 - 歌单：`playlist.get` / `playlist.hot` / `playlist.tracks` / `playlist.create` / `playlist.subscribe` / `playlist.update` / `playlist.delete` / `playlist.reorder` / `playlist.likedIds` / `recommend.playlists`
+  - `playlist.readOnly`：插件在 `@capabilities` 同时声明 `playlist` 与 `playlist.readOnly` 时，宿主按只读音源处理：隐藏新建、编辑、删除、收藏歌单、添加移除歌曲、排序、喜欢歌曲等写入入口，保留歌单浏览、歌单详情和歌曲播放，并在歌单页显示「当前音源仅支持浏览歌单」。未声明 `playlist.readOnly` 的旧插件以及 QQ 音乐等可写插件保持原有写入入口，不受影响。
 - 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`。
   - `recommend.daily`：只有 `@capabilities` 声明 `recommend.daily` 时宿主才请求并显示每日推荐卡；未声明时不请求、不渲染卡片、不显示每日推荐错误。
   - `recommend.fm`：声明 `fm` 时宿主显示「私人FM」快捷入口；声明 `fm.public` 时显示「FM推荐」快捷入口；两者都未声明时不显示对应入口，也不占位。不伪造该能力的源不要声明 `fm` 或 `fm.public`。

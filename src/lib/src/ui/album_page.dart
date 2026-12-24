@@ -8,6 +8,7 @@ import '../state/player_controller.dart';
 import 'like_button.dart';
 import 'song_sheets.dart';
 import 'page_chrome.dart';
+import 'pull_refresh.dart';
 import 'touch_feedback.dart';
 
 /// 专辑信息页：专辑简介 + 曲目列表。
@@ -25,6 +26,7 @@ class _AlbumPageState extends State<AlbumPage> {
   List<Song> _songs = [];
   bool _loading = true;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   void initState() {
@@ -48,9 +50,25 @@ class _AlbumPageState extends State<AlbumPage> {
     if (mounted) setState(() => _loading = false);
   }
 
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final api = context.read<MusicSource>();
+        try {
+          final detail = await api.albumDetail(widget.albumId);
+          if (!mounted) return;
+          setState(() {
+            _album = detail.album;
+            _songs = detail.tracks;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final canLike = !context.read<MusicSource>().isPlaylistReadOnly;
     final name =
         (_album?.name.isNotEmpty ?? false) ? _album!.name : widget.albumName;
     final cover = _album?.coverUrl ?? '';
@@ -66,9 +84,15 @@ class _AlbumPageState extends State<AlbumPage> {
       appBar: AppBar(
           title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? RefreshableStateView(
+              refreshKey: const ValueKey('album-refresh'),
+              onRefresh: _onRefresh,
+              child: const CircularProgressIndicator(),
+            )
           : _error != null
-              ? Center(
+              ? RefreshableStateView(
+                  refreshKey: const ValueKey('album-refresh'),
+                  onRefresh: _onRefresh,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -78,90 +102,101 @@ class _AlbumPageState extends State<AlbumPage> {
                     ],
                   ),
                 )
-              : ListView(
-                  padding: EdgeInsets.fromLTRB(
-                      16, 8, 16, pageBottomInset(context, 24)),
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(20),
-                          child: sourceImage(cover,
-                              width: 110,
-                              height: 110,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                    width: 110,
-                                    height: 110,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .surfaceContainerHighest,
-                                    child: const Icon(Icons.album, size: 40),
-                                  )),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+              : RefreshIndicator(
+                  key: const ValueKey('album-refresh'),
+                  onRefresh: _onRefresh,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                        16, 8, 16, pageBottomInset(context, 24)),
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: sourceImage(cover,
+                                width: 110,
+                                height: 110,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                      width: 110,
+                                      height: 110,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                      child: const Icon(Icons.album, size: 40),
+                                    )),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(name,
+                                    style: text.titleMedium, maxLines: 2),
+                                const SizedBox(height: 6),
+                                Text(
+                                  [
+                                    if (artistName.isNotEmpty) artistName,
+                                    if (date.isNotEmpty) '发行 $date'
+                                  ].join(' | '),
+                                  style: text.bodySmall,
+                                ),
+                                const SizedBox(height: 12),
+                                FilledButton.icon(
+                                    onPressed: _songs.isEmpty
+                                        ? null
+                                        : () => context
+                                            .read<PlayerController>()
+                                            .playQueue(_songs, 0),
+                                    icon: const Icon(Icons.play_arrow_rounded),
+                                    label: const Text('播放专辑')),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      ..._songs.asMap().entries.map((entry) {
+                        final i = entry.key;
+                        final song = entry.value;
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: SizedBox(
+                            width: 32,
+                            child: Center(
+                                child:
+                                    Text('${i + 1}', style: text.bodyMedium)),
+                          ),
+                          title: Text(song.name,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(song.artistText,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(name, style: text.titleMedium, maxLines: 2),
-                              const SizedBox(height: 6),
-                              Text(
-                                [
-                                  if (artistName.isNotEmpty) artistName,
-                                  if (date.isNotEmpty) '发行 $date'
-                                ].join(' | '),
-                                style: text.bodySmall,
+                              if (canLike)
+                                LikeButton(
+                                    songId: song.id,
+                                    sourceId: song.sourceId,
+                                    size: 22),
+                              IconButton(
+                                icon: const Icon(Icons.more_vert_rounded,
+                                    size: 20),
+                                tooltip: '更多操作',
+                                onPressed: TouchFeedback.onTap(
+                                    () => showSongActions(context, song)),
                               ),
-                              const SizedBox(height: 12),
-                              FilledButton.icon(
-                                  onPressed: _songs.isEmpty
-                                      ? null
-                                      : () => context
-                                          .read<PlayerController>()
-                                          .playQueue(_songs, 0),
-                                  icon: const Icon(Icons.play_arrow_rounded),
-                                  label: const Text('播放专辑')),
                             ],
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    ..._songs.asMap().entries.map((entry) {
-                      final i = entry.key;
-                      final song = entry.value;
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: SizedBox(
-                          width: 32,
-                          child: Center(
-                              child: Text('${i + 1}', style: text.bodyMedium)),
-                        ),
-                        title: Text(song.name,
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(song.artistText,
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            LikeButton(songId: song.id, sourceId: song.sourceId, size: 22),
-                            IconButton(
-                              icon:
-                                  const Icon(Icons.more_vert_rounded, size: 20),
-                              tooltip: '更多操作',
-                              onPressed: TouchFeedback.onTap(
-                                  () => showSongActions(context, song)),
-                            ),
-                          ],
-                        ),
-                        onTap: TouchFeedback.onTap(() => context
-                            .read<PlayerController>()
-                            .playQueue(_songs, i)),
-                      );
-                    }),
-                  ],
+                          onTap: TouchFeedback.onTap(() => context
+                              .read<PlayerController>()
+                              .playQueue(_songs, i)),
+                        );
+                      }),
+                    ],
+                  ),
                 ),
     );
   }

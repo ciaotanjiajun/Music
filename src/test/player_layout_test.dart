@@ -21,8 +21,7 @@ class _FakeSource implements MusicSource {
   bool get hasSession => false;
 
   @override
-  @override
-  bool supports(String capability) => true;
+  bool supports(String capability) => capability != 'playlist.readOnly';
 
   dynamic noSuchMethod(Invocation invocation) => null;
 }

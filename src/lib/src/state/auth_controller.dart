@@ -66,6 +66,18 @@ class AuthController extends ChangeNotifier {
   /// 只需要再问一次接口。复用 [init] 即可（它立即放行，资料在后台补齐）。
   Future<void> retry() => init();
 
+  /// 账号页下拉刷新：重新拉当前账号资料，失败时抛错由页面保留旧资料并提示。
+  Future<void> refreshProfile() async {
+    final a = await api.account();
+    if (!a.loggedIn) {
+      throw const SourceException('登录状态已失效，请重新登录');
+    }
+    profile = _toProfile(a);
+    error = null;
+    notifyListeners();
+    await _ensureCookieSavedForAccount(a);
+  }
+
   Future<void> _resolveProfile() async {
     try {
       final a = await api.account();
@@ -159,8 +171,7 @@ class AuthController extends ChangeNotifier {
           _recordCookieFailure(redactCookieText(e.message), manual: false);
           return false;
         } catch (e) {
-          _recordCookieFailure(
-              redactCookieText('获取账号信息失败：$e'), manual: false);
+          _recordCookieFailure(redactCookieText('获取账号信息失败：$e'), manual: false);
           return false;
         }
       }
@@ -228,8 +239,7 @@ class AuthController extends ChangeNotifier {
       _recordCookieFailure(redactCookieText(e.message), manual: manual);
       return false;
     } catch (e) {
-      _recordCookieFailure(
-          redactCookieText('保存 Cookie 失败：$e'), manual: manual);
+      _recordCookieFailure(redactCookieText('保存 Cookie 失败：$e'), manual: manual);
       return false;
     }
   }

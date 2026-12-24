@@ -7,6 +7,7 @@ import 'discovery_page.dart';
 import 'page_chrome.dart';
 import 'playlists_page.dart';
 import 'podcasts_page.dart';
+import 'pull_refresh.dart';
 import 'search_page.dart';
 
 /// 单个在线插件自己的页面容器。
@@ -54,6 +55,7 @@ class _LazyTabSlot extends StatelessWidget {
     required this.index,
     required this.sourceId,
     required this.builder,
+    required this.refreshSlot,
   });
 
   final ValueNotifier<int> revision;
@@ -61,6 +63,7 @@ class _LazyTabSlot extends StatelessWidget {
   final int index;
   final String sourceId;
   final WidgetBuilder builder;
+  final RefreshSlot refreshSlot;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
@@ -70,7 +73,10 @@ class _LazyTabSlot extends StatelessWidget {
           return KeepAlivePage(
             child: KeyedSubtree(
               key: ValueKey('$sourceId-sub-$index'),
-              child: Builder(builder: builder),
+              child: RefreshScope(
+                slot: refreshSlot,
+                child: Builder(builder: builder),
+              ),
             ),
           );
         },
@@ -83,6 +89,7 @@ class _PluginPageState extends State<PluginPage>
   TabController? _tab;
   final Set<int> _built = <int>{};
   final ValueNotifier<int> _builtRevision = ValueNotifier<int>(0);
+  List<RefreshSlot> _refreshSlots = const [];
   final _playlistsNested = NestedTabHandle();
   final _podcastsNested = NestedTabHandle();
   int? _swipePointer;
@@ -93,8 +100,15 @@ class _PluginPageState extends State<PluginPage>
 
   int get _index => _tab?.index ?? 0;
 
+  Future<void> _onRefreshCurrent() {
+    final i = _index;
+    if (i < 0 || i >= _refreshSlots.length) return Future<void>.value();
+    return _refreshSlots[i].trigger();
+  }
+
   void _initTabs() {
     _tabs = _buildTabs(widget.source);
+    _refreshSlots = List.generate(_tabs.length, (_) => RefreshSlot());
     _built
       ..clear()
       ..addAll([if (_tabs.isNotEmpty) 0]);
@@ -252,35 +266,44 @@ class _PluginPageState extends State<PluginPage>
             ),
           ),
         Expanded(
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: _onPointerDown,
-            onPointerUp: _onPointerUp,
-            onPointerCancel: _onPointerCancel,
-            child: _tabs.isEmpty
-                ? Center(
-                    child: Text(
-                      '「${widget.source.displayName}」没有可显示的页面',
-                      style: TextStyle(color: scheme.onSurfaceVariant),
-                    ),
-                  )
-                : ClipRect(
-                    child: TabBarView(
-                      controller: tab,
-                      physics: const NeverScrollableScrollPhysics(),
-                      children: [
-                        for (var i = 0; i < _tabs.length; i++)
-                          _LazyTabSlot(
-                            revision: _builtRevision,
-                            built: _built.contains,
-                            index: i,
-                            sourceId: widget.source.id,
-                            builder: _tabs[i].builder,
-                          ),
-                      ],
+          child: _tabs.isEmpty
+              ? RefreshableStateView(
+                  refreshKey: const ValueKey('plugin-refresh'),
+                  onRefresh: _onRefreshCurrent,
+                  child: Text(
+                    '「${widget.source.displayName}」没有可显示的页面',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
+                )
+              : RefreshIndicator(
+                  key: const ValueKey('plugin-refresh'),
+                  onRefresh: _onRefreshCurrent,
+                  notificationPredicate: (notification) =>
+                      notification.metrics.axis == Axis.vertical,
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: _onPointerDown,
+                    onPointerUp: _onPointerUp,
+                    onPointerCancel: _onPointerCancel,
+                    child: ClipRect(
+                      child: TabBarView(
+                        controller: tab,
+                        physics: const NeverScrollableScrollPhysics(),
+                        children: [
+                          for (var i = 0; i < _tabs.length; i++)
+                            _LazyTabSlot(
+                              revision: _builtRevision,
+                              built: _built.contains,
+                              index: i,
+                              sourceId: widget.source.id,
+                              builder: _tabs[i].builder,
+                              refreshSlot: _refreshSlots[i],
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-          ),
+                ),
         ),
       ],
     );

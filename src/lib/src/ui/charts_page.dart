@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import 'playlist_detail_page.dart';
 import 'page_chrome.dart';
+import 'pull_refresh.dart';
 import 'touch_feedback.dart';
 
 /// 排行榜页：官方榜 / 特色榜 / 场景榜，点进任意榜单就是歌单详情（可直接播放）。
@@ -21,12 +22,45 @@ class _ChartsPageState extends State<ChartsPage> {
   List<String> _freq = [];
   bool _loading = true;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   void initState() {
     super.initState();
     _load();
   }
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final source = context.read<MusicSource>();
+        try {
+          final charts = await source.charts();
+          final list = [
+            for (final c in charts)
+              if (c.playlist.id != 0) c.playlist
+          ];
+          final freq = [
+            for (final c in charts)
+              if (c.playlist.id != 0) c.updateFrequency
+          ];
+          if (!mounted) return;
+          if (list.length == 1) {
+            // 只有一个榜单时刷新后同样直接进详情，沿用原行为。
+            return;
+          }
+          setState(() {
+            _charts = list;
+            _freq = freq;
+            _error = null;
+          });
+        } catch (e) {
+          if (!mounted) return;
+          if (_charts.isNotEmpty) {
+            showRefreshFailure(context, '刷新失败：$e');
+          } else {
+            setState(() => _error = '排行榜加载失败：$e');
+          }
+        }
+      });
 
   Future<void> _load() async {
     setState(() {
@@ -73,9 +107,15 @@ class _ChartsPageState extends State<ChartsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('排行榜')),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? RefreshableStateView(
+              refreshKey: const ValueKey('charts-refresh'),
+              onRefresh: _onRefresh,
+              child: const Center(child: CircularProgressIndicator()),
+            )
           : _error != null
-              ? Center(
+              ? RefreshableStateView(
+                  refreshKey: const ValueKey('charts-refresh'),
+                  onRefresh: _onRefresh,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -86,8 +126,10 @@ class _ChartsPageState extends State<ChartsPage> {
                   ),
                 )
               : RefreshIndicator(
-                  onRefresh: _load,
+                  key: const ValueKey('charts-refresh'),
+                  onRefresh: _onRefresh,
                   child: GridView.builder(
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(
                         16, 12, 16, pageBottomInset(context, 24)),
                     gridDelegate:
@@ -104,13 +146,13 @@ class _ChartsPageState extends State<ChartsPage> {
                       return InkWell(
                         borderRadius: BorderRadius.circular(18),
                         onTap: TouchFeedback.onTap(() => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => Provider<MusicSource>.value(
-                                    value: source,
-                                    child: PlaylistDetailPage(playlist: p),
-                                  )),
-                        )),
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => Provider<MusicSource>.value(
+                                        value: source,
+                                        child: PlaylistDetailPage(playlist: p),
+                                      )),
+                            )),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

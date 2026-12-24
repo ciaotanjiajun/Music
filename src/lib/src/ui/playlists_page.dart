@@ -11,6 +11,7 @@ import 'auth_route.dart';
 import 'like_button.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
+import 'pull_refresh.dart';
 import 'touch_feedback.dart';
 
 /// 「我喜欢的音乐」特殊歌单判定。
@@ -30,8 +31,13 @@ class PlaylistsPage extends StatefulWidget {
 }
 
 class _PlaylistsPageState extends State<PlaylistsPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, RefreshScopeBinding<PlaylistsPage> {
   late final TabController _tab = TabController(length: 4, vsync: this);
+  final List<RefreshSlot> _subSlots = List.generate(4, (_) => RefreshSlot());
+
+  @override
+  Future<void> onPullRefresh() =>
+      _subSlots[_tab.index.clamp(0, _subSlots.length - 1)].trigger();
 
   @override
   void dispose() {
@@ -44,6 +50,8 @@ class _PlaylistsPageState extends State<PlaylistsPage>
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
     final loggedIn = auth.isLoggedIn;
+    final source = context.read<MusicSource>();
+    final readOnly = source.supports('playlist') && source.isPlaylistReadOnly;
     // 未登录时没有二级 TabBarView，二级页签槽位必须释放，否则外层横滑会被
     // 误判成「二级页签还有下一给」而卡住。
     if (loggedIn) {
@@ -72,15 +80,45 @@ class _PlaylistsPageState extends State<PlaylistsPage>
             ),
           ),
         ),
+        if (readOnly)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kPageGutter, 0, kPageGutter, 8),
+            child: Container(
+              key: const ValueKey('playlist-readonly-notice'),
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.visibility_outlined, size: 18),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '当前音源仅支持浏览歌单',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         Expanded(
           child: loggedIn
               ? TabBarView(
                   controller: _tab,
-                  children: const [
-                    _LikedTab(),
-                    _PlaylistTab(collected: false),
-                    _PlaylistTab(collected: true),
-                    _SubsTab(),
+                  children: [
+                    RefreshScope(slot: _subSlots[0], child: const _LikedTab()),
+                    RefreshScope(
+                        slot: _subSlots[1],
+                        child: const _PlaylistTab(collected: false)),
+                    RefreshScope(
+                        slot: _subSlots[2],
+                        child: const _PlaylistTab(collected: true)),
+                    RefreshScope(slot: _subSlots[3], child: const _SubsTab()),
                   ],
                 )
               : _LoginGuide(phase: auth.phase),
@@ -133,16 +171,40 @@ class _PlaylistTab extends StatefulWidget {
   State<_PlaylistTab> createState() => _PlaylistTabState();
 }
 
-class _PlaylistTabState extends State<_PlaylistTab> {
+class _PlaylistTabState extends State<_PlaylistTab>
+    with RefreshScopeBinding<_PlaylistTab> {
   List<Playlist> _playlists = [];
   bool _loading = true;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   void initState() {
     super.initState();
     _load();
   }
+
+  @override
+  Future<void> onPullRefresh() => _onRefresh();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final uid = context.read<AuthController>().profile?.userId ?? 0;
+        final api = context.read<MusicSource>();
+        try {
+          final list = await api.userPlaylists(uid);
+          final filtered = list
+              .where((p) => p.subscribed == widget.collected)
+              .where((p) => widget.collected || !_isLikedPlaylist(p.name))
+              .toList();
+          if (!mounted) return;
+          setState(() {
+            _playlists = filtered;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   Future<void> _load() async {
     final uid = context.read<AuthController>().profile?.userId ?? 0;
@@ -165,9 +227,19 @@ class _PlaylistTabState extends State<_PlaylistTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    final canWrite = context.read<MusicSource>().canWritePlaylists;
+    final showCreate = !widget.collected && canWrite;
+    if (_loading) {
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-tab-refresh'),
+        onRefresh: _onRefresh,
+        child: const CircularProgressIndicator(),
+      );
+    }
     if (_error != null) {
-      return Center(
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-tab-refresh'),
+        onRefresh: _onRefresh,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -182,18 +254,19 @@ class _PlaylistTabState extends State<_PlaylistTab> {
       children: [
         Expanded(
           child: RefreshIndicator(
-            onRefresh: _load,
+            key: const ValueKey('playlists-tab-refresh'),
+            onRefresh: _onRefresh,
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding:
                   EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
-              itemCount: _playlists.length + (widget.collected ? 0 : 1),
+              itemCount: _playlists.length + (showCreate ? 1 : 0),
               separatorBuilder: (_, __) => const SizedBox(height: 4),
               itemBuilder: (context, i) {
-                if (!widget.collected && i == 0) {
+                if (showCreate && i == 0) {
                   return _createPlaylistRow(context);
                 }
-                final p = _playlists[i - (widget.collected ? 0 : 1)];
+                final p = _playlists[i - (showCreate ? 1 : 0)];
                 return ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   leading: ClipRRect(
@@ -208,28 +281,33 @@ class _PlaylistTabState extends State<_PlaylistTab> {
                   title: Text(p.name,
                       maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text('${p.trackCount} 首 | ${p.creatorName}'),
-                  trailing: PopupMenuButton<String>(
-                    tooltip: '歌单操作',
-                    onSelected: (v) {
-                      if (v == 'rename') _renamePlaylist(p);
-                      if (v == 'delete') _deletePlaylist(p);
-                      if (v == 'unsubscribe') _unsubscribePlaylist(p);
-                    },
-                    itemBuilder: (_) => widget.collected
-                        ? const [
-                            PopupMenuItem(
-                                value: 'unsubscribe', child: Text('取消收藏')),
-                          ]
-                        : const [
-                            PopupMenuItem(value: 'rename', child: Text('重命名')),
-                            PopupMenuItem(value: 'delete', child: Text('删除歌单')),
-                          ],
-                  ),
+                  trailing: canWrite
+                      ? PopupMenuButton<String>(
+                          tooltip: '歌单操作',
+                          onSelected: (v) {
+                            if (v == 'rename') _renamePlaylist(p);
+                            if (v == 'delete') _deletePlaylist(p);
+                            if (v == 'unsubscribe') _unsubscribePlaylist(p);
+                          },
+                          itemBuilder: (_) => widget.collected
+                              ? const [
+                                  PopupMenuItem(
+                                      value: 'unsubscribe',
+                                      child: Text('取消收藏')),
+                                ]
+                              : const [
+                                  PopupMenuItem(
+                                      value: 'rename', child: Text('重命名')),
+                                  PopupMenuItem(
+                                      value: 'delete', child: Text('删除歌单')),
+                                ],
+                        )
+                      : null,
                   onTap: TouchFeedback.onTap(() => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => PlaylistDetailPage(playlist: p)),
-                  )),
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => PlaylistDetailPage(playlist: p)),
+                      )),
                 );
               },
             ),
@@ -262,6 +340,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
   }
 
   Future<void> _createPlaylist() async {
+    if (!context.read<MusicSource>().canWritePlaylists) return;
     final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
@@ -273,8 +352,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
             decoration: const InputDecoration(hintText: '歌单名称')),
         actions: [
           TextButton(
-              onPressed:
-                  TouchFeedback.onTap(() => Navigator.of(d).pop()),
+              onPressed: TouchFeedback.onTap(() => Navigator.of(d).pop()),
               child: const Text('取消')),
           FilledButton(
               onPressed: TouchFeedback.onTap(
@@ -300,6 +378,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
   }
 
   Future<void> _renamePlaylist(Playlist p) async {
+    if (!context.read<MusicSource>().canWritePlaylists) return;
     final ctrl = TextEditingController(text: p.name);
     final name = await showDialog<String>(
       context: context,
@@ -308,8 +387,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
         content: TextField(controller: ctrl, autofocus: true),
         actions: [
           TextButton(
-              onPressed:
-                  TouchFeedback.onTap(() => Navigator.of(d).pop()),
+              onPressed: TouchFeedback.onTap(() => Navigator.of(d).pop()),
               child: const Text('取消')),
           FilledButton(
               onPressed: TouchFeedback.onTap(
@@ -335,6 +413,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
   }
 
   Future<void> _deletePlaylist(Playlist p) async {
+    if (!context.read<MusicSource>().canWritePlaylists) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -342,14 +421,12 @@ class _PlaylistTabState extends State<_PlaylistTab> {
         content: Text('确定删除歌单「${p.name}」？\n此操作不可恢复。'),
         actions: [
           TextButton(
-              onPressed:
-                  TouchFeedback.onTap(() => Navigator.of(d).pop(false)),
+              onPressed: TouchFeedback.onTap(() => Navigator.of(d).pop(false)),
               child: const Text('取消')),
           FilledButton(
               style: FilledButton.styleFrom(
                   backgroundColor: Theme.of(context).colorScheme.error),
-              onPressed: TouchFeedback.onTap(
-                  () => Navigator.of(d).pop(true),
+              onPressed: TouchFeedback.onTap(() => Navigator.of(d).pop(true),
                   haptic: TouchHaptic.heavy),
               child: const Text('删除')),
         ],
@@ -372,6 +449,7 @@ class _PlaylistTabState extends State<_PlaylistTab> {
   }
 
   Future<void> _unsubscribePlaylist(Playlist p) async {
+    if (!context.read<MusicSource>().canWritePlaylists) return;
     try {
       await context.read<MusicSource>().playlistSubscribe(p.id, t: 0);
       if (mounted) {
@@ -397,16 +475,59 @@ class _LikedTab extends StatefulWidget {
   State<_LikedTab> createState() => _LikedTabState();
 }
 
-class _LikedTabState extends State<_LikedTab> {
+class _LikedTabState extends State<_LikedTab>
+    with RefreshScopeBinding<_LikedTab> {
   List<Song> _songs = [];
   bool _loading = true;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   void initState() {
     super.initState();
     _load();
   }
+
+  @override
+  Future<void> onPullRefresh() => _onRefresh();
+
+  Future<List<Song>> _fetchLikedSongs() async {
+    final auth = context.read<AuthController>();
+    final uid = auth.profile?.userId ?? 0;
+    final api = context.read<MusicSource>();
+    final playlists = await api.userPlaylists(uid);
+    Playlist? liked;
+    for (final p in playlists) {
+      if (_isLikedPlaylist(p.name)) {
+        liked = p;
+        break;
+      }
+    }
+    liked ??= playlists.isEmpty ? null : playlists.first;
+    List<Song> songs = [];
+    if (liked != null) {
+      final detail = await api.playlistDetail(liked.id);
+      songs = detail.tracks;
+    }
+    if (songs.isEmpty) {
+      final ids = await api.likedSongIds(uid);
+      if (ids.isNotEmpty) songs = await api.songsDetail(ids);
+    }
+    return songs;
+  }
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        try {
+          final songs = await _fetchLikedSongs();
+          if (!mounted) return;
+          setState(() {
+            _songs = songs;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   Future<void> _load() async {
     final auth = context.read<AuthController>();
@@ -448,9 +569,17 @@ class _LikedTabState extends State<_LikedTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-liked-refresh'),
+        onRefresh: _onRefresh,
+        child: const CircularProgressIndicator(),
+      );
+    }
     if (_error != null) {
-      return Center(
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-liked-refresh'),
+        onRefresh: _onRefresh,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -463,55 +592,69 @@ class _LikedTabState extends State<_LikedTab> {
     }
     // 实时按喜欢状态过滤：取消喜欢后立即从列表消失，无需切换标签。
     final likedCtl = context.watch<LikedController>();
+    final canWrite = context.read<MusicSource>().canWritePlaylists;
     final songs = _songs.where((s) => likedCtl.isLiked(s.id)).toList();
-    if (songs.isEmpty) return const Center(child: Text('还没有喜欢的歌曲'));
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
-            children: [
-              Text('共 ${songs.length} 首',
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
-              const Spacer(),
-              FilledButton.icon(
-                onPressed: () =>
-                    context.read<PlayerController>().playQueue(songs, 0),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('播放全部'),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding:
-                EdgeInsets.fromLTRB(16, 4, 16, homeScrollBottom(context, 24)),
-            itemCount: songs.length,
-            itemBuilder: (context, i) {
-              final s = songs[i];
-              return ListTile(
-                dense: true,
-                leading: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: sourceImage(s.coverUrl,
-                      width: 48,
-                      height: 48,
-                      fit: BoxFit.cover),
+    if (songs.isEmpty) {
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-liked-refresh'),
+        onRefresh: _onRefresh,
+        child: const Text('还没有喜欢的歌曲'),
+      );
+    }
+    return RefreshIndicator(
+      key: const ValueKey('playlists-liked-refresh'),
+      onRefresh: _onRefresh,
+      notificationPredicate: (notification) =>
+          notification.metrics.axis == Axis.vertical,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Row(
+              children: [
+                Text('共 ${songs.length} 首',
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: () =>
+                      context.read<PlayerController>().playQueue(songs, 0),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('播放全部'),
                 ),
-                title:
-                    Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(s.artistText,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: LikeButton(songId: s.id, sourceId: s.sourceId, size: 22),
-                onTap: TouchFeedback.onTap(
-                    () => context.read<PlayerController>().playQueue(songs, i)),
-              );
-            },
+              ],
+            ),
           ),
-        ),
-      ],
+          Expanded(
+            child: ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding:
+                  EdgeInsets.fromLTRB(16, 4, 16, homeScrollBottom(context, 24)),
+              itemCount: songs.length,
+              itemBuilder: (context, i) {
+                final s = songs[i];
+                return ListTile(
+                  dense: true,
+                  leading: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: sourceImage(s.coverUrl,
+                        width: 48, height: 48, fit: BoxFit.cover),
+                  ),
+                  title: Text(s.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(s.artistText,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: canWrite
+                      ? LikeButton(songId: s.id, sourceId: s.sourceId, size: 22)
+                      : null,
+                  onTap: TouchFeedback.onTap(() =>
+                      context.read<PlayerController>().playQueue(songs, i)),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -525,17 +668,39 @@ class _SubsTab extends StatefulWidget {
   State<_SubsTab> createState() => _SubsTabState();
 }
 
-class _SubsTabState extends State<_SubsTab> {
+class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
   List<SourceArtist> _artists = [];
   List<SourceAlbum> _albums = [];
   bool _loading = true;
   String? _error;
+  final _refreshGate = RefreshGate();
 
   @override
   void initState() {
     super.initState();
     _load();
   }
+
+  @override
+  Future<void> onPullRefresh() => _onRefresh();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final api = context.read<MusicSource>();
+        try {
+          final results = await Future.wait<Object>([
+            api.subscribedArtists(limit: 50),
+            api.subscribedAlbums(limit: 50),
+          ]);
+          if (!mounted) return;
+          setState(() {
+            _artists = results[0] as List<SourceArtist>;
+            _albums = results[1] as List<SourceAlbum>;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
 
   Future<void> _load() async {
     setState(() {
@@ -560,9 +725,17 @@ class _SubsTabState extends State<_SubsTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-subs-refresh'),
+        onRefresh: _onRefresh,
+        child: const CircularProgressIndicator(),
+      );
+    }
     if (_error != null) {
-      return Center(
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-subs-refresh'),
+        onRefresh: _onRefresh,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -574,8 +747,10 @@ class _SubsTabState extends State<_SubsTab> {
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      key: const ValueKey('playlists-subs-refresh'),
+      onRefresh: _onRefresh,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
         children: [
           Text('收藏的歌手 | ${_artists.length}',

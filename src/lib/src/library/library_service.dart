@@ -55,6 +55,7 @@ class LibraryService extends ChangeNotifier {
 
   bool _loaded = false;
   bool _scanning = false;
+  Future<void>? _activeScan;
   bool _showProgress = false;
   bool _enriching = false;
   bool _enrichQueued = false;
@@ -301,8 +302,8 @@ class LibraryService extends ChangeNotifier {
   void _watchLog(String msg) {
     try {
       final line = '${DateTime.now().toIso8601String()}\t$msg\n';
-      File(watchLogPath).writeAsStringSync(line,
-          mode: FileMode.append, flush: true);
+      File(watchLogPath)
+          .writeAsStringSync(line, mode: FileMode.append, flush: true);
     } catch (_) {}
   }
 
@@ -343,7 +344,16 @@ class LibraryService extends ChangeNotifier {
   ///
   /// [silent] 为 true 时不报进度（后台监听触发的重扫）：曲库页靠 `scanTotal`
   /// 判断要不要画进度条，静默重扫不会让进度条在丢文件时闪一下。
-  Future<void> scan({bool silent = false}) async {
+  Future<void> scan({bool silent = false}) {
+    if (_scanning) return _activeScan ?? Future<void>.value();
+    final future = _runScan(silent: silent);
+    _activeScan = future;
+    return future.whenComplete(() {
+      if (identical(_activeScan, future)) _activeScan = null;
+    });
+  }
+
+  Future<void> _runScan({required bool silent}) async {
     if (_scanning) return;
     _scanning = true;
     _showProgress = !silent;
@@ -545,7 +555,8 @@ class LibraryService extends ChangeNotifier {
     if (_tracksRev == _rev && _tracksCache != null) return _tracksCache!;
     final list = _tracks.values.toList();
     list.sort((a, b) {
-      final byAlbum = a.albumKey.toLowerCase().compareTo(b.albumKey.toLowerCase());
+      final byAlbum =
+          a.albumKey.toLowerCase().compareTo(b.albumKey.toLowerCase());
       if (byAlbum != 0) return byAlbum;
       if (a.discNo != b.discNo) return a.discNo.compareTo(b.discNo);
       if (a.trackNo != b.trackNo) return a.trackNo.compareTo(b.trackNo);
@@ -612,8 +623,7 @@ class LibraryService extends ChangeNotifier {
       }
     }
     final list = [
-      for (final e in map.entries)
-        ArtistBucket(name: e.key, tracks: e.value),
+      for (final e in map.entries) ArtistBucket(name: e.key, tracks: e.value),
     ];
     list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     _artistsCache = list;
@@ -631,8 +641,7 @@ class LibraryService extends ChangeNotifier {
       map.putIfAbsent(t.folder, () => <LocalTrack>[]).add(t);
     }
     final list = [
-      for (final e in map.entries)
-        FolderBucket(path: e.key, tracks: e.value),
+      for (final e in map.entries) FolderBucket(path: e.key, tracks: e.value),
     ];
     list.sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
     _foldersCache = list;
@@ -650,7 +659,8 @@ class LibraryService extends ChangeNotifier {
   LocalTrack? trackOf(String path) {
     final facts = PlatformFacts.current();
     final canonical = facts.canonicalStoragePath(path);
-    return _tracks[facts.isAndroid ? canonical.toLowerCase() : path.toLowerCase()];
+    return _tracks[
+        facts.isAndroid ? canonical.toLowerCase() : path.toLowerCase()];
   }
 
   /// 删除本地歌曲：删磁盘上的音频 + 同名歌词/译文/封面 + 索引里的记录。
@@ -753,7 +763,8 @@ class LibraryService extends ChangeNotifier {
   }
 
   /// 把一批本地曲目转成播放器认识的 `Song`。
-  List<T> mapSongs<T>(Iterable<LocalTrack> list, T Function(LocalTrack) build) =>
+  List<T> mapSongs<T>(
+          Iterable<LocalTrack> list, T Function(LocalTrack) build) =>
       [for (final t in list) build(t)];
 }
 
@@ -778,7 +789,8 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
       final dir = Directory(root);
       if (!dir.existsSync()) continue;
       try {
-        await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        await for (final entity
+            in dir.list(recursive: true, followLinks: false)) {
           if (entity is! File) continue;
           final ext = _extOf(entity.path);
           if (!AudioTagReader.extensions.contains(ext)) continue;

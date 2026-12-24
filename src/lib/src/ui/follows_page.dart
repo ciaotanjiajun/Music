@@ -5,6 +5,7 @@ import '../framework/ipc/json_rpc.dart';
 import '../framework/source/music_source.dart';
 import '../framework/source/source_exception.dart';
 import 'page_chrome.dart';
+import 'pull_refresh.dart';
 import 'source_image.dart';
 import 'touch_feedback.dart';
 
@@ -14,8 +15,7 @@ import 'touch_feedback.dart';
 /// `user.followers` / `user.events`）；插件升级前按未支持处理，宁可隐藏入口或
 /// 显示不支持提示，也不把占位空数组伪装成真实空态。
 bool sourceSupportsFollows(MusicSource api) => api.supports('user.follows');
-bool sourceSupportsFollowers(MusicSource api) =>
-    api.supports('user.followers');
+bool sourceSupportsFollowers(MusicSource api) => api.supports('user.followers');
 bool sourceSupportsEvents(MusicSource api) => api.supports('user.events');
 
 /// “我的关注”页：列出关注的人。
@@ -125,6 +125,46 @@ class _SocialUserListPageState extends State<_SocialUserListPage> {
   bool _loading = true;
   String? _error;
   String? _errorDetail;
+  final _refreshGate = RefreshGate();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final api = context.read<MusicSource>();
+        if (!api.supports(widget.capability)) return;
+        try {
+          final list = await widget.loader(api);
+          if (!mounted) return;
+          if (list.isEmpty && widget.expectedCount > 0) {
+            if (_items.isNotEmpty) {
+              showRefreshFailure(context, widget.failureTitle);
+              return;
+            }
+            final detail =
+                '账号资料显示${widget.noun} ${widget.expectedCount} 人，但接口返回空列表';
+            setState(() {
+              _items = const [];
+              _error = widget.failureTitle;
+              _errorDetail = detail;
+            });
+            return;
+          }
+          setState(() {
+            _items = list;
+            _error = null;
+            _errorDetail = null;
+          });
+        } catch (e) {
+          if (!mounted) return;
+          if (_items.isNotEmpty) {
+            showRefreshFailure(context, _mapError(e));
+          } else {
+            setState(() {
+              _items = const [];
+              _error = _mapError(e);
+              _errorDetail = null;
+            });
+          }
+        }
+      });
 
   @override
   void initState() {
@@ -152,9 +192,7 @@ class _SocialUserListPageState extends State<_SocialUserListPage> {
             (raw.contains('失效') || raw.contains('过期')))) {
       return '登录状态已失效，请重新登录后再查看${widget.noun}';
     }
-    return raw.isEmpty
-        ? '加载${widget.noun}失败，请重试'
-        : '加载${widget.noun}失败：$raw';
+    return raw.isEmpty ? '加载${widget.noun}失败，请重试' : '加载${widget.noun}失败：$raw';
   }
 
   Future<void> _load() async {
@@ -219,14 +257,18 @@ class _SocialUserListPageState extends State<_SocialUserListPage> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? RefreshableStateView(
+              refreshKey: ValueKey('${widget.pageKey}-refresh'),
+              onRefresh: _onRefresh,
+              child: const Center(child: CircularProgressIndicator()),
+            )
           : _error != null
               ? _SocialStateView(
                   pageKey: widget.pageKey,
                   icon: Icons.cloud_off_rounded,
                   title: _error!,
                   detail: _errorDetail,
-                  onRefresh: _load,
+                  onRefresh: _onRefresh,
                   action: FilledButton.icon(
                     key: ValueKey('${widget.pageKey}-retry'),
                     onPressed: TouchFeedback.onTap(_load),
@@ -239,9 +281,9 @@ class _SocialUserListPageState extends State<_SocialUserListPage> {
                       pageKey: widget.pageKey,
                       icon: Icons.people_outline_rounded,
                       title: widget.emptyText,
-                      onRefresh: _load,
+                      onRefresh: _onRefresh,
                     )
-                  : _SocialUserListView(items: _items, onRefresh: _load),
+                  : _SocialUserListView(items: _items, onRefresh: _onRefresh),
     );
   }
 }
@@ -283,8 +325,7 @@ class _SocialUserTile extends StatelessWidget {
         backgroundColor: scheme.surfaceContainerHighest,
         iconColor: scheme.onSurfaceVariant,
       ),
-      title: Text(user.nickname,
-          maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(user.nickname, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: sign.isEmpty
           ? null
           : Text(sign, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -312,8 +353,7 @@ class _SocialUserTile extends StatelessWidget {
                   if (sign.isNotEmpty) Text('签名：$sign'),
                   if (stats.isNotEmpty)
                     Padding(
-                      padding:
-                          EdgeInsets.only(top: sign.isNotEmpty ? 6 : 0),
+                      padding: EdgeInsets.only(top: sign.isNotEmpty ? 6 : 0),
                       child: Text(stats.join(' | ')),
                     ),
                 ],
@@ -321,8 +361,7 @@ class _SocialUserTile extends StatelessWidget {
             : null,
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('关闭')),
+              onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
         ],
       ),
     );
@@ -344,6 +383,45 @@ class _SocialEventsPageState extends State<_SocialEventsPage> {
   bool _loading = true;
   String? _error;
   String? _errorDetail;
+  final _refreshGate = RefreshGate();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final api = context.read<MusicSource>();
+        if (!api.supports('user.events')) return;
+        try {
+          final list = await api.userEvents(widget.uid, limit: 100);
+          if (!mounted) return;
+          if (list.isEmpty && widget.expectedCount > 0) {
+            if (_items.isNotEmpty) {
+              showRefreshFailure(context, '暂时拉不到动态');
+              return;
+            }
+            final detail = '账号资料显示动态 ${widget.expectedCount} 条，但接口返回空列表';
+            setState(() {
+              _items = const [];
+              _error = '暂时拉不到动态';
+              _errorDetail = detail;
+            });
+            return;
+          }
+          setState(() {
+            _items = list;
+            _error = null;
+            _errorDetail = null;
+          });
+        } catch (e) {
+          if (!mounted) return;
+          if (_items.isNotEmpty) {
+            showRefreshFailure(context, _mapError(e));
+          } else {
+            setState(() {
+              _items = const [];
+              _error = _mapError(e);
+              _errorDetail = null;
+            });
+          }
+        }
+      });
 
   @override
   void initState() {
@@ -397,8 +475,7 @@ class _SocialEventsPageState extends State<_SocialEventsPage> {
       final list = await api.userEvents(widget.uid, limit: 100);
       if (!mounted) return;
       if (list.isEmpty && widget.expectedCount > 0) {
-        final detail =
-            '账号资料显示动态 ${widget.expectedCount} 条，但接口返回空列表';
+        final detail = '账号资料显示动态 ${widget.expectedCount} 条，但接口返回空列表';
         debugPrint(
             '[SocialPage:events] uid=${widget.uid} 暂时拉不到动态：$detail source=${api.id}');
         setState(() {
@@ -436,14 +513,18 @@ class _SocialEventsPageState extends State<_SocialEventsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('我的动态')),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? RefreshableStateView(
+              refreshKey: const ValueKey('events-refresh'),
+              onRefresh: _onRefresh,
+              child: const Center(child: CircularProgressIndicator()),
+            )
           : _error != null
               ? _SocialStateView(
                   pageKey: 'events',
                   icon: Icons.cloud_off_rounded,
                   title: _error!,
                   detail: _errorDetail,
-                  onRefresh: _load,
+                  onRefresh: _onRefresh,
                   action: FilledButton.icon(
                     key: const ValueKey('events-retry'),
                     onPressed: TouchFeedback.onTap(_load),
@@ -456,10 +537,10 @@ class _SocialEventsPageState extends State<_SocialEventsPage> {
                       pageKey: 'events',
                       icon: Icons.dynamic_feed_outlined,
                       title: '还没有动态',
-                      onRefresh: _load,
+                      onRefresh: _onRefresh,
                     )
                   : RefreshIndicator(
-                      onRefresh: _load,
+                      onRefresh: _onRefresh,
                       child: ListView.separated(
                         padding: EdgeInsets.fromLTRB(
                             16, 8, 16, pageBottomInset(context, 24)),

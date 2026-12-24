@@ -34,6 +34,7 @@ import 'playlist_actions.dart';
 import 'playlist_cover_sheet.dart';
 import 'playlist_tile.dart';
 import 'playlist_undo_snackbar.dart';
+import 'pull_refresh.dart';
 import 'search_syntax_sheet.dart';
 import 'tick.dart';
 import 'touch_feedback.dart';
@@ -62,6 +63,30 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   int _tab = 0;
   String _query = '';
+  final _refreshGate = RefreshGate();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        try {
+          await _lib.scan(silent: true);
+          if (!mounted) return;
+          final err = _lib.error;
+          if (err != null) {
+            showRefreshFailure(context, err);
+            return;
+          }
+          await _lists.reload();
+          if (!mounted) return;
+          setState(() {});
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
+
+  Widget _refreshable(Widget child) => RefreshIndicator(
+        key: const ValueKey('local-library-refresh'),
+        onRefresh: _onRefresh,
+        child: child,
+      );
 
   /// 歌曲页签的排序：0 默认 / 1 标题 / 2 艺术家 / 3 最近添加 / 4 最近播放。
   int _sort = 0;
@@ -355,8 +380,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                       final p = list[i];
                       final ago = resumeSavedLabel(p.savedAtMs);
                       return InkWell(
-                        onTap: TouchFeedback.onTap(
-                            () => Navigator.of(ctx).pop(p)),
+                        onTap:
+                            TouchFeedback.onTap(() => Navigator.of(ctx).pop(p)),
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                           child: Column(
@@ -488,7 +513,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         );
         Widget? overlay;
         if (_folder != null || searching) {
-          overlay = _content(context, scheme, currentPath);
+          overlay = _refreshable(_content(context, scheme, currentPath));
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -549,8 +574,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                         child: KeyedSubtree(
                           key: ValueKey('local-tab-$i'),
                           child: emptyLibrary
-                              ? _empty()
-                              : _tabContent(context, scheme, currentPath, i),
+                              ? _refreshable(_empty())
+                              : _refreshable(
+                                  _tabContent(context, scheme, currentPath, i)),
                         ),
                       ),
                     ),
@@ -743,9 +769,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     final total = _lib.scanTotal;
     final ratio =
         total <= 0 ? null : (_lib.scannedCount / total).clamp(0.0, 1.0);
-    final label = total <= 0
-        ? '正在扫描本地音乐…'
-        : '正在解析标签与封面 ${_lib.scannedCount}/$total';
+    final label =
+        total <= 0 ? '正在扫描本地音乐…' : '正在解析标签与封面 ${_lib.scannedCount}/$total';
     return Material(
       color: scheme.surfaceContainerHigh,
       elevation: 3,
@@ -755,8 +780,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-              color: scheme.outlineVariant.withValues(alpha: 0.55)),
+          border:
+              Border.all(color: scheme.outlineVariant.withValues(alpha: 0.55)),
         ),
         padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
         child: Column(
@@ -981,13 +1006,20 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   Widget _buildTrackList(
       BuildContext context, List<LocalTrack> tracks, String? currentPath) {
     if (tracks.isEmpty) {
-      return const PageEmptyState(
-        icon: Icons.search_off_rounded,
-        title: '没有匹配的曲目',
-        subtitle: '换个关键词或检查搜索语法',
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 80),
+          PageEmptyState(
+            icon: Icons.search_off_rounded,
+            title: '没有匹配的曲目',
+            subtitle: '换个关键词或检查搜索语法',
+          ),
+        ],
       );
     }
     return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(16, 0, 16, homeScrollBottom(context, 24)),
       itemCount: tracks.length,
       itemBuilder: (context, i) {
@@ -1047,18 +1079,24 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
             });
           // 一条记录都没有：这是「从没听过」，给的是引导，不给筛选开关。
           if (all.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.history_rounded,
-                      size: 40, color: scheme.onSurfaceVariant),
-                  const SizedBox(height: 12),
-                  Text('还没有播放记录',
-                      style: TextStyle(
-                          fontSize: 15, color: scheme.onSurfaceVariant)),
-                ],
-              ),
+            return ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                const SizedBox(height: 120),
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.history_rounded,
+                          size: 40, color: scheme.onSurfaceVariant),
+                      const SizedBox(height: 12),
+                      Text('还没有播放记录',
+                          style: TextStyle(
+                              fontSize: 15, color: scheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+              ],
             );
           }
           var total = 0;
@@ -1129,14 +1167,21 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               ),
               Expanded(
                 child: list.isEmpty
-                    ? Center(
-                        child: Text(
-                          '近 7 天没有播放记录',
-                          style: TextStyle(
-                              fontSize: 13, color: scheme.onSurfaceVariant),
-                        ),
+                    ? ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        children: [
+                          const SizedBox(height: 120),
+                          Center(
+                            child: Text(
+                              '近 7 天没有播放记录',
+                              style: TextStyle(
+                                  fontSize: 13, color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        ],
                       )
                     : ListView.builder(
+                        physics: const AlwaysScrollableScrollPhysics(),
                         padding: EdgeInsets.fromLTRB(
                             16, 0, 16, homeScrollBottom(context, 24)),
                         itemCount: list.length,
@@ -1232,13 +1277,20 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   Widget _albumGrid(BuildContext context, ColorScheme scheme) {
     final albums = _lib.albums;
     if (albums.isEmpty) {
-      return const PageEmptyState(
-        icon: Icons.album_outlined,
-        title: '还没有识别到专辑',
-        subtitle: '确保音乐文件里写入了专辑标签',
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 80),
+          PageEmptyState(
+            icon: Icons.album_outlined,
+            title: '还没有识别到专辑',
+            subtitle: '确保音乐文件里写入了专辑标签',
+          ),
+        ],
       );
     }
     return GridView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(16, 0, 16, homeScrollBottom(context, 24)),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 176,
@@ -1262,13 +1314,20 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   Widget _artistList(BuildContext context, ColorScheme scheme) {
     final artists = _lib.artists;
     if (artists.isEmpty) {
-      return const PageEmptyState(
-        icon: Icons.person_outline_rounded,
-        title: '还没有识别到艺术家',
-        subtitle: '确保音乐文件里写入了歌手标签',
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 80),
+          PageEmptyState(
+            icon: Icons.person_outline_rounded,
+            title: '还没有识别到艺术家',
+            subtitle: '确保音乐文件里写入了歌手标签',
+          ),
+        ],
       );
     }
     return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(0, 0, 0, homeScrollBottom(context, 24)),
       itemCount: artists.length,
       itemBuilder: (context, i) {
@@ -1297,24 +1356,32 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       children: [
         Expanded(
           child: lists.isEmpty
-              ? PageEmptyState(
-                  icon: Icons.queue_music_rounded,
-                  title: '还没有歌单',
-                  subtitle: '新建歌单来整理本地曲目',
-                  actions: [
-                    FilledButton.tonalIcon(
-                      onPressed: () => _newPlaylist(context),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('新建歌单'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => _importM3u(context),
-                      icon: const Icon(Icons.playlist_add_rounded, size: 18),
-                      label: const Text('导入 M3U'),
+              ? ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                    const SizedBox(height: 80),
+                    PageEmptyState(
+                      icon: Icons.queue_music_rounded,
+                      title: '还没有歌单',
+                      subtitle: '新建歌单来整理本地曲目',
+                      actions: [
+                        FilledButton.tonalIcon(
+                          onPressed: () => _newPlaylist(context),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('新建歌单'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => _importM3u(context),
+                          icon:
+                              const Icon(Icons.playlist_add_rounded, size: 18),
+                          label: const Text('导入 M3U'),
+                        ),
+                      ],
                     ),
                   ],
                 )
               : ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: EdgeInsets.fromLTRB(
                       8, 0, 8, homeScrollBottom(context, 24)),
                   itemCount: lists.length,
@@ -1521,8 +1588,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         ),
         actions: [
           TextButton(
-              onPressed: TouchFeedback.onTap(
-                  () => Navigator.of(dialogCtx).pop()),
+              onPressed:
+                  TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop()),
               child: const Text('取消')),
           FilledButton(
             onPressed: TouchFeedback.onTap(
@@ -1561,6 +1628,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   Widget _folderList(BuildContext context, ColorScheme scheme) {
     return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(0, 0, 0, homeScrollBottom(context, 24)),
       itemCount: _lib.folders.length,
       itemBuilder: (context, i) {
@@ -1584,20 +1652,26 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   }
 
   Widget _empty() {
-    return PageEmptyState(
-      icon: Icons.library_music_outlined,
-      title: '还没有本地音乐',
-      subtitle: '添加音乐文件夹后重新扫描即可开始播放',
-      actions: [
-        FilledButton.icon(
-          onPressed: _lib.scanning ? null : _lib.scan,
-          icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: const Text('开始扫描'),
-        ),
-        OutlinedButton.icon(
-          onPressed: _lib.scanning ? null : _rootsDialog,
-          icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-          label: const Text('指定文件夹'),
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 80),
+        PageEmptyState(
+          icon: Icons.library_music_outlined,
+          title: '还没有本地音乐',
+          subtitle: '添加音乐文件夹后重新扫描即可开始播放',
+          actions: [
+            FilledButton.icon(
+              onPressed: _lib.scanning ? null : _lib.scan,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('开始扫描'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _lib.scanning ? null : _rootsDialog,
+              icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+              label: const Text('指定文件夹'),
+            ),
+          ],
         ),
       ],
     );
@@ -1733,8 +1807,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
             ),
             actions: [
               TextButton(
-                  onPressed: TouchFeedback.onTap(
-                      () => Navigator.of(dialogCtx).pop()),
+                  onPressed:
+                      TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop()),
                   child: const Text('关闭')),
             ],
           );

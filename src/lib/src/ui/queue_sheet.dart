@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../framework/source/music_source.dart';
 import '../library/queue_clear.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
@@ -30,6 +31,15 @@ void showPlayQueue(BuildContext context) {
       child: const _PlayQueueSheet(),
     ),
   );
+}
+
+bool _canAddToPlaylist(BuildContext context) {
+  try {
+    return !context.read<MusicSource>().isPlaylistReadOnly;
+  } catch (_) {
+    // 单测/独立预览可能没有注入 MusicSource；保持原有显示行为。
+    return true;
+  }
 }
 
 class _PlayQueueSheet extends StatelessWidget {
@@ -249,9 +259,7 @@ class QueueRow extends StatelessWidget {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(10),
                   child: sourceImage(song.coverUrl,
-                      width: 46,
-                      height: 46,
-                      fit: BoxFit.cover),
+                      width: 46, height: 46, fit: BoxFit.cover),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -293,7 +301,8 @@ class QueueRow extends StatelessWidget {
                               padding: actionPadding,
                               onPressed: onPlayNext,
                             ),
-                          if (song.filePath == null)
+                          if (song.filePath == null &&
+                              _canAddToPlaylist(context))
                             _QueueAction(
                               label: '加入歌单',
                               padding: actionPadding,

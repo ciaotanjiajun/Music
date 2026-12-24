@@ -846,6 +846,19 @@ abstract interface class MusicSource {
   Future<List<SourceAlbum>> subscribedAlbums({int limit = 30, int offset = 0});
 }
 
+/// 歌单写入权限判断。
+///
+/// 只有显式声明 `playlist.readOnly` 的音源才按只读处理；未声明该能力的旧
+/// 插件，以及 QQ 音乐等可写音源，保持原有的写入入口。
+extension MusicSourcePlaylistAccess on MusicSource {
+  /// 当前音源是否显式声明歌单只读。
+  bool get isPlaylistReadOnly => supports('playlist.readOnly');
+
+  /// 当前音源是否允许新建、编辑、删除、收藏歌单以及增删歌曲、排序、喜欢歌曲。
+  bool get canWritePlaylists =>
+      supports('playlist') && !supports('playlist.readOnly');
+}
+
 /// 二维码轮询结果。
 enum QrStatus { waiting, scanned, authorized, expired, failed }
 
