@@ -6,7 +6,7 @@ import '../state/liked_controller.dart';
 import 'touch_feedback.dart';
 
 /// 红心按钮：喜欢 / 取消喜欢（加入 / 移出「我喜欢的音乐」）。
-class LikeButton extends StatelessWidget {
+class LikeButton extends StatefulWidget {
   const LikeButton({
     super.key,
     required this.songId,
@@ -27,6 +27,47 @@ class LikeButton extends StatelessWidget {
   final bool enabled;
 
   @override
+  State<LikeButton> createState() => _LikeButtonState();
+}
+
+class _LikeButtonState extends State<LikeButton> {
+  /// 同一按钮的请求进行中标记：连点只提交一次，避免重复 like/unlike。
+  bool _busy = false;
+
+  Future<void> _onTap() async {
+    if (_busy) return;
+    final auth = context.read<AuthController>();
+    final likedCtl = context.read<LikedController>();
+    // 在 await 前保存 root ScaffoldMessenger；请求完成时按钮/页面可能已卸载重建。
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final effectiveSourceId = widget.sourceId.trim().isNotEmpty
+        ? widget.sourceId.trim()
+        : auth.api.id;
+    final uid = auth.api.id == effectiveSourceId
+        ? (auth.profile?.userId ?? 0)
+        : likedCtl.activeUidForSource(effectiveSourceId);
+
+    setState(() => _busy = true);
+    try {
+      // toggle 内部先同步乐观更新红心，再发请求，红心点击即变。
+      final liked = await likedCtl.toggle(
+        widget.songId,
+        sourceId: effectiveSourceId,
+        uid: uid,
+      );
+      messenger?.showSnackBar(
+        SnackBar(content: Text(liked ? '已添加到我喜欢' : '已取消喜欢')),
+      );
+    } catch (_) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('操作失败，请重试')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final auth = context.watch<AuthController>();
@@ -37,14 +78,15 @@ class LikeButton extends StatelessWidget {
     final likedCtl = context.watch<LikedController>();
     // 不同插件的歌曲 id 可能相同：红心状态必须按歌曲所属 sourceId 读写，
     // 当前账号与歌曲来自不同来源时沿用该来源已绑定的 uid，不跨源串状态。
-    final effectiveSourceId =
-        sourceId.trim().isNotEmpty ? sourceId.trim() : auth.api.id;
+    final effectiveSourceId = widget.sourceId.trim().isNotEmpty
+        ? widget.sourceId.trim()
+        : auth.api.id;
     final uid = auth.api.id == effectiveSourceId
         ? (auth.profile?.userId ?? 0)
         : likedCtl.activeUidForSource(effectiveSourceId);
     final isLiked =
-        likedCtl.isLiked(songId, sourceId: effectiveSourceId, uid: uid);
-    final canUse = enabled && loggedIn;
+        likedCtl.isLiked(widget.songId, sourceId: effectiveSourceId, uid: uid);
+    final canUse = widget.enabled && loggedIn && !_busy;
     return IconButton(
       tooltip: !loggedIn
           ? authNeedLoginText(auth.phase,
@@ -52,27 +94,14 @@ class LikeButton extends StatelessWidget {
           : isLiked
               ? '取消喜欢'
               : '添加到我喜欢的音乐',
-      iconSize: size,
-      splashRadius: size,
+      iconSize: widget.size,
+      splashRadius: widget.size,
       icon: Icon(
         isLiked ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
-        color: isLiked ? scheme.error : (color ?? scheme.onSurfaceVariant),
+        color: isLiked ? scheme.error : (widget.color ?? scheme.onSurfaceVariant),
       ),
       onPressed: canUse
-          ? TouchFeedback.onTap(() async {
-              final messenger = ScaffoldMessenger.of(context);
-              try {
-                await context.read<LikedController>().toggle(
-                      songId,
-                      sourceId: effectiveSourceId,
-                      uid: uid,
-                    );
-              } catch (_) {
-                messenger.showSnackBar(
-                  const SnackBar(content: Text('操作失败，请重试')),
-                );
-              }
-            }, haptic: TouchHaptic.medium)
+          ? TouchFeedback.onTap(_onTap, haptic: TouchHaptic.medium)
           : null,
     );
   }

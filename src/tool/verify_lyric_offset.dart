@@ -33,16 +33,16 @@ void main() {
       normalizeLyricOffsetMs(99999) == kLyricOffsetMaxMs);
 
   // ------------------------------------------------ 步进
-  check('adjust.up', adjustLyricOffsetMs(0, 500) == 500);
-  check('adjust.down', adjustLyricOffsetMs(500, -500) == 0);
-  check('adjust.neg', adjustLyricOffsetMs(0, -500) == -500);
+  check('adjust.up', adjustLyricOffsetMs(0, 100) == 100);
+  check('adjust.down', adjustLyricOffsetMs(100, -100) == 0);
+  check('adjust.neg', adjustLyricOffsetMs(0, -100) == -100);
   check('adjust.clampHigh',
-      adjustLyricOffsetMs(kLyricOffsetMaxMs, 500) == kLyricOffsetMaxMs);
+      adjustLyricOffsetMs(kLyricOffsetMaxMs, 100) == kLyricOffsetMaxMs);
   check('adjust.clampLow',
-      adjustLyricOffsetMs(kLyricOffsetMinMs, -500) == kLyricOffsetMinMs);
+      adjustLyricOffsetMs(kLyricOffsetMinMs, -100) == kLyricOffsetMinMs);
   check('adjust.fromOutOfRange',
-      adjustLyricOffsetMs(99999, -500) == kLyricOffsetMaxMs - 500);
-  check('step.constant', kLyricOffsetStepMs == 500);
+      adjustLyricOffsetMs(99999, -100) == kLyricOffsetMaxMs - 100);
+  check('step.constant', kLyricOffsetStepMs == 100);
 
   // ------------------------------------------------ 文案
   check('label.zero', lyricOffsetLabel(0) == '0.0s');
