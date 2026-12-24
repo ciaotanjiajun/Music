@@ -59,7 +59,7 @@ Future<void> main() async {
   var lastBucket = -1;
   final File file;
   try {
-    file = await svc.download(setup, onProgress: (received, total) {
+    file = await svc.download(setup, info: info, onProgress: (received, total) {
       if (total <= 0) return;
       final bucket = (received * 100 ~/ total) ~/ 25 * 25;
       if (bucket > lastBucket) {

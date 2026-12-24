@@ -165,7 +165,7 @@ void main() {
       );
       fail('应该抛出可读错误而不是回退 stableUrl 下载');
     } on StateError catch (e) {
-      expect(e.message, contains('获取YouTube Music测试版发布列表失败'));
+      expect(e.message, contains('获取YouTube Music发布列表失败'));
       expect(e.message, contains('GitHub API HTTP 403'));
       expect(e.message, contains('releases.atom HTTP 503'));
       expect(e.message, contains('请稍后重试或手动导入 .js'));
@@ -269,7 +269,7 @@ void main() {
       expect(e.message, contains('下载官方插件资产失败'));
       expect(e.message, contains('HTTP 404'));
       expect(e.message, contains('ytmusic-v2026.12.24.1/ytmusic.js'));
-      expect(e.message, isNot(contains('获取YouTube Music测试版发布列表失败')));
+      expect(e.message, isNot(contains('获取YouTube Music发布列表失败')));
       expect(e.message, isNot(equals('下载失败：HTTP 404')));
     }
   });

@@ -43,27 +43,8 @@ class AppSettings extends ChangeNotifier {
   static const _kUpdateNotifications = 'app_update_notifications';
   static const _kAudioCacheEnabled = 'app_audio_cache_enabled';
   static const _kAudioCacheLimitMb = 'app_audio_cache_limit_mb';
-  static const _kNetworkUpdateMode = 'app_network_update_mode';
-  static const _kNetworkCustomProxy = 'app_network_custom_proxy';
-  static const _kNetworkDomesticMode = 'app_network_domestic_mode';
-  static const _kNetworkOverseasMode = 'app_network_overseas_mode';
 
-  /// 更新 / 插件下载代理模式。
-  static const String networkUpdateAuto = 'auto';
-  static const String networkUpdateSystem = 'system';
-  static const String networkUpdateCustom = 'custom';
-  static const String networkUpdateDirect = 'direct';
-
-  /// 国内音源代理模式：默认强制直连，只有显式选择跟随系统代理才走代理。
-  static const String networkDomesticDirect = 'direct';
-  static const String networkDomesticFollowSystem = 'system';
-
-  /// 海外音源代理模式。
-  static const String networkOverseasAuto = 'auto';
-  static const String networkOverseasProxy = 'proxy';
-  static const String networkOverseasDirect = 'direct';
-
-  /// 更新渠道取值：稳定版只认正式 Release；测试版同时接收 Pre-release。
+  /// 更新渠道取值：稳定渠道只认 Latest Release；测试渠道同时接收 Pre-release。
   static const String updateChannelStable = 'stable';
   static const String updateChannelBeta = 'beta';
 
@@ -95,10 +76,6 @@ class AppSettings extends ChangeNotifier {
   bool _updateNotifications = true;
   bool _audioCacheEnabled = false;
   int _audioCacheLimitMb = 2048;
-  String _networkUpdateMode = networkUpdateAuto;
-  String _networkCustomProxy = '';
-  String _networkDomesticMode = networkDomesticDirect;
-  String _networkOverseasMode = networkOverseasAuto;
 
   /// 播放音质（码率上限，无损 = 999000）。
   int get qualityBr => _qualityBr;
@@ -188,30 +165,6 @@ class AppSettings extends ChangeNotifier {
   /// 自动缓存容量上限（MB），默认 2048；超出按最近最少使用淘汰。
   int get audioCacheLimitMb => _audioCacheLimitMb;
 
-  /// 更新与插件下载：auto / system / custom / direct。
-  String get networkUpdateMode => switch (_networkUpdateMode) {
-        networkUpdateSystem => networkUpdateSystem,
-        networkUpdateCustom => networkUpdateCustom,
-        networkUpdateDirect => networkUpdateDirect,
-        _ => networkUpdateAuto,
-      };
-
-  /// 自定义代理 host:port（仅 networkUpdateMode == custom 时使用）。
-  String get networkCustomProxy => _networkCustomProxy;
-
-  /// 国内音源：direct（默认强制直连）/ system（跟随系统代理）。
-  String get networkDomesticMode =>
-      _networkDomesticMode == networkDomesticFollowSystem
-          ? networkDomesticFollowSystem
-          : networkDomesticDirect;
-
-  /// 海外音源：auto / proxy / direct。
-  String get networkOverseasMode => switch (_networkOverseasMode) {
-        networkOverseasProxy => networkOverseasProxy,
-        networkOverseasDirect => networkOverseasDirect,
-        _ => networkOverseasAuto,
-      };
-
   Future<void> load() async {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
@@ -251,24 +204,6 @@ class AppSettings extends ChangeNotifier {
     _audioCacheEnabled = p.getBool(_kAudioCacheEnabled) ?? false;
     _audioCacheLimitMb =
         (p.getInt(_kAudioCacheLimitMb) ?? 2048).clamp(128, 16384).toInt();
-    final savedUpdateMode = p.getString(_kNetworkUpdateMode);
-    _networkUpdateMode = switch (savedUpdateMode) {
-      networkUpdateSystem => networkUpdateSystem,
-      networkUpdateCustom => networkUpdateCustom,
-      networkUpdateDirect => networkUpdateDirect,
-      _ => networkUpdateAuto,
-    };
-    _networkCustomProxy = p.getString(_kNetworkCustomProxy) ?? '';
-    _networkDomesticMode =
-        p.getString(_kNetworkDomesticMode) == networkDomesticFollowSystem
-            ? networkDomesticFollowSystem
-            : networkDomesticDirect;
-    final savedOverseas = p.getString(_kNetworkOverseasMode);
-    _networkOverseasMode = switch (savedOverseas) {
-      networkOverseasProxy => networkOverseasProxy,
-      networkOverseasDirect => networkOverseasDirect,
-      _ => networkOverseasAuto,
-    };
   }
 
   Future<void> setQualityBr(int v) async {
@@ -446,49 +381,6 @@ class AppSettings extends ChangeNotifier {
     _updateNotifications = v;
     notifyListeners();
     await ProfileStore.instance.setBool(_kUpdateNotifications, v);
-  }
-
-  Future<void> setNetworkUpdateMode(String v) async {
-    final next = switch (v) {
-      networkUpdateSystem => networkUpdateSystem,
-      networkUpdateCustom => networkUpdateCustom,
-      networkUpdateDirect => networkUpdateDirect,
-      _ => networkUpdateAuto,
-    };
-    if (_networkUpdateMode == next) return;
-    _networkUpdateMode = next;
-    await ProfileStore.instance.setString(_kNetworkUpdateMode, next);
-    notifyListeners();
-  }
-
-  Future<void> setNetworkCustomProxy(String v) async {
-    final next = v.trim();
-    if (_networkCustomProxy == next) return;
-    _networkCustomProxy = next;
-    await ProfileStore.instance.setString(_kNetworkCustomProxy, next);
-    notifyListeners();
-  }
-
-  Future<void> setNetworkDomesticMode(String v) async {
-    final next = v == networkDomesticFollowSystem
-        ? networkDomesticFollowSystem
-        : networkDomesticDirect;
-    if (_networkDomesticMode == next) return;
-    _networkDomesticMode = next;
-    await ProfileStore.instance.setString(_kNetworkDomesticMode, next);
-    notifyListeners();
-  }
-
-  Future<void> setNetworkOverseasMode(String v) async {
-    final next = switch (v) {
-      networkOverseasProxy => networkOverseasProxy,
-      networkOverseasDirect => networkOverseasDirect,
-      _ => networkOverseasAuto,
-    };
-    if (_networkOverseasMode == next) return;
-    _networkOverseasMode = next;
-    await ProfileStore.instance.setString(_kNetworkOverseasMode, next);
-    notifyListeners();
   }
 
   /// 记录一次本地搜索（空查询忽略；已存在则置前；不改变列表时不落盘不通知）。

@@ -35,11 +35,19 @@ enum LinuxDebInstallOutcome {
 
 /// GitHub Release 里的一个附件。
 class UpdateAsset {
-  const UpdateAsset(
-      {required this.name, required this.url, required this.size});
+  const UpdateAsset({
+    required this.name,
+    required this.url,
+    required this.size,
+    this.digest,
+  });
+
   final String name;
   final String url;
   final int size;
+
+  /// GitHub 提供的资产摘要，形如 `sha256:<64 位十六进制>`。
+  final String? digest;
 
   String get sizeText {
     if (size <= 0) return '';
@@ -209,6 +217,7 @@ class UpdateService {
           name: (m['name'] as String?) ?? '',
           url: (m['browser_download_url'] as String?) ?? '',
           size: (m['size'] as num?)?.toInt() ?? 0,
+          digest: m['digest'] as String?,
         ));
       }
 
@@ -228,15 +237,15 @@ class UpdateService {
         assets: assets,
       );
     } on TimeoutException {
-      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+      throw UpdateException(NetworkRouter.networkErrorMessage);
     } on SocketException {
-      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+      throw UpdateException(NetworkRouter.networkErrorMessage);
     } on HandshakeException {
-      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+      throw UpdateException(NetworkRouter.networkErrorMessage);
     } on HttpException {
-      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+      throw UpdateException(NetworkRouter.networkErrorMessage);
     } on http.ClientException {
-      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+      throw UpdateException(NetworkRouter.networkErrorMessage);
     }
   }
 
@@ -303,9 +312,15 @@ class UpdateService {
   static bool isNewer(String remote, String local) =>
       app_release.isNewerAppVersion(remote, local);
 
-  /// 下载到 `<数据根>\update\`，边下边算 SHA-256。
+  /// 下载到 `<数据根>\update\`，逐条线路尝试并校验 SHA-256。
+  ///
+  /// [info] 用于在资产没有 digest 时读取 `SHA256SUMS.txt` 获取期望摘要。
+  /// 每条线路下载完成立即校验；校验失败或可重试网络错误会切换下一线路，
+  /// 所有线路均失败时给出简洁错误，不会跳过校验。
   Future<File> download(
     UpdateAsset asset, {
+    UpdateInfo? info,
+    String? expectedSha256,
     void Function(int received, int total)? onProgress,
     Duration timeout = const Duration(minutes: 10),
   }) async {
@@ -320,17 +335,31 @@ class UpdateService {
     final target = File(_join(dirPath, asset.name));
     if (target.existsSync()) target.deleteSync();
 
+    final expected =
+        (expectedSha256 ?? _sha256FromDigest(asset.digest) ?? await _fetchSumsSha256(asset, info))
+            ?.trim()
+            .toLowerCase();
+    if (expected == null || expected.isEmpty) {
+      throw UpdateException('缺少安装包校验信息，无法继续下载');
+    }
+
     try {
-      return await NetworkRouter.instance.runWithFallback<File>(
-        purpose: NetworkPurpose.github,
-        action: (client) async {
+      return await NetworkRouter.instance.runWithGitHubRoutes<File>(
+        uri: Uri.parse(asset.url),
+        action: (client, routeUri) async {
+          if (target.existsSync()) target.deleteSync();
           final sink = target.openWrite();
           try {
-            final req = http.Request('GET', Uri.parse(asset.url));
+            final req = http.Request('GET', routeUri);
             req.headers['User-Agent'] = '$_ua/${AppVersion.full}';
             final resp = await client.send(req).timeout(timeout);
             if (resp.statusCode != 200) {
-              throw UpdateException('下载失败：HTTP ${resp.statusCode}');
+              await resp.stream.drain<void>().catchError((_) {});
+              throw RouteAttemptException(
+                '下载失败：HTTP ${resp.statusCode}',
+                statusCode: resp.statusCode,
+                retryable: NetworkRouter.isRetryableStatus(resp.statusCode),
+              );
             }
             final total = resp.contentLength ?? asset.size;
             var received = 0;
@@ -341,7 +370,6 @@ class UpdateService {
             }
             await sink.flush();
             await sink.close();
-            return target;
           } catch (_) {
             try {
               await sink.close();
@@ -353,18 +381,79 @@ class UpdateService {
             }
             rethrow;
           }
+          final actual =
+              (await sha256.bind(target.openRead()).first).toString().toLowerCase();
+          if (actual != expected) {
+            if (target.existsSync()) target.deleteSync();
+            throw RouteAttemptException(
+              '安装包校验失败',
+              retryable: true,
+              checksumFailure: true,
+            );
+          }
+          return target;
         },
       );
     } catch (e) {
       if (e is UpdateException) rethrow;
+      if (e is RouteAttemptException) {
+        if (e.checksumFailure) {
+          throw UpdateException('安装包校验失败，已中止\n请到 Release 页手动下载');
+        }
+        if (e.statusCode != null) {
+          if (NetworkRouter.isRetryableStatus(e.statusCode!)) {
+            throw UpdateException(NetworkRouter.networkErrorMessage);
+          }
+          throw UpdateException('下载失败：HTTP ${e.statusCode}');
+        }
+        throw UpdateException(NetworkRouter.networkErrorMessage);
+      }
       if (NetworkRouter.isNetworkError(e)) {
-        throw UpdateException(NetworkRouter.githubUnavailableMessage);
+        throw UpdateException(NetworkRouter.networkErrorMessage);
       }
       throw UpdateException('下载中断：$e');
     }
   }
 
-  /// 拉取 SHA256SUMS.txt 并校验；文件缺失或无该条目时返回 null（不阻断）。
+  static String? _sha256FromDigest(String? digest) {
+    final m = RegExp(r'^sha256:([0-9a-fA-F]{64})$').firstMatch(digest?.trim() ?? '');
+    return m?.group(1);
+  }
+
+  static String? parseSha256SumsEntry(String text, String fileName) {
+    final name = fileName.toLowerCase();
+    for (final line in const LineSplitter().convert(text)) {
+      final t = line.trim();
+      if (t.isEmpty) continue;
+      final sp = t.split(RegExp(r'\s+\*?'));
+      if (sp.length < 2) continue;
+      if (sp.last.toLowerCase() == name) return sp.first.toLowerCase();
+    }
+    return null;
+  }
+
+  Future<String?> _fetchSumsSha256(UpdateAsset asset, UpdateInfo? info) async {
+    final sums = info?.sums;
+    if (sums == null) return null;
+    try {
+      final resp = await NetworkRouter.instance.get(
+        Uri.parse(sums.url),
+        purpose: NetworkPurpose.github,
+        headers: {
+          'User-Agent': '$_ua/${AppVersion.full}',
+        },
+        timeout: const Duration(seconds: 15),
+      );
+      if (resp.statusCode != 200) return null;
+      return parseSha256SumsEntry(
+          utf8.decode(resp.bodyBytes, allowMalformed: true), asset.name);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 拉取 SHA256SUMS.txt 并校验；文件缺失或无该条目时返回 null（不阻断，
+  /// 下载阶段已按资产 digest 或 SHA256SUMS 完成强制校验）。
   Future<bool?> verifyChecksum(File file, UpdateInfo info) async {
     final sums = info.sums;
     if (sums == null) return null;
@@ -378,19 +467,9 @@ class UpdateService {
         timeout: const Duration(seconds: 15),
       );
       if (resp.statusCode != 200) return null;
-      final text = utf8.decode(resp.bodyBytes);
+      final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
       final name = file.uri.pathSegments.last.toLowerCase();
-      String? expect;
-      for (final line in const LineSplitter().convert(text)) {
-        final t = line.trim();
-        if (t.isEmpty) continue;
-        final sp = t.split(RegExp(r'\s+\*?'));
-        if (sp.length < 2) continue;
-        if (sp.last.toLowerCase() == name) {
-          expect = sp.first.toLowerCase();
-          break;
-        }
-      }
+      final expect = parseSha256SumsEntry(text, name);
       if (expect == null) return null;
       final actual = (await sha256.bind(file.openRead()).first).toString();
       return actual.toLowerCase() == expect;

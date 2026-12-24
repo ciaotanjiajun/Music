@@ -6,11 +6,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import '../framework/plugin/plugin_manifest.dart';
-import 'app_settings.dart';
 
-/// 网络请求用途：按用途决定代理 / 直连，不把同一套规则套在所有请求上。
+/// 网络请求用途：国内音源固定直连，海外音源自动判断系统代理，
+/// GitHub 请求使用内置多线路自动回退（不依赖用户配置代理）。
 enum NetworkPurpose {
-  /// 主程序更新、插件目录、插件 Release 检查、插件更新下载。
+  /// 主程序更新、插件目录、插件 Release 检查、插件与安装包下载。
   github,
 
   /// 国内音源业务接口、封面、歌词、音频流缓存、MV 转发。
@@ -20,32 +20,7 @@ enum NetworkPurpose {
   overseasSource,
 }
 
-/// 网络设置快照（便于设置页与测试独立构造，不依赖全局 AppSettings）。
-class NetworkPreferences {
-  const NetworkPreferences({
-    this.updateMode = AppSettings.networkUpdateAuto,
-    this.customProxy = '',
-    this.domesticMode = AppSettings.networkDomesticDirect,
-    this.overseasMode = AppSettings.networkOverseasAuto,
-  });
-
-  final String updateMode;
-  final String customProxy;
-  final String domesticMode;
-  final String overseasMode;
-
-  factory NetworkPreferences.fromAppSettings([AppSettings? settings]) {
-    final a = settings ?? AppSettings.instance;
-    return NetworkPreferences(
-      updateMode: a.networkUpdateMode,
-      customProxy: a.networkCustomProxy,
-      domesticMode: a.networkDomesticMode,
-      overseasMode: a.networkOverseasMode,
-    );
-  }
-}
-
-/// 一次自动探测的结果，缓存约 5 分钟。
+/// 一次系统代理探测的结果，缓存约 5 分钟。
 class NetworkProbeSnapshot {
   const NetworkProbeSnapshot({
     required this.detectedAt,
@@ -53,9 +28,6 @@ class NetworkProbeSnapshot {
     this.githubDirectOk = false,
     this.githubProxyOk = false,
     this.domesticDirectOk = false,
-    this.customProxy,
-    this.githubCustomProxyOk = false,
-    this.tunInterfaceDetected = false,
   });
 
   final DateTime detectedAt;
@@ -63,9 +35,6 @@ class NetworkProbeSnapshot {
   final bool githubDirectOk;
   final bool githubProxyOk;
   final bool domesticDirectOk;
-  final String? customProxy;
-  final bool githubCustomProxyOk;
-  final bool tunInterfaceDetected;
 
   NetworkProbeSnapshot copyWith({
     DateTime? detectedAt,
@@ -73,9 +42,6 @@ class NetworkProbeSnapshot {
     bool? githubDirectOk,
     bool? githubProxyOk,
     bool? domesticDirectOk,
-    String? customProxy,
-    bool? githubCustomProxyOk,
-    bool? tunInterfaceDetected,
   }) {
     return NetworkProbeSnapshot(
       detectedAt: detectedAt ?? this.detectedAt,
@@ -83,9 +49,6 @@ class NetworkProbeSnapshot {
       githubDirectOk: githubDirectOk ?? this.githubDirectOk,
       githubProxyOk: githubProxyOk ?? this.githubProxyOk,
       domesticDirectOk: domesticDirectOk ?? this.domesticDirectOk,
-      customProxy: customProxy ?? this.customProxy,
-      githubCustomProxyOk: githubCustomProxyOk ?? this.githubCustomProxyOk,
-      tunInterfaceDetected: tunInterfaceDetected ?? this.tunInterfaceDetected,
     );
   }
 }
@@ -119,13 +82,48 @@ typedef ProxyProbe = Future<bool> Function(
   Duration timeout,
 );
 
+/// 单条 GitHub 候选线路（直连或内置镜像/静态 CDN）。
+class GitHubRouteCandidate {
+  const GitHubRouteCandidate({
+    required this.id,
+    required this.uri,
+    this.isMirror = false,
+  });
+
+  final String id;
+  final Uri uri;
+  final bool isMirror;
+
+  @override
+  String toString() => '$id -> $uri';
+}
+
+/// 下载/请求动作在单条线路上失败时抛出，用于区分是否值得切换下一条线路。
+class RouteAttemptException implements Exception {
+  RouteAttemptException(
+    this.message, {
+    this.statusCode,
+    this.retryable = true,
+    this.checksumFailure = false,
+  });
+
+  final String message;
+  final int? statusCode;
+  final bool retryable;
+  final bool checksumFailure;
+
+  @override
+  String toString() => message;
+}
+
 /// 统一网络路由服务与 HttpClient 工厂。
 ///
-/// - GitHub 更新 / 插件下载：优先系统代理，没有代理或代理不可达时走直连；
-/// - 国内音源：默认强制 DIRECT，即使系统代理开启也不跟随；
-/// - 海外音源：系统代理可用时走代理，否则尝试直连；
-/// - localhost、127.0.0.1 与局域网地址永远 DIRECT；
-/// - 探测结果缓存约 5 分钟，设置页可手动重新检测。
+/// - GitHub 更新 / 插件目录 / 插件与安装包下载：直连优先，遇到网络错误、
+///   超时、403/429/5xx 自动切换内置镜像/加速线路重试，静态 raw 文件额外走
+///   jsDelivr 备用；短期记住可用线路，404 等明确结果不重试；
+/// - 国内音源：后台固定 DIRECT（不跟随系统代理）；
+/// - 海外音源：后台自动，系统代理可用时走代理，否则尝试直连；
+/// - localhost、127.0.0.1 与局域网地址永远 DIRECT。
 class NetworkRouter extends ChangeNotifier {
   NetworkRouter({
     Map<String, String>? environment,
@@ -134,9 +132,12 @@ class NetworkRouter extends ChangeNotifier {
     ProxyProbe? prober,
     DateTime Function()? clock,
     this.cacheTtl = const Duration(minutes: 5),
+    this.githubRouteCacheTtl = const Duration(minutes: 8),
     http.Client Function(NetworkRouteDecision decision)? httpClientFactory,
     Uri? githubProbeUri,
     Uri? domesticProbeUri,
+    List<String>? githubProxyPrefixes,
+    List<String>? githubStaticCdnHosts,
   })  : _environment = environment ?? Platform.environment,
         _isWindows = isWindows ?? Platform.isWindows,
         _injectedSystemProxyReader = systemProxyReader,
@@ -147,17 +148,34 @@ class NetworkRouter extends ChangeNotifier {
         _httpClientFactory = httpClientFactory,
         githubProbeUri = githubProbeUri ?? Uri.parse('https://api.github.com/'),
         domesticProbeUri =
-            domesticProbeUri ?? Uri.parse('https://music.163.com/');
+            domesticProbeUri ?? Uri.parse('https://music.163.com/'),
+        _githubProxyPrefixes =
+            githubProxyPrefixes ?? builtinGithubProxyPrefixes,
+        _githubStaticCdnHosts =
+            githubStaticCdnHosts ?? builtinGithubStaticCdnHosts;
 
   static final NetworkRouter instance = NetworkRouter();
 
   static const Duration directProbeTimeout = Duration(seconds: 2);
   static const Duration proxyProbeTimeout = Duration(seconds: 3);
 
-  static const String githubUnavailableMessage = '无法连接 GitHub，可配置代理';
+  /// 失败时只给简洁的网络提示，不再提示用户手动配置代理。
+  static const String networkErrorMessage = '网络连接失败，请稍后重试';
 
-  static const String tunWarning =
-      '国内音源直连异常\n若已开启加速器 TUN 或全局模式，应用无法绕过系统 VPN\n请在加速器内把国内音源域名设为直连';
+  /// 内置 GitHub 镜像/加速线路。直连优先，失败后按顺序自动回退。
+  static const List<String> builtinGithubProxyPrefixes = <String>[
+    'https://gh-proxy.com/',
+    'https://ghfast.top/',
+    'https://ghproxy.net/',
+    'https://github.moeyy.xyz/',
+  ];
+
+  /// 静态 raw 文件额外使用的 jsDelivr 备用节点。
+  static const List<String> builtinGithubStaticCdnHosts = <String>[
+    'cdn.jsdelivr.net',
+    'fastly.jsdelivr.net',
+    'gcore.jsdelivr.net',
+  ];
 
   final Map<String, String> _environment;
   final bool _isWindows;
@@ -167,14 +185,19 @@ class NetworkRouter extends ChangeNotifier {
   final bool _skipWindowsProcess;
   final DateTime Function() _clock;
   final Duration cacheTtl;
+  final Duration githubRouteCacheTtl;
   final http.Client Function(NetworkRouteDecision decision)? _httpClientFactory;
   final Uri githubProbeUri;
   final Uri domesticProbeUri;
+  final List<String> _githubProxyPrefixes;
+  final List<String> _githubStaticCdnHosts;
 
   NetworkProbeSnapshot? _snapshot;
   Future<NetworkProbeSnapshot>? _detecting;
   String? _quickProxy;
   bool _probing = false;
+  final Map<String, _CachedGitHubRoute> _githubRouteCache =
+      <String, _CachedGitHubRoute>{};
 
   NetworkProbeSnapshot? get lastSnapshot => _snapshot;
   bool get isProbing => _probing;
@@ -185,17 +208,20 @@ class NetworkRouter extends ChangeNotifier {
     return age < Duration.zero || age >= cacheTtl;
   }
 
+  /// 当前短期记住的 GitHub 可用线路（供诊断/测试读取）。
+  Map<String, String> get githubRouteCache => <String, String>{
+        for (final entry in _githubRouteCache.entries)
+          entry.key: entry.value.routeId,
+      };
+
   static bool get _isFlutterTest {
     final env = Platform.environment;
     return env['FLUTTER_TEST'] == 'true' || env.containsKey('FLUTTER_TEST');
   }
 
-  NetworkPreferences get currentPreferences =>
-      NetworkPreferences.fromAppSettings();
-
   // ------------------------------------------------------------ 代理规范化
 
-  /// 把环境变量 / 系统代理 / 用户输入规范成 `host:port`；无效或 DIRECT 返回 null。
+  /// 把环境变量 / 系统代理规范成 `host:port`；无效或 DIRECT 返回 null。
   static String? normalizeProxy(String? raw) {
     if (raw == null) return null;
     var text = raw.trim();
@@ -525,31 +551,8 @@ class NetworkRouter extends ChangeNotifier {
     }
   }
 
-  Future<bool> _detectTunInterface() async {
-    try {
-      final interfaces = await NetworkInterface.list(
-        includeLoopback: false,
-        type: InternetAddressType.IPv4,
-      ).timeout(const Duration(seconds: 1));
-      for (final i in interfaces) {
-        final n = i.name.toLowerCase();
-        if (n.contains('tun') ||
-            n.contains('wintun') ||
-            n.contains('wireguard') ||
-            n.contains('vpn') ||
-            n.contains('tap')) {
-          return true;
-        }
-      }
-    } catch (_) {}
-    return false;
-  }
-
-  /// 自动探测并缓存结果；[force] 为 true 时忽略 5 分钟缓存重新检测。
-  Future<NetworkProbeSnapshot> ensureDetected({
-    bool force = false,
-    NetworkPreferences? preferences,
-  }) {
+  /// 后台自动探测并缓存结果；[force] 为 true 时忽略 5 分钟缓存重新检测。
+  Future<NetworkProbeSnapshot> ensureDetected({bool force = false}) {
     final cached = _snapshot;
     if (!force && cached != null) {
       final age = _clock().difference(cached.detectedAt);
@@ -557,14 +560,13 @@ class NetworkRouter extends ChangeNotifier {
     }
     final inflight = _detecting;
     if (inflight != null) return inflight;
-    final future = _runDetection(preferences ?? currentPreferences)
-        .whenComplete(() => _detecting = null);
+    final future =
+        _runDetection().whenComplete(() => _detecting = null);
     _detecting = future;
     return future;
   }
 
-  Future<NetworkProbeSnapshot> _runDetection(
-      NetworkPreferences preferences) async {
+  Future<NetworkProbeSnapshot> _runDetection() async {
     _probing = true;
     notifyListeners();
     try {
@@ -582,61 +584,20 @@ class NetworkRouter extends ChangeNotifier {
         return snapshot;
       }
       final systemProxy = await readSystemProxy();
-      final custom = normalizeProxy(preferences.customProxy);
-      var githubDirectOk = false;
-      var githubProxyOk = false;
-      var domesticDirectOk = false;
-      var customOk = false;
-      var tunDetected = false;
-
-      final tasks = <Future<void>>[
-        () async {
-          githubDirectOk = await _prober(
-            githubProbeUri,
-            null,
-            directProbeTimeout,
-          );
-        }(),
-        () async {
-          domesticDirectOk = await _prober(
-            domesticProbeUri,
-            null,
-            directProbeTimeout,
-          );
-        }(),
-        () async {
-          tunDetected = await _detectTunInterface();
-        }(),
-      ];
-      if (systemProxy != null) {
-        tasks.add(() async {
-          githubProxyOk = await _prober(
-            githubProbeUri,
-            systemProxy,
-            proxyProbeTimeout,
-          );
-        }());
-      }
-      if (custom != null && custom != systemProxy) {
-        tasks.add(() async {
-          customOk = await _prober(
-            githubProbeUri,
-            custom,
-            proxyProbeTimeout,
-          );
-        }());
-      }
-      await Future.wait(tasks);
-
+      final results = await Future.wait<bool>([
+        _prober(githubProbeUri, null, directProbeTimeout),
+        _prober(domesticProbeUri, null, directProbeTimeout),
+        if (systemProxy != null)
+          _prober(githubProbeUri, systemProxy, proxyProbeTimeout)
+        else
+          Future<bool>.value(false),
+      ]);
       final snapshot = NetworkProbeSnapshot(
         detectedAt: _clock(),
         systemProxy: systemProxy,
-        githubDirectOk: githubDirectOk,
-        githubProxyOk: githubProxyOk,
-        domesticDirectOk: domesticDirectOk,
-        customProxy: custom,
-        githubCustomProxyOk: customOk,
-        tunInterfaceDetected: tunDetected,
+        githubDirectOk: results[0],
+        domesticDirectOk: results[1],
+        githubProxyOk: systemProxy != null && results[2],
       );
       _snapshot = snapshot;
       _quickProxy = systemProxy;
@@ -647,74 +608,31 @@ class NetworkRouter extends ChangeNotifier {
     }
   }
 
-  /// 清除探测缓存（测试或网络环境切换后使用）。
+  /// 清除探测与 GitHub 线路缓存（测试或网络环境切换后使用）。
   void invalidateDetection() {
     _snapshot = null;
     _quickProxy = null;
+    _githubRouteCache.clear();
     notifyListeners();
   }
 
-  // ------------------------------------------------------------ 路由决定
+  // ------------------------------------------------------------ 后台分流决定
 
+  /// 后台固定策略：
+  /// - GitHub 由 [get] / [runWithGitHubRoutes] 走内置多线路回退，这里只返回直连；
+  /// - 国内音源固定 DIRECT；
+  /// - 海外音源自动：系统代理可用则代理，否则直连（带一次直连回退）。
   NetworkRouteDecision resolveRoute(
     NetworkPurpose purpose, {
-    NetworkPreferences? preferences,
     String? sourceId,
   }) {
-    final prefs = preferences ?? currentPreferences;
     final snap = _snapshot;
     final sysProxy = snap != null ? snap.systemProxy : _quickSystemProxySync();
-
     switch (purpose) {
       case NetworkPurpose.github:
-        switch (prefs.updateMode) {
-          case AppSettings.networkUpdateDirect:
-            return NetworkRouteDecision.direct(purpose);
-          case AppSettings.networkUpdateCustom:
-            final custom = normalizeProxy(prefs.customProxy);
-            if (custom == null) return NetworkRouteDecision.direct(purpose);
-            return NetworkRouteDecision(
-              purpose: purpose,
-              proxy: custom,
-              fallback: NetworkRouteDecision.direct(purpose),
-            );
-          case AppSettings.networkUpdateSystem:
-            if (sysProxy == null) return NetworkRouteDecision.direct(purpose);
-            if (snap != null && !snap.githubProxyOk) {
-              return NetworkRouteDecision.direct(purpose);
-            }
-            return NetworkRouteDecision(
-              purpose: purpose,
-              proxy: sysProxy,
-              fallback: NetworkRouteDecision.direct(purpose),
-            );
-          case AppSettings.networkUpdateAuto:
-          default:
-            if (sysProxy == null) return NetworkRouteDecision.direct(purpose);
-            if (snap != null && !snap.githubProxyOk) {
-              return NetworkRouteDecision.direct(purpose);
-            }
-            return NetworkRouteDecision(
-              purpose: purpose,
-              proxy: sysProxy,
-              fallback: NetworkRouteDecision.direct(purpose),
-            );
-        }
       case NetworkPurpose.domesticSource:
-        if (prefs.domesticMode == AppSettings.networkDomesticFollowSystem &&
-            sysProxy != null) {
-          return NetworkRouteDecision(
-            purpose: purpose,
-            proxy: sysProxy,
-            fallback: NetworkRouteDecision.direct(purpose),
-          );
-        }
-        // 默认强制 DIRECT，绝不跟随系统代理。
         return NetworkRouteDecision.direct(purpose);
       case NetworkPurpose.overseasSource:
-        if (prefs.overseasMode == AppSettings.networkOverseasDirect) {
-          return NetworkRouteDecision.direct(purpose);
-        }
         if (sysProxy == null) return NetworkRouteDecision.direct(purpose);
         if (snap != null && !snap.githubProxyOk) {
           return NetworkRouteDecision.direct(purpose);
@@ -730,14 +648,9 @@ class NetworkRouter extends ChangeNotifier {
   /// 给 JS 插件等流式场景使用的路线方案：首选路线 + 最多一条备用路线。
   List<NetworkRouteDecision> routePlan(
     NetworkPurpose purpose, {
-    NetworkPreferences? preferences,
     String? sourceId,
   }) {
-    final primary = resolveRoute(
-      purpose,
-      preferences: preferences,
-      sourceId: sourceId,
-    );
+    final primary = resolveRoute(purpose, sourceId: sourceId);
     final fallback = primary.fallback;
     return <NetworkRouteDecision>[
       primary,
@@ -749,13 +662,11 @@ class NetworkRouter extends ChangeNotifier {
   String findProxyFor(
     NetworkPurpose purpose,
     Uri uri, {
-    NetworkPreferences? preferences,
     String? sourceId,
     NetworkRouteDecision? decision,
   }) {
     if (isDirectUri(uri)) return 'DIRECT';
-    final chosen = decision ??
-        resolveRoute(purpose, preferences: preferences, sourceId: sourceId);
+    final chosen = decision ?? resolveRoute(purpose, sourceId: sourceId);
     return chosen.findProxy;
   }
 
@@ -763,11 +674,9 @@ class NetworkRouter extends ChangeNotifier {
   HttpClient createHttpClient(
     NetworkPurpose purpose, {
     String? sourceId,
-    NetworkPreferences? preferences,
     NetworkRouteDecision? decision,
   }) {
-    final chosen = decision ??
-        resolveRoute(purpose, preferences: preferences, sourceId: sourceId);
+    final chosen = decision ?? resolveRoute(purpose, sourceId: sourceId);
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
     client.findProxy = (Uri uri) {
@@ -781,12 +690,10 @@ class NetworkRouter extends ChangeNotifier {
   http.Client createHttpClientAdapter(
     NetworkPurpose purpose, {
     String? sourceId,
-    NetworkPreferences? preferences,
     NetworkRouteDecision? decision,
   }) {
     return _buildHttpClient(
-      decision ??
-          resolveRoute(purpose, preferences: preferences, sourceId: sourceId),
+      decision ?? resolveRoute(purpose, sourceId: sourceId),
     );
   }
 
@@ -808,11 +715,9 @@ class NetworkRouter extends ChangeNotifier {
   Future<HttpClient> httpClient(
     NetworkPurpose purpose, {
     String? sourceId,
-    NetworkPreferences? preferences,
   }) async {
-    final prefs = preferences ?? currentPreferences;
-    await ensureDetected(preferences: prefs);
-    return createHttpClient(purpose, sourceId: sourceId, preferences: prefs);
+    await ensureDetected();
+    return createHttpClient(purpose, sourceId: sourceId);
   }
 
   static bool isNetworkError(Object error) {
@@ -824,28 +729,123 @@ class NetworkRouter extends ChangeNotifier {
         error is http.ClientException;
   }
 
-  void _markGithubProxyUnreachable(NetworkPurpose purpose) {
-    if (purpose != NetworkPurpose.github) return;
+  /// 403/408/425/429/5xx 视为可换线路重试；404/410/400/401 等明确结果不重试。
+  static bool isRetryableStatus(int statusCode) {
+    return statusCode == 403 ||
+        statusCode == 408 ||
+        statusCode == 425 ||
+        statusCode == 429 ||
+        statusCode >= 500;
+  }
+
+  // ------------------------------------------------------------ GitHub 多线路
+
+  static String _cacheKeyFor(Uri uri) => uri.host.toLowerCase();
+
+  /// 为 GitHub 请求生成候选线路：直连优先，其次多个内置镜像；
+  /// raw.githubusercontent.com 静态文件再追加 jsDelivr 备用节点。
+  List<GitHubRouteCandidate> githubRoutesFor(Uri original) {
+    final routes = <GitHubRouteCandidate>[
+      GitHubRouteCandidate(id: 'direct', uri: original),
+    ];
+    final host = original.host.toLowerCase();
+    final canMirror = host == 'api.github.com' ||
+        host == 'github.com' ||
+        host == 'raw.githubusercontent.com' ||
+        host == 'objects.githubusercontent.com' ||
+        host == 'codeload.github.com';
+    if (canMirror) {
+      final seen = <String>{'direct'};
+      for (final rawPrefix in _githubProxyPrefixes) {
+        final prefix = rawPrefix.endsWith('/') ? rawPrefix : '$rawPrefix/';
+        final mirror = Uri.tryParse('$prefix${original.toString()}');
+        if (mirror == null || mirror.host.isEmpty) continue;
+        final id = 'mirror:${mirror.host.toLowerCase()}';
+        if (!seen.add(id)) continue;
+        routes.add(GitHubRouteCandidate(
+          id: id,
+          uri: mirror,
+          isMirror: true,
+        ));
+      }
+    }
+    if (host == 'raw.githubusercontent.com') {
+      final segs = original.pathSegments;
+      if (segs.length >= 4) {
+        final owner = segs[0];
+        final repo = segs[1];
+        final ref = segs[2];
+        final path = segs.sublist(3).join('/');
+        for (final cdnHost in _githubStaticCdnHosts) {
+          final cdn = Uri.tryParse('https://$cdnHost/gh/$owner/$repo@$ref/$path');
+          if (cdn == null) continue;
+          routes.add(GitHubRouteCandidate(
+            id: 'static:$cdnHost',
+            uri: cdn,
+            isMirror: true,
+          ));
+        }
+      }
+    }
+    return routes;
+  }
+
+  String? _cachedGithubRouteId(Uri uri) {
+    final key = _cacheKeyFor(uri);
+    final entry = _githubRouteCache[key];
+    if (entry == null) return null;
+    final age = _clock().difference(entry.savedAt);
+    if (age < Duration.zero || age >= githubRouteCacheTtl) {
+      _githubRouteCache.remove(key);
+      return null;
+    }
+    return entry.routeId;
+  }
+
+  void _rememberGithubRoute(Uri uri, String routeId) {
+    final key = _cacheKeyFor(uri);
+    if (routeId == 'direct') {
+      _githubRouteCache.remove(key);
+      return;
+    }
+    _githubRouteCache[key] = _CachedGitHubRoute(routeId, _clock());
+  }
+
+  void _forgetGithubRoute(Uri uri, String routeId) {
+    final key = _cacheKeyFor(uri);
+    if (_githubRouteCache[key]?.routeId == routeId) {
+      _githubRouteCache.remove(key);
+    }
+  }
+
+  List<GitHubRouteCandidate> _orderedGithubRoutes(Uri uri) {
+    final routes = githubRoutesFor(uri);
+    final cachedId = _cachedGithubRouteId(uri);
+    if (cachedId == null) return routes;
+    final index = routes.indexWhere((r) => r.id == cachedId);
+    if (index <= 0) return routes;
+    final ordered = List<GitHubRouteCandidate>.of(routes);
+    final hit = ordered.removeAt(index);
+    ordered.insert(0, hit);
+    return ordered;
+  }
+
+  void _markProxyUnreachable() {
     final snap = _snapshot;
     if (snap == null || !snap.githubProxyOk) return;
     _snapshot = snap.copyWith(githubProxyOk: false, detectedAt: _clock());
     notifyListeners();
   }
 
-  /// 统一请求入口：网络错误 / 超时切换另一条路线重试一次；HTTP 4xx/5xx 不重试。
+  /// 非 GitHub 请求：网络错误 / 超时切换另一条代理/直连路线重试一次；
+  /// HTTP 状态码原样返回，不重试。
   Future<T> runWithFallback<T>({
     required NetworkPurpose purpose,
     required Future<T> Function(http.Client client) action,
     String? sourceId,
-    NetworkPreferences? preferences,
   }) async {
-    final prefs = preferences ?? currentPreferences;
-    await ensureDetected(preferences: prefs);
-    NetworkRouteDecision? decision = resolveRoute(
-      purpose,
-      preferences: prefs,
-      sourceId: sourceId,
-    );
+    await ensureDetected();
+    NetworkRouteDecision? decision = resolveRoute(purpose, sourceId: sourceId);
     final visited = <String>{};
     Object? lastError;
     StackTrace? lastStack;
@@ -857,9 +857,7 @@ class NetworkRouter extends ChangeNotifier {
         if (!isNetworkError(e) || decision.fallback == null) rethrow;
         lastError = e;
         lastStack = st;
-        if (purpose == NetworkPurpose.github && decision.usesProxy) {
-          _markGithubProxyUnreachable(purpose);
-        }
+        if (decision.usesProxy) _markProxyUnreachable();
         decision = decision.fallback;
       } finally {
         try {
@@ -873,110 +871,144 @@ class NetworkRouter extends ChangeNotifier {
     throw StateError('网络请求没有可用路线');
   }
 
-  /// 便于各请求点统一使用：返回 [http.Response]，网络错误自动换路线重试一次。
+  /// GitHub 多线路动作入口：直连优先，失败自动切换镜像线路；缓存可用线路，
+  /// 404 等不可重试结果立即结束。下载类动作应抛出 [RouteAttemptException]，
+  /// 其中 `retryable=false` 表示明确失败（如 HTTP 404），不再尝试后续线路。
+  Future<T> runWithGitHubRoutes<T>({
+    required Uri uri,
+    required Future<T> Function(http.Client client, Uri requestUri) action,
+  }) async {
+    final routes = _orderedGithubRoutes(uri);
+    Object? lastError;
+    StackTrace? lastStack;
+    RouteAttemptException? firstAttemptError;
+    StackTrace? firstAttemptStack;
+    for (final route in routes) {
+      final client = _buildHttpClient(
+          const NetworkRouteDecision.direct(NetworkPurpose.github));
+      try {
+        final result = await action(client, route.uri);
+        _rememberGithubRoute(uri, route.id);
+        return result;
+      } on RouteAttemptException catch (e, st) {
+        _forgetGithubRoute(uri, route.id);
+        firstAttemptError ??= e;
+        firstAttemptStack ??= st;
+        lastError = e;
+        lastStack = st;
+        if (!e.retryable) {
+          Error.throwWithStackTrace(e, st);
+        }
+      } catch (e, st) {
+        _forgetGithubRoute(uri, route.id);
+        if (!isNetworkError(e)) rethrow;
+        lastError = e;
+        lastStack = st;
+      } finally {
+        try {
+          client.close();
+        } catch (_) {}
+      }
+    }
+    if (firstAttemptError != null) {
+      Error.throwWithStackTrace(
+          firstAttemptError, firstAttemptStack ?? StackTrace.current);
+    }
+    if (lastError != null) {
+      Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
+    }
+    throw http.ClientException(networkErrorMessage, uri);
+  }
+
+  /// GitHub GET：直连优先，遇到网络错误/超时/403/429/5xx 自动切换内置镜像
+  /// 与静态 CDN 重试；404 等明确结果立即返回，不做无意义循环。
+  Future<http.Response> _getGithub(
+    Uri original, {
+    required Map<String, String> headers,
+    required Duration timeout,
+  }) async {
+    final routes = _orderedGithubRoutes(original);
+    http.Response? directResponse;
+    http.Response? firstResponse;
+    Object? lastError;
+    StackTrace? lastStack;
+    for (final route in routes) {
+      final client =
+          _buildHttpClient(const NetworkRouteDecision.direct(NetworkPurpose.github));
+      try {
+        final resp =
+            await client.get(route.uri, headers: headers).timeout(timeout);
+        if (resp.statusCode >= 200 && resp.statusCode < 400) {
+          _rememberGithubRoute(original, route.id);
+          return resp;
+        }
+        if (!isRetryableStatus(resp.statusCode)) {
+          _forgetGithubRoute(original, route.id);
+          if (route.id == 'direct' || firstResponse == null) return resp;
+          // 直连已经给出明确 HTTP 状态（如 403），镜像的 404 不应覆盖它。
+          return directResponse ?? firstResponse;
+        }
+        _forgetGithubRoute(original, route.id);
+        if (route.id == 'direct') directResponse ??= resp;
+        firstResponse ??= resp;
+      } catch (e, st) {
+        _forgetGithubRoute(original, route.id);
+        if (!isNetworkError(e)) rethrow;
+        lastError = e;
+        lastStack = st;
+      } finally {
+        try {
+          client.close();
+        } catch (_) {}
+      }
+    }
+    final primary = directResponse ?? firstResponse;
+    if (primary != null) return primary;
+    if (lastError != null) {
+      Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
+    }
+    throw http.ClientException(networkErrorMessage, original);
+  }
+
+  Future<http.Response> _getViaDecisions(
+    Uri uri, {
+    required NetworkPurpose purpose,
+    required Map<String, String> headers,
+    required Duration timeout,
+    String? sourceId,
+  }) {
+    return runWithFallback<http.Response>(
+      purpose: purpose,
+      sourceId: sourceId,
+      action: (client) => client.get(uri, headers: headers).timeout(timeout),
+    );
+  }
+
+  /// 统一请求入口：返回 [http.Response]。GitHub 用途自动走内置多线路，
+  /// 其它用途按后台分流策略，网络错误自动切换路线。
   Future<http.Response> get(
     Uri uri, {
     required NetworkPurpose purpose,
     Map<String, String> headers = const {},
     Duration timeout = const Duration(seconds: 15),
     String? sourceId,
-    NetworkPreferences? preferences,
   }) {
-    return runWithFallback<http.Response>(
+    if (purpose == NetworkPurpose.github && !isDirectUri(uri)) {
+      return _getGithub(uri, headers: headers, timeout: timeout);
+    }
+    return _getViaDecisions(
+      uri,
       purpose: purpose,
+      headers: headers,
+      timeout: timeout,
       sourceId: sourceId,
-      preferences: preferences,
-      action: (client) => client.get(uri, headers: headers).timeout(timeout),
     );
   }
+}
 
-  // ------------------------------------------------------------ 状态与提示
+class _CachedGitHubRoute {
+  const _CachedGitHubRoute(this.routeId, this.savedAt);
 
-  String describeStatus(
-    NetworkProbeSnapshot? snapshot, [
-    NetworkPreferences? preferences,
-  ]) {
-    final prefs = preferences ?? currentPreferences;
-    if (snapshot == null) return '正在检测网络';
-    String github;
-    switch (prefs.updateMode) {
-      case AppSettings.networkUpdateDirect:
-        github = snapshot.githubDirectOk
-            ? 'GitHub：直连可达'
-            : 'GitHub：无法连接 GitHub，可配置代理';
-        break;
-      case AppSettings.networkUpdateCustom:
-        final custom = normalizeProxy(prefs.customProxy);
-        if (custom == null) {
-          github = 'GitHub：自定义代理格式无效';
-        } else if (snapshot.customProxy == custom) {
-          github = snapshot.githubCustomProxyOk
-              ? 'GitHub：经自定义代理可达'
-              : 'GitHub：自定义代理不可达';
-        } else {
-          github = 'GitHub：经自定义代理 $custom';
-        }
-        break;
-      case AppSettings.networkUpdateSystem:
-      case AppSettings.networkUpdateAuto:
-      default:
-        final sys = snapshot.systemProxy;
-        if (sys != null) {
-          if (snapshot.githubProxyOk) {
-            github = 'GitHub：经系统代理可达';
-          } else if (snapshot.githubDirectOk) {
-            github = 'GitHub：系统代理不可达，直连可达';
-          } else {
-            github = 'GitHub：代理与直连均不可达';
-          }
-        } else {
-          github = snapshot.githubDirectOk
-              ? 'GitHub：直连可达'
-              : 'GitHub：无法连接 GitHub，可配置代理';
-        }
-    }
-    String domestic;
-    if (prefs.domesticMode == AppSettings.networkDomesticFollowSystem &&
-        snapshot.systemProxy != null) {
-      domestic = '国内音源：跟随系统代理';
-    } else {
-      domestic = snapshot.domesticDirectOk ? '国内音源：直连正常' : '国内音源：直连异常';
-    }
-    return '$github；$domestic';
-  }
-
-  String get statusText => describeStatus(_snapshot, currentPreferences);
-
-  /// 国内音源直连异常时给出可操作提示，不静默失败。
-  String? get domesticWarning {
-    final snap = _snapshot;
-    if (snap == null) return null;
-    if (snap.domesticDirectOk &&
-        !(snap.tunInterfaceDetected &&
-            currentPreferences.domesticMode ==
-                AppSettings.networkDomesticFollowSystem)) {
-      return null;
-    }
-    return tunWarning;
-  }
-
-  /// 供测试或 UI 直接判断当前 GitHub 路线是否可用。
-  bool githubReachableWithCurrentSettings([NetworkProbeSnapshot? snapshot]) {
-    final snap = snapshot ?? _snapshot;
-    if (snap == null) return true;
-    final prefs = currentPreferences;
-    switch (prefs.updateMode) {
-      case AppSettings.networkUpdateDirect:
-        return snap.githubDirectOk;
-      case AppSettings.networkUpdateCustom:
-        return snap.githubCustomProxyOk;
-      case AppSettings.networkUpdateSystem:
-      case AppSettings.networkUpdateAuto:
-      default:
-        if (snap.systemProxy != null) {
-          return snap.githubProxyOk || snap.githubDirectOk;
-        }
-        return snap.githubDirectOk;
-    }
-  }
+  final String routeId;
+  final DateTime savedAt;
 }
