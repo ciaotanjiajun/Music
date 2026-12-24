@@ -17,10 +17,14 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'theme.dart' show AppCurve;
 import 'touch_feedback.dart';
 
 /// 页面左右统一内边距。
 const double kPageGutter = 16;
+
+/// 一级 / 二级页签切换时长与曲线：与登录方式分段滑块保持同一动效口径。
+const Duration kPageTabSwitchDuration = Duration(milliseconds: 240);
 
 /// 插件页内部的二级横滑页签与该页一级横滑手势之间的桥。
 ///
@@ -379,7 +383,8 @@ class PageSubTabs extends StatelessWidget {
 /// 无边框胶囊页签 + 独立定位指示滑块。
 ///
 /// 选中态先在本地同步提交，再通知父级；即使父级要等接口加载完才重建，
-/// 滑块与文字高亮也会在点击当帧立即到达目标位置，不做位移动画。
+/// 文字高亮也会在点击当帧立即切换，滑块从当前位置以 240ms 平滑过渡到
+/// 目标页签。首次布局和标签数量变化直接定位，不播放位移动画。
 /// 横向滚动只把当前项直接定位到视口中间，不参与高亮和滑块定位。
 class _SlidingSoftTabs extends StatefulWidget {
   const _SlidingSoftTabs({
@@ -410,6 +415,7 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
   List<GlobalKey> _tabKeys = const [];
   int _visualIndex = 0;
   Rect? _indicatorRect;
+  int _indicatorGeneration = 0;
 
   int _clamp(int i) {
     final max = widget.labels.length - 1;
@@ -424,7 +430,7 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
     _syncKeys();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _syncIndicator();
+      _syncIndicator(snap: true);
       _reveal();
     });
   }
@@ -440,9 +446,9 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
       _indicatorRect = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _syncIndicator();
+        _syncIndicator(snap: true);
+        _reveal();
       });
-      _reveal();
       return;
     }
     // 只有父级明确改变了 selected 才同步外部选择。父级为了显示 loading
@@ -481,11 +487,16 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
     return offset & tabBox.size;
   }
 
-  void _syncIndicator() {
+  /// 校准指示块目标矩形。[snap] 为真时重建动画组件，让首次布局与
+  /// 标签数量变化直接落位而不播放位移动画。
+  void _syncIndicator({bool snap = false}) {
     final rect = _measureTab(_visualIndex);
     if (rect == null) return;
-    if (_indicatorRect == rect) return;
-    setState(() => _indicatorRect = rect);
+    if (!snap && _indicatorRect == rect) return;
+    setState(() {
+      _indicatorRect = rect;
+      if (snap) _indicatorGeneration++;
+    });
   }
 
   void _handleTap(int i) {
@@ -497,17 +508,18 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
         if (rect != null) _indicatorRect = rect;
       });
     } else if (rect != null && _indicatorRect == null) {
-      setState(() => _indicatorRect = rect);
-    }
-    // 先同步提交本地选中态与滑块位置，再通知父级启动页面/Tab 切换。
-    // 滑块当帧直达目标，不做 200ms 位移动画；数据加载只影响内容区。
-    widget.onSelected(i);
-    _reveal();
-    if (rect == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncIndicator();
+      setState(() {
+        _indicatorRect = rect;
+        _indicatorGeneration++;
       });
     }
+    // 先同步提交本地选中态与滑块目标矩形，再通知父级启动页面/Tab 切换。
+    // 滑块从当前位置平滑转向目标；数据加载只影响内容区，不阻塞动画。
+    widget.onSelected(i);
+    _reveal();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncIndicator();
+    });
   }
 
   /// 切页签后只滚动本页签自己的 ScrollController，把选中项直接定位到视口中间
@@ -559,17 +571,22 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
         key: _stackKey,
         children: [
           if (indicator != null)
-            Positioned(
-              key: widget.indicatorKey,
-              left: indicator.left,
-              top: indicator.top,
-              width: indicator.width,
-              height: indicator.height,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.secondaryContainer,
-                    borderRadius: radius,
+            KeyedSubtree(
+              key: ValueKey('page-tabs-indicator-generation-$_indicatorGeneration'),
+              child: AnimatedPositioned(
+                key: widget.indicatorKey,
+                duration: kPageTabSwitchDuration,
+                curve: AppCurve.decelerate,
+                left: indicator.left,
+                top: indicator.top,
+                width: indicator.width,
+                height: indicator.height,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.secondaryContainer,
+                      borderRadius: radius,
+                    ),
                   ),
                 ),
               ),

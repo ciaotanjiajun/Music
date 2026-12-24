@@ -10,6 +10,7 @@ import 'auth_route.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
+import 'theme.dart' show AppCurve;
 
 /// 播客 / 听书页：
 /// 「播客」= 在线源推荐节目（可直接播放）；「听书」= 搜索有声书 / 电台节目；
@@ -31,11 +32,20 @@ class PodcastsPage extends StatefulWidget {
 class _PodcastsPageState extends State<PodcastsPage>
     with SingleTickerProviderStateMixin, RefreshScopeBinding<PodcastsPage> {
   late final TabController _tab = TabController(
-      length: 4,
-      vsync: this,
-      animationDuration: Duration.zero,
-    );
+    length: 4,
+    vsync: this,
+    animationDuration: kPageTabSwitchDuration,
+  );
   final List<RefreshSlot> _subSlots = List.generate(4, (_) => RefreshSlot());
+
+  void _selectTab(int i) {
+    if (i < 0 || i >= _tab.length || i == _tab.index) return;
+    _tab.animateTo(
+      i,
+      duration: kPageTabSwitchDuration,
+      curve: AppCurve.decelerate,
+    );
+  }
 
   @override
   Future<void> onPullRefresh() =>
@@ -67,7 +77,7 @@ class _PodcastsPageState extends State<PodcastsPage>
             builder: (context, _) => PageSubTabs(
               labels: const ['播客', '听书', '我的播客', '我的听书'],
               selected: _tab.index,
-              onSelected: (i) => _tab.index = i,
+              onSelected: _selectTab,
             ),
           ),
         ),
@@ -80,7 +90,7 @@ class _PodcastsPageState extends State<PodcastsPage>
               RefreshScope(slot: _subSlots[2], child: const _MyPodcastsTab()),
               RefreshScope(
                   slot: _subSlots[3],
-                  child: _MyBooksTab(onBrowse: () => _tab.index = 1)),
+                  child: _MyBooksTab(onBrowse: () => _selectTab(1))),
             ],
           ),
         ),

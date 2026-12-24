@@ -12,6 +12,7 @@ import 'playlists_page.dart';
 import 'podcasts_page.dart';
 import 'pull_refresh.dart';
 import 'search_page.dart';
+import 'theme.dart' show AppCurve;
 
 /// 单个在线插件自己的页面容器。
 ///
@@ -159,7 +160,7 @@ class _PluginPageState extends State<PluginPage>
     _tab = TabController(
       length: _tabs.isEmpty ? 1 : _tabs.length,
       vsync: this,
-      animationDuration: Duration.zero,
+      animationDuration: kPageTabSwitchDuration,
     );
   }
 
@@ -226,17 +227,20 @@ class _PluginPageState extends State<PluginPage>
 
   /// 一级页签复用二级页签同一套 TabBarView 横滑切换。外层 TabBarView 禁用
   /// 直接拖动，由底层 Listener 统一协调与二级页签的边界手势：二级还能滑时
-  /// 归二级，滑到头才切一级或交给首页。点击页签直接 jumpTo，选中态与目标页
-  /// 内容同一帧切换；快速连点不串页、每页保活。
+  /// 归二级，滑到头才切一级或交给首页。点击页签先同步标记目标槽位已构建，
+  /// 再用 animateTo 从当前位置平滑过渡到目标；TabController.index 在调用时
+  /// 立即更新，因此选中态和目标页 loading 当帧就位，快速连点只会从当前
+  /// 动画位置继续转向最后一次点击。
   void _select(int i) {
     final tab = _tab;
     if (tab == null || i < 0 || i >= _tabs.length || i == tab.index) return;
-    // 先同步标记目标槽位已构建并立即跳转控制器（index 赋值即无动画切换），
-    // 选中态和目标页在同一帧切换；目标页自己的异步加载只影响它内部，
-    // 不阻塞页签与内容切换。
     final added = _built.add(i);
     if (added) _builtRevision.value++;
-    tab.index = i;
+    tab.animateTo(
+      i,
+      duration: kPageTabSwitchDuration,
+      curve: AppCurve.decelerate,
+    );
     // 进入歌单页时确保当前来源的喜欢集合已发起加载（已就绪/在途会自动去重）。
     _syncLikedForAuth();
     if (added && mounted) setState(() {});
