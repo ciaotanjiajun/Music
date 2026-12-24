@@ -232,7 +232,7 @@ void main() {
     PluginHost.instance.debugSetReadyEntriesForTest([]);
   });
 
-  testWidgets('PageTabs 点击立即高亮并滑动，父级等待加载重建也不回退',
+  testWidgets('PageTabs 目标数据未返回时点击一帧内滑块直达目标且高亮切换',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -280,27 +280,28 @@ void main() {
     await tester.pump();
     final indicator = find.byKey(const ValueKey('page-tabs-indicator'));
     expect(indicator, findsOneWidget);
-    final start = tester.getCenter(indicator);
-    final startLeft = tester.widget<AnimatedPositioned>(indicator).left!;
-
-    await tester.tap(find.descendant(
+    expect(tester.widget(indicator), isA<Positioned>());
+    final targetTab = find.descendant(
       of: find.byType(PageTabs),
       matching: find.text('播客'),
-    ));
+    );
+
+    await tester.tap(targetTab);
     await tester.pump();
-    // 一帧内选中态已经是目标页签，滑块目标左边界已切到目标项，父级仍是旧值加载中。
+    final targetCenter = tester.getCenter(targetTab);
+    // 一帧内：选中态已经切到目标页签，滑块矩形中心已等于目标页签中心，
+    // 父级数据 Future 仍 pending，内容区只显示自己的转圈。
     expect(_tabStyle(tester, PageTabs, '播客').fontWeight, FontWeight.w700);
     expect(_tabStyle(tester, PageTabs, '发现').fontWeight, FontWeight.w500);
     expect(selected, 0);
-    expect(tester.widget<AnimatedPositioned>(indicator).left!,
-        greaterThan(startLeft + 10));
+    final center = tester.getCenter(indicator);
+    expect(center.dx, closeTo(targetCenter.dx, 0.5));
+    expect(center.dy, closeTo(targetCenter.dy, 0.5));
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 80));
-    final mid = tester.getCenter(indicator);
-    expect(mid.dx, greaterThan(start.dx + 5), reason: '滑块没有开始向目标滑动');
-    await tester.pump(const Duration(milliseconds: 180));
-    final end = tester.getCenter(indicator);
-    expect(end.dx, greaterThan(mid.dx + 5));
+    // 再 pump 一段时间也不会出现延迟位移动画，滑块应一直停在目标位置。
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getCenter(indicator).dx, closeTo(targetCenter.dx, 0.5));
+    expect(tester.getCenter(indicator).dy, closeTo(targetCenter.dy, 0.5));
 
     gate!.complete();
     await tester.pump();
@@ -311,7 +312,7 @@ void main() {
     expect(_tabStyle(tester, PageTabs, '播客').fontWeight, FontWeight.w700);
   });
 
-  testWidgets('PageSubTabs 点击立即高亮并滑动，不等父级数据加载完成',
+  testWidgets('PageSubTabs 目标数据未返回时点击一帧内滑块直达目标且高亮切换',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -360,27 +361,25 @@ void main() {
     final indicator =
         find.byKey(const ValueKey('page-sub-tabs-indicator'));
     expect(indicator, findsOneWidget);
-    final start = tester.getCenter(indicator);
-    final startLeft = tester.widget<AnimatedPositioned>(indicator).left!;
-
-    await tester.tap(find.descendant(
+    expect(tester.widget(indicator), isA<Positioned>());
+    final targetTab = find.descendant(
       of: find.byType(PageSubTabs),
       matching: find.text('收藏的歌单'),
-    ));
+    );
+
+    await tester.tap(targetTab);
     await tester.pump();
+    final targetCenter = tester.getCenter(targetTab);
     expect(_tabStyle(tester, PageSubTabs, '收藏的歌单').fontWeight,
         FontWeight.w700);
     expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight,
         FontWeight.w500);
     expect(selected, 0);
-    expect(tester.widget<AnimatedPositioned>(indicator).left!,
-        greaterThan(startLeft + 10));
+    expect(tester.getCenter(indicator).dx, closeTo(targetCenter.dx, 0.5));
+    expect(tester.getCenter(indicator).dy, closeTo(targetCenter.dy, 0.5));
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 70));
-    final mid = tester.getCenter(indicator);
-    expect(mid.dx, greaterThan(start.dx + 5));
-    await tester.pump(const Duration(milliseconds: 180));
-    expect(tester.getCenter(indicator).dx, greaterThan(mid.dx + 5));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getCenter(indicator).dx, closeTo(targetCenter.dx, 0.5));
 
     gate!.complete();
     await tester.pump();
@@ -418,7 +417,9 @@ void main() {
     firstLoad.complete(const []);
     await tester.pump();
     await tester.pump();
-    expect(find.text('还没有喜欢的歌曲'), findsOneWidget);
+    expect(find.textContaining('未找到我喜欢的歌单'), findsOneWidget);
+    expect(find.text('还没有喜欢的歌曲'), findsNothing);
+    expect(find.text('重试'), findsOneWidget);
     expect(api.playlistCalls.length, greaterThanOrEqualTo(1));
 
     await tester.tap(find.descendant(
@@ -432,6 +433,7 @@ void main() {
     expect(tester.widget<TabBarView>(find.byType(TabBarView)).controller!.index,
         1);
     expect(find.text('还没有喜欢的歌曲'), findsNothing);
+    expect(find.textContaining('未找到我喜欢的歌单'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsWidgets);
 
     final target = api.playlistCalls.last;
@@ -475,19 +477,21 @@ void main() {
     expect(find.byType(PageTabs), findsOneWidget);
     final indicator = find.byKey(const ValueKey('page-tabs-indicator'));
     expect(indicator, findsOneWidget);
-    final startLeft = tester.widget<AnimatedPositioned>(indicator).left!;
-
-    await tester.tap(find.descendant(
+    expect(tester.widget(indicator), isA<Positioned>());
+    final targetTab = find.descendant(
       of: find.byType(PageTabs),
       matching: find.text('歌单'),
-    ));
+    );
+
+    await tester.tap(targetTab);
     await tester.pump();
-    // 点击当帧：目标一级页签已高亮、控制器已跳转、歌单页内容已在画面内，
-    // 慢接口只让歌单页自己显示加载指示器。
+    final targetCenter = tester.getCenter(targetTab);
+    // 点击当帧：目标一级页签已高亮、控制器已跳转、滑块已直达目标中心，
+    // 歌单页内容已在画面内，慢接口只让歌单页自己显示加载指示器。
     expect(_tabStyle(tester, PageTabs, '歌单').fontWeight, FontWeight.w700);
     expect(_tabStyle(tester, PageTabs, '发现').fontWeight, FontWeight.w500);
-    expect(tester.widget<AnimatedPositioned>(indicator).left!,
-        greaterThan(startLeft + 10));
+    expect(tester.getCenter(indicator).dx, closeTo(targetCenter.dx, 0.5));
+    expect(tester.getCenter(indicator).dy, closeTo(targetCenter.dy, 0.5));
     expect(
         tester.widget<TabBarView>(find.byType(TabBarView).first).controller!.index,
         1);

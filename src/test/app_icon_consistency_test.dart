@@ -62,6 +62,46 @@ Future<Map<int, int>> _opaqueColorCounts(Uint8List pngBytes) async {
   return counts;
 }
 
+/// 校验母版音符几何：单音符外接框、高宽比与中心位置，防止某端换成旧双音符图。
+Future<void> _expectMasterNoteGeometry(Uint8List pngBytes) async {
+  final image = await _decode(pngBytes);
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  var minX = image.width, minY = image.height, maxX = -1, maxY = -1;
+  for (var y = 0; y < image.height; y++) {
+    for (var x = 0; x < image.width; x++) {
+      final i = (y * image.width + x) * 4;
+      final a = data!.getUint8(i + 3);
+      final r = data.getUint8(i);
+      final g = data.getUint8(i + 1);
+      final b = data.getUint8(i + 2);
+      if (a < 200 || r >= 180 || g >= 180 || b >= 190 || r + g + b >= 520) {
+        continue;
+      }
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  expect(maxX, greaterThanOrEqualTo(0), reason: '母版缺少深藕荷音符图形');
+  final w = maxX - minX + 1;
+  final h = maxY - minY + 1;
+  final aspect = w / h;
+  final cx = (minX + maxX) / 2;
+  final cy = (minY + maxY) / 2;
+  expect(w, inInclusiveRange(500, 560), reason: '母版音符宽度异常：$w');
+  expect(h, inInclusiveRange(550, 610), reason: '母版音符高度异常：$h');
+  expect(aspect, inInclusiveRange(0.87, 0.96), reason: '母版音符高宽比异常：$aspect');
+  expect(cx, inInclusiveRange(500, 524), reason: '母版音符中心 x 异常：$cx');
+  expect(cy, inInclusiveRange(508, 532), reason: '母版音符中心 y 异常：$cy');
+  image.dispose();
+}
+
+List<String> _attrValues(String xml, String attr) => RegExp('$attr="([^"]+)"')
+    .allMatches(xml)
+    .map((m) => m.group(1)!)
+    .toList();
+
 void _expectLightPurpleBrand(Map<int, int> counts, String label) {
   expect(counts.containsKey(_oldPurple), isFalse,
       reason: '$label 仍包含旧深紫渐变主色 #7B5DE5');
@@ -83,6 +123,7 @@ void main() {
       image.dispose();
       final counts = await _opaqueColorCounts(bytes);
       _expectLightPurpleBrand(counts, 'app_icon.png');
+      await _expectMasterNoteGeometry(bytes);
     });
   });
 
@@ -128,6 +169,37 @@ void main() {
             .readAsStringSync();
     expect(nightV31, contains('@android:color/system_neutral1_800'));
     expect(nightV31, contains('@android:color/system_accent1_100'));
+  });
+
+  test('Android 自适应前景/通知栏与母版音符几何一致，通知栏为纯白单色', () {
+    final fg = File('android/app/src/main/res/drawable/ic_launcher_foreground.xml')
+        .readAsStringSync();
+    final stat = File('android/app/src/main/res/drawable/ic_stat_music.xml')
+        .readAsStringSync();
+    final fgPaths = _attrValues(fg, 'android:pathData');
+    final statPaths = _attrValues(stat, 'android:pathData');
+    expect(fgPaths.length, 3, reason: '自适应前景应包含符尾/符干/符头三段路径');
+    expect(statPaths, fgPaths, reason: '通知栏图标必须复用自适应前景的同一套音符几何');
+
+    final fgFills = _attrValues(fg, 'android:fillColor');
+    expect(fgFills.length, 3);
+    expect(fgFills.every((c) => c == '@color/ic_launcher_foreground'), isTrue,
+        reason: '自适应前景颜色应引用 @color/ic_launcher_foreground');
+
+    final statFills = _attrValues(stat, 'android:fillColor');
+    expect(statFills.length, 3);
+    expect(statFills.every((c) => c == '#FFFFFFFF'), isTrue,
+        reason: '通知栏图标必须为纯白单色 alpha 图形：$statFills');
+    expect(stat.contains('gradient') || stat.contains('strokeColor'), isFalse);
+    expect(stat.contains('android:viewportWidth="24"'), isTrue);
+    expect(stat.contains('android:viewportHeight="24"'), isTrue);
+
+    final adaptive = File(
+            'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml')
+        .readAsStringSync();
+    expect(adaptive, contains('@drawable/ic_launcher_foreground'));
+    expect(adaptive, contains('<monochrome'));
+    expect(adaptive, contains('@color/ic_launcher_background'));
   });
 
   test('Linux 托盘/窗口图标来源指向 assets/app_icon.png', () {

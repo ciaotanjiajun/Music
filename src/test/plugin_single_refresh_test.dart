@@ -254,7 +254,9 @@ void main() {
     await tester.pump();
     await tester.pump();
     await tester.pump();
-    expect(find.text('还没有喜欢的歌曲'), findsOneWidget);
+    // 没有喜欢歌单时按新规则显示错误与重试，不再用普通歌单或空态冒充。
+    expect(find.textContaining('未找到我喜欢的歌单'), findsOneWidget);
+    expect(find.text('还没有喜欢的歌曲'), findsNothing);
     expect(find.byType(RefreshIndicator), findsOneWidget);
     final initialCalls = api.playlistCalls;
 
@@ -274,7 +276,9 @@ void main() {
 
     pending.complete(const []);
     await tester.pumpAndSettle();
-    expect(find.text('还没有喜欢的歌曲'), findsOneWidget);
+    // 下拉刷新同样报错：页面错误态 + 刷新失败提示，不退回空态。
+    expect(find.textContaining('未找到我喜欢的歌单'), findsWidgets);
+    expect(find.text('还没有喜欢的歌曲'), findsNothing);
     expect(find.byType(RefreshProgressIndicator), findsNothing);
     expect(tester.takeException(), isNull);
   });

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'source_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -14,10 +16,38 @@ import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
 import 'touch_feedback.dart';
 
-/// 「我喜欢的音乐」特殊歌单判定。
-/// 官方口径：这是系统自建的特殊歌单，归入「我喜欢」，不放进「创建的歌单」。
-bool _isLikedPlaylist(String name) =>
-    name.contains('喜欢的音乐') || name.endsWith('我喜欢');
+/// 平台喜欢歌单判定（统一口径）：
+/// - 酷狗：「我喜欢」/「我喜欢」；
+/// - 网易云：「我喜欢的音乐」「我喜欢的歌单」，以及带账号昵称前缀的
+///   「xxx喜欢的音乐」等以「喜欢的音乐」结尾的平台喜欢歌单。
+/// 这是系统自建的特殊歌单，只归入「我喜欢的」，绝不进入创建/收藏列表。
+bool _isLikedPlaylist(String name) {
+  final n = name.trim();
+  if (n.isEmpty) return false;
+  if (n == '我喜欢' || n == '我喜欢的音乐' || n == '我喜欢的歌单') return true;
+  return n.endsWith('喜欢的音乐') || n.endsWith('我喜欢的歌单');
+}
+
+/// 从用户歌单中找出平台喜欢歌单：优先 subscribed=false 的本人歌单，
+/// 避免误取别人收藏的同名歌单；若旧插件 DTO 把本人喜欢歌单误标为
+/// subscribed=true，则仍回退到匹配到的第一项，而不是丢掉喜欢歌单。
+Playlist? _findLikedPlaylist(List<Playlist> playlists) {
+  Playlist? first;
+  for (final p in playlists) {
+    if (!_isLikedPlaylist(p.name)) continue;
+    first ??= p;
+    if (!p.subscribed) return p;
+  }
+  return first;
+}
+
+/// 创建/收藏歌单无条件排除喜欢歌单，不能只依赖 subscribed 字段。
+List<Playlist> _filterRegularPlaylists(List<Playlist> playlists,
+        {required bool collected}) =>
+    playlists
+        .where((p) => !_isLikedPlaylist(p.name))
+        .where((p) => p.subscribed == collected)
+        .toList();
 
 /// “我的歌单”页（对齐官方）：我喜欢的 / 创建的歌单 / 收藏的歌单 / 我的收藏。
 /// 关注列表已移至账号信息页（个人主页体系），不再放在歌单区。
@@ -196,10 +226,8 @@ class _PlaylistTabState extends State<_PlaylistTab>
         final api = context.read<MusicSource>();
         try {
           final list = await api.userPlaylists(uid);
-          final filtered = list
-              .where((p) => p.subscribed == widget.collected)
-              .where((p) => widget.collected || !_isLikedPlaylist(p.name))
-              .toList();
+          final filtered = _filterRegularPlaylists(list,
+              collected: widget.collected);
           if (!mounted) return;
           setState(() {
             _playlists = filtered;
@@ -218,11 +246,7 @@ class _PlaylistTabState extends State<_PlaylistTab>
     });
     try {
       final list = await context.read<MusicSource>().userPlaylists(uid);
-      _playlists = list
-          .where((p) => p.subscribed == widget.collected)
-          // 「我喜欢的音乐」是系统特殊歌单，只出现在「我喜欢」，不进「创建的歌单」。
-          .where((p) => widget.collected || !_isLikedPlaylist(p.name))
-          .toList();
+      _playlists = _filterRegularPlaylists(list, collected: widget.collected);
     } catch (e) {
       _error = '歌单加载失败：$e';
     }
@@ -485,11 +509,82 @@ class _LikedTabState extends State<_LikedTab>
   bool _loading = true;
   String? _error;
   final _refreshGate = RefreshGate();
+  AuthController? _authBound;
+
+  /// 最小化测试环境可能不提供 LikedController，此时按未加载处理、直接展示已拉取歌曲。
+  LikedController? _maybeLiked({bool listen = false}) {
+    try {
+      return Provider.of<LikedController>(context, listen: listen);
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncLikedFromAuth();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final auth = context.read<AuthController>();
+    if (!identical(_authBound, auth)) {
+      _authBound?.removeListener(_onAuthChanged);
+      _authBound = auth;
+      auth.addListener(_onAuthChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    _authBound?.removeListener(_onAuthChanged);
+    _authBound = null;
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    _syncLikedFromAuth();
+  }
+
+  /// 登录、切账号加载当前来源集合；退出登录清掉对应来源缓存。
+  void _syncLikedFromAuth({bool force = false}) {
+    final auth = context.read<AuthController>();
+    final api = context.read<MusicSource>();
+    final liked = _maybeLiked();
+    if (liked == null) return;
+    final uid = auth.profile?.userId ?? 0;
+    if (auth.isLoggedIn && uid > 0) {
+      unawaited(liked.syncAccount(api.id, uid, force: force));
+    } else if (auth.initialized) {
+      liked.clearSource(api.id);
+    }
+  }
+
+  /// 用已拉到的喜欢歌曲列表回填当前来源的喜欢集合。
+  ///
+  /// 仅在集合未加载成功（或成功但为空，与已拉到歌曲矛盾）且无在途请求时回填；
+  /// 集合已成功加载时保持它作为红心状态来源，后续取消喜欢可即时从列表消失。
+  void _seedFromFetchedSongs(List<Song> songs, MusicSource api, int uid) {
+    final liked = _maybeLiked();
+    if (liked == null || uid <= 0) return;
+    final sid = api.id;
+    if (liked.loadingFor(sourceId: sid, uid: uid)) return;
+    // 独立喜欢集合接口已明确失败时不能用回填掩盖错误，保留错误供页面提示重试。
+    if (liked.errorFor(sourceId: sid, uid: uid) != null) return;
+    final loaded = liked.loadedFor(sourceId: sid, uid: uid);
+    final ids = liked.idsFor(sourceId: sid, uid: uid);
+    if (songs.isNotEmpty) {
+      if (!loaded || ids.isEmpty) {
+        liked.seed(uid, songs.map((s) => s.id), sourceId: sid);
+      }
+    } else if (!loaded) {
+      liked.seed(uid, const <int>[], sourceId: sid);
+    }
   }
 
   @override
@@ -500,19 +595,15 @@ class _LikedTabState extends State<_LikedTab>
     final uid = auth.profile?.userId ?? 0;
     final api = context.read<MusicSource>();
     final playlists = await api.userPlaylists(uid);
-    Playlist? liked;
-    for (final p in playlists) {
-      if (_isLikedPlaylist(p.name)) {
-        liked = p;
-        break;
-      }
+    // 统一使用喜欢歌单判定，优先 subscribed=false 的本人歌单；
+    // 找不到时必须报错重试，绝不回退取第一个普通歌单，也不显示空态。
+    final liked = _findLikedPlaylist(playlists);
+    if (liked == null) {
+      throw StateError('未找到我喜欢的歌单');
     }
-    liked ??= playlists.isEmpty ? null : playlists.first;
-    List<Song> songs = [];
-    if (liked != null) {
-      final detail = await api.playlistDetail(liked.id);
-      songs = detail.tracks;
-    }
+    final detail = await api.playlistDetail(liked.id);
+    List<Song> songs = detail.tracks;
+    // 歌单没带曲目时，按喜欢的曲目 id + 详情补全。
     if (songs.isEmpty) {
       final ids = await api.likedSongIds(uid);
       if (ids.isNotEmpty) songs = await api.songsDetail(ids);
@@ -521,14 +612,25 @@ class _LikedTabState extends State<_LikedTab>
   }
 
   Future<void> _onRefresh() => _refreshGate.run(() async {
+        final auth = context.read<AuthController>();
+        final uid = auth.profile?.userId ?? 0;
+        final api = context.read<MusicSource>();
+        final liked = _maybeLiked();
+        final likedFuture = (liked != null && uid > 0)
+            ? liked.load(uid, sourceId: api.id, force: true)
+            : Future<void>.value();
         try {
           final songs = await _fetchLikedSongs();
+          await likedFuture;
+          if (!mounted) return;
+          _seedFromFetchedSongs(songs, api, uid);
           if (!mounted) return;
           setState(() {
             _songs = songs;
             _error = null;
           });
         } catch (e) {
+          await likedFuture;
           if (mounted) showRefreshFailure(context, '刷新失败：$e');
         }
       });
@@ -542,33 +644,26 @@ class _LikedTabState extends State<_LikedTab>
     });
     try {
       final api = context.read<MusicSource>();
-      final playlists = await api.userPlaylists(uid);
-      // 找「我喜欢的音乐」特殊歌单：名字多为「xxx喜欢的音乐」，否则取首个歌单。
-      Playlist? liked;
-      for (final p in playlists) {
-        if (_isLikedPlaylist(p.name)) {
-          liked = p;
-          break;
-        }
-      }
-      liked ??= playlists.isEmpty ? null : playlists.first;
-      List<Song> songs = [];
-      if (liked != null) {
-        final detail = await api.playlistDetail(liked.id);
-        songs = detail.tracks;
-      }
-      // 歌单没带曲目时，按喜欢的曲目 id + 详情补全。
-      if (songs.isEmpty) {
-        final ids = await api.likedSongIds(uid);
-        if (ids.isNotEmpty) {
-          songs = await api.songsDetail(ids);
-        }
-      }
+      final songs = await _fetchLikedSongs();
+      if (mounted) _seedFromFetchedSongs(songs, api, uid);
       _songs = songs;
     } catch (e) {
-      _error = '加载失败：$e';
+      _error = e is StateError ? '$e' : '加载失败：$e';
     }
     if (mounted) setState(() => _loading = false);
+  }
+
+  /// 手动重试：同时重拉已拉取歌曲与当前来源喜欢集合。
+  Future<void> _retryAll() async {
+    final auth = context.read<AuthController>();
+    final api = context.read<MusicSource>();
+    final liked = _maybeLiked();
+    final uid = auth.profile?.userId ?? 0;
+    final futures = <Future<void>>[_load()];
+    if (liked != null && uid > 0) {
+      futures.add(liked.load(uid, sourceId: api.id, force: true));
+    }
+    await Future.wait(futures);
   }
 
   @override
@@ -589,16 +684,52 @@ class _LikedTabState extends State<_LikedTab>
           children: [
             Text(_error!),
             const SizedBox(height: 12),
-            FilledButton(onPressed: _load, child: const Text('重试')),
+            FilledButton(onPressed: _retryAll, child: const Text('重试')),
           ],
         ),
       );
     }
-    // 实时按喜欢状态过滤：取消喜欢后立即从列表消失，无需切换标签。
-    final likedCtl = context.watch<LikedController>();
-    final canWrite = context.read<MusicSource>().canWritePlaylists;
-    final songs = _songs.where((s) => likedCtl.isLiked(s.id)).toList();
+    final likedCtl = _maybeLiked(listen: true);
+    final api = context.read<MusicSource>();
+    final auth = context.read<AuthController>();
+    final sourceId = api.id;
+    final uid = auth.profile?.userId ?? 0;
+    final canWrite = api.canWritePlaylists;
+    final collectionLoaded = likedCtl?.loadedFor(
+            sourceId: sourceId, uid: uid) ??
+        false;
+    final collectionError = likedCtl?.errorFor(sourceId: sourceId, uid: uid);
+    // 仅当前来源集合已加载成功才按集合过滤；未加载或加载失败时直接展示已拉到的
+    // 歌曲，绝不能把成功拉到的列表过滤成空。取消喜欢后集合即时更新，列表随即隐藏。
+    final songs = collectionLoaded
+        ? _songs
+            .where((s) => likedCtl!
+                .isLiked(s.id, sourceId: sourceId, uid: uid))
+            .toList()
+        : List<Song>.of(_songs);
     if (songs.isEmpty) {
+      if (collectionError != null) {
+        return RefreshableStateView(
+          refreshKey: const ValueKey('playlists-liked-refresh'),
+          onRefresh: _onRefresh,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('喜欢歌曲加载失败'),
+              const SizedBox(height: 6),
+              Text(
+                collectionError,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _retryAll, child: const Text('重试')),
+            ],
+          ),
+        );
+      }
       return RefreshableStateView(
         refreshKey: const ValueKey('playlists-liked-refresh'),
         onRefresh: _onRefresh,
@@ -612,6 +743,24 @@ class _LikedTabState extends State<_LikedTab>
           notification.metrics.axis == Axis.vertical,
       child: Column(
         children: [
+          if (collectionError != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '喜欢状态同步失败，当前展示已拉取的歌曲',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+                  TextButton(
+                      onPressed: _retryAll, child: const Text('重试')),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Row(
