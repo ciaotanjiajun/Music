@@ -42,6 +42,20 @@ class PluginEntry {
   /// 仅供「一键检查更新」汇总区分「已是最新」与「检查失败」，首次检查前为 false。
   bool updateCheckFailed = false;
 
+  /// 最近一次检查 / 自动更新的时间与结果，供插件卡提示与详情弹窗查看。
+  DateTime? lastUpdateCheckAt;
+  String? lastUpdateError;
+  String? lastUpdateResult;
+
+  /// 已安装版本号的日期是否晚于当前版本日期（历史错误未来版本，不能自动降级）。
+  bool get isFutureVersion =>
+      pluginVersionHasFutureDate(manifest.version, AppVersion.date);
+
+  /// 未来版本提示文案；不是未来版本返回 null。
+  String? get futureVersionHint => isFutureVersion
+      ? '已安装未来版本 | 请手动卸载后重装 ${AppVersion.date}.x'
+      : null;
+
   String get id => manifest.id;
 
   bool get enabled =>
@@ -309,6 +323,36 @@ class PluginHost {
       StreamController<List<PluginEntry>>.broadcast();
   final List<PluginEntry> _order = [];
 
+  /// 自动同步（启动后 / 回到前台）的最小间隔。
+  static const Duration autoSyncInterval = Duration(hours: 1);
+
+  DateTime? _lastAutoSyncAt;
+  DateTime Function() _autoSyncNow = DateTime.now;
+  Future<bool>? _autoSyncInFlight;
+  Future<PluginUpdateResult> Function(PluginEntry)? _debugAutoUpdateRunner;
+
+  /// 最近一次自动同步开始时间（含启动同步、前台恢复节流检查）。
+  DateTime? get lastAutoSyncAt => _lastAutoSyncAt;
+
+  /// 测试用：替换自动更新执行器，避免真实网络与磁盘安装。
+  void debugSetAutoUpdateRunnerForTest(
+      Future<PluginUpdateResult> Function(PluginEntry)? runner) {
+    _debugAutoUpdateRunner = runner;
+  }
+
+  /// 测试用：注入自动同步时钟。
+  void debugSetAutoSyncNowForTest(DateTime Function()? now) {
+    _autoSyncNow = now ?? DateTime.now;
+  }
+
+  /// 测试用：清空自动同步节流状态与测试执行器。
+  void debugResetAutoSyncForTest({DateTime? lastSyncAt}) {
+    _lastAutoSyncAt = lastSyncAt;
+    _autoSyncInFlight = null;
+    _debugAutoUpdateRunner = null;
+    _autoSyncNow = DateTime.now;
+  }
+
   Stream<List<PluginEntry>> get changes => _changes.stream;
 
   List<PluginEntry> get entries => List.unmodifiable(_order);
@@ -405,6 +449,12 @@ class PluginHost {
           entry = old;
         } else {
           entry = PluginEntry(manifest.copyWith(dir: sub));
+          if (old != null && old.manifest.version == manifest.version) {
+            entry.lastUpdateCheckAt = old.lastUpdateCheckAt;
+            entry.lastUpdateError = old.lastUpdateError;
+            entry.lastUpdateResult = old.lastUpdateResult;
+            entry.updateCheckFailed = old.updateCheckFailed;
+          }
         }
         _entries[manifest.id] = entry;
         _order.add(entry);
@@ -501,12 +551,16 @@ class PluginHost {
   }
 
   /// 切换插件卡片上的「自动更新」开关（持久化到 `plugin.<id>.auto_update`）。
-  /// 只影响启动时的自动同步；手动「一键检查更新」不受此开关限制。
-  Future<void> setAutoUpdate(PluginEntry entry, bool value) async {
+  ///
+  /// 关闭只影响后续启动 / 前台同步；手动「一键检查更新」不受此开关限制。
+  /// 打开后立即按当前更新渠道检查并安装该插件更新，返回本次结果供页面提示。
+  Future<PluginUpdateResult?> setAutoUpdate(PluginEntry entry, bool value) async {
     await ProfileStore.instance
         .setBool('plugin.${entry.id}.auto_update', value);
-    _log('插件 ${entry.id} 自动更新：${value ? '开启' : '关闭'}');
+    _log('插件 ${entry.id} 自动更新：${value ? '开启并立即检查' : '关闭'}');
     _emit();
+    if (!value) return null;
+    return autoUpdatePlugin(entry);
   }
 
   /// 卸载插件：停运行时 → 删插件目录 → 从登记表移除。
@@ -871,56 +925,97 @@ class PluginHost {
   /// - JS 插件：拉取 `updateUrl` 返回的脚本，按 `@version` 比较；
   /// - 历史 exe 插件：按 GitHub Release tag 筛选。
   ///
-  /// 返回远端最新版本；没有更新或检查失败返回 null。
-  /// 是否失败记在 [PluginEntry.updateCheckFailed] 上供批量检查汇总区分。
+  /// 返回远端最新版本；没有更新、未来版本或检查失败返回 null。
+  /// 是否失败记在 [PluginEntry.updateCheckFailed] 上供批量检查汇总区分，
+  /// 具体失败原因记在 [PluginEntry.lastUpdateError] 供卡片提示与详情查看。
+  /// 测试版渠道官方插件检查失败时不会静默回退到旧稳定版地址。
   Future<String?> checkUpdate(PluginEntry entry) async {
     final m = entry.manifest;
     entry.updateCheckFailed = false;
-    if (!m.canUpdate) return null;
+    entry.lastUpdateError = null;
+    entry.lastUpdateResult = null;
+
+    final futureHint = entry.futureVersionHint;
+    if (futureHint != null) {
+      entry.availableUpdate = null;
+      entry.availableScript = null;
+      entry.availableRelease = null;
+      entry.lastUpdateError = futureHint;
+      _log('跳过更新检查 ${m.id}: $futureHint');
+      _emit();
+      return null;
+    }
+
+    if (!m.canUpdate) {
+      _emit();
+      return null;
+    }
     if (m.isScript) {
       // 官方插件始终以宿主内的独立插件仓库地址为准：旧版插件脚本里的
       // updateUrl 可能还指向主程序仓库，避免更新通道跟着旧清单走死。
       // 测试版渠道按 Release 列表挑（含 Pre-release）；稳定版仍走 latest 正式版。
       final official = officialPluginFor(m.id);
-      var url =
-          official != null ? official.stableUrl : (m.updateUrl ?? '').trim();
-      if (official != null && AppSettings.instance.isBetaUpdateChannel) {
-        try {
-          final latest = await _latestOfficialRelease(official);
-          if (latest != null) url = latest.assetUrl;
-        } catch (e) {
-          _log('检查更新失败 ${m.id}: $e');
-          entry.updateCheckFailed = true;
-          return null;
+      String url;
+      if (official != null) {
+        if (AppSettings.instance.isBetaUpdateChannel) {
+          final PluginRelease? latest;
+          try {
+            latest = await _latestOfficialRelease(official);
+          } catch (e) {
+            final msg = _describeUpdateError(e);
+            _log('检查更新失败 ${m.id}: $msg');
+            entry.updateCheckFailed = true;
+            entry.lastUpdateError = msg;
+            _emit();
+            return null;
+          }
+          if (latest == null) {
+            // 测试版列表成功但没有可用发布：不静默回退旧稳定版，直接视为无更新。
+            entry.availableUpdate = null;
+            entry.availableScript = null;
+            entry.lastUpdateResult = '已是最新版本';
+            _emit();
+            return null;
+          }
+          url = latest.assetUrl;
+        } else {
+          url = official.stableUrl;
         }
+      } else {
+        url = (m.updateUrl ?? '').trim();
       }
       if (url.isEmpty) return null;
       try {
         final text = await _fetchScriptText(url);
         final remote = PluginManifest.parseScript(text, fileName: 'plugin.js');
         if (remote == null) {
-          _log('检查更新失败 ${m.id}: 远端不是有效插件脚本');
-          entry.updateCheckFailed = true;
-          return null;
+          throw StateError('远端不是有效插件脚本');
         }
         if (comparePluginVersions(remote.version, m.version) > 0) {
           entry.availableUpdate = remote.version;
           entry.availableScript = text;
+          entry.lastUpdateResult = '发现新版本 ${remote.version}';
         } else {
           entry.availableUpdate = null;
           entry.availableScript = null;
+          entry.lastUpdateResult = '已是最新版本';
         }
         _emit();
         return entry.availableUpdate;
       } catch (e) {
-        _log('检查更新失败 ${m.id}: $e');
+        final msg = _describeUpdateError(e);
+        _log('检查更新失败 ${m.id}: $msg');
         entry.updateCheckFailed = true;
+        entry.lastUpdateError = msg;
+        _emit();
         return null;
       }
     }
     final list = await _fetchReleases(m.updateRepo!);
     if (list == null) {
       entry.updateCheckFailed = true;
+      entry.lastUpdateError = 'GitHub API 请求失败';
+      _emit();
       return null;
     }
     final releases = pluginReleasesFromJson(
@@ -932,47 +1027,156 @@ class PluginHost {
     final pick = pickPluginUpdate(releases, m.version);
     entry.availableRelease = pick;
     entry.availableUpdate = pick?.version;
+    entry.lastUpdateResult =
+        pick == null ? '已是最新版本' : '发现新版本 ${pick.version}';
     _emit();
     return pick?.version;
   }
 
-  /// 启动后静默同步全部已安装的官方插件：先按节流刷新远程官方目录，再按当前
-  /// 更新渠道（稳定版只看正式发布，测试版含 Pre-release）逐个检查并安装新版，
-  /// 避免主程序已更新而插件仍停在旧版。未安装、无更新或网络失败都静默跳过；
-  /// 关闭了「自动更新」的插件同样跳过（只能手动「一键检查更新」后更新）。
+  /// 自动更新单个插件：立即按当前更新渠道检查、下载并安装。
+  ///
+  /// 已安装未来日期版本不自动降级，返回提示让用户手动卸载重装；
+  /// 检查失败、下载失败或校验失败都会记录最近失败原因，不抛出到调用方。
+  Future<PluginUpdateResult> autoUpdatePlugin(PluginEntry entry) async {
+    final runner = _debugAutoUpdateRunner;
+    if (runner != null) {
+      final result = await runner(entry);
+      entry.lastUpdateCheckAt = _autoSyncNow();
+      if (result.failed) {
+        entry.lastUpdateError = result.error ?? result.message;
+        entry.lastUpdateResult = null;
+      } else {
+        entry.lastUpdateError = null;
+        entry.lastUpdateResult = result.message;
+      }
+      _emit();
+      return result;
+    }
+
+    entry.lastUpdateCheckAt = _autoSyncNow();
+    final futureHint = entry.futureVersionHint;
+    if (futureHint != null) {
+      entry.lastUpdateError = futureHint;
+      entry.lastUpdateResult = null;
+      _log('跳过自动更新 ${entry.id}: $futureHint');
+      _emit();
+      return PluginUpdateResult.blocked(futureHint);
+    }
+    if (!entry.manifest.canUpdate) {
+      const msg = '该插件没有在线更新地址';
+      entry.lastUpdateError = msg;
+      entry.lastUpdateResult = null;
+      _emit();
+      return PluginUpdateResult.failed(msg);
+    }
+    try {
+      final remote = await checkUpdate(entry);
+      if (entry.updateCheckFailed || entry.lastUpdateError != null) {
+        final err = entry.lastUpdateError ?? '检查更新失败';
+        entry.lastUpdateResult = null;
+        _emit();
+        return PluginUpdateResult.failed(err);
+      }
+      if (remote == null) {
+        entry.lastUpdateError = null;
+        entry.lastUpdateResult = '已是最新版本';
+        _emit();
+        return PluginUpdateResult.upToDate();
+      }
+      final updated = await updatePlugin(entry);
+      if (updated == null) {
+        final err = entry.lastUpdateError ?? '更新包下载或校验失败，已保持原版';
+        entry.lastUpdateError = err;
+        entry.lastUpdateResult = null;
+        _emit();
+        return PluginUpdateResult.failed(err);
+      }
+      final version = updated.manifest.version;
+      final checkedAt = _autoSyncNow();
+      updated.lastUpdateCheckAt = checkedAt;
+      updated.lastUpdateError = null;
+      updated.lastUpdateResult = '已更新到 $version';
+      entry.lastUpdateCheckAt = checkedAt;
+      entry.lastUpdateError = null;
+      entry.lastUpdateResult = '已更新到 $version';
+      _emit();
+      return PluginUpdateResult.updated(version);
+    } catch (e) {
+      final msg = _describeUpdateError(e);
+      entry.lastUpdateError = msg;
+      entry.lastUpdateResult = null;
+      _log('自动更新失败 ${entry.id}: $msg');
+      _emit();
+      return PluginUpdateResult.failed(msg);
+    }
+  }
+
+  String _describeUpdateError(Object e) {
+    var text = e.toString().trim();
+    for (final prefix in const ['Bad state: ', 'Exception: ']) {
+      if (text.startsWith(prefix)) text = text.substring(prefix.length).trim();
+    }
+    return text.isEmpty ? '未知错误' : text;
+  }
+
+  /// 插件宿主 ready 后立即静默执行一次自动同步（不等待固定 10 秒）。
+  Future<void> onPluginsReady() async {
+    await syncOfficialPlugin(force: true);
+  }
+
+  /// 自动同步全部已安装且可在线更新的插件：先按节流刷新远程官方目录，
+  /// 再按当前更新渠道（稳定版只看正式发布，测试版含 Pre-release）逐个检查并安装新版。
+  ///
+  /// 默认受 [autoSyncInterval] 节流（应用从后台回到前台时调用）；启动同步与
+  /// 手动触发可传 [force] 跳过节流。并发调用复用同一个进行中的 Future 防重入。
+  /// 关闭了「自动更新」的插件跳过；失败原因记录在各自条目的最近状态中。
   /// 至少成功同步一个返回 true。
-  Future<bool> syncOfficialPlugin() async {
+  Future<bool> syncOfficialPlugin({bool force = false}) {
+    final inflight = _autoSyncInFlight;
+    if (inflight != null) return inflight;
+    final now = _autoSyncNow();
+    if (!force) {
+      final last = _lastAutoSyncAt;
+      if (last != null && now.difference(last) < autoSyncInterval) {
+        _log('自动同步跳过：距上次检查不足 ${autoSyncInterval.inHours} 小时');
+        return Future<bool>.value(false);
+      }
+    }
+    final future = _runAutoSync(now).whenComplete(() {
+      _autoSyncInFlight = null;
+    });
+    _autoSyncInFlight = future;
+    return future;
+  }
+
+  Future<bool> _runAutoSync(DateTime now) async {
+    _lastAutoSyncAt = now;
     await refreshOfficialCatalog();
     var anyUpdated = false;
-    for (final official in officialPlugins) {
-      PluginEntry? entry;
-      for (final e in _order) {
-        if (e.id == official.id) {
-          entry = e;
-          break;
-        }
-      }
-      if (entry == null ||
-          !entry.manifest.isScript ||
-          !entry.manifest.canUpdate) {
-        continue;
-      }
+    for (final entry in List<PluginEntry>.from(_order)) {
+      final m = entry.manifest;
+      if (!m.isScript || !m.canUpdate) continue;
       if (!entry.autoUpdate) {
-        _log('官方插件 ${official.id} 已关闭自动更新，启动同步跳过');
+        _log('插件 ${entry.id} 已关闭自动更新，自动同步跳过');
         continue;
       }
-      final before = entry.manifest.version;
+      final before = m.version;
       try {
-        final remote = await checkUpdate(entry);
-        if (remote == null) continue;
-        final updated = await updatePlugin(entry);
-        if (updated == null) continue;
-        anyUpdated = true;
-        _log('官方插件 ${official.id} 已自动同步 $before -> '
-            '${updated.manifest.version} · 渠道 '
-            '${AppSettings.instance.updateChannel}');
+        final result = await autoUpdatePlugin(entry);
+        if (result.action == PluginUpdateAction.updated) {
+          anyUpdated = true;
+          _log('插件 ${entry.id} 已自动同步 $before -> ${result.version} · 渠道 '
+              '${AppSettings.instance.updateChannel}');
+        } else if (result.failed) {
+          _log('插件 ${entry.id} 自动同步失败：${result.message}');
+        }
       } catch (e) {
-        _log('官方插件 ${official.id} 自动同步失败：$e');
+        final msg = _describeUpdateError(e);
+        entry.lastUpdateCheckAt = now;
+        entry.lastUpdateError = msg;
+        entry.lastUpdateResult = null;
+        _log('插件 ${entry.id} 自动同步失败：$msg');
+        _emit();
       }
     }
     return anyUpdated;

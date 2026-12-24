@@ -578,7 +578,7 @@ class _SourceMenuRow extends StatelessWidget {
   }
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   static const _localKey = 'local';
   static const _settingsKey = 'settings';
   static const _pluginPrefix = 'plugin:';
@@ -874,10 +874,11 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    // 启动后延迟静默检查一次；失败不打扰用户。
+    WidgetsBinding.instance.addObserver(this);
+    // 启动后延迟静默检查一次主程序更新；失败不打扰用户。
+    // 插件自动同步改为插件宿主 ready 后立即执行（见 main.dart），不再等这 10 秒。
     _updateTimer = Timer(const Duration(seconds: 10), () {
       unawaited(_silentUpdateCheck());
-      unawaited(_silentPluginSync());
     });
     // 插件启停/安装/卸载时立即重算主导航；每个插件一个入口。
     _pluginSub = PluginHost.instance.changes.listen((_) {
@@ -901,6 +902,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pluginSub?.cancel();
     _updateTimer?.cancel();
     _page.dispose();
@@ -915,10 +917,16 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  /// 启动时静默同步官方插件：测试版渠道能收到官方插件的 Pre-release，
-  /// 稳定版只收正式发布；关闭了「自动更新」的插件在宿主侧跳过；
-  /// 失败完全静默，不打断当前使用。
-  Future<void> _silentPluginSync() async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_resumePluginSync());
+    }
+  }
+
+  /// 应用从后台回到前台时检查插件自动更新：宿主侧按 1 小时间隔节流，
+  /// 距离上次检查超过 1 小时才会真正请求；失败原因记录在插件条目上。
+  Future<void> _resumePluginSync() async {
     try {
       await PluginHost.instance.syncOfficialPlugin();
     } catch (_) {}

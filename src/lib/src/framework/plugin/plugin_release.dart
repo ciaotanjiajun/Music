@@ -194,6 +194,32 @@ PluginRelease? pickPluginUpdate(
   return best;
 }
 
+/// 判断插件版本号前三段日期是否晚于 [today]（`YYYY.MM.DD`）。
+///
+/// 旧版本号曾错误使用未来日期（如 `2026.12.25`、`2026.12.26`、`2026.12.27`），
+/// 这类已安装版本不能靠版本比较自动降级，需要提示用户手动卸载重装修正后的版本。
+bool pluginVersionHasFutureDate(String version, String today) {
+  List<int>? dateParts(String raw) {
+    final parts = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split(RegExp(r'[.\-+_]'));
+    if (parts.length < 3) return null;
+    final out = <int>[];
+    for (var i = 0; i < 3; i++) {
+      final m = RegExp(r'^\d+$').firstMatch(parts[i]);
+      if (m == null) return null;
+      out.add(int.parse(parts[i]));
+    }
+    if (out[1] < 1 || out[1] > 12 || out[2] < 1 || out[2] > 31) return null;
+    return out;
+  }
+
+  final v = dateParts(version);
+  final t = dateParts(today);
+  if (v == null || t == null) return false;
+  final vDate = v[0] * 10000 + v[1] * 100 + v[2];
+  final tDate = t[0] * 10000 + t[1] * 100 + t[2];
+  return vDate > tDate;
+}
+
 /// 版本比较：按 `.` `-` `+` `_` 拆段，取每段开头的数字，不足 4 段补 0。
 ///
 /// 返回 >0 表示 [a] 更新；<=0 表示不是。与主程序 CalVer 的比较口径一致。

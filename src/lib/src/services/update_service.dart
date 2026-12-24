@@ -17,6 +17,21 @@ class UpdateException implements Exception {
   String toString() => message;
 }
 
+/// 更新资产对应的平台分支。
+enum UpdatePlatform { android, windows, linux, other }
+
+/// Linux deb 安装分支的结果。
+enum LinuxDebInstallOutcome {
+  /// 系统包管理器返回成功，更新已安装。
+  installed,
+
+  /// 无法自动安装，已用 xdg-open 打开 deb 或所在目录，等待用户手动确认。
+  manualOpened,
+
+  /// xdg-open 也不可用，界面需提示用户手动打开下载文件。
+  manualPath,
+}
+
 /// GitHub Release 里的一个附件。
 class UpdateAsset {
   const UpdateAsset(
@@ -57,8 +72,9 @@ class UpdateInfo {
   /// 静默安装包（Inno Setup，支持 /SILENT /CLOSEAPPLICATIONS）。
   UpdateAsset? get setup => _pick('music-setup');
 
-  /// 便携包，安装包缺失时的退路。
-  UpdateAsset? get portable => _pick('music-win64');
+  /// 便携包，安装包缺失时的退路；兼容旧版 music-win64 命名。
+  UpdateAsset? get portable =>
+      _pick('music-portable') ?? _pick('music-win64');
 
   /// Android 安装包（arm64 APK）。
   UpdateAsset? get androidApk {
@@ -69,8 +85,43 @@ class UpdateInfo {
     return null;
   }
 
+  /// Linux 安装包（amd64 deb）。匹配新命名 `Music-Linux-<版本>-amd64.deb`，
+/// 并兼容旧的小写 `music-linux-<版本>-amd64.deb`；不会把 Linux 便携
+/// tar.gz 误选为应用内更新包。
+  UpdateAsset? get linuxDeb {
+    for (final a in assets) {
+      final n = a.name.toLowerCase();
+      if (n.startsWith('music-linux') && n.endsWith('-amd64.deb')) return a;
+    }
+    return null;
+  }
+
   /// 校验用的 SHA256SUMS.txt。
   UpdateAsset? get sums => _pick('sha256sums');
+
+  /// 按平台明确选择更新资产，Linux 永远不会选到 Windows exe/zip。
+  UpdateAsset? assetFor(UpdatePlatform platform) {
+    switch (platform) {
+      case UpdatePlatform.android:
+        return androidApk;
+      case UpdatePlatform.linux:
+        return linuxDeb;
+      case UpdatePlatform.windows:
+        return setup ?? portable;
+      case UpdatePlatform.other:
+        return null;
+    }
+  }
+
+  /// 当前运行平台对应的更新资产。
+  UpdateAsset? get currentAsset => assetFor(UpdateInfo.currentPlatform);
+
+  static UpdatePlatform get currentPlatform {
+    if (Platform.isAndroid) return UpdatePlatform.android;
+    if (Platform.isLinux) return UpdatePlatform.linux;
+    if (Platform.isWindows) return UpdatePlatform.windows;
+    return UpdatePlatform.other;
+  }
 
   UpdateAsset? _pick(String prefix) {
     final p = prefix.toLowerCase();
@@ -110,7 +161,9 @@ class UpdateService {
   Future<UpdateInfo?> fetchLatest({
     String channel = 'stable',
     Duration timeout = const Duration(seconds: 8),
+    UpdatePlatform? platform,
   }) async {
+    final target = platform ?? UpdateInfo.currentPlatform;
     final client = http.Client();
     try {
       final resp = await client.get(
@@ -135,29 +188,11 @@ class UpdateService {
       final rawList = jsonDecode(utf8.decode(resp.bodyBytes));
       final list = rawList is List ? rawList : const <dynamic>[];
       // 按当前平台筛选出带对应安装包的发布：同一仓库可能先发 Android-only 版本，
-      // Windows 客户端不应被提示去下载一个没有桌面安装包的版本，反之亦然。
-      final compatible = list.where((e) {
-        if (e is! Map) return false;
-        final assets = e['assets'];
-        if (assets is! List) return false;
-        bool has(String prefix, String suffix) => assets.any((a) {
-              if (a is! Map) return false;
-              final name = ((a['name'] ?? '') as String).toLowerCase();
-              return name.startsWith(prefix) && name.endsWith(suffix);
-            });
-        if (Platform.isAndroid) return has('music-android', '.apk');
-        if (Platform.isWindows) {
-          return has('music-setup', '.exe') || has('music-win64', '.zip');
-        }
-        // Linux / macOS 暂无发布资产：不把其它平台的安装包当成更新，避免误报新版本。
-        return false;
-      }).toList();
-      // **续81**：不取第一条，扫描全部并按版本号取最大——GitHub 列表在两位数
-      // 构建号（.10 vs .9）下不按版本排序，取第一条会漏掉真正最新版。
-      // **续96**：双通道口径——正式版只认 `vYYYY.MM.DD`（非 prerelease）；
-      // 测试版渠道额外认 `vYYYY.MM.DD.N`（GitHub 上标 prerelease 的预发布通道，N = 当天第 N 版）。
-      final map = app_release.pickLatestAppRelease(
-        compatible,
+      // 其它平台客户端不应被提示去下载一个没有自身安装包的版本。
+      // 平台判定抽到 [pickLatestReleaseForPlatform]，便于纯 Dart 测试三平台与双渠道。
+      final map = pickLatestReleaseForPlatform(
+        list,
+        target,
         includeDebug: channel == 'beta',
       );
       if (map == null) {
@@ -198,6 +233,53 @@ class UpdateService {
     } finally {
       client.close();
     }
+  }
+
+  /// 判断一条 Release 是否包含 [platform] 可用的资产。
+  ///
+  /// Linux 只认 `Music-Linux-<版本>-amd64.deb`（兼容旧小写 `music-linux-...-amd64.deb`），
+  /// 不把 Linux 便携 tar.gz 或其它 `.deb` 当作应用内更新包；
+  /// Windows 认 `Music-Setup` exe 或 `Music-Portable` zip（兼容旧 `music-win64` zip）；
+  /// Android 认 `Music-Android*.apk`。其它平台不匹配任何资产。
+  static bool releaseHasPlatformAsset(dynamic release, UpdatePlatform platform) {
+    if (release is! Map) return false;
+    final assets = release['assets'];
+    if (assets is! List) return false;
+    bool has(String prefix, String suffix) => assets.any((a) {
+          if (a is! Map) return false;
+          final name = ((a['name'] ?? '') as String).toLowerCase();
+          return name.startsWith(prefix) && name.endsWith(suffix);
+        });
+    switch (platform) {
+      case UpdatePlatform.android:
+        return has('music-android', '.apk');
+      case UpdatePlatform.windows:
+        return has('music-setup', '.exe') ||
+            has('music-portable', '.zip') ||
+            has('music-win64', '.zip');
+      case UpdatePlatform.linux:
+        return has('music-linux', '-amd64.deb');
+      case UpdatePlatform.other:
+        return false;
+    }
+  }
+
+  /// 从 GitHub `/releases` 原始列表里选出当前 [platform] 可用的最高版本。
+  ///
+  /// 先按平台资产过滤，再交给 [app_release.pickLatestAppRelease] 处理
+  /// 正式版 / 测试版双渠道（[includeDebug] 为 true 时接收 Pre-release）。
+  static Map<String, dynamic>? pickLatestReleaseForPlatform(
+    List<dynamic> rawList,
+    UpdatePlatform platform, {
+    bool includeDebug = false,
+  }) {
+    final compatible = rawList
+        .where((e) => releaseHasPlatformAsset(e, platform))
+        .toList();
+    return app_release.pickLatestAppRelease(
+      compatible,
+      includeDebug: includeDebug,
+    );
   }
 
   /// `v2026.12.13.3` → `2026.12.13.3`（实现见纯 Dart 的 [app_release]）。
@@ -314,6 +396,69 @@ class UpdateService {
     ProcessStartMode mode = ProcessStartMode.detached,
   }) {
     return Process.start(setup.path, args, mode: mode);
+  }
+
+  /// Linux 安装分支：优先用系统包管理器安装已校验的 deb。
+  ///
+  /// 依次尝试 `pkexec apt-get/apt install -y <deb>`、`pkexec dpkg -i <deb>`；
+  /// 没有 pkexec、缺少包管理器或安装失败时，用 `xdg-open` 打开 deb 或所在目录，
+  /// 提示用户手动确认安装。不会调用 Windows 的 Inno 参数 / explorer.exe，
+  /// 也不会让应用退出。
+  Future<LinuxDebInstallOutcome> installLinuxDeb(File deb) async {
+    final pkexec = _which('pkexec');
+    if (pkexec != null) {
+      final apt = _which('apt-get') ?? _which('apt');
+      final dpkg = _which('dpkg');
+      List<String>? args;
+      if (apt != null) {
+        args = [apt, 'install', '-y', deb.path];
+      } else if (dpkg != null) {
+        args = [dpkg, '-i', deb.path];
+      }
+      if (args != null) {
+        try {
+          final result = await Process.run(pkexec, args);
+          if (result.exitCode == 0) {
+            return LinuxDebInstallOutcome.installed;
+          }
+        } catch (_) {
+          // 包管理器失败或用户取消授权：继续走手动安装提示。
+        }
+      }
+    }
+    if (await _openWithXdg(deb.path)) {
+      return LinuxDebInstallOutcome.manualOpened;
+    }
+    if (await _openWithXdg(deb.parent.path)) {
+      return LinuxDebInstallOutcome.manualOpened;
+    }
+    return LinuxDebInstallOutcome.manualPath;
+  }
+
+  Future<bool> _openWithXdg(String target) async {
+    final xdg = _which('xdg-open');
+    if (xdg == null) return false;
+    try {
+      await Process.start(xdg, [target], mode: ProcessStartMode.detached);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String? _which(String name) {
+    if (name.contains('/')) return File(name).existsSync() ? name : null;
+    final path = Platform.environment['PATH'] ?? '';
+    for (final part in path.split(':')) {
+      if (part.isEmpty) continue;
+      final candidate = _join(part, name);
+      if (File(candidate).existsSync()) return candidate;
+    }
+    for (final fallback in ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin']) {
+      final candidate = _join(fallback, name);
+      if (File(candidate).existsSync()) return candidate;
+    }
+    return null;
   }
 
   static String _join(String a, String b) => a.endsWith(r'\') || a.endsWith('/')
