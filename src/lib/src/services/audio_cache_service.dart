@@ -18,6 +18,7 @@ import '../library/encrypted_audio.dart';
 import '../library/local_track.dart' show fnv1a;
 import '../models/models.dart';
 import 'app_settings.dart';
+import 'network_router.dart';
 import 'profile_store.dart';
 
 class AudioCacheHit {
@@ -110,20 +111,17 @@ class AudioCacheService extends ChangeNotifier {
   String get decodedCacheDir =>
       '${ProfileStore.instance.rootPath}${Platform.pathSeparator}cache${Platform.pathSeparator}decoded';
 
-  String get _indexPath =>
-      '$cacheDir${Platform.pathSeparator}index.json';
+  String get _indexPath => '$cacheDir${Platform.pathSeparator}index.json';
 
   bool get enabled => AppSettings.instance.audioCacheEnabled;
   int get limitBytes => AppSettings.instance.audioCacheLimitMb * 1024 * 1024;
   int get limitMb => AppSettings.instance.audioCacheLimitMb;
   int get count => _entries.length;
   int get activeDownloads => _inflight.length;
-  int get totalBytes =>
-      _entries.values.fold<int>(0, (sum, e) => sum + e.size);
+  int get totalBytes => _entries.values.fold<int>(0, (sum, e) => sum + e.size);
   bool get loaded => _loaded;
 
-  static String keyFor(Song song, int br) =>
-      '${song.sourceId}|${song.id}|$br';
+  static String keyFor(Song song, int br) => '${song.sourceId}|${song.id}|$br';
 
   Future<void> init() async {
     if (_loaded) return;
@@ -208,7 +206,8 @@ class AudioCacheService extends ChangeNotifier {
     if (_entries.containsKey(key)) return;
     if (_inflight.contains(key)) return;
     if (_queue.any((j) => j.key == key)) return;
-    _queue.add(_CacheJob(key, song, br, url, Map<String, String>.from(headers)));
+    _queue
+        .add(_CacheJob(key, song, br, url, Map<String, String>.from(headers)));
     _pump();
   }
 
@@ -231,6 +230,7 @@ class AudioCacheService extends ChangeNotifier {
 
   Future<void> _runJob(_CacheJob job) async {
     final gen = _generation;
+    await NetworkRouter.instance.ensureDetected();
     final dir = Directory(cacheDir);
     try {
       if (!await dir.exists()) await dir.create(recursive: true);
@@ -242,7 +242,13 @@ class AudioCacheService extends ChangeNotifier {
     HttpClient? client;
     IOSink? sink;
     try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      client = NetworkRouter.instance.createHttpClient(
+        NetworkRouter.instance.purposeForSource(
+          job.song.sourceId,
+          url: Uri.tryParse(job.url),
+        ),
+        sourceId: job.song.sourceId,
+      )..connectionTimeout = const Duration(seconds: 10);
       if (gen == _generation) _clients[job.key] = client;
       final uri = Uri.tryParse(job.url.trim());
       if (uri == null) throw const FormatException('缓存地址无效');
@@ -493,7 +499,8 @@ class AudioCacheService extends ChangeNotifier {
       try {
         final dir = Directory(cacheDir);
         if (!await dir.exists()) await dir.create(recursive: true);
-        final tmp = File('$_indexPath.${DateTime.now().microsecondsSinceEpoch}.part');
+        final tmp =
+            File('$_indexPath.${DateTime.now().microsecondsSinceEpoch}.part');
         await tmp.writeAsString(payload, flush: true);
         try {
           await tmp.rename(_indexPath);

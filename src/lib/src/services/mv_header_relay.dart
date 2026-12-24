@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'network_router.dart';
+
 /// 本机回环转发：给无法自定义请求头的系统播放器 / 浏览器补上 MV 请求头。
 ///
 /// 背景：B 站等视频 CDN 要求请求同时带 `Referer`（视频页地址）与 `User-Agent`，
@@ -23,8 +25,6 @@ class MvHeaderRelay {
   Future<HttpServer>? _starting;
   final Map<String, _RelayTarget> _targets = <String, _RelayTarget>{};
   final Random _rand = Random.secure();
-  final HttpClient _client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 15);
 
   /// 登记一个带请求头的视频地址，返回可交给系统播放器的本机地址；失败返回 null。
   Future<String?> wrap(String url, Map<String, String> headers) async {
@@ -94,6 +94,7 @@ class MvHeaderRelay {
 
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
+    HttpClient? client;
     HttpClientResponse? up;
     try {
       final seg = req.uri.pathSegments;
@@ -115,7 +116,11 @@ class MvHeaderRelay {
         await res.close();
         return;
       }
-      final upReq = await _client.openUrl(method, Uri.parse(target.url));
+      await NetworkRouter.instance.ensureDetected();
+      final purpose = NetworkRouter.instance.purposeForUrl(target.url);
+      client = NetworkRouter.instance.createHttpClient(purpose)
+        ..connectionTimeout = const Duration(seconds: 15);
+      final upReq = await client.openUrl(method, Uri.parse(target.url));
       upReq.followRedirects = true;
       upReq.maxRedirects = 5;
       // 不要自动压缩：保持字节区间与长度原样透传给播放器。
@@ -156,6 +161,10 @@ class MvHeaderRelay {
       try {
         res.statusCode = HttpStatus.badGateway;
         await res.close();
+      } catch (_) {}
+    } finally {
+      try {
+        client?.close(force: true);
       } catch (_) {}
     }
   }

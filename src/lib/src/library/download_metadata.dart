@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
+import '../services/network_router.dart';
 
 class DownloadMetadataOutcome {
   const DownloadMetadataOutcome({
@@ -70,8 +71,7 @@ class DownloadMetadataWriter {
           'artists': song.artists,
           'album': song.album,
           'albumArtist': song.artists.isEmpty ? '' : song.artists.first,
-          if (song.sourceId.trim().isNotEmpty)
-            'sourceId': song.sourceId.trim(),
+          if (song.sourceId.trim().isNotEmpty) 'sourceId': song.sourceId.trim(),
         });
         metaSaved = await _writeStringAtomic(metaFile.path, payload);
       } catch (_) {}
@@ -88,7 +88,7 @@ class DownloadMetadataWriter {
           } catch (_) {}
         }
         if (!_isHttp(url)) return;
-        final fetched = await _fetchCover(url);
+        final fetched = await _fetchCover(url, song.sourceId);
         if (fetched == null) return;
         coverSaved =
             await _writeBytesAtomic('$stem${fetched.ext}', fetched.bytes);
@@ -171,11 +171,14 @@ class DownloadMetadataWriter {
     }
   }
 
-  Future<_FetchedCover?> _fetchCover(String url) async {
-    final client = HttpClient()..connectionTimeout = timeout;
+  Future<_FetchedCover?> _fetchCover(String url, String sourceId) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return null;
+    final client = NetworkRouter.instance.createHttpClient(
+      NetworkRouter.instance.purposeForSource(sourceId, url: uri),
+      sourceId: sourceId,
+    )..connectionTimeout = timeout;
     try {
-      final uri = Uri.tryParse(url);
-      if (uri == null) return null;
       final req = await client.getUrl(uri).timeout(timeout);
       req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
       req.headers.set(HttpHeaders.refererHeader, 'https://music.163.com/');

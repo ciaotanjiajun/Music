@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../library/playback_volume.dart';
 import '../services/app_settings.dart';
 import '../services/audio_cache_service.dart';
 import '../services/download_manager.dart';
+import '../services/network_router.dart';
 import '../services/source_hub.dart';
 import '../services/update_service.dart';
 import '../utils/quality_labels.dart';
@@ -85,28 +87,22 @@ class _SettingsPageState extends State<SettingsPage> {
                     '在线歌曲播放时自动在后台存一份\n下次播放直接本地秒开。'
                     '已缓存 ${cache.count} 首 · ${_formatCacheSize(cache.totalBytes)}\n'
                     '上限 ${cache.limitMb} MB，超出后自动淘汰最久未播放的歌曲',
-                    style: Theme.of(sheetCtx).textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant, height: 1.4),
+                    style: Theme.of(sheetCtx)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant, height: 1.4),
                   ),
                   const SizedBox(height: 14),
-                  Text('容量上限',
-                      style: Theme.of(sheetCtx).textTheme.labelLarge),
+                  Text('容量上限', style: Theme.of(sheetCtx).textTheme.labelLarge),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (final mb in const <int>[
-                        512,
-                        1024,
-                        2048,
-                        4096,
-                        8192
-                      ])
+                      for (final mb in const <int>[512, 1024, 2048, 4096, 8192])
                         ChoiceChip(
-                          label: Text(mb >= 1024
-                              ? '${mb ~/ 1024} GB'
-                              : '$mb MB'),
+                          label:
+                              Text(mb >= 1024 ? '${mb ~/ 1024} GB' : '$mb MB'),
                           selected: cache.limitMb == mb,
                           onSelected: (_) async {
                             await api.setAudioCacheLimitMb(mb);
@@ -120,17 +116,17 @@ class _SettingsPageState extends State<SettingsPage> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: cache.count == 0 &&
-                                  cache.activeDownloads == 0
-                              ? null
-                              : () async {
-                                  await cache.clearAll();
-                                  if (sheetCtx.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                            content: Text('已清除在线歌曲缓存')));
-                                  }
-                                },
+                          onPressed:
+                              cache.count == 0 && cache.activeDownloads == 0
+                                  ? null
+                                  : () async {
+                                      await cache.clearAll();
+                                      if (sheetCtx.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content: Text('已清除在线歌曲缓存')));
+                                      }
+                                    },
                           icon: const Icon(Icons.delete_sweep_rounded),
                           label: const Text('清除在线缓存'),
                         ),
@@ -142,8 +138,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             await cache.clearDecodedCache();
                             if (sheetCtx.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                      content: Text('已清除加密歌曲解码缓存')));
+                                  const SnackBar(content: Text('已清除加密歌曲解码缓存')));
                             }
                           },
                           icon: const Icon(Icons.cleaning_services_rounded),
@@ -171,11 +166,14 @@ class _SettingsPageState extends State<SettingsPage> {
   double _progress = 0;
   UpdateInfo? _latest;
   String? _updateError;
+  final GlobalKey _networkSectionKey = GlobalKey();
+  bool _networkChecking = false;
 
   @override
   void initState() {
     super.initState();
     _adoptPendingUpdate(widget.pendingUpdate);
+    unawaited(NetworkRouter.instance.ensureDetected());
   }
 
   @override
@@ -250,7 +248,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _latest = null;
-        _updateError = '检查失败：$e';
+        _updateError = e is UpdateException ? e.message : '检查失败：$e';
       });
     } finally {
       if (mounted) setState(() => _checking = false);
@@ -332,8 +330,7 @@ class _SettingsPageState extends State<SettingsPage> {
         final msg = switch (outcome) {
           LinuxDebInstallOutcome.installed => '更新已安装，请重启应用生效',
           LinuxDebInstallOutcome.manualOpened => '已打开安装包，请手动确认安装',
-          LinuxDebInstallOutcome.manualPath =>
-            '无法自动打开安装包，请手动安装 ${file.path}',
+          LinuxDebInstallOutcome.manualPath => '无法自动打开安装包，请手动安装 ${file.path}',
         };
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(msg)));
@@ -429,8 +426,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           icon: Icons.drive_folder_upload_outlined,
                           title: '下载保存位置',
                           value: _dirTail(DownloadManager.instance.dir),
-                          onTap: () =>
-                              showDownloadDirSheet(context),
+                          onTap: () => showDownloadDirSheet(context),
                         ),
                       ),
                       ListenableBuilder(
@@ -443,16 +439,14 @@ class _SettingsPageState extends State<SettingsPage> {
                                 icon: Icons.auto_awesome_motion_rounded,
                                 title: '自动缓存歌曲',
                                 value: api.audioCacheEnabled,
-                                onChanged: (v) =>
-                                    api.setAudioCacheEnabled(v),
+                                onChanged: (v) => api.setAudioCacheEnabled(v),
                               ),
                               SettingsNavRow(
                                 icon: Icons.cached_rounded,
                                 title: '歌曲缓存',
                                 value:
                                     '${cache.count} 首 | ${_formatCacheSize(cache.totalBytes)}',
-                                onTap: () =>
-                                    _showAudioCacheSheet(context, api),
+                                onTap: () => _showAudioCacheSheet(context, api),
                               ),
                             ],
                           );
@@ -575,6 +569,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ],
               const SizedBox(height: 12),
+              ListenableBuilder(
+                key: _networkSectionKey,
+                listenable: NetworkRouter.instance,
+                builder: (context, _) =>
+                    _buildNetworkSection(context, api, scheme),
+              ),
+              const SizedBox(height: 12),
               SettingsSectionCard(
                 title: '关于与更新',
                 child: Column(
@@ -623,31 +624,42 @@ class _SettingsPageState extends State<SettingsPage> {
                       icon: Icons.system_update_alt_rounded,
                       title: _updateTitle,
                       value: _updateValue,
-                      trailing: _checking || _downloading || _verifying || _installing
-                          ? SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2.4,
-                                  value: _downloading && _progress > 0
-                                      ? _progress
-                                      : null,
-                                  color: scheme.primary))
-                          : null,
-                      onTap: _checking || _downloading || _verifying || _installing
-                          ? null
-                          : (_latest != null
-                              ? _startUpdate
-                              : () => _checkUpdate()),
+                      trailing:
+                          _checking || _downloading || _verifying || _installing
+                              ? SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.4,
+                                      value: _downloading && _progress > 0
+                                          ? _progress
+                                          : null,
+                                      color: scheme.primary))
+                              : null,
+                      onTap:
+                          _checking || _downloading || _verifying || _installing
+                              ? null
+                              : (_latest != null
+                                  ? _startUpdate
+                                  : () => _checkUpdate()),
                     ),
                     if (_updateNotice != null)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(_updateNotice!,
-                              style:
-                                  TextStyle(fontSize: 13, color: scheme.error)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(_updateNotice!,
+                                style: TextStyle(
+                                    fontSize: 13, color: scheme.error)),
+                            if (_updateError!.contains('GitHub'))
+                              TextButton.icon(
+                                key: const Key('settings-open-network'),
+                                onPressed: _jumpToNetworkSection,
+                                icon: const Icon(Icons.tune_rounded, size: 16),
+                                label: const Text('打开网络与更新'),
+                              ),
+                          ],
                         ),
                       ),
                     SettingsNavRow(
@@ -666,6 +678,342 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ],
     );
+  }
+
+  Widget _buildNetworkSection(
+      BuildContext context, AppSettings api, ColorScheme scheme) {
+    final router = NetworkRouter.instance;
+    final status = router.isProbing ? '正在检测网络' : router.statusText;
+    final warning = router.domesticWarning;
+    return SettingsSectionCard(
+      title: '网络与更新',
+      child: Column(
+        children: [
+          SettingsNavRow(
+            key: const Key('settings-network-update-mode'),
+            icon: Icons.cloud_sync_rounded,
+            title: '更新与插件下载',
+            value: _networkUpdateModeLabel(api.networkUpdateMode),
+            onTap: () => _showNetworkUpdateModeSheet(context, api),
+          ),
+          SettingsNavRow(
+            key: const Key('settings-network-domestic-mode'),
+            icon: Icons.public_rounded,
+            title: '国内音源',
+            value: _networkDomesticModeLabel(api.networkDomesticMode),
+            onTap: () => _showNetworkDomesticModeSheet(context, api),
+          ),
+          SettingsNavRow(
+            key: const Key('settings-network-overseas-mode'),
+            icon: Icons.language_rounded,
+            title: '海外音源',
+            value: _networkOverseasModeLabel(api.networkOverseasMode),
+            onTap: () => _showNetworkOverseasModeSheet(context, api),
+          ),
+          if (api.networkUpdateMode == AppSettings.networkUpdateCustom)
+            SettingsNavRow(
+              key: const Key('settings-network-custom-proxy'),
+              icon: Icons.settings_ethernet_rounded,
+              title: '自定义代理',
+              value: api.networkCustomProxy.isEmpty
+                  ? '未设置'
+                  : api.networkCustomProxy,
+              onTap: () => _editCustomProxy(context, api),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  status,
+                  key: const Key('settings-network-status'),
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                if (warning != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    warning,
+                    key: const Key('settings-network-warning'),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.45,
+                      color: scheme.error,
+                    ),
+                  ),
+                ],
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('settings-network-redetect'),
+                    onPressed: _networkChecking ? null : _redetectNetwork,
+                    icon: _networkChecking || router.isProbing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('重新检测'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _networkUpdateModeLabel(String v) => switch (v) {
+        AppSettings.networkUpdateSystem => '系统代理',
+        AppSettings.networkUpdateCustom => '自定义代理',
+        AppSettings.networkUpdateDirect => '直连',
+        _ => '自动',
+      };
+
+  String _networkDomesticModeLabel(String v) =>
+      v == AppSettings.networkDomesticFollowSystem ? '跟随系统代理' : '直连';
+
+  String _networkOverseasModeLabel(String v) => switch (v) {
+        AppSettings.networkOverseasProxy => '代理',
+        AppSettings.networkOverseasDirect => '直连',
+        _ => '自动',
+      };
+
+  Future<void> _jumpToNetworkSection() async {
+    final ctx = _networkSectionKey.currentContext;
+    if (ctx == null) return;
+    await Scrollable.ensureVisible(
+      ctx,
+      duration: const Duration(milliseconds: 200),
+      alignment: 0.05,
+    );
+  }
+
+  Future<void> _redetectNetwork() async {
+    if (_networkChecking) return;
+    setState(() => _networkChecking = true);
+    try {
+      await NetworkRouter.instance.ensureDetected(force: true);
+    } finally {
+      if (mounted) setState(() => _networkChecking = false);
+    }
+    if (!mounted) return;
+    final warning = NetworkRouter.instance.domesticWarning;
+    if (warning != null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(warning)),
+      );
+    }
+  }
+
+  void _showNetworkHintIfNeeded() {
+    if (!mounted) return;
+    final warning = NetworkRouter.instance.domesticWarning;
+    if (warning == null) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(warning)),
+    );
+  }
+
+  Future<void> _applyNetworkSetting(Future<void> Function() setter) async {
+    await setter();
+    if (!mounted) return;
+    _showNetworkHintIfNeeded();
+  }
+
+  void _showNetworkOptionsSheet({
+    required BuildContext context,
+    required String title,
+    required String subtitle,
+    required String current,
+    required List<(String value, String label, String desc)> options,
+    required Future<void> Function(String value) onSelected,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final scheme = Theme.of(sheetContext).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: Theme.of(sheetContext)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(subtitle,
+                    style: TextStyle(
+                        fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                const SizedBox(height: 10),
+                for (final (value, label, desc) in options)
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14)),
+                    selected: current == value,
+                    selectedTileColor:
+                        scheme.secondaryContainer.withValues(alpha: 0.5),
+                    leading: Icon(
+                      current == value
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      color: current == value
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                    title: Text(label,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text(desc,
+                        style: TextStyle(
+                            fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                    onTap: () async {
+                      TouchFeedback.fire(TouchHaptic.selection);
+                      Navigator.of(sheetContext).pop();
+                      await onSelected(value);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showNetworkUpdateModeSheet(BuildContext context, AppSettings api) {
+    _showNetworkOptionsSheet(
+      context: context,
+      title: '更新与插件下载',
+      subtitle: '用于主程序更新、插件目录与插件更新下载',
+      current: api.networkUpdateMode,
+      options: const [
+        (AppSettings.networkUpdateAuto, '自动', '优先系统代理；没有代理或代理不可达时走直连'),
+        (AppSettings.networkUpdateSystem, '系统代理', '使用系统代理；代理不可达时切换直连'),
+        (AppSettings.networkUpdateCustom, '自定义代理', '手动填写 host:port，代理不可达时切换直连'),
+        (AppSettings.networkUpdateDirect, '直连', '始终直接连接 GitHub'),
+      ],
+      onSelected: (value) async {
+        if (value == AppSettings.networkUpdateCustom) {
+          await _editCustomProxy(context, api);
+        } else {
+          await _applyNetworkSetting(() => api.setNetworkUpdateMode(value));
+          await _redetectNetwork();
+        }
+      },
+    );
+  }
+
+  void _showNetworkDomesticModeSheet(BuildContext context, AppSettings api) {
+    _showNetworkOptionsSheet(
+      context: context,
+      title: '国内音源',
+      subtitle: '网易云、QQ音乐、酷狗、哔哩哔哩等业务接口与音频缓存',
+      current: api.networkDomesticMode,
+      options: const [
+        (AppSettings.networkDomesticDirect, '直连', '始终明确直连，不跟随系统代理'),
+        (
+          AppSettings.networkDomesticFollowSystem,
+          '跟随系统代理',
+          '系统代理开启时跟随代理；TUN 模式仍需在加速器内放行'
+        ),
+      ],
+      onSelected: (value) async {
+        await _applyNetworkSetting(() => api.setNetworkDomesticMode(value));
+        if (value == AppSettings.networkDomesticFollowSystem) {
+          await _redetectNetwork();
+        }
+      },
+    );
+  }
+
+  void _showNetworkOverseasModeSheet(BuildContext context, AppSettings api) {
+    _showNetworkOptionsSheet(
+      context: context,
+      title: '海外音源',
+      subtitle: 'YouTube Music 等需要代理的海外音源',
+      current: api.networkOverseasMode,
+      options: const [
+        (AppSettings.networkOverseasAuto, '自动', '系统代理可用时走代理，不可用时尝试直连'),
+        (AppSettings.networkOverseasProxy, '代理', '系统代理可用时优先走代理，不可用时尝试直连'),
+        (AppSettings.networkOverseasDirect, '直连', '始终直接连接海外音源'),
+      ],
+      onSelected: (value) async {
+        await _applyNetworkSetting(() => api.setNetworkOverseasMode(value));
+      },
+    );
+  }
+
+  Future<void> _editCustomProxy(BuildContext context, AppSettings api) async {
+    final controller = TextEditingController(text: api.networkCustomProxy);
+    String? error;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('自定义代理'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('格式 host:port，例如 127.0.0.1:7890'),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('settings-network-proxy-input'),
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: '127.0.0.1:7890',
+                ),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(error!,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        color: Theme.of(dialogContext).colorScheme.error)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              key: const Key('settings-network-proxy-save'),
+              onPressed: () {
+                final normalized =
+                    NetworkRouter.normalizeProxy(controller.text);
+                if (normalized == null) {
+                  setDialogState(() => error = '代理格式应为 host:port');
+                  return;
+                }
+                Navigator.of(dialogContext).pop(normalized);
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (result == null || !mounted) return;
+    await api.setNetworkCustomProxy(result);
+    await api.setNetworkUpdateMode(AppSettings.networkUpdateCustom);
+    await _redetectNetwork();
   }
 
   void _showUpdateChannelSheet(BuildContext context, AppSettings api) {
@@ -839,25 +1187,23 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       final err = (r.stderr as String).trim();
       if (r.exitCode == 0 && err.isEmpty) {
-        messenger?.showSnackBar(
-            const SnackBar(content: Text('已设为默认音频播放器')));
+        messenger?.showSnackBar(const SnackBar(content: Text('已设为默认音频播放器')));
       } else {
         messenger?.showSnackBar(SnackBar(
-            content: Text('设置默认播放器失败：${err.isEmpty ? '退出码 ${r.exitCode}' : err}')));
+            content:
+                Text('设置默认播放器失败：${err.isEmpty ? '退出码 ${r.exitCode}' : err}')));
       }
     } catch (e) {
       if (!mounted) return;
-      messenger?.showSnackBar(
-          SnackBar(content: Text('设置默认播放器失败：$e')));
+      messenger?.showSnackBar(SnackBar(content: Text('设置默认播放器失败：$e')));
     }
   }
 
   Future<void> _launchSettings(String uri) async {
     final result = await openPlatformLink(uri);
     if (result.ok || !mounted) return;
-    final message = usesWindowsExplorer
-        ? '无法打开系统设置：${result.error ?? uri}'
-        : '无法打开链接：$uri';
+    final message =
+        usesWindowsExplorer ? '无法打开系统设置：${result.error ?? uri}' : '无法打开链接：$uri';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
     );
@@ -906,9 +1252,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHigh,
+                        color:
+                            Theme.of(context).colorScheme.surfaceContainerHigh,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(

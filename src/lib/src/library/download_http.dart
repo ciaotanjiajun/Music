@@ -15,6 +15,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'download_rules.dart';
+import '../services/network_router.dart';
 
 /// 下载失败（面向用户的中文消息，`toString()` 直接可展示）。
 class DownloadException implements Exception {
@@ -126,6 +127,7 @@ class HttpFileDownloader {
     required void Function(int receivedBytes, int totalBytes) onProgress,
     String userAgent = defaultUserAgent,
     Map<String, String> headers = const {},
+    String? sourceId,
   }) async {
     if (cancelToken.isCanceled) throw const DownloadCanceled();
     final extension = audioExtensionFromUrl(url);
@@ -169,7 +171,14 @@ class HttpFileDownloader {
     }
 
     final partFile = File(partialPathFor(finalPath));
-    final client = HttpClient()..connectionTimeout = timeouts.connect;
+    final purpose = NetworkRouter.instance.purposeForSource(
+      sourceId,
+      url: uri,
+    );
+    final client = NetworkRouter.instance.createHttpClient(
+      purpose,
+      sourceId: sourceId,
+    )..connectionTimeout = timeouts.connect;
     cancelToken._attach(client);
     var totalExpired = false;
     final totalTimer = Timer(timeouts.total, () {
@@ -236,7 +245,8 @@ class HttpFileDownloader {
       try {
         response = await request.close().timeout(timeouts.response);
       } on TimeoutException {
-        throw DownloadException('等待响应超时 | ${_formatTimeout(timeouts.response)}');
+        throw DownloadException(
+            '等待响应超时 | ${_formatTimeout(timeouts.response)}');
       }
       if (!isAcceptableDownloadStatus(response.statusCode)) {
         throw DownloadException('下载失败 | HTTP ${response.statusCode}');

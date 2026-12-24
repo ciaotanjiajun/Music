@@ -109,139 +109,148 @@ class _LoginPageState extends State<LoginPage>
     return Scaffold(
       body: Container(
         // MD3：纯色 surface 打底，不用渐变（渐变已按用户口径移除）。
+        // 背景铺满状态栏 / 挖孔区域，但主体必须避开顶部安全区。
         color: scheme.surface,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final minH = constraints.maxHeight - 48;
-            return SingleChildScrollView(
-              padding:
-                  EdgeInsets.fromLTRB(24, 24, 24, pageBottomInset(context, 24)),
-              // 撑满整行宽度，让滚动条贴窗口右缘，避免错位。
-              child: SizedBox(
-                width: constraints.maxWidth - 48 < 0
-                    ? 0
-                    : constraints.maxWidth - 48,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: minH < 0 ? 0 : minH),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 440),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          // 品牌块：MD3 tonal 纯色（primaryContainer）+ 音符，无渐变
-                          const BrandMark(),
-                          const SizedBox(height: 16),
-                          Text('音乐',
-                              style: text.headlineMedium
-                                  ?.copyWith(fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 6),
-                          Text(syncCopy,
-                              style: text.bodyMedium
-                                  ?.copyWith(color: scheme.onSurfaceVariant)),
-                          const SizedBox(height: 24),
+        child: SafeArea(
+          top: true,
+          bottom: false,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // constraints 已扣除顶部安全区；最小高度还要扣除顶部 24 与
+              // 底部 24 + 手势条安全区，避免居中时把 BrandMark 又顶进挖孔区。
+              final minH =
+                  constraints.maxHeight - 24 - pageBottomInset(context, 24);
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                    24, 24, 24, pageBottomInset(context, 24)),
+                // 撑满整行宽度，让滚动条贴窗口右缘，避免错位。
+                child: SizedBox(
+                  width: constraints.maxWidth - 48 < 0
+                      ? 0
+                      : constraints.maxWidth - 48,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: minH < 0 ? 0 : minH),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 440),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            // 品牌块：MD3 tonal 纯色（primaryContainer）+ 音符，无渐变
+                            const BrandMark(),
+                            const SizedBox(height: 16),
+                            Text('音乐',
+                                style: text.headlineMedium
+                                    ?.copyWith(fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 6),
+                            Text(syncCopy,
+                                style: text.bodyMedium
+                                    ?.copyWith(color: scheme.onSurfaceVariant)),
+                            const SizedBox(height: 24),
 
-                          // 胶囊切换：按当前插件能力展示登录方式，独立滑块按当前下标定位
-                          if (methods.isNotEmpty)
-                            Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: scheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Stack(
-                                children: [
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: AnimatedAlign(
-                                        key: const ValueKey(
-                                            'login-tab-indicator'),
-                                        duration:
-                                            const Duration(milliseconds: 240),
-                                        curve: AppCurve.decelerate,
-                                        alignment: Alignment(
-                                          methods.length <= 1
-                                              ? 0
-                                              : -1 +
-                                                  2 *
-                                                      selectedIndex /
-                                                      (methods.length - 1),
-                                          0,
-                                        ),
-                                        child: FractionallySizedBox(
+                            // 胶囊切换：按当前插件能力展示登录方式，独立滑块按当前下标定位
+                            if (methods.isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: scheme.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Stack(
+                                  children: [
+                                    Positioned.fill(
+                                      child: IgnorePointer(
+                                        child: AnimatedAlign(
                                           key: const ValueKey(
-                                              'login-tab-indicator-block'),
-                                          widthFactor: 1 / methods.length,
-                                          heightFactor: 1,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              color: scheme.primaryContainer,
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
+                                              'login-tab-indicator'),
+                                          duration:
+                                              const Duration(milliseconds: 240),
+                                          curve: AppCurve.decelerate,
+                                          alignment: Alignment(
+                                            methods.length <= 1
+                                                ? 0
+                                                : -1 +
+                                                    2 *
+                                                        selectedIndex /
+                                                        (methods.length - 1),
+                                            0,
+                                          ),
+                                          child: FractionallySizedBox(
+                                            key: const ValueKey(
+                                                'login-tab-indicator-block'),
+                                            widthFactor: 1 / methods.length,
+                                            heightFactor: 1,
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                color: scheme.primaryContainer,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  Row(
-                                    children: [
-                                      for (final m in methods)
-                                        _segTab(_methodLabel(m), m, scheme),
-                                    ],
-                                  ),
-                                ],
+                                    Row(
+                                      children: [
+                                        for (final m in methods)
+                                          _segTab(_methodLabel(m), m, scheme),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                          if (methods.isNotEmpty) const SizedBox(height: 20),
+                            if (methods.isNotEmpty) const SizedBox(height: 20),
 
-                          Card(
-                            color: scheme.surfaceContainerHigh,
-                            clipBehavior: Clip.antiAlias,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(32)),
-                            child: SizedBox(
-                              width: double.infinity,
-                              // 用 IndexedStack 保留登录组件状态：切换立即完成，
-                              // 扫码不会因为切走再切回而重新拉取二维码。
-                              child: FadeTransition(
-                                opacity: _contentFade,
-                                child: SlideTransition(
-                                  position: _contentSlide,
-                                  child: IndexedStack(
-                                    index: selectedIndex,
-                                    alignment: Alignment.topCenter,
-                                    children: methods.isEmpty
-                                        ? const [
-                                            QrLoginTab(key: ValueKey('qr'))
-                                          ]
-                                        : [
-                                            for (final m in methods)
-                                              _methodWidget(m, active: m == selected),
-                                          ],
+                            Card(
+                              color: scheme.surfaceContainerHigh,
+                              clipBehavior: Clip.antiAlias,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(32)),
+                              child: SizedBox(
+                                width: double.infinity,
+                                // 用 IndexedStack 保留登录组件状态：切换立即完成，
+                                // 扫码不会因为切走再切回而重新拉取二维码。
+                                child: FadeTransition(
+                                  opacity: _contentFade,
+                                  child: SlideTransition(
+                                    position: _contentSlide,
+                                    child: IndexedStack(
+                                      index: selectedIndex,
+                                      alignment: Alignment.topCenter,
+                                      children: methods.isEmpty
+                                          ? const [
+                                              QrLoginTab(key: ValueKey('qr'))
+                                            ]
+                                          : [
+                                              for (final m in methods)
+                                                _methodWidget(m,
+                                                    active: m == selected),
+                                            ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          // 游客入口：不登录也能用
-                          TextButton.icon(
-                            onPressed: () {
-                              final nav = Navigator.of(context);
-                              if (nav.canPop()) nav.pop();
-                            },
-                            icon: const Icon(Icons.explore_outlined),
-                            label: const Text('先逛逛，稍后登录'),
-                          ),
-                        ],
+                            const SizedBox(height: 16),
+                            // 游客入口：不登录也能用
+                            TextButton.icon(
+                              onPressed: () {
+                                final nav = Navigator.of(context);
+                                if (nav.canPop()) nav.pop();
+                              },
+                              icon: const Icon(Icons.explore_outlined),
+                              label: const Text('先逛逛，稍后登录'),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -357,9 +366,8 @@ bool _isQrRiskMessage(String message) {
           message.contains('不支持'));
 }
 
-String _qrFailureHint(String message) => _isQrRiskMessage(message)
-    ? '网易风控拦截，请稍后再试或改用其他登录方式。'
-    : '二维码登录失败，请刷新二维码重试';
+String _qrFailureHint(String message) =>
+    _isQrRiskMessage(message) ? '网易风控拦截，请稍后再试或改用其他登录方式。' : '二维码登录失败，请刷新二维码重试';
 
 class _QrLoginTabState extends State<QrLoginTab> {
   String? _key;
@@ -412,14 +420,12 @@ class _QrLoginTabState extends State<QrLoginTab> {
     } on SourceException catch (e) {
       if (!mounted) return;
       final message = e.message.trim();
-      final detail =
-          message.isEmpty ? '获取二维码失败，请检查网络后重试' : message;
+      final detail = message.isEmpty ? '获取二维码失败，请检查网络后重试' : message;
       setState(() {
         _refreshing = false;
         _error = detail;
-        _status = _isQrRiskMessage(detail)
-            ? _qrFailureHint(detail)
-            : '请点击「刷新二维码」重试';
+        _status =
+            _isQrRiskMessage(detail) ? _qrFailureHint(detail) : '请点击「刷新二维码」重试';
       });
     } catch (e) {
       if (!mounted) return;
@@ -498,8 +504,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
           (_isQrRiskMessage(message) ||
               e.code == RpcErrorCode.notSupported ||
               e.code == RpcErrorCode.notLoggedIn)) {
-        _stopPollingWithFailure(message,
-            fallback: '二维码登录失败，请刷新二维码重试');
+        _stopPollingWithFailure(message, fallback: '二维码登录失败，请刷新二维码重试');
       } else {
         _failCount++;
         if (mounted && e.verificationUrl != null) {

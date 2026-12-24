@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../../app_version.dart';
 import '../../services/app_settings.dart';
+import '../../services/network_router.dart';
 import '../../services/profile_store.dart';
 import '../ipc/json_rpc.dart';
 import '../platform/platform_facts.dart';
@@ -52,9 +53,8 @@ class PluginEntry {
       pluginVersionHasFutureDate(manifest.version, AppVersion.date);
 
   /// 未来版本提示文案；不是未来版本返回 null。
-  String? get futureVersionHint => isFutureVersion
-      ? '已安装未来版本 | 请手动卸载后重装 ${AppVersion.date}.x'
-      : null;
+  String? get futureVersionHint =>
+      isFutureVersion ? '已安装未来版本 | 请手动卸载后重装 ${AppVersion.date}.x' : null;
 
   String get id => manifest.id;
 
@@ -65,7 +65,8 @@ class PluginEntry {
   ///
   /// 关闭后启动同步会跳过该插件，只能到插件页「一键检查更新」后手动更新。
   bool get autoUpdate =>
-      ProfileStore.instance.getBool('plugin.${manifest.id}.auto_update') ?? true;
+      ProfileStore.instance.getBool('plugin.${manifest.id}.auto_update') ??
+      true;
 }
 
 /// 插件条目是否处于运行中状态；未运行、已停用、异常条目都排在后面。
@@ -226,9 +227,12 @@ class PluginHost {
     };
     for (final url in const [officialCatalogApiUrl, officialCatalogRawUrl]) {
       try {
-        final resp = await http
-            .get(Uri.parse(url), headers: headers)
-            .timeout(const Duration(seconds: 8));
+        final resp = await NetworkRouter.instance.get(
+          Uri.parse(url),
+          purpose: NetworkPurpose.github,
+          headers: headers,
+          timeout: const Duration(seconds: 8),
+        );
         if (resp.statusCode != 200) {
           _log('拉取官方插件目录失败 $url: HTTP ${resp.statusCode}');
           continue;
@@ -554,7 +558,8 @@ class PluginHost {
   ///
   /// 关闭只影响后续启动 / 前台同步；手动「一键检查更新」不受此开关限制。
   /// 打开后立即按当前更新渠道检查并安装该插件更新，返回本次结果供页面提示。
-  Future<PluginUpdateResult?> setAutoUpdate(PluginEntry entry, bool value) async {
+  Future<PluginUpdateResult?> setAutoUpdate(
+      PluginEntry entry, bool value) async {
     await ProfileStore.instance
         .setBool('plugin.${entry.id}.auto_update', value);
     _log('插件 ${entry.id} 自动更新：${value ? '开启并立即检查' : '关闭'}');
@@ -803,11 +808,24 @@ class PluginHost {
   }
 
   Future<String> _fetchScriptText(String url) async {
-    final resp = await http.get(Uri.parse(url), headers: {
-      'User-Agent': 'Music/${AppVersion.full}',
-      'Cache-Control': 'no-cache',
-      'Accept': 'application/javascript, text/plain, */*',
-    }).timeout(const Duration(seconds: 30));
+    final http.Response resp;
+    try {
+      resp = await NetworkRouter.instance.get(
+        Uri.parse(url),
+        purpose: NetworkPurpose.github,
+        headers: {
+          'User-Agent': 'Music/${AppVersion.full}',
+          'Cache-Control': 'no-cache',
+          'Accept': 'application/javascript, text/plain, */*',
+        },
+        timeout: const Duration(seconds: 30),
+      );
+    } catch (e) {
+      if (NetworkRouter.isNetworkError(e)) {
+        throw StateError(NetworkRouter.githubUnavailableMessage);
+      }
+      rethrow;
+    }
     if (resp.statusCode != 200) {
       throw StateError('下载失败：HTTP ${resp.statusCode}');
     }
@@ -861,11 +879,16 @@ class PluginHost {
     final uri =
         Uri.parse('https://api.github.com/repos/$repo/releases?per_page=50');
     try {
-      final resp = await http.get(uri, headers: {
-        'Accept': 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'Music-Desktop/${AppVersion.full}',
-      }).timeout(const Duration(seconds: 10));
+      final resp = await NetworkRouter.instance.get(
+        uri,
+        purpose: NetworkPurpose.github,
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Music-Desktop/${AppVersion.full}',
+        },
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode != 200) {
         final error = 'GitHub API HTTP ${resp.statusCode}';
         _log('拉取发布列表失败 $repo: $error');
@@ -889,23 +912,28 @@ class PluginHost {
       return const _ReleasesFetchResult(null, 'GitHub API 超时');
     } catch (e) {
       _log('拉取发布列表失败 $repo: $e');
-      return const _ReleasesFetchResult(null, 'GitHub API 网络异常');
+      return _ReleasesFetchResult(
+          null,
+          NetworkRouter.isNetworkError(e)
+              ? NetworkRouter.githubUnavailableMessage
+              : 'GitHub API 网络异常');
     }
   }
-
-  /// 拉取仓库最近 50 条 Release（历史 exe 插件更新用）。
-  Future<List<dynamic>?> _fetchReleases(String repo) async =>
-      (await _fetchReleasesResult(repo)).list;
 
   /// 拉取 GitHub `releases.atom`（API 不可用时的降级路径，不走 api.github.com）。
   Future<_AtomFetchResult> _fetchReleasesAtom(String repo) async {
     final uri = Uri.parse('https://github.com/$repo/releases.atom');
     try {
-      final resp = await http.get(uri, headers: {
-        'Accept': 'application/atom+xml, application/xml, text/xml, */*',
-        'User-Agent': 'Music-Desktop/${AppVersion.full}',
-        'Cache-Control': 'no-cache',
-      }).timeout(const Duration(seconds: 10));
+      final resp = await NetworkRouter.instance.get(
+        uri,
+        purpose: NetworkPurpose.github,
+        headers: {
+          'Accept': 'application/atom+xml, application/xml, text/xml, */*',
+          'User-Agent': 'Music-Desktop/${AppVersion.full}',
+          'Cache-Control': 'no-cache',
+        },
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode != 200) {
         final error = 'releases.atom HTTP ${resp.statusCode}';
         _log('拉取 releases.atom 失败 $repo: $error');
@@ -917,7 +945,11 @@ class PluginHost {
       return const _AtomFetchResult(null, 'releases.atom 超时');
     } catch (e) {
       _log('拉取 releases.atom 失败 $repo: $e');
-      return const _AtomFetchResult(null, 'releases.atom 网络异常');
+      return _AtomFetchResult(
+          null,
+          NetworkRouter.isNetworkError(e)
+              ? NetworkRouter.githubUnavailableMessage
+              : 'releases.atom 网络异常');
     }
   }
 
@@ -1011,10 +1043,11 @@ class PluginHost {
         return null;
       }
     }
-    final list = await _fetchReleases(m.updateRepo!);
+    final fetch = await _fetchReleasesResult(m.updateRepo!);
+    final list = fetch.list;
     if (list == null) {
       entry.updateCheckFailed = true;
-      entry.lastUpdateError = 'GitHub API 请求失败';
+      entry.lastUpdateError = fetch.error ?? 'GitHub API 请求失败';
       _emit();
       return null;
     }
@@ -1027,8 +1060,7 @@ class PluginHost {
     final pick = pickPluginUpdate(releases, m.version);
     entry.availableRelease = pick;
     entry.availableUpdate = pick?.version;
-    entry.lastUpdateResult =
-        pick == null ? '已是最新版本' : '发现新版本 ${pick.version}';
+    entry.lastUpdateResult = pick == null ? '已是最新版本' : '发现新版本 ${pick.version}';
     _emit();
     return pick?.version;
   }
@@ -1278,36 +1310,63 @@ class PluginHost {
       rel = entry.availableRelease;
     }
     if (rel == null) return null;
+    final release = rel;
 
     final tmpDir = Directory('${pluginsDir}${Platform.pathSeparator}update');
     tmpDir.createSync(recursive: true);
     final file = File(
-        '${tmpDir.path}${Platform.pathSeparator}${m.id}_${rel.version}.zip');
-    final client = http.Client();
+        '${tmpDir.path}${Platform.pathSeparator}${m.id}_${release.version}.zip');
     try {
-      final req = http.Request('GET', Uri.parse(rel.assetUrl));
-      req.headers['User-Agent'] = 'Music-Desktop/${AppVersion.full}';
-      final dl = await client.send(req).timeout(const Duration(seconds: 30));
-      if (dl.statusCode != 200) {
-        _log('更新包下载失败 ${m.id}: HTTP ${dl.statusCode}');
-        return null;
-      }
-      final sink = file.openWrite();
-      await dl.stream.timeout(const Duration(minutes: 3)).pipe(sink);
+      final downloaded = await NetworkRouter.instance.runWithFallback<bool>(
+        purpose: NetworkPurpose.github,
+        action: (client) async {
+          if (file.existsSync()) file.deleteSync();
+          final req = http.Request('GET', Uri.parse(release.assetUrl));
+          req.headers['User-Agent'] = 'Music-Desktop/${AppVersion.full}';
+          final dl =
+              await client.send(req).timeout(const Duration(seconds: 30));
+          if (dl.statusCode != 200) {
+            _log('更新包下载失败 ${m.id}: HTTP ${dl.statusCode}');
+            await dl.stream.drain<void>().catchError((_) {});
+            return false;
+          }
+          final sink = file.openWrite();
+          try {
+            await dl.stream.timeout(const Duration(minutes: 3)).pipe(sink);
+          } catch (_) {
+            try {
+              await sink.close();
+            } catch (_) {}
+            if (file.existsSync()) {
+              try {
+                file.deleteSync();
+              } catch (_) {}
+            }
+            rethrow;
+          }
+          return true;
+        },
+      );
+      if (!downloaded) return null;
       final actualSha = (await sha256.bind(file.openRead()).first).toString();
       final actualBytes = file.lengthSync();
-      if (!pluginArchiveOk(rel, bytes: actualBytes, actualSha256: actualSha)) {
-        _log('更新包校验失败 ${m.id}: 期望 ${rel.digest ?? '大小 ${rel.sizeBytes}'}'
+      if (!pluginArchiveOk(release,
+          bytes: actualBytes, actualSha256: actualSha)) {
+        _log(
+            '更新包校验失败 ${m.id}: 期望 ${release.digest ?? '大小 ${release.sizeBytes}'}'
             ' 实际 $actualSha / $actualBytes B');
         return null;
       }
-      final updated = await installZip(file, expectVersion: rel.version);
+      final updated = await installZip(file, expectVersion: release.version);
       entry.availableRelease = null;
       entry.availableUpdate = null;
       _log('插件已更新 ${m.id}: ${m.version} -> ${updated.manifest.version}');
       return updated;
+    } catch (e) {
+      _log('更新包下载失败 ${m.id}: '
+          '${NetworkRouter.isNetworkError(e) ? NetworkRouter.githubUnavailableMessage : e}');
+      return null;
     } finally {
-      client.close();
       if (file.existsSync()) {
         try {
           file.deleteSync();
