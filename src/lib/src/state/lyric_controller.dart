@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -11,14 +12,43 @@ import '../library/lyric_offset.dart';
 import '../services/app_settings.dart';
 import '../services/float_lyric_service.dart';
 import '../services/profile_store.dart';
+import '../services/saved_cookie_store.dart';
 import '../utils/lrc_parser.dart';
 import 'player_controller.dart';
+
+/// release 里 `debugPrint` 无处可看：设了 `MUSIC_LYRIC_LOG`（或复用
+/// `MUSIC_PLAYER_LOG`）就把同一行日志追加到文件（诊断用，不设就不碰磁盘）。
+final String? _lyricLogPath = () {
+  try {
+    for (final key in const ['MUSIC_LYRIC_LOG', 'MUSIC_PLAYER_LOG']) {
+      final t = Platform.environment[key]?.trim();
+      if (t != null && t.isNotEmpty) return t;
+    }
+  } catch (_) {}
+  return null;
+}();
+
+void _log(String message) {
+  debugPrint('[lyric] $message');
+  final path = _lyricLogPath;
+  if (path == null) return;
+  try {
+    File(path).writeAsStringSync(
+      '${DateTime.now().toIso8601String()}  $message\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {}
+}
 
 /// 歌词状态：按当前歌曲加载歌词（含译文），跟踪当前行，
 /// 并驱动桌面悬浮歌词窗（后台也持续更新）。
 class LyricController extends ChangeNotifier {
   final MusicSource api;
   final PlayerController player;
+
+  /// 多插件并存时按歌曲的 [Song.sourceId] 找到真正产出它的源；缺省回退 [api]。
+  final MusicSource Function(String sourceId)? _sourceResolver;
 
   List<LyricLine> lines = [];
   int songId = -1;
@@ -202,7 +232,9 @@ class LyricController extends ChangeNotifier {
     return true;
   }
 
-  LyricController(this.api, this.player) {
+  LyricController(this.api, this.player,
+      {MusicSource Function(String sourceId)? sourceFor})
+      : _sourceResolver = sourceFor {
     _loadOffsets();
     _loadLyricFiles();
     AppSettings.instance.addListener(_onSettingsChanged);
@@ -218,6 +250,31 @@ class LyricController extends ChangeNotifier {
   }
 
   Song? get current => player.current;
+
+  /// 歌词请求按歌曲来源路由：sourceId 为空回退当前音源；解析不到也回退 [api]。
+  String _sourceIdOf(MusicSource source) {
+    try {
+      return source.id;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  MusicSource _sourceFor(Song song) {
+    final sourceId = song.sourceId.trim();
+    if (sourceId.isEmpty) {
+      _log('歌词路由 sourceId 为空，回退当前音源 songId=${song.id} '
+          'routed=${_sourceIdOf(api)}');
+      return api;
+    }
+    final resolved = _sourceResolver?.call(sourceId) ?? api;
+    if (_sourceIdOf(resolved) != sourceId) {
+      _log('歌词路由未找到来源插件，回退当前音源 songId=${song.id} '
+          'sourceId=$sourceId active=${_sourceIdOf(api)} '
+          'routed=${_sourceIdOf(resolved)}');
+    }
+    return resolved;
+  }
 
   /// 当前行的演唱进度 0~1（逐字/逐词进度填充用；无 YRC 时回退整行线性，已叠加歌词偏移）。
   double lineProgress(Duration pos) =>
@@ -252,10 +309,19 @@ class LyricController extends ChangeNotifier {
     if (songId != song.id || loading) return;
     if (_romajiLoadedFor == song.id || _romajiLoadingFor == song.id) return;
     _romajiLoadingFor = song.id;
+    MusicSource routed = api;
     try {
-      final m = await api.lyric(song.id, withRomaji: true);
-      if (songId != song.id) return;
-      if (m.romaji.trim().isEmpty) {
+      routed = _sourceFor(song);
+      final m = await routed.lyric(song.id, withRomaji: true);
+      if (songId != song.id) {
+        _log('丢弃过期罗马音歌词响应 songId=${song.id} '
+            'sourceId=${song.sourceId} routed=${_sourceIdOf(routed)}');
+        return;
+      }
+      final hasRomaji = m.romaji.trim().isNotEmpty;
+      _log('罗马音歌词请求 songId=${song.id} sourceId=${song.sourceId} '
+          'routed=${_sourceIdOf(routed)} hasRomaji=$hasRomaji');
+      if (!hasRomaji) {
         _romajiLoadedFor = song.id;
         return;
       }
@@ -274,7 +340,9 @@ class LyricController extends ChangeNotifier {
           lines, shiftedLyricPosition(_lastPos, offsetMs));
       notifyListeners();
       _pushFloat(_lastPos);
-    } catch (_) {
+    } catch (e) {
+      _log('罗马音歌词请求失败 songId=${song.id} sourceId=${song.sourceId} '
+          'routed=${_sourceIdOf(routed)} error=${redactCookieText('$e')}');
       // 罗马音是副行增强，失败不报错、不打断主歌词展示。
     } finally {
       if (_romajiLoadingFor == song.id) _romajiLoadingFor = null;
@@ -341,6 +409,8 @@ class LyricController extends ChangeNotifier {
     String ytlrc = '';
     String yromalrc = '';
     String lyricMessage = '';
+    MusicSource? routedSource;
+    Object? requestError;
     try {
       if (song.filePath != null) {
         // 本地歌曲：外部指定歌词优先，其次同名 .lrc，最后内嵌歌词。
@@ -352,7 +422,8 @@ class LyricController extends ChangeNotifier {
         romaji = await LocalLyrics.loadRomaji(song.filePath!);
       } else {
         // 首屏不带 rv：网易云带 rv=-1 会额外生成 romalrc，接口明显变慢。
-        final m = await api.lyric(song.id, withRomaji: false);
+        routedSource = _sourceFor(song);
+        final m = await routedSource.lyric(song.id, withRomaji: false);
         lrc = m.lrc;
         tlyric = m.translated;
         romaji = '';
@@ -363,9 +434,14 @@ class LyricController extends ChangeNotifier {
       }
     } catch (e) {
       error = '歌词加载失败';
+      requestError = e;
     }
     if (songId != song.id) {
       retrying = false;
+      if (song.filePath == null) {
+        _log('丢弃过期歌词响应 songId=${song.id} sourceId=${song.sourceId} '
+            'routed=${routedSource == null ? _sourceIdOf(api) : _sourceIdOf(routedSource)}');
+      }
       return; // 已经切到别的歌
     }
     message = lyricMessage;
@@ -377,6 +453,21 @@ class LyricController extends ChangeNotifier {
       ytlrc: ytlrc,
       yromalrc: yromalrc,
     );
+    if (song.filePath == null) {
+      final routedId = routedSource == null
+          ? _sourceIdOf(api)
+          : _sourceIdOf(routedSource);
+      if (requestError != null) {
+        _log('歌词请求失败 songId=${song.id} sourceId=${song.sourceId} '
+            'routed=$routedId error=${redactCookieText('$requestError')}');
+      } else {
+        final hasLyric =
+            lines.isNotEmpty || lrc.trim().isNotEmpty || yrc.trim().isNotEmpty;
+        _log('歌词请求 songId=${song.id} sourceId=${song.sourceId} '
+            'routed=$routedId hasLyric=$hasLyric '
+            'message=${redactCookieText(lyricMessage)}');
+      }
+    }
     // 有时间轴就逐行滚；没有时间轴（纯文本内嵌歌词）就整段静态展示，
     // 不编造时间戳——假时间轴会让逐句高亮乱跳，比不显示更糟。
     if (lines.isEmpty) plain = lrc.trim();

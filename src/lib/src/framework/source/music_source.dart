@@ -202,13 +202,15 @@ class SourceUserInfo {
   final int city;
   final List<Song> recentSongs;
 
-  factory SourceUserInfo.fromJson(Map<String, dynamic> json) {
+  factory SourceUserInfo.fromJson(Map<String, dynamic> json,
+      {String sourceId = ''}) {
     final songs = <Song>[];
     final raw = json['recentSongs'];
     if (raw is List) {
       for (final e in raw) {
         if (e is Map) {
-          final s = Song.fromJson(Map<String, dynamic>.from(e));
+          var s = Song.fromJson(Map<String, dynamic>.from(e));
+          if (sourceId.isNotEmpty) s = s.withSource(sourceId);
           if (s.id != 0) songs.add(s);
         }
       }
@@ -334,13 +336,15 @@ class SourceArtistDetail {
   final SourceArtist artist;
   final List<Song> hotSongs;
 
-  factory SourceArtistDetail.fromJson(Map<String, dynamic> json) {
+  factory SourceArtistDetail.fromJson(Map<String, dynamic> json,
+      {String sourceId = ''}) {
     final songs = <Song>[];
     final raw = json['hotSongs'];
     if (raw is List) {
       for (final e in raw) {
         if (e is Map) {
-          final s = Song.fromJson(Map<String, dynamic>.from(e));
+          var s = Song.fromJson(Map<String, dynamic>.from(e));
+          if (sourceId.isNotEmpty) s = s.withSource(sourceId);
           if (s.id != 0) songs.add(s);
         }
       }
@@ -383,13 +387,15 @@ class SourceAlbumDetail {
   final SourceAlbum album;
   final List<Song> tracks;
 
-  factory SourceAlbumDetail.fromJson(Map<String, dynamic> json) {
+  factory SourceAlbumDetail.fromJson(Map<String, dynamic> json,
+      {String sourceId = ''}) {
     final songs = <Song>[];
     final raw = json['tracks'];
     if (raw is List) {
       for (final e in raw) {
         if (e is Map) {
-          final s = Song.fromJson(Map<String, dynamic>.from(e));
+          var s = Song.fromJson(Map<String, dynamic>.from(e));
+          if (sourceId.isNotEmpty) s = s.withSource(sourceId);
           if (s.id != 0) songs.add(s);
         }
       }
@@ -498,12 +504,15 @@ class SourcePodcastEpisode {
   final int showId;
   final String showName;
 
-  factory SourcePodcastEpisode.fromJson(Map<String, dynamic> json) {
+  factory SourcePodcastEpisode.fromJson(Map<String, dynamic> json,
+      {String sourceId = ''}) {
     final songMap = json['song'] is Map
         ? Map<String, dynamic>.from(json['song'] as Map)
         : <String, dynamic>{};
+    var song = Song.fromJson(songMap);
+    if (sourceId.isNotEmpty) song = song.withSource(sourceId);
     return SourcePodcastEpisode(
-      song: Song.fromJson(songMap),
+      song: song,
       showId: (json['showId'] as num?)?.toInt() ?? 0,
       showName: (json['showName'] ?? '').toString(),
     );

@@ -145,7 +145,7 @@ class _AlbumPageState extends State<AlbumPage> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            LikeButton(songId: song.id, size: 22),
+                            LikeButton(songId: song.id, sourceId: song.sourceId, size: 22),
                             IconButton(
                               icon:
                                   const Icon(Icons.more_vert_rounded, size: 20),

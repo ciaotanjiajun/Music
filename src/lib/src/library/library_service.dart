@@ -949,6 +949,7 @@ Future<Map<String, Object?>> _buildTrack(
   var artists = List<String>.from(tag.artists);
   var album = tag.album.trim();
   var albumArtist = tag.albumArtist.trim();
+  var sourceId = '';
   final sideMeta = _readSidecarMeta(path);
   if (sideMeta != null) {
     final t = sideMeta['title']?.toString().trim() ?? '';
@@ -965,6 +966,8 @@ Future<Map<String, Object?>> _buildTrack(
     if (al.isNotEmpty) album = al;
     final aa = sideMeta['albumArtist']?.toString().trim() ?? '';
     if (aa.isNotEmpty) albumArtist = aa;
+    final sid = sideMeta['sourceId']?.toString().trim() ?? '';
+    if (sid.isNotEmpty) sourceId = sid;
   }
   if (title.isEmpty) {
     final base = _baseName(path);
@@ -1026,6 +1029,7 @@ Future<Map<String, Object?>> _buildTrack(
     coverPath: coverPath,
     hasLyrics: tag.lyrics.trim().isNotEmpty || _hasSidecarLrc(path),
     tagPending: tagPending,
+    sourceId: sourceId,
   );
   return track.toJson();
 }

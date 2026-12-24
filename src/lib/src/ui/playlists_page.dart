@@ -483,7 +483,7 @@ class _LikedTabState extends State<_LikedTab> {
                     Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(s.artistText,
                     maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: LikeButton(songId: s.id, size: 22),
+                trailing: LikeButton(songId: s.id, sourceId: s.sourceId, size: 22),
                 onTap: () =>
                     context.read<PlayerController>().playQueue(songs, i),
               );

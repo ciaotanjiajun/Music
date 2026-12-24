@@ -11,6 +11,7 @@ import '../framework/ipc/json_rpc.dart';
 import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import 'auth_route.dart';
+import 'song_source_route.dart';
 
 /// 歌曲评论区：热门评论 + 最新评论，滑到底自动加载更多。
 class CommentsSheet extends StatefulWidget {
@@ -19,6 +20,7 @@ class CommentsSheet extends StatefulWidget {
     required this.songId,
     required this.title,
     this.source,
+    this.sourceId = '',
   });
 
   final int songId;
@@ -27,14 +29,13 @@ class CommentsSheet extends StatefulWidget {
   /// 指定发起方的在线源；多插件并存时避免模态路由落回全局 active 源。
   final MusicSource? source;
 
+  /// 歌曲所属插件 id；未显式传 [source] 时按它路由。
+  final String sourceId;
+
   static void show(BuildContext context, int songId, String title,
-      {MusicSource? source}) {
-    MusicSource? resolved = source;
-    if (resolved == null) {
-      try {
-        resolved = context.read<MusicSource>();
-      } catch (_) {}
-    }
+      {MusicSource? source, String sourceId = ''}) {
+    final resolved = source ??
+        resolveSongSourceIdOrNull(context, songId, sourceId, action: '评论');
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -46,6 +47,7 @@ class CommentsSheet extends StatefulWidget {
         songId: songId,
         title: title,
         source: resolved,
+        sourceId: sourceId,
       ),
     );
   }
@@ -60,7 +62,9 @@ class _CommentsSheetState extends State<CommentsSheet> {
   final _inputFocus = FocusNode();
 
   MusicSource _api(BuildContext context) =>
-      widget.source ?? context.read<MusicSource>();
+      widget.source ??
+      resolveSongSourceId(context, widget.songId, widget.sourceId,
+          action: '评论');
   final List<SourceComment> _comments = [];
   List<SourceComment> _hot = [];
   int _total = 0;
@@ -716,7 +720,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
         userId: userId,
         nickname: nick,
         avatarUrl: avatar,
-        source: widget.source);
+        source: widget.source ?? _api(context));
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onLongPress: () => _showCommentActions(c, own),

@@ -85,6 +85,15 @@ await musicHost.request({ url, method, headers, body })
 
 宿主对播放地址做探测时使用歌曲流返回的完整 `headers`，包含 `Referer`、`User-Agent`、`Cookie` 等；只有没有任何请求头时才使用默认 UA，探测保留 1500ms 超时并区分 HTTP 状态码、超时与网络错误。
 
+### 4.1 歌曲来源标识与通用路由
+
+- 所有返回歌曲的插件接口都由宿主统一写入 `sourceId`，值为所属插件的 manifest `@id`：`search.tracks`、`track.detail`、`recommend.daily`、`recommend.fm`、`playlist.tracks`、`album.detail`、`artist.detail` 的 `hotSongs`、`user.detail` 的 `recentSongs`、`artist.songs`、`chart` 等全部经过同一首歌映射 helper，不走任何绕过路径。插件脚本无需自行填写 `sourceId`；若脚本返回了同名值也会被宿主按当前插件 `@id` 覆盖，避免串源。
+- `Song` 序列化保留来源：`Song.toSourceJson` 在 `sourceId` 非空时写出该字段，`Song.fromJson` 读取它；队列、歌单、最近播放、下载元数据与缓存恢复后仍能按原来源路由。本地曲目与下载后的 `.music.json` 同样保留 `sourceId`。
+- 歌曲级操作统一按 `Song.sourceId` 路由到对应插件：取流与播放、歌词主请求与罗马音补拉、评论读写、MV 详情、喜欢与取消喜欢、歌单添加 / 移除、歌曲详情与百科、封面解析、下载取流与封面等。宿主禁止把具体歌曲请求直接发给当前 `active` 或固定的首个就绪插件。
+- 找不到 `sourceId` 对应插件或旧数据 `sourceId` 为空时，回退当前 `active` 插件并记录日志，日志包含动作、`songId`、`sourceId` 与路由结果，不记录 Cookie 等敏感信息；不得静默发给不相关插件。
+- `host.active` 只用于账号、登录态、默认首页和搜索等没有歌曲上下文的场景，不用于任何具体歌曲请求。
+- 新增插件无需修改主程序：只要按协议返回歌曲 DTO，宿主统一补写 `sourceId` 并按该值完成所有歌曲级路由。
+
 ## 5. 运行与验证
 
 - 正式测试：`src/test/js_plugin_runtime_test.dart` 的内联夹具测试 QuickJS 协议装载（需设置 `LIBQUICKJSC_TEST_PATH` 指向 `quickjs_c_bridge_plugin.dll`，未设置时跳过）；真实网易云脚本的联网集成测试在检出独立插件仓库后运行（可用 `MUSIC_NETEASE_PLUGIN_PATH` 指定脚本）。

@@ -9,12 +9,16 @@ class LikeButton extends StatelessWidget {
   const LikeButton({
     super.key,
     required this.songId,
+    this.sourceId = '',
     this.size = 24,
     this.color,
     this.enabled = true,
   });
 
   final int songId;
+
+  /// 歌曲所属插件 id；非空时喜欢请求按来源路由。
+  final String sourceId;
   final double size;
   final Color? color;
 
@@ -48,7 +52,9 @@ class LikeButton extends StatelessWidget {
           ? () async {
               final messenger = ScaffoldMessenger.of(context);
               try {
-                await context.read<LikedController>().toggle(songId);
+                await context
+                    .read<LikedController>()
+                    .toggle(songId, sourceId: sourceId);
               } catch (_) {
                 messenger.showSnackBar(
                   const SnackBar(content: Text('操作失败，请重试')),

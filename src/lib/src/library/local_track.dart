@@ -42,6 +42,7 @@ class LocalTrack {
     this.coverPath = '',
     this.hasLyrics = false,
     this.tagPending = false,
+    this.sourceId = '',
   });
 
   /// 绝对路径。曲目的全局主键（大小写归一后比较）。
@@ -82,6 +83,9 @@ class LocalTrack {
   /// 加密格式在扫描阶段为了秒开曲库先按文件名落占位条目，标签仍在后台解码补齐。
   /// 该标记随索引持久化：应用在补齐完成前退出时，下次启动会继续补齐而不是永远停在占位。
   final bool tagPending;
+
+  /// 下载/导入来源插件 id（旁挂 `.music.json` 的 `sourceId`）；空串表示未知。
+  final String sourceId;
 
   /// 主键：路径小写归一。
   String get key => path.toLowerCase();
@@ -134,6 +138,7 @@ class LocalTrack {
         coverUrl: coverPath,
         durationMs: durationMs,
         filePath: path,
+        sourceId: sourceId,
       );
 
   Map<String, Object?> toJson() => {
@@ -155,6 +160,7 @@ class LocalTrack {
         if (coverPath.isNotEmpty) 'coverPath': coverPath,
         if (hasLyrics) 'hasLyrics': true,
         if (tagPending) 'tagPending': true,
+        if (sourceId.isNotEmpty) 'sourceId': sourceId,
       };
 
   static LocalTrack? fromJson(Object? raw) {
@@ -190,6 +196,7 @@ class LocalTrack {
       coverPath: strOf(raw['coverPath']),
       hasLyrics: raw['hasLyrics'] == true,
       tagPending: raw['tagPending'] == true,
+      sourceId: strOf(raw['sourceId']).trim(),
     );
   }
 
@@ -211,6 +218,7 @@ class LocalTrack {
     String? coverPath,
     bool? hasLyrics,
     bool? tagPending,
+    String? sourceId,
   }) =>
       LocalTrack(
         path: path,
@@ -231,6 +239,7 @@ class LocalTrack {
         coverPath: coverPath ?? this.coverPath,
         hasLyrics: hasLyrics ?? this.hasLyrics,
         tagPending: tagPending ?? this.tagPending,
+        sourceId: sourceId ?? this.sourceId,
       );
 }
 

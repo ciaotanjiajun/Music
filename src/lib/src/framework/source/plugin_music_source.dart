@@ -175,7 +175,8 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
         'search.users', {'q': keyword, 'limit': limit, 'offset': offset}));
     return SourcePage<SourceUserInfo>(
       items: [
-        for (final m in _asMapList(r['items'])) SourceUserInfo.fromJson(m),
+        for (final m in _asMapList(r['items']))
+          SourceUserInfo.fromJson(m, sourceId: manifestId),
       ],
       total: (r['total'] as num?)?.toInt() ?? 0,
       hasMore: r['hasMore'] == true,
@@ -352,7 +353,8 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   @override
   Future<SourceArtistDetail> artistDetail(int id) async =>
       SourceArtistDetail.fromJson(
-          _asMap(await _call('artist.detail', {'id': id})));
+          _asMap(await _call('artist.detail', {'id': id})),
+          sourceId: manifestId);
 
   @override
   Future<SourceSongWiki> songWiki(int id) async =>
@@ -373,7 +375,8 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   @override
   Future<SourceAlbumDetail> albumDetail(int id) async =>
       SourceAlbumDetail.fromJson(
-          _asMap(await _call('album.detail', {'id': id})));
+          _asMap(await _call('album.detail', {'id': id})),
+          sourceId: manifestId);
 
   @override
   Future<SourceCommentsPage> comments(int songId,
@@ -406,7 +409,8 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   Future<List<SourcePodcastEpisode>> recommendPodcasts({int limit = 20}) async {
     final raw = await _call('podcast.recommend', {'limit': limit});
     return [
-      for (final m in _asMapList(raw)) SourcePodcastEpisode.fromJson(m),
+      for (final m in _asMapList(raw))
+        SourcePodcastEpisode.fromJson(m, sourceId: manifestId),
     ];
   }
 
@@ -424,7 +428,8 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
       'asc': asc,
     });
     return [
-      for (final m in _asMapList(raw)) SourcePodcastEpisode.fromJson(m),
+      for (final m in _asMapList(raw))
+        SourcePodcastEpisode.fromJson(m, sourceId: manifestId),
     ];
   }
 
@@ -458,7 +463,8 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
     final raw = await _call('podcast.recentVoices', {'limit': limit});
     final list = raw is Map ? (raw['items'] ?? raw['list'] ?? raw) : raw;
     return [
-      for (final m in _asMapList(list)) SourcePodcastEpisode.fromJson(m),
+      for (final m in _asMapList(list))
+        SourcePodcastEpisode.fromJson(m, sourceId: manifestId),
     ];
   }
 
@@ -555,8 +561,9 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   }
 
   @override
-  Future<SourceUserInfo> userDetail(int uid) async =>
-      SourceUserInfo.fromJson(_asMap(await _call('user.detail', {'uid': uid})));
+  Future<SourceUserInfo> userDetail(int uid) async => SourceUserInfo.fromJson(
+      _asMap(await _call('user.detail', {'uid': uid})),
+      sourceId: manifestId);
 
   @override
   Future<SourceUserLevel> userLevel() async =>
@@ -568,7 +575,8 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
     final raw = await _call(
         'user.follows', {'uid': uid, 'limit': limit, 'offset': offset});
     return [
-      for (final m in _asMapList(raw)) SourceUserInfo.fromJson(m),
+      for (final m in _asMapList(raw))
+        SourceUserInfo.fromJson(m, sourceId: manifestId),
     ];
   }
 

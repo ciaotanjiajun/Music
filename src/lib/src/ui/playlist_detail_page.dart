@@ -224,7 +224,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         if (_mode == 0) ...[
-                                          if (canLike) LikeButton(songId: song.id, size: 22),
+                                          if (canLike) LikeButton(songId: song.id, sourceId: song.sourceId, size: 22),
                                           const SizedBox(width: 4),
                                           IconButton(
                                             icon: const Icon(

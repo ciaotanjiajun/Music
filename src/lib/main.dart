@@ -11,6 +11,7 @@ import 'src/framework/plugin/plugin_host.dart';
 import 'src/framework/platform/android_permissions.dart';
 import 'src/framework/source/music_source.dart';
 import 'src/framework/source/host_music_source.dart';
+import 'src/framework/source/song_source_router.dart';
 import 'src/library/encrypted_audio.dart';
 import 'src/library/keyboard_shortcuts.dart';
 import 'src/library/library_service.dart';
@@ -135,6 +136,19 @@ Future<void> main(List<String> args) async {
   SourceHub.instance.install(source);
   SourceHub.instance.setOnline(host.active != null);
   CoverResolver.instance.attach(source);
+  void songRouteLog(String m) {
+    debugPrint('[song-route] $m');
+    _openLog('song-route: $m');
+  }
+
+  final songRouter = SongSourceRouter(
+    active: source,
+    lookup: host.sourceById,
+    logger: songRouteLog,
+  );
+  CoverResolver.instance.attachRouter(songRouter);
+  DownloadManager.instance.attachSourceRouter(songRouter);
+  MusicSource resolveSourceId(String id) => host.sourceById(id) ?? source;
   _openLog('plugins: pending boot');
   late final AuthController auth;
   var retriedAuthAfterPlugin = false;
@@ -164,13 +178,17 @@ Future<void> main(List<String> args) async {
   auth = AuthController(source);
   final player = PlayerController(
     source,
-    sourceFor: (id) => host.sourceById(id) ?? source,
+    sourceFor: resolveSourceId,
     isVip: () => (auth.profile?.vipType ?? 0) != 0,
   );
   final timer = SleepTimerController(player);
-  final lyric = LyricController(source, player);
+  final lyric = LyricController(
+    source,
+    player,
+    sourceFor: resolveSourceId,
+  );
   final monet = MonetController(player);
-  final liked = LikedController(source);
+  final liked = LikedController(source, sourceFor: resolveSourceId);
   // 命令行传入的音频文件（文件关联「打开方式 / 双击」带 %1 进来）→ 启动后直接播放。
   // **读标签再入队**：与曲库同一套解析，双击打开的歌显示的是标签里的歌名/歌手/专辑，
   // 不是「文件名拆出来的本地音乐」。解析失败会自动退回按文件名拆，不会打不开。
@@ -209,6 +227,7 @@ Future<void> main(List<String> args) async {
     MultiProvider(
       providers: [
         Provider<MusicSource>.value(value: source),
+        Provider<SongSourceRouter>.value(value: songRouter),
         // AppSettings 继承 ChangeNotifier：必须用 ChangeNotifierProvider 才会在
         // notifyListeners() 时刷新依赖方（否则设置页切换要等其它重建才生效）。
         ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),

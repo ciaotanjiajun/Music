@@ -70,6 +70,8 @@ class DownloadMetadataWriter {
           'artists': song.artists,
           'album': song.album,
           'albumArtist': song.artists.isEmpty ? '' : song.artists.first,
+          if (song.sourceId.trim().isNotEmpty)
+            'sourceId': song.sourceId.trim(),
         });
         metaSaved = await _writeStringAtomic(metaFile.path, payload);
       } catch (_) {}
