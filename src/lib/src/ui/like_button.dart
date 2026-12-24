@@ -34,7 +34,16 @@ class LikeButton extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final loggedIn = auth.isLoggedIn;
-    final isLiked = context.watch<LikedController>().isLiked(songId);
+    final likedCtl = context.watch<LikedController>();
+    // 不同插件的歌曲 id 可能相同：红心状态必须按歌曲所属 sourceId 读写，
+    // 当前账号与歌曲来自不同来源时沿用该来源已绑定的 uid，不跨源串状态。
+    final effectiveSourceId =
+        sourceId.trim().isNotEmpty ? sourceId.trim() : auth.api.id;
+    final uid = auth.api.id == effectiveSourceId
+        ? (auth.profile?.userId ?? 0)
+        : likedCtl.activeUidForSource(effectiveSourceId);
+    final isLiked =
+        likedCtl.isLiked(songId, sourceId: effectiveSourceId, uid: uid);
     final canUse = enabled && loggedIn;
     return IconButton(
       tooltip: !loggedIn
@@ -53,9 +62,11 @@ class LikeButton extends StatelessWidget {
           ? TouchFeedback.onTap(() async {
               final messenger = ScaffoldMessenger.of(context);
               try {
-                await context
-                    .read<LikedController>()
-                    .toggle(songId, sourceId: sourceId);
+                await context.read<LikedController>().toggle(
+                      songId,
+                      sourceId: effectiveSourceId,
+                      uid: uid,
+                    );
               } catch (_) {
                 messenger.showSnackBar(
                   const SnackBar(content: Text('操作失败，请重试')),

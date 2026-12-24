@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
+import '../state/liked_controller.dart';
 import 'discovery_page.dart';
 import 'page_chrome.dart';
 import 'playlists_page.dart';
@@ -97,8 +100,47 @@ class _PluginPageState extends State<PluginPage>
   bool _swipeNestedActive = false;
   int _swipeSubIndex = 0;
   int _swipeSubCount = 1;
+  AuthController? _likedAuthBound;
 
   int get _index => _tab?.index ?? 0;
+
+  /// 插件页可能在没有 LikedController 的最小化测试环境里单独使用。
+  LikedController? _maybeLiked() {
+    try {
+      return Provider.of<LikedController>(context, listen: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 插件登录、退出、切换账号或切换音源时，把当前插件的账号状态同步给
+  /// LikedController：登录即加载该来源喜欢集合，退出/切号清掉旧缓存。
+  void _syncLikedForAuth() {
+    final auth = widget.auth;
+    final liked = _maybeLiked();
+    if (auth == null || liked == null) return;
+    final sourceId = widget.source.id;
+    if (auth.isLoggedIn) {
+      final uid = auth.profile?.userId ?? 0;
+      if (uid > 0) unawaited(liked.syncAccount(sourceId, uid));
+    } else if (auth.initialized) {
+      liked.clearSource(sourceId);
+    }
+  }
+
+  void _bindLikedAuth() {
+    final auth = widget.auth;
+    if (!identical(_likedAuthBound, auth)) {
+      _likedAuthBound?.removeListener(_syncLikedForAuth);
+      _likedAuthBound = auth;
+      auth?.addListener(_syncLikedForAuth);
+    }
+    // didChangeDependencies / didUpdateWidget 处在构建阶段，直接通知
+    // LikedController 会触发 Provider setState during build，因此延后到帧后。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncLikedForAuth();
+    });
+  }
 
   Future<void> _onRefreshCurrent() {
     final i = _index;
@@ -128,7 +170,15 @@ class _PluginPageState extends State<PluginPage>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _bindLikedAuth();
+  }
+
+  @override
   void dispose() {
+    _likedAuthBound?.removeListener(_syncLikedForAuth);
+    _likedAuthBound = null;
     _tab?.dispose();
     _builtRevision.dispose();
     super.dispose();
@@ -142,6 +192,10 @@ class _PluginPageState extends State<PluginPage>
       _swipePointer = null;
       _swipeStart = null;
       _swipeNestedActive = false;
+    }
+    if (!identical(oldWidget.auth, widget.auth) ||
+        !identical(oldWidget.source, widget.source)) {
+      _bindLikedAuth();
     }
   }
 
@@ -183,6 +237,8 @@ class _PluginPageState extends State<PluginPage>
     final added = _built.add(i);
     if (added) _builtRevision.value++;
     tab.index = i;
+    // 进入歌单页时确保当前来源的喜欢集合已发起加载（已就绪/在途会自动去重）。
+    _syncLikedForAuth();
     if (added && mounted) setState(() {});
   }
 

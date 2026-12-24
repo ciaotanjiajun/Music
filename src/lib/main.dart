@@ -213,14 +213,20 @@ Future<void> main(List<String> args) async {
   }
 
   auth.addListener(logLateAuth);
-  // 登录后拉取「我喜欢的音乐」id 集合，供红心按钮显示/切换。
-  void loadLiked() {
+  // 登录、退出或切换账号时按「来源 + 账号」同步「我喜欢的音乐」id 集合。
+  // 来源隔离由 LikedController 维护；这里只负责把当前全局账号状态同步给它。
+  void syncLiked() {
+    final sid = auth.api.id;
     final uid = auth.profile?.userId ?? 0;
-    if (auth.isLoggedIn && uid > 0 && !liked.loaded) liked.load(uid);
+    if (auth.isLoggedIn && uid > 0) {
+      unawaited(liked.syncAccount(sid, uid));
+    } else if (auth.initialized) {
+      liked.clearSource(sid);
+    }
   }
 
-  auth.addListener(loadLiked);
-  loadLiked();
+  auth.addListener(syncLiked);
+  syncLiked();
   // 桌面悬浮歌词（Rust 原生独立窗，与音频彻底隔离）。
   FloatLyricService.instance.attach();
   runApp(

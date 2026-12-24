@@ -1,22 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 通知栏 / 媒体控制卡片小图标：透明背景的纯 alpha 单色单音符。
-     与 ic_launcher_foreground.xml、Dart BrandMarkMono 使用同一套单音符几何：
-     圆角符头（-22° 倾斜椭圆）+ 圆角竖符干 + 右上弯钩符尾；
-     24dp 画布安全区内不裁切，Android 媒体卡片会按封面自行着色。 -->
+<!-- 由 _setup/make_icon.ps1 从唯一母版 src/assets/app_icon.png 的同一套音符几何生成，勿手改。
+     通知栏 / 媒体控制卡片小图标：透明背景的纯白（#FFFFFFFF）单色单音符。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- 符尾（右上弯钩） -->
     <path
         android:fillColor="#FFFFFFFF"
         android:pathData="M11.8359,4.4297 C15.8203,4.5469 18.8672,6.7734 19.2422,11.2266 C18.3516,8.8828 16.2422,7.3828 11.8359,7.1953 Z" />
-    <!-- 符干（圆角竖条；顶部 y=220 收进旗面 189..307 覆盖区，避免圆帽露出） -->
     <path
         android:fillColor="#FFFFFFFF"
         android:pathData="M11.8359,6.1875 A1.03125,1.03125 0 0 1 13.8984,6.1875 L13.8984,15.6094 A1.03125,1.03125 0 0 1 11.8359,15.6094 Z" />
-    <!-- 符头（-22° 倾斜椭圆） -->
     <group
         android:pivotX="9.4219"
         android:pivotY="16.2656"

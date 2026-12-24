@@ -13,6 +13,7 @@ import '../services/saved_cookie_store.dart';
 import '../services/app_settings.dart';
 import '../services/update_service.dart';
 import '../state/auth_controller.dart';
+import '../state/liked_controller.dart';
 import '../state/player_controller.dart';
 import '../state/sleep_timer_controller.dart';
 import 'auth_route.dart';
@@ -662,6 +663,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return e == null ? null : _authForEntry(e);
   }
 
+  /// 切换插件音源时主动确保目标来源的喜欢集合已加载（已就绪/在途自动去重）。
+  void _syncLikedForPluginKey(String key) {
+    if (!key.startsWith(_pluginPrefix)) return;
+    final id = key.substring(_pluginPrefix.length);
+    for (final e in PluginHost.instance.ready) {
+      if (e.id != id || e.source == null) continue;
+      final auth = _authForEntry(e);
+      if (auth == null || !auth.isLoggedIn) return;
+      final uid = auth.profile?.userId ?? 0;
+      if (uid <= 0) return;
+      try {
+        unawaited(
+            context.read<LikedController>().syncAccount(e.source!.id, uid));
+      } catch (_) {}
+      return;
+    }
+  }
+
   /// 点底部导航 / 音源菜单切大页签时立即跳转：选中态与目标页内容同一帧
   /// 切换，页面保活不重载；不再等待 300ms 的翻页动画。
   void _select(String key) {
@@ -673,6 +692,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _tabKey = key;
       if (key.startsWith(_pluginPrefix)) _lastPluginKey = key;
     });
+    _syncLikedForPluginKey(key);
     if (_page.hasClients) {
       _page.jumpToPage(target);
     } else {

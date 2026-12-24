@@ -348,7 +348,6 @@ class PageTabs extends StatelessWidget {
         onSelected: onSelected,
         compact: compact,
         gap: 4,
-        duration: const Duration(milliseconds: 220),
         indicatorKey: const ValueKey('page-tabs-indicator'),
       );
 }
@@ -373,16 +372,15 @@ class PageSubTabs extends StatelessWidget {
         onSelected: onSelected,
         compact: true,
         gap: 6,
-        duration: const Duration(milliseconds: 200),
         indicatorKey: const ValueKey('page-sub-tabs-indicator'),
       );
 }
 
-/// 无边框胶囊页签 + 独立滑动指示滑块。
+/// 无边框胶囊页签 + 独立定位指示滑块。
 ///
 /// 选中态先在本地同步提交，再通知父级；即使父级要等接口加载完才重建，
-/// 滑块与文字高亮也会在点击当帧立即开始反馈。横向滚动只负责把当前项
-/// 滚进视口，不参与高亮和滑块定位。
+/// 滑块与文字高亮也会在点击当帧立即到达目标位置，不做位移动画。
+/// 横向滚动只把当前项直接定位到视口中间，不参与高亮和滑块定位。
 class _SlidingSoftTabs extends StatefulWidget {
   const _SlidingSoftTabs({
     required this.labels,
@@ -390,7 +388,6 @@ class _SlidingSoftTabs extends StatefulWidget {
     required this.onSelected,
     required this.compact,
     required this.gap,
-    required this.duration,
     required this.indicatorKey,
   });
 
@@ -399,7 +396,6 @@ class _SlidingSoftTabs extends StatefulWidget {
   final ValueChanged<int> onSelected;
   final bool compact;
   final double gap;
-  final Duration duration;
   final Key indicatorKey;
 
   @override
@@ -428,8 +424,8 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
     _syncKeys();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _syncIndicator(animate: false);
-      _reveal(false);
+      _syncIndicator();
+      _reveal();
     });
   }
 
@@ -444,9 +440,9 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
       _indicatorRect = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _syncIndicator(animate: false);
+        _syncIndicator();
       });
-      _reveal(false);
+      _reveal();
       return;
     }
     // 只有父级明确改变了 selected 才同步外部选择。父级为了显示 loading
@@ -460,10 +456,10 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
           _indicatorRect = rect;
         } else {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _syncIndicator(animate: true);
+            if (mounted) _syncIndicator();
           });
         }
-        _reveal(true);
+        _reveal();
       }
     }
   }
@@ -485,23 +481,10 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
     return offset & tabBox.size;
   }
 
-  void _syncIndicator({required bool animate}) {
+  void _syncIndicator() {
     final rect = _measureTab(_visualIndex);
     if (rect == null) return;
     if (_indicatorRect == rect) return;
-    if (!animate) {
-      setState(() => _indicatorRect = rect);
-      return;
-    }
-    // 目标与当前已一致时不必重建。
-    final old = _indicatorRect;
-    if (old != null &&
-        (old.left - rect.left).abs() < 0.05 &&
-        (old.top - rect.top).abs() < 0.05 &&
-        (old.width - rect.width).abs() < 0.05 &&
-        (old.height - rect.height).abs() < 0.05) {
-      return;
-    }
     setState(() => _indicatorRect = rect);
   }
 
@@ -516,22 +499,23 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
     } else if (rect != null && _indicatorRect == null) {
       setState(() => _indicatorRect = rect);
     }
-    // 先同步提交本地选中态与滑块目标，再通知父级启动页面/Tab 切换。
+    // 先同步提交本地选中态与滑块位置，再通知父级启动页面/Tab 切换。
+    // 滑块当帧直达目标，不做 200ms 位移动画；数据加载只影响内容区。
     widget.onSelected(i);
-    _reveal(true);
+    _reveal();
     if (rect == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncIndicator(animate: true);
+        if (mounted) _syncIndicator();
       });
     }
   }
 
-  /// 切页签后只滚动本页签自己的 ScrollController，把选中项滚到视口中间
+  /// 切页签后只滚动本页签自己的 ScrollController，把选中项直接定位到视口中间
   /// （居中靠边时自动夹在 0 / max）。不能用 Scrollable.ensureVisible：
   /// 它会连同外层首页 PageView / 插件页 TabBarView 一起做 ensureVisible，
   /// 点插件页一级标签时会把外层横向 PageView 往左带一下、短暂露出本地页。
   /// 这里只负责把选中项滚入视口，不决定选中高亮。
-  void _reveal(bool animate) {
+  void _reveal() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || widget.labels.isEmpty || !_scroll.hasClients) return;
       final index = _visualIndex.clamp(0, _keys.length - 1);
@@ -548,15 +532,8 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
               viewportBox.size.width / 2)
           .clamp(0.0, _scroll.position.maxScrollExtent)
           .toDouble();
-      if (animate) {
-        _scroll.animateTo(
-          target,
-          duration: widget.duration,
-          curve: Curves.easeOutCubic,
-        );
-      } else {
-        _scroll.jumpTo(target);
-      }
+      // 直接定位到目标，不使用滚动动画，避免滑块/选中项等待加载或等待滚动。
+      _scroll.jumpTo(target);
     });
   }
 
@@ -582,10 +559,8 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
         key: _stackKey,
         children: [
           if (indicator != null)
-            AnimatedPositioned(
+            Positioned(
               key: widget.indicatorKey,
-              duration: widget.duration,
-              curve: Curves.easeOutCubic,
               left: indicator.left,
               top: indicator.top,
               width: indicator.width,
