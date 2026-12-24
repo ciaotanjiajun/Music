@@ -316,7 +316,7 @@ class PluginHost {
     }
     final apiErr = api.error ?? '未知错误';
     final atomErr = atom.error ?? '未知错误';
-    final message = '获取${official.name}测试版发布列表失败 · '
+    final message = '获取${official.name}发布列表失败 · '
         '$apiErr；$atomErr · 请稍后重试或手动导入 .js';
     _log('$message [${official.repo}]');
     throw StateError(message);
@@ -792,13 +792,21 @@ class PluginHost {
 
   /// 从网络地址安装 `.js` 插件（MusicFree / 落雪音乐的「在线导入」同款交互）。
   Future<PluginEntry> installScriptUrl(String url,
-      {String? expectVersion}) async {
+      {String? expectVersion,
+      PluginRelease? release,
+      String? expectedSha256,
+      bool requireChecksum = false}) async {
     final trimmed = url.trim();
     final uri = Uri.tryParse(trimmed);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       throw StateError('请输入 http/https 开头的插件脚本地址');
     }
-    final text = await _fetchScriptText(trimmed);
+    final text = await _fetchScriptText(
+      trimmed,
+      release: release,
+      expectedSha256: expectedSha256,
+      requireChecksum: requireChecksum,
+    );
     final segs = uri.pathSegments;
     final rawName = segs.isEmpty ? '' : segs.last;
     final fileName =
@@ -807,35 +815,80 @@ class PluginHost {
         fileName: fileName, sourceUrl: trimmed, expectVersion: expectVersion);
   }
 
-  Future<String> _fetchScriptText(String url) async {
-    final http.Response resp;
+  Future<String> _fetchScriptText(
+    String url, {
+    PluginRelease? release,
+    String? expectedSha256,
+    bool requireChecksum = false,
+  }) async {
+    final expected =
+        (expectedSha256 ?? sha256HexFromDigest(release?.digest))?.trim().toLowerCase();
+    final expectedSize = release?.sizeBytes ?? 0;
     try {
-      resp = await NetworkRouter.instance.get(
-        Uri.parse(url),
-        purpose: NetworkPurpose.github,
-        headers: {
-          'User-Agent': 'Music/${AppVersion.full}',
-          'Cache-Control': 'no-cache',
-          'Accept': 'application/javascript, text/plain, */*',
+      return await NetworkRouter.instance.runWithGitHubRoutes<String>(
+        uri: Uri.parse(url),
+        action: (client, routeUri) async {
+          final resp = await client.get(
+            routeUri,
+            headers: {
+              'User-Agent': 'Music/${AppVersion.full}',
+              'Cache-Control': 'no-cache',
+              'Accept': 'application/javascript, text/plain, */*',
+            },
+          ).timeout(const Duration(seconds: 30));
+          if (resp.statusCode != 200) {
+            throw RouteAttemptException(
+              '下载失败：HTTP ${resp.statusCode}',
+              statusCode: resp.statusCode,
+              retryable: NetworkRouter.isRetryableStatus(resp.statusCode),
+            );
+          }
+          final bytes = resp.bodyBytes;
+          if (bytes.length > maxScriptBytes) {
+            throw StateError('脚本超过 ${maxScriptBytes ~/ 1024}KB 限制');
+          }
+          if (expectedSize > 0 && bytes.length != expectedSize) {
+            throw RouteAttemptException(
+              '插件校验失败',
+              retryable: true,
+              checksumFailure: true,
+            );
+          }
+          if (expected != null) {
+            final actual = sha256HexOf(bytes);
+            if (actual != expected) {
+              throw RouteAttemptException(
+                '插件校验失败',
+                retryable: true,
+                checksumFailure: true,
+              );
+            }
+          } else if (requireChecksum) {
+            throw StateError('缺少插件校验信息，无法验证插件');
+          }
+          try {
+            return utf8.decode(bytes);
+          } on FormatException {
+            throw StateError('下载内容不是 UTF-8 文本');
+          }
         },
-        timeout: const Duration(seconds: 30),
       );
+    } on RouteAttemptException catch (e) {
+      if (e.checksumFailure) {
+        throw StateError('插件校验失败，请稍后重试或手动导入 .js');
+      }
+      if (e.statusCode != null) {
+        if (NetworkRouter.isRetryableStatus(e.statusCode!)) {
+          throw StateError(NetworkRouter.networkErrorMessage);
+        }
+        throw StateError('下载失败：HTTP ${e.statusCode}');
+      }
+      throw StateError(NetworkRouter.networkErrorMessage);
     } catch (e) {
       if (NetworkRouter.isNetworkError(e)) {
-        throw StateError(NetworkRouter.githubUnavailableMessage);
+        throw StateError(NetworkRouter.networkErrorMessage);
       }
       rethrow;
-    }
-    if (resp.statusCode != 200) {
-      throw StateError('下载失败：HTTP ${resp.statusCode}');
-    }
-    if (resp.bodyBytes.length > maxScriptBytes) {
-      throw StateError('脚本超过 ${maxScriptBytes ~/ 1024}KB 限制');
-    }
-    try {
-      return utf8.decode(resp.bodyBytes);
-    } on FormatException {
-      throw StateError('下载内容不是 UTF-8 文本');
     }
   }
 
@@ -847,6 +900,20 @@ class PluginHost {
     final latest = await _latestOfficialRelease(official);
     if (latest == null) return _OfficialInstallTarget(official.stableUrl);
     return _OfficialInstallTarget(latest.assetUrl, release: latest);
+  }
+
+  /// 稳定渠道官方插件发布（只取正式 Release，带 digest 供校验）。
+  Future<PluginRelease?> _latestOfficialStableRelease(
+      OfficialPluginInfo official) async {
+    final api = await _fetchReleasesResult(official.repo);
+    if (!api.ok) return null;
+    final releases = pluginReleasesFromJson(
+      official.id,
+      official.asset,
+      api.list,
+      includePrerelease: false,
+    );
+    return pickPluginUpdate(releases, '0');
   }
 
   /// 测试/诊断用：返回当前渠道下官方插件一键安装将请求的下载地址（不下载、不落盘）。
@@ -861,11 +928,22 @@ class PluginHost {
   Future<PluginEntry> installOfficialPlugin([String id = 'netease']) async {
     final official = officialPluginFor(id);
     if (official == null) throw StateError('未知官方插件：$id');
-    final target = await _resolveOfficialInstallUrl(official);
+    var target = await _resolveOfficialInstallUrl(official);
+    var release = target.release;
+    if (release == null) {
+      release = await _latestOfficialStableRelease(official);
+      if (release != null) {
+        target = _OfficialInstallTarget(release.assetUrl, release: release);
+      }
+    }
     try {
-      return await installScriptUrl(target.url);
+      return await installScriptUrl(
+        target.url,
+        expectVersion: release?.version,
+        release: release,
+        requireChecksum: true,
+      );
     } on StateError catch (e) {
-      final release = target.release;
       if (release != null && e.message.contains('HTTP 404')) {
         throw StateError('下载官方插件资产失败 · HTTP 404 · '
             '${release.tag}/${release.assetName} · 请稍后重试或手动导入 .js');
@@ -915,7 +993,7 @@ class PluginHost {
       return _ReleasesFetchResult(
           null,
           NetworkRouter.isNetworkError(e)
-              ? NetworkRouter.githubUnavailableMessage
+              ? NetworkRouter.networkErrorMessage
               : 'GitHub API 网络异常');
     }
   }
@@ -948,7 +1026,7 @@ class PluginHost {
       return _AtomFetchResult(
           null,
           NetworkRouter.isNetworkError(e)
-              ? NetworkRouter.githubUnavailableMessage
+              ? NetworkRouter.networkErrorMessage
               : 'releases.atom 网络异常');
     }
   }
@@ -988,6 +1066,7 @@ class PluginHost {
       // 测试版渠道按 Release 列表挑（含 Pre-release）；稳定版仍走 latest 正式版。
       final official = officialPluginFor(m.id);
       String url;
+      PluginRelease? release;
       if (official != null) {
         if (AppSettings.instance.isBetaUpdateChannel) {
           final PluginRelease? latest;
@@ -1002,7 +1081,7 @@ class PluginHost {
             return null;
           }
           if (latest == null) {
-            // 测试版列表成功但没有可用发布：不静默回退旧稳定版，直接视为无更新。
+            // 发布列表成功但没有可用发布：不静默回退旧地址，直接视为无更新。
             entry.availableUpdate = null;
             entry.availableScript = null;
             entry.lastUpdateResult = '已是最新版本';
@@ -1010,15 +1089,22 @@ class PluginHost {
             return null;
           }
           url = latest.assetUrl;
+          release = latest;
         } else {
           url = official.stableUrl;
+          release = await _latestOfficialStableRelease(official);
+          if (release != null) url = release.assetUrl;
         }
       } else {
         url = (m.updateUrl ?? '').trim();
       }
       if (url.isEmpty) return null;
       try {
-        final text = await _fetchScriptText(url);
+        final text = await _fetchScriptText(
+          url,
+          release: release,
+          requireChecksum: official != null,
+        );
         final remote = PluginManifest.parseScript(text, fileName: 'plugin.js');
         if (remote == null) {
           throw StateError('远端不是有效插件脚本');
@@ -1317,18 +1403,21 @@ class PluginHost {
     final file = File(
         '${tmpDir.path}${Platform.pathSeparator}${m.id}_${release.version}.zip');
     try {
-      final downloaded = await NetworkRouter.instance.runWithFallback<bool>(
-        purpose: NetworkPurpose.github,
-        action: (client) async {
+      final downloaded = await NetworkRouter.instance.runWithGitHubRoutes<bool>(
+        uri: Uri.parse(release.assetUrl),
+        action: (client, routeUri) async {
           if (file.existsSync()) file.deleteSync();
-          final req = http.Request('GET', Uri.parse(release.assetUrl));
+          final req = http.Request('GET', routeUri);
           req.headers['User-Agent'] = 'Music-Desktop/${AppVersion.full}';
           final dl =
               await client.send(req).timeout(const Duration(seconds: 30));
           if (dl.statusCode != 200) {
-            _log('更新包下载失败 ${m.id}: HTTP ${dl.statusCode}');
             await dl.stream.drain<void>().catchError((_) {});
-            return false;
+            throw RouteAttemptException(
+              '更新包下载失败：HTTP ${dl.statusCode}',
+              statusCode: dl.statusCode,
+              retryable: NetworkRouter.isRetryableStatus(dl.statusCode),
+            );
           }
           final sink = file.openWrite();
           try {
@@ -1344,19 +1433,38 @@ class PluginHost {
             }
             rethrow;
           }
+          final actualSha =
+              (await sha256.bind(file.openRead()).first).toString().toLowerCase();
+          final actualBytes = file.lengthSync();
+          final digestHex = sha256HexFromDigest(release.digest);
+          if (digestHex == null) {
+            if (file.existsSync()) {
+              try {
+                file.deleteSync();
+              } catch (_) {}
+            }
+            throw StateError('缺少插件校验信息，无法验证更新包');
+          }
+          if (!pluginArchiveOk(release,
+              bytes: actualBytes, actualSha256: actualSha)) {
+            if (file.existsSync()) {
+              try {
+                file.deleteSync();
+              } catch (_) {}
+            }
+            _log(
+                '更新包校验失败 ${m.id}: 期望 ${release.digest}'
+                ' 实际 $actualSha / $actualBytes B');
+            throw RouteAttemptException(
+              '更新包校验失败',
+              retryable: true,
+              checksumFailure: true,
+            );
+          }
           return true;
         },
       );
       if (!downloaded) return null;
-      final actualSha = (await sha256.bind(file.openRead()).first).toString();
-      final actualBytes = file.lengthSync();
-      if (!pluginArchiveOk(release,
-          bytes: actualBytes, actualSha256: actualSha)) {
-        _log(
-            '更新包校验失败 ${m.id}: 期望 ${release.digest ?? '大小 ${release.sizeBytes}'}'
-            ' 实际 $actualSha / $actualBytes B');
-        return null;
-      }
       final updated = await installZip(file, expectVersion: release.version);
       entry.availableRelease = null;
       entry.availableUpdate = null;
@@ -1364,7 +1472,7 @@ class PluginHost {
       return updated;
     } catch (e) {
       _log('更新包下载失败 ${m.id}: '
-          '${NetworkRouter.isNetworkError(e) ? NetworkRouter.githubUnavailableMessage : e}');
+          '${NetworkRouter.isNetworkError(e) ? NetworkRouter.networkErrorMessage : e}');
       return null;
     } finally {
       if (file.existsSync()) {
