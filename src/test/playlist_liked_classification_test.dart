@@ -110,7 +110,9 @@ Future<LikedController> _pump(
 Future<void> _tapTab(WidgetTester tester, String label) async {
   await tester.tap(find.text(label));
   await tester.pump();
-  await tester.pump(const Duration(milliseconds: 50));
+  // 二级页签切换保留 240ms 横向过渡；等动画结束再校验目标页内容。
+  await tester.pump(const Duration(milliseconds: 260));
+  await tester.pump();
 }
 
 void main() {

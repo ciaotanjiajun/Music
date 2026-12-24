@@ -14,6 +14,7 @@ import 'like_button.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
+import 'theme.dart' show AppCurve;
 import 'touch_feedback.dart';
 
 /// 平台喜欢歌单判定（统一口径）：
@@ -63,11 +64,20 @@ class PlaylistsPage extends StatefulWidget {
 class _PlaylistsPageState extends State<PlaylistsPage>
     with SingleTickerProviderStateMixin, RefreshScopeBinding<PlaylistsPage> {
   late final TabController _tab = TabController(
-      length: 4,
-      vsync: this,
-      animationDuration: Duration.zero,
-    );
+    length: 4,
+    vsync: this,
+    animationDuration: kPageTabSwitchDuration,
+  );
   final List<RefreshSlot> _subSlots = List.generate(4, (_) => RefreshSlot());
+
+  void _selectTab(int i) {
+    if (i < 0 || i >= _tab.length || i == _tab.index) return;
+    _tab.animateTo(
+      i,
+      duration: kPageTabSwitchDuration,
+      curve: AppCurve.decelerate,
+    );
+  }
 
   @override
   Future<void> onPullRefresh() =>
@@ -110,7 +120,7 @@ class _PlaylistsPageState extends State<PlaylistsPage>
                 '收藏的歌手/专辑',
               ],
               selected: _tab.index,
-              onSelected: (i) => _tab.index = i,
+              onSelected: _selectTab,
             ),
           ),
         ),
