@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import 'playlist_detail_page.dart';
+import 'mini_player.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
 import 'touch_feedback.dart';
@@ -105,6 +106,7 @@ class _ChartsPageState extends State<ChartsPage> {
     final text = Theme.of(context).textTheme;
     final source = context.read<MusicSource>();
     return Scaffold(
+      bottomNavigationBar: const PushedMiniPlayerBar(),
       appBar: AppBar(title: const Text('排行榜')),
       body: _loading
           ? RefreshableStateView(

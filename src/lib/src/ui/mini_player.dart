@@ -73,8 +73,8 @@ class MiniPlayer extends StatelessWidget {
                           key: const ValueKey('mini-player-play'),
                           shape: const CircleBorder(),
                           haptic: TouchHaptic.medium,
-                          splashColor: scheme.onPrimaryContainer
-                              .withValues(alpha: 0.16),
+                          splashColor:
+                              scheme.onPrimaryContainer.withValues(alpha: 0.16),
                           onTap: player.toggle,
                           child: Container(
                             width: 44,
@@ -125,6 +125,36 @@ class MiniPlayer extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// 推入路由（歌单 / 专辑 / 歌手 / 账号 / 排行榜等）共用的底部播放条容器。
+///
+/// 只在这个底部栏内监听 [PlayerController]，当前歌曲或播放状态变化时不会
+/// 重建整页、也不会打断列表滚动。批量操作条存在时播放条在上、批量条在下，
+/// 一起交给 Scaffold.bottomNavigationBar，由 Scaffold 自动给正文让出高度。
+/// 找不到 PlayerController 的独立测试/预览环境保持只显示批量条或留空。
+class PushedMiniPlayerBar extends StatelessWidget {
+  const PushedMiniPlayerBar({super.key, this.batchBar});
+
+  final Widget? batchBar;
+
+  @override
+  Widget build(BuildContext context) {
+    PlayerController? player;
+    try {
+      player = Provider.of<PlayerController>(context);
+    } catch (_) {
+      player = null;
+    }
+    final hasSong = player?.current != null;
+    if (!hasSong) return batchBar ?? const SizedBox.shrink();
+    final mini = SafeArea(top: false, child: const MiniPlayer());
+    if (batchBar == null) return mini;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [mini, batchBar!],
     );
   }
 }

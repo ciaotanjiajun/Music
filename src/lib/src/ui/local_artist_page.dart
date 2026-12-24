@@ -12,6 +12,7 @@ import '../state/player_controller.dart';
 import 'local_album_page.dart';
 import 'local_track_menu.dart';
 import 'local_widgets.dart';
+import 'mini_player.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
 
@@ -92,6 +93,7 @@ class _LocalArtistPageState extends State<LocalArtistPage> {
       });
 
     return Scaffold(
+      bottomNavigationBar: const PushedMiniPlayerBar(),
       appBar: AppBar(
         title: Text(artist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),

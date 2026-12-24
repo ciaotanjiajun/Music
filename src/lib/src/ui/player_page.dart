@@ -957,7 +957,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                         .onSurface
                                                                     : scheme
                                                                         .onSurfaceVariant;
-                                                                return GestureDetector(
+                                                                final targetSigma =
+                                                                    lyricsLineBlurSigma(
+                                                                        li, i);
+                                                                final row =
+                                                                    GestureDetector(
                                                                   onTap: TouchFeedback.onTap(
                                                                       () => player
                                                                           .seek(line
@@ -1050,6 +1054,43 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                       ],
                                                                     ),
                                                                   ),
+                                                                );
+                                                                return TweenAnimationBuilder<
+                                                                    double>(
+                                                                  key: ValueKey(
+                                                                      'desktop-lyric-blur-$li'),
+                                                                  tween: Tween<
+                                                                          double>(
+                                                                      begin:
+                                                                          targetSigma,
+                                                                      end:
+                                                                          targetSigma),
+                                                                  duration: const Duration(
+                                                                      milliseconds:
+                                                                          220),
+                                                                  curve: Curves
+                                                                      .easeOut,
+                                                                  builder:
+                                                                      (context,
+                                                                          sigma,
+                                                                          child) {
+                                                                    if (sigma <=
+                                                                        0.001) {
+                                                                      return child!;
+                                                                    }
+                                                                    return ImageFiltered(
+                                                                      key: ValueKey(
+                                                                          'desktop-lyric-blur-filter-$li'),
+                                                                      imageFilter: ui.ImageFilter.blur(
+                                                                          sigmaX:
+                                                                              sigma,
+                                                                          sigmaY:
+                                                                              sigma),
+                                                                      child:
+                                                                          child,
+                                                                    );
+                                                                  },
+                                                                  child: row,
                                                                 );
                                                               },
                                                             );

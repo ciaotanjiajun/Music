@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../framework/ipc/json_rpc.dart';
 import '../framework/source/music_source.dart';
 import '../framework/source/source_exception.dart';
+import 'mini_player.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
 import 'source_image.dart';
@@ -255,6 +256,7 @@ class _SocialUserListPageState extends State<_SocialUserListPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const PushedMiniPlayerBar(),
       appBar: AppBar(title: Text(widget.title)),
       body: _loading
           ? RefreshableStateView(
@@ -511,6 +513,7 @@ class _SocialEventsPageState extends State<_SocialEventsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const PushedMiniPlayerBar(),
       appBar: AppBar(title: const Text('我的动态')),
       body: _loading
           ? RefreshableStateView(
