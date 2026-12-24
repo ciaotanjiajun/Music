@@ -2750,11 +2750,15 @@ class _SpinningCoverState extends State<_SpinningCover>
 
 /// 完整歌词页某一行的高斯模糊强度。
 ///
-/// 当前行与已经播放过的行清晰（0）；尚未播放的行随距离渐进模糊，最重 3.2。
-/// `activeIndex < 0`（还没唱到第一句或未定位）时所有行都按未播放处理。
+/// 以当前行为中心上下对称：当前行 sigma=0；当前行上方与下方都按与当前行的
+/// 距离使用同一公式渐进模糊，最近一行 0.6，最重上限 1.6。
+/// `activeIndex < 0`（还没唱到第一句或未定位）时所有行统一轻度模糊 0.8，
+/// 避免出现随索引越远越重的跳变。
 double lyricsLineBlurSigma(int index, int activeIndex) {
-  if (index <= activeIndex) return 0;
-  return (1.6 + (index - activeIndex) * 0.35).clamp(1.6, 3.2).toDouble();
+  if (activeIndex < 0) return 0.8;
+  final distance = (index - activeIndex).abs();
+  if (distance == 0) return 0;
+  return (0.6 + (distance - 1) * 0.2).clamp(0.6, 1.6).toDouble();
 }
 
 /// 完整歌词视图（手机播放页内原地切换）：多行滚动 + 卡拉OK逐字/逐词填充 + 译文 + 点击跳转。

@@ -88,21 +88,31 @@ void main() {
     await AppSettings.instance.setShowRomaji(false);
   });
 
-  test('歌词模糊强度公式：当前与已播放为 0，未来行渐进且上限 3.2', () {
+  test('歌词模糊强度公式：上下对称，当前行为 0，逐步模糊且上限 1.6', () {
     expect(lyricsLineBlurSigma(0, 0), 0);
-    expect(lyricsLineBlurSigma(1, 0), closeTo(1.95, 1e-9));
-    expect(lyricsLineBlurSigma(2, 0), closeTo(2.3, 1e-9));
-    expect(lyricsLineBlurSigma(4, 0), closeTo(3.0, 1e-9));
-    expect(lyricsLineBlurSigma(10, 0), 3.2);
-    expect(lyricsLineBlurSigma(0, 2), 0);
-    expect(lyricsLineBlurSigma(2, 2), 0);
-    expect(lyricsLineBlurSigma(3, 2), closeTo(1.95, 1e-9));
-    // activeIndex < 0：全部视为未播放，按距离计算模糊。
-    expect(lyricsLineBlurSigma(0, -1), closeTo(1.95, 1e-9));
-    expect(lyricsLineBlurSigma(1, -1), closeTo(2.3, 1e-9));
+    expect(lyricsLineBlurSigma(1, 0), closeTo(0.6, 1e-9));
+    expect(lyricsLineBlurSigma(2, 0), closeTo(0.8, 1e-9));
+    expect(lyricsLineBlurSigma(3, 0), closeTo(1.0, 1e-9));
+    expect(lyricsLineBlurSigma(4, 0), closeTo(1.2, 1e-9));
+    expect(lyricsLineBlurSigma(6, 0), closeTo(1.6, 1e-9));
+    expect(lyricsLineBlurSigma(10, 0), 1.6);
+    // 当前行上方与下方使用同一公式，距离相同则 sigma 相同。
+    for (final d in [1, 2, 3, 4, 6, 10]) {
+      expect(lyricsLineBlurSigma(3 - d, 3), lyricsLineBlurSigma(3 + d, 3),
+          reason: '距离 $d 的上下行模糊应一致');
+    }
+    expect(lyricsLineBlurSigma(2, 3), closeTo(0.6, 1e-9));
+    expect(lyricsLineBlurSigma(0, 3), closeTo(1.0, 1e-9));
+    expect(lyricsLineBlurSigma(3, 3), 0);
+    expect(lyricsLineBlurSigma(4, 3), closeTo(0.6, 1e-9));
+    // activeIndex < 0：所有行统一轻度模糊 0.8，不随索引越远越重。
+    for (final i in [0, 1, 2, 5, 10]) {
+      expect(lyricsLineBlurSigma(i, -1), closeTo(0.8, 1e-9),
+          reason: 'activeIndex<0 时第 $i 行应统一轻度模糊');
+    }
   });
 
-  testWidgets('完整歌词页：未来行整行模糊，当前与已播放行清晰，推进后切换',
+  testWidgets('完整歌词页：当前行清晰，上方与下方行都整行模糊且切换后保持',
       (tester) async {
     tester.view.physicalSize = const Size(392, 873);
     tester.view.devicePixelRatio = 1.0;
@@ -130,7 +140,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 420));
 
-    // 初始位置 0s：第 0 行当前，第 1/2/3 行未播放。
+    // 初始位置 0s：第 0 行当前清晰，第 1/2/3 行随距离模糊。
     expect(find.byKey(const ValueKey('lyric-blur-filter-0')), findsNothing);
     expect(find.byKey(const ValueKey('lyric-blur-filter-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('lyric-blur-filter-2')), findsOneWidget);
@@ -154,19 +164,47 @@ void main() {
       findsNothing,
     );
 
-    // 推进到 9s：第 0/1 行已播放、第 2 行当前，均清晰；第 3 行未来仍模糊。
+    // 推进到 5s：第 1 行当前清晰；上方第 0 行与下方第 2 行都出现模糊滤镜。
+    player.debugEmitPosition(const Duration(seconds: 5));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byKey(const ValueKey('lyric-blur-filter-0')), findsOneWidget,
+        reason: '当前行上方已播放歌词也必须出现 lyric-blur-filter');
+    expect(find.byKey(const ValueKey('lyric-blur-filter-1')), findsNothing,
+        reason: '当前行不能有模糊滤镜');
+    expect(find.byKey(const ValueKey('lyric-blur-filter-2')), findsOneWidget,
+        reason: '当前行下方歌词应出现 lyric-blur-filter');
+    expect(
+      find.ancestor(
+          of: find.text('第一行'), matching: find.byType(ImageFiltered)),
+      findsOneWidget,
+    );
+    expect(
+      find.ancestor(
+          of: find.text('第二行'), matching: find.byType(ImageFiltered)),
+      findsNothing,
+    );
+    expect(
+      find.ancestor(
+          of: find.text('第三行'), matching: find.byType(ImageFiltered)),
+      findsOneWidget,
+    );
+
+    // 推进到 9s：第 2 行当前清晰；第 0/1 行上方与第 3 行下方均模糊。
     player.debugEmitPosition(const Duration(seconds: 9));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 320));
     await tester.pump(const Duration(milliseconds: 250));
 
-    expect(find.byKey(const ValueKey('lyric-blur-filter-0')), findsNothing);
-    expect(find.byKey(const ValueKey('lyric-blur-filter-1')), findsNothing);
+    expect(find.byKey(const ValueKey('lyric-blur-filter-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('lyric-blur-filter-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('lyric-blur-filter-2')), findsNothing);
     expect(find.byKey(const ValueKey('lyric-blur-filter-3')), findsOneWidget);
     expect(
       find.ancestor(
-          of: find.text('第四行'), matching: find.byType(ImageFiltered)),
+          of: find.text('第二行'), matching: find.byType(ImageFiltered)),
       findsOneWidget,
     );
     expect(
@@ -176,14 +214,14 @@ void main() {
     );
     expect(
       find.ancestor(
-          of: find.text('第二行'), matching: find.byType(ImageFiltered)),
-      findsNothing,
+          of: find.text('第四行'), matching: find.byType(ImageFiltered)),
+      findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));
   });
 
-  testWidgets('完整歌词页 activeIndex < 0 时所有行都按未播放模糊', (tester) async {
+  testWidgets('完整歌词页 activeIndex < 0 时所有行统一轻度模糊', (tester) async {
     tester.view.physicalSize = const Size(392, 873);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
