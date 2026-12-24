@@ -61,15 +61,16 @@ await musicHost.request({ url, method, headers, body })
 
 - 握手：`handshake` → `{ protocol: 1, plugin, version }`
 - 账号：`auth.state` / `auth.account` / `auth.qr.create` / `auth.qr.poll` / `auth.login.cookie` / `auth.cookie.help` / `auth.cookie.export` / `auth.login.phone` / `auth.sms.send` / `auth.login.sms` / `auth.logout` / `user.detail` / `user.level` / `user.follows` / `user.subscribedArtists` / `user.subscribedAlbums`
-  - `auth.cookie.help`：无入参，返回 `{ mode: "single" | "multi", fields: [...], summary, steps, placeholder }`。`mode` 为 `single` 表示单字段即可登录，`multi` 表示必须粘贴整串 Cookie；`fields` 为必须包含的字段名列表；`summary` 显示在 Cookie 页签顶部提示；`steps` 为获取方法，字符串或字符串数组均可；`placeholder` 为输入框占位文案。旧插件未实现或调用失败时，宿主回退为「请粘贴完整 Cookie，必须包含登录凭证字段」。
+  - `auth.login.cookie`：入参 `{ cookie }`，值为完整 Cookie 字符串或单字段值。所有实现 `auth.cookie` 登录的插件都必须接受完整 Cookie 字符串，不得要求用户自行拆成单字段再提交。`auth.cookie.help` 的 `mode` 为 `single` 时表示单字段值即可登录，但也必须继续接受整串 Cookie；`mode` 为 `multi` 时表示必须包含 `fields` 指定字段的整串 Cookie，不得要求用户拆成单字段提交。错误提示缺少字段时，必须同时给出粘贴整串 Cookie 的指引。
+  - `auth.cookie.help`：无入参，返回 `{ mode: "single" | "multi", fields: [...], summary, steps, placeholder }`。`mode` 为 `single` 表示单字段值即可登录，但也必须继续接受整串 Cookie；`mode` 为 `multi` 表示必须包含 `fields` 指定字段的整串 Cookie，不得要求用户自行拆成单字段提交；`fields` 为必须包含的字段名列表；`summary` 显示在 Cookie 页签顶部提示；`steps` 为获取方法，字符串或字符串数组均可；`placeholder` 为输入框占位文案。旧插件未实现或调用失败时，宿主回退为「请粘贴完整 Cookie，必须包含登录凭证字段」。
   - Cookie 获取说明中的浏览器开发者工具界面名称必须中英文同时标注，格式为「中文 / English」，不使用圆括号，至少覆盖：网络 / Network、文档 / Doc、标头 / Headers、请求标头 / Request Headers、应用 / Application、复制 / Copy。说明文案不得写死其它音源的字段名；各音源按自身登录凭据返回字段与步骤。
   - `auth.cookie.export`：无入参；已登录返回 `{ "cookie": "完整 Cookie 字符串" }`，未登录抛出可读错误「当前未登录，无法导出 Cookie」。宿主仅在登录成功后自动调用并按音源保存到本地，账号页提供脱敏展示、复制完整 Cookie 与清除入口；退出登录不清除已保存 Cookie。插件与宿主均禁止把完整 Cookie 写入日志或上传到任何远端，错误提示也不得回显完整 Cookie。
-  - Cookie 输入框必须支持粘贴多行完整字符串，宿主只清理首尾空白，不截断内部内容。
+  - Cookie 输入框必须支持粘贴整串 Cookie，不限制分号、等号和多行粘贴；宿主只清理首尾空白，不拆字段、不截断内部内容。登录页顶部摘要与输入框占位文案以插件 `auth.cookie.help` 返回为准，不写死任何音源字段。
 - 曲目：`search.tracks` / `search.artists` / `search.users` / `track.detail` / `stream.resolve` / `lyric.get` / `mv.detail`
   - Track 可携带 `mvId`（0 表示无 MV）；`mv.detail` 入参 `{id}`，返回 `{id,name,artistName,artistId,coverUrl,durationMs,playCount,publishTime,url,urls,headers}`，其中 `url` 为可直接播放的 mp4 直链。
   - `mv.detail` 的 `headers`（可选，`{ "<name>": "<value>" }`）：拉取视频流需要附带的 HTTP 请求头，如 B 站 CDN 需要的 `Referer`（视频页地址）与 `User-Agent`。宿主打开 MV 时原样带给视频请求：Android 由原生全屏播放器（MediaPlayer）携带，桌面端由宿主本机回环转发代理补上后再交给系统播放器；没有特殊要求时可省略或返回 `{}`。
   - `lyric.get` 入参 `{id, withRomaji}`，返回 `{lrc, translated, romaji, yrc, ytlrc, yromalrc, message}`。`lrc` / `translated` / `romaji` 与旧版一致：行级原文（`[mm:ss.xx]`）、行级译文、行级罗马音，`withRomaji` 仅控制 `romaji`（传 `false` 时为空串，用于避开罗马音较慢的首包）。`yrc` / `ytlrc` / `yromalrc` 为逐字歌词（网易云 YRC）原文、逐字译文、逐字罗马音，直接透传在线源字符串：在线源没有逐字歌词（或没有对应译文 / 罗马音）时明确返回空字符串 `''`，宿主据此回退按行时长线性进度。`yrc` 每行格式为 `[行开始毫秒,行时长毫秒](字开始毫秒,字时长毫秒,0)字…`，字时间戳为绝对毫秒（与行开始同一基准，最后一个字的结束时间等于行开始+行时长），可直接用于卡拉OK按字/词高亮；词曲编等署名信息行的行时长与字时长为 0 且不逐字切分。`ytlrc` / `yromalrc` 为与 `yrc` 歌词行时间对齐的行级文本（`[mm:ss.xxx]`），不随 `withRomaji` 变化。`message`（可选）是歌词为空时给用户看的可读原因，例如「字幕需要登录后查看」「该视频没有字幕」；`lrc` 为空时宿主在播放页歌词区显示该 `message`（缺省时回退通用空态文案），有歌词时忽略。
-  - 宿主歌词加载：`lyric.get` 为空时宿主优先显示插件返回的 `message`，空才回退通用文案；播放页歌词空态与失败态提供「重试歌词」按钮并复用当前歌曲的歌词加载流程，重试期间禁用按钮避免重复请求。
+  - 宿主歌词加载：`lyric.get` 为空时宿主优先显示插件返回的 `message`，空才回退通用文案；仅全屏歌词页的空态与失败态提供「重试歌词」按钮并复用当前歌曲的歌词加载流程，重试期间禁用按钮避免重复请求；主播放页不显示重试按钮。
   - 插件 `@capabilities` 需包含 `mv`。
 - 歌单：`playlist.get` / `playlist.hot` / `playlist.tracks` / `playlist.create` / `playlist.subscribe` / `playlist.update` / `playlist.delete` / `playlist.reorder` / `playlist.likedIds` / `recommend.playlists`
 - 推荐：`recommend.daily` / `recommend.fm` / `fm.trash` / `charts.list`。
@@ -97,6 +98,6 @@ await musicHost.request({ url, method, headers, body })
 ## 5. 运行与验证
 
 - 正式测试：`src/test/js_plugin_runtime_test.dart` 的内联夹具测试 QuickJS 协议装载（需设置 `LIBQUICKJSC_TEST_PATH` 指向 `quickjs_c_bridge_plugin.dll`，未设置时跳过）；真实网易云脚本的联网集成测试在检出独立插件仓库后运行（可用 `MUSIC_NETEASE_PLUGIN_PATH` 指定脚本）。
-- 官方插件目录：主仓库根目录 [`official_plugins.json`](../official_plugins.json)（`schema: 1` + `plugins` 数组，每项 `id / name / repo / asset`）；主程序启动后台刷新、插件页打开 / 刷新时强制拉取并缓存，内置网易云与哔哩哔哩仅在离线冷启动兜底。新增官方源只需在 JSON 增加一项并在独立仓库发布 `<id>.js` 资产，无需更新主程序版本。
-- 官方插件仓库：[`ciaotanjiajun/Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease)、[`ciaotanjiajun/Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili)，源码分别位于 `plugins/netease/plugin.js` 与 `plugins/bilibili/plugin.js`；推送 `main` 后自动发布对应 Release 资产 `netease.js` / `bilibili.js`，主程序宿主按目录中的仓库与资产名安装 / 更新。
+- 官方插件目录：主仓库根目录 [`official_plugins.json`](../official_plugins.json)（`schema: 1` + `plugins` 数组，每项 `id / name / repo / asset`）；主程序启动后台刷新、插件页打开 / 刷新时强制拉取并缓存，内置五个官方插件目录仅在离线冷启动兜底。新增官方源只需在 JSON 增加一项并在独立仓库发布 `<id>.js` 资产，无需更新主程序版本。
+- 官方插件仓库：[`ciaotanjiajun/Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease)、[`ciaotanjiajun/Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili)、[`ciaotanjiajun/Music-Plugin-QQMusic`](https://github.com/ciaotanjiajun/Music-Plugin-QQMusic)、[`ciaotanjiajun/Music-Plugin-Kugou`](https://github.com/ciaotanjiajun/Music-Plugin-Kugou)、[`ciaotanjiajun/Music-Plugin-YouTubeMusic`](https://github.com/ciaotanjiajun/Music-Plugin-YouTubeMusic)；推送 `main` 后自动发布对应 Release 资产 `<id>.js`，主程序宿主按目录中的仓库与资产名安装 / 更新。
 - Android 播放地址优先使用 HTTPS（网易云 CDN 支持），并保留 `android:usesCleartextTraffic="true"` 兼容其它源的 HTTP 流。

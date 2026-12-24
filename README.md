@@ -1,8 +1,8 @@
 # 音乐 | Music
 
-**跨平台音乐播放器「Music」**：支持插件扩展 | **Android 与 Windows 双端同等支持** | 内置本地曲库、歌单与完整播放能力。
+**跨平台音乐播放器「Music」**：支持插件扩展 | **Windows、Android 与 Linux 三端支持** | 内置本地曲库、歌单与完整播放能力。
 
-基于 **Flutter**「Dart 负责界面与业务逻辑」与 **Rust**「加密核心与系统集成」构建，两者以 FFI 直连；音频播放走 **media_kit | libmpv**，插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**「按封面生成主题色」。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展网易云等音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Android「arm64」** 与 **Windows**，手机与桌面共用同一套业务与插件生态。
+基于 **Flutter**「Dart 负责界面与业务逻辑」与 **Rust**「Windows 原生系统集成」构建，两者以 FFI 直连；桌面音频播放经 `just_audio_media_kit` 落到 **media_kit | libmpv**，Android 使用 `just_audio` 原生后端；插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**「按封面生成主题色」。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展在线音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Windows、Android「arm64」与 Linux「amd64」**，手机与桌面共用同一套业务与插件生态。
 
 > [!IMPORTANT]
 > ### 免责与分发来源声明
@@ -19,6 +19,8 @@
   - [特性概览](#特性概览)
   - [插件系统](#插件系统)
     - [插件协议](#插件协议)
+    - [官方插件](#官方插件)
+    - [登录与 Cookie](#登录与-cookie)
     - [安装与管理插件](#安装与管理插件)
     - [数据目录](#数据目录)
   - [下载与安装](#下载与安装)
@@ -28,6 +30,7 @@
     - [环境要求](#环境要求)
     - [常用命令](#常用命令)
     - [源码结构](#源码结构)
+    - [发版前 README 检查](#发版前-readme-检查)
   - [运行要求](#运行要求)
   - [开源引用](#开源引用)
   - [免责声明](#免责声明)
@@ -35,16 +38,20 @@
 
 ## 特性概览
 
-- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Android 与 Windows 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 | 启用、卸载「可选清理数据」、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件一源一仓库：网易云插件独立维护在 [`ciaotanjiajun/Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease)，提供搜索、取流、歌词、歌单、推荐、播客、评论、歌手 | 专辑 | 榜单与账号登录等完整能力；哔哩哔哩插件独立维护在 [`ciaotanjiajun/Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili)，提供免登录视频曲目搜索、取流播放、热门 | 分类榜单、评论浏览与视频百科「数据来源声明分别见各仓库 README」。
-- **登录与账号**：支持扫码、手机验证码、密码与 Cookie「填写 `MUSIC_U`，也可粘贴整串 Cookie」登录；账号态由插件持久化保存。
+- **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Windows、Android 与 Linux 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 | 启用、卸载「可选清理数据」、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件目录集中维护在根目录 [`official_plugins.json`](official_plugins.json)，当前包含网易云音乐、哔哩哔哩、QQ音乐、酷狗音乐与 YouTube Music 五个官方插件；每个官方插件独立仓库维护，详情见[官方插件](#官方插件)。
+- **登录与账号**：按插件能力提供扫码、短信、密码与 Cookie 登录；宿主通过 `auth.cookie.help` 动态渲染每个音源的 Cookie 字段、说明与获取步骤，登录框支持粘贴整串 Cookie 与多行粘贴且只清理首尾空白；登录成功后经 `auth.cookie.export` 按音源保存 Cookie，账号页可脱敏查看、复制完整 Cookie 与清除，Cookie 登录页可直接使用已保存 Cookie 登录；账号态由插件持久化保存。
 - **歌单与收藏**：在线歌单查看 | 订阅 | 新建 | 编辑 | 排序 | 增删曲目，喜欢歌曲、收藏歌单与每日推荐；本地歌单同样支持新建 | 重命名 | 删除 | 排序 | 加入其他歌单 | 移除 | 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
 - **播放体验**：播放队列、随机 | 单曲循环 | 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡「预加载下一首无缝切歌」与淡入淡出「两者互斥」、定时关闭「预设 | 自定义分钟 | 播完当前曲 | 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定」、听歌打卡、下载管理与下载任务「`.part` 原子落盘」。
-- **双端支持**：Android 与 Windows 使用同一套适配手机的 Material 3 Expressive 界面与响应式布局；手机竖屏与桌面宽屏各有自适应的播放页、播放队列、评论面板、发现页歌单网格与底部导航「桌面为侧栏 | 导航 rail」。
+- **三端支持**：Windows、Android 与 Linux 使用同一套 Material 3 Expressive 界面与响应式布局；手机竖屏、桌面宽屏与 Linux 桌面版均有自适应的播放页、播放队列、评论面板、发现页歌单网格与底部导航「桌面为侧栏 | 导航 rail」；紧凑布局仅在插件音源页顶部显示音源切换胶囊，本地页与设置页不显示也不占位。
 - **本地曲库**：递归扫描音乐目录，读取 ID3 | FLAC | Vorbis 标签，提取内嵌封面，读取同目录 `.lrc`；按歌曲 | 专辑 | 艺人聚合浏览，支持缺失曲目检测与重新定位；高级搜索语法「字段限定」与搜索历史，曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
 - **曲目标签**：以小圆角 badge 展示 `原曲`、`VIP`、`SQ`、`Hi-Res`、`独家`、`付费`、`翻唱`「由插件在曲目元数据中输出」，每行最多 3 个；接入播放页「手机 | PC 标题」、播放队列与歌单详情列表。
+- **发现页与能力门控**：发现页按插件声明的 `capabilities` 显示每日推荐、私人 FM、FM 推荐与推荐歌单，未声明的入口不渲染也不发无效请求；评论、MV、歌词等歌曲级入口同样遵循插件能力与歌曲来源。
+- **歌词与 MV**：主歌词、译文、读音行均按歌曲来源请求，不跨音源；读音能力不限定语种，只要插件在 `lyric.get withRomaji:true` 返回并解析出非空 `romaji` 或 `yromalrc` 读音行，就显示「音」入口；设置关闭读音时进入全屏歌词页自动探测一次，返回为空则标记当前歌曲已探测。歌词空态显示插件给出的具体原因，仅全屏歌词页保留「重试歌词」。歌曲可携带 MV 标识，插件经 `mv.detail` 提供视频地址与可选 `headers`，Android 使用原生全屏播放，Windows | Linux 桌面交给系统播放器。
+- **统一排序**：设置插件列表、顶部音源胶囊菜单、底部音源列表与侧栏导航共用同一比较器；先按运行状态分组「运行中且启用优先」，组内按显示名称首字母升序，中文按拼音首字母、英文 A-Z 忽略大小写，首字母相同按名称长度、名称字典序与插件 id 兜底；插件启动、停止、安装、卸载与更新后实时重排，不改变当前音源与播放。
 - **Material 3 Expressive 与莫奈取色**：按封面生成 Material 3 主题色，亮 | 暗双主题；统一的黑胶品牌标识「应用内 BrandMark、应用图标、Android 通知栏小图标三处同构」。
 - **Windows 系统集成**：系统媒体卡「SMTC」、全局媒体键、托盘常驻与关闭到托盘、单实例「第二次启动唤起窗口并转交音频文件」、桌面悬浮歌词「置顶、可拖动、悬停显示设置」、音频文件关联与默认播放器「`.mp3 .flac .wav .m4a .aac .ogg .opus .wma`」、键盘快捷键、媒体会话诊断页。
-- **Android 系统集成**：媒体会话 | 通知 | 前台服务、SAF 目录授权「`.js` 文件与音乐目录」、系统悬浮歌词「逐行卡拉 OK 高亮、可拖动」、「允许与其他应用同时播放」「音频焦点策略」、睡眠声音监测「智能关闭」。
+- **Android 系统集成**：媒体会话 | 通知 | 前台服务、SAF 目录授权「`.js` 文件与音乐目录」、系统悬浮歌词「逐行卡拉 OK 高亮、可拖动」、「允许与其他应用同时播放」「音频焦点策略」、睡眠声音监测「智能关闭」、MV 原生全屏播放。
+- **Linux 系统集成**：托盘常驻、关闭到托盘与托盘菜单、MPRIS 系统媒体控件、桌面悬浮歌词「逐字卡拉 OK、置顶、可拖动、锁定鼠标穿透、右键菜单」、`xdg-open` 打开外部链接与系统播放器播放 MV、桌面菜单项、图标与默认音频播放器注册。
 - **双通道更新「应用与插件共用」**：设置内可切换稳定版 | 测试版渠道；稳定版只接收正式版本，测试版可额外接收测试版更新，应用与插件更新均遵循当前渠道。应用内「设置 → 关于与更新」经 GitHub Releases API 检查新版本，下载后按 `SHA256SUMS.txt` 校验再静默覆盖安装；启动 10 秒后静默检查一次，同一版本只提示一次。
 
 ## 插件系统
@@ -55,16 +62,42 @@
 
 - 头部 JSDoc 声明 `@id` | `@name` | `@version` | `@description` | `@author` | `@capabilities` | `@updateUrl`；
 - 导出 `module.exports = { dispatch(method, params) }`，覆盖握手 `handshake`、搜索 `search.tracks`、取流 `stream.resolve`、歌词 `lyric.get`、歌单 | 推荐 | 播客 | 评论 | 榜单 | 账号等协议方法；
+- 认证方法包含 `auth.state`、`auth.account`、`auth.cookie.help`、`auth.cookie.export` 与可选的扫码、短信、密码、Cookie 登录方法；宿主按插件声明渲染可用登录方式与 Cookie 获取说明；所有实现 `auth.cookie` 登录的插件都必须接受完整 Cookie 字符串，`mode` 为 `single` 时单字段值即可登录但也必须接受整串 Cookie，`mode` 为 `multi` 时必须提交包含指定字段的整串 Cookie；
+- 歌词方法 `lyric.get` 支持 `withRomaji:true`，返回原文、译文、`romaji` 读音行与 YRC 逐字歌词「含 `ytlrc` / `yromalrc`」；读音行能力只看解析结果是否非空，不限制语种；空歌词通过 `message` 透传具体原因；
+- MV 方法 `mv.detail` 返回视频地址与可选 `headers`；歌曲对象可携带 `mvId` 标识可用 MV；
+- 曲目来源标识由宿主统一写入：所有返回歌曲的接口包括 `search.tracks`、`track.detail`、`recommend.daily`、`recommend.fm`、`playlist.detail`、`album.detail`、`artist.songs`、`artist.detail` 的 `hotSongs`、`user.detail` 的 `recentSongs` 与 `chart` 等，均写入 `sourceId`；`Song.fromJson` 与 `toSourceJson` 序列化保留 `sourceId`，队列、歌单、最近播放、下载与缓存恢复后不丢来源；
+- 取流、歌词、评论、MV、喜欢、歌单增删、歌曲详情、封面与下载等歌曲级操作统一按 `Song.sourceId` 路由到歌曲所属插件；旧数据 `sourceId` 为空或找不到对应插件时回退当前 active 并记录脱敏日志，读音歌词找不到对应来源时直接跳过，不回退 active；`host.active` 只用于账号、登录态、默认首页与搜索等无歌曲上下文的场景；
 - 联网统一经宿主提供的 `musicHost.request`，不依赖 exe 子进程或 zip 包装，也没有原生扩展。
 
-完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README「官方插件见 [`Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease) 与 [`Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili)」，宿主文档不做展开。
+完整协议与宿主 API 见 [`docs/PLUGIN_PROTOCOL.md`](docs/PLUGIN_PROTOCOL.md)。在线源、数据来源与免责声明属于各插件自己的 README，宿主文档不做展开。
+
+### 官方插件
+
+当前官方插件以根目录 [`official_plugins.json`](official_plugins.json) 为准，共 5 个，每个插件独立仓库维护：
+
+| 插件 | 仓库 | 当前能力 |
+| --- | --- | --- |
+| 网易云音乐 | [`Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease) | 搜索、取流、歌词、歌单、每日推荐、私人 FM、播客、榜单、评论、MV、百科与账号登录 |
+| 哔哩哔哩 | [`Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili) | 视频曲目搜索、取流播放、歌词、公开推荐、榜单、艺人、视频百科、MV 与扫码、短信、密码或 Cookie 登录 |
+| QQ音乐 | [`Music-Plugin-QQMusic`](https://github.com/ciaotanjiajun/Music-Plugin-QQMusic) | 搜索、取流、歌词、歌单、每日推荐、私人 FM、榜单、评论、MV 与扫码或 Cookie 登录 |
+| 酷狗音乐 | [`Music-Plugin-Kugou`](https://github.com/ciaotanjiajun/Music-Plugin-Kugou) | 搜索、取流、歌词、只读歌单、每日推荐、公开 FM 与推荐、榜单、MV 与扫码或 Cookie 登录 |
+| YouTube Music | [`Music-Plugin-YouTubeMusic`](https://github.com/ciaotanjiajun/Music-Plugin-YouTubeMusic) | 搜索、取流、歌词、只读歌单、公开推荐、榜单、只读评论、艺人、专辑与 Cookie 登录 |
+
+### 登录与 Cookie
+
+- 宿主按插件 `auth.cookie.help` 动态渲染每个音源的 Cookie 字段、说明与获取步骤，登录页摘要与输入框占位文案以插件返回为准，不写死任何音源字段；QQ 音乐 Cookie 必须同时包含 `uin` 与 `qm_keyst` 或 `qqmusic_key`。
+- Cookie 登录框保留粘贴整串 Cookie 的能力，不限制分号、等号与多行粘贴，宿主只清理首尾空白；所有实现 `auth.cookie` 登录的插件都必须接受完整 Cookie 字符串，`mode` 为 `single` 时单字段值即可登录但也必须接受整串 Cookie，`mode` 为 `multi` 时必须提交包含指定字段的整串 Cookie，不要求用户拆成单字段，缺字段错误提示同时给出粘贴整串 Cookie 的指引。
+- 插件登录成功后，宿主调用 `auth.cookie.export` 按音源保存完整 Cookie；账号页支持脱敏查看保存时间、复制完整 Cookie、手动保存当前账号 Cookie 与清除已保存 Cookie。
+- Cookie 登录页支持直接「使用已保存 Cookie 登录」；退出登录不会清除已保存 Cookie，需要时可在账号页手动清除。
+- 旧插件未实现 `auth.cookie.help` 或 `auth.cookie.export` 时，宿主使用通用回退文案，导出失败不影响已经完成的登录。
+- 日志与错误提示对 Cookie 值脱敏，不记录完整 Cookie。
 
 ### 安装与管理插件
 
-- 应用内插件页右上角「＋」：从 `.js` 文件导入「Android 走 SAF」、从网址安装；官方插件可在「官方插件」卡片逐个一键安装 | 更新「每个官方插件对应自己的独立仓库，从该仓库最新 Release 自动拉取脚本并安装」；
+- 应用内插件页右上角「＋」：从 `.js` 文件导入或从网址安装；官方插件可在「官方插件」卡片逐个一键安装 | 更新「每个官方插件对应自己的独立仓库，从该仓库最新 Release 自动拉取脚本并安装」；
 - 官方插件目录不写死在主程序里：启动时后台刷新、插件页打开 | 手动刷新时强制拉取主仓库根目录的 [`official_plugins.json`](official_plugins.json)「GitHub API 为主、raw 地址兜底」，本地缓存并保留内置目录兜底；后续新增官方源只需更新这份 JSON 与对应插件仓库，具备远程目录能力的旧版主程序不需要再升级即可看到新插件；
 - 插件页支持禁用 | 启用、卸载、热更新与检查更新；插件更新同样遵守「设置 → 更新渠道」：稳定版只接收正式版本，测试版可接收测试版更新；
-- 每个源独占 `<数据根>/plugins/<id>/` 文件夹「`plugin.js` | `manifest.json` | `state.json`」，Windows 与 Android 完全同构；
+- 每个源独占 `<数据根>/plugins/<id>/` 文件夹「`plugin.js` | `manifest.json` | `state.json`」，Windows、Android 与 Linux 完全同构；
 - 更新保留 `state.json`「登录态与插件数据」；卸载默认保留同目录状态，勾选清理数据才删除整个源目录；
 - 每个就绪插件在主导航「底部导航栏 | 侧栏 | 导航 rail」中独占一个一级入口，内部按能力生成页签；无插件时只有本地曲库与设置。
 
@@ -72,8 +105,9 @@
 
 - Windows：`%LOCALAPPDATA%\音乐\`「`music.json` 配置与登录态、`logs\` 日志、`_migrated\` 迁移归档、`update\` 更新缓存」
 - Android：`/data/user/0/com.rinagi.music/files/音乐/`
+- Linux：`${XDG_DATA_HOME:-~/.local/share}/音乐/`
 - 全机唯一数据文件夹，与 exe 元信息「CompanyName | ProductName」、安装位置、安装包版本全部解耦；从旧版本升级会自动归并历史配置
-- 插件数据位于 `<数据根>/plugins/<id>/`，在线源的登录态由各自插件保存
+- 插件数据位于 `<数据根>/plugins/<id>/`，Windows、Android 与 Linux 同构，在线源的登录态由各自插件保存
 
 ## 下载与安装
 
@@ -82,12 +116,13 @@
 | 资产 | 说明 |
 | --- | --- |
 | `music-setup-<version>.exe` | Windows 安装版「推荐」：Inno Setup 安装包，自动创建快捷方式、文件关联与默认播放器 ProgId |
-| `music-win64-<version>.zip` | Windows 便携版：解压即用 |
 | `music-android-<version>-arm64.apk` | Android arm64-v8a 安装包 |
+| `music-linux-<version>-amd64.deb` | Linux amd64 安装包，适用于 glibc 2.35 及以上的 x86_64 桌面发行版，安装后提供 `music` 命令、桌面菜单项与图标 |
 | `SHA256SUMS.txt` | 各资产 SHA-256 校验和，应用内自动更新用它验证完整性 |
 
 - Windows 安装包支持静默安装「`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`」；应用内自动更新以 `/SILENT /CLOSEAPPLICATIONS` 覆盖安装。
-- 便携版与安装版可执行文件相同「`music.exe` + `music_core.dll` + QuickJS 插件 DLL + `data/`」。
+- Windows 安装版包含 `music.exe`、`music_core.dll`、QuickJS 与 media_kit 运行库、`data/`；部分历史版本另提供 `music-win64-<version>.zip` 便携版。
+- Linux 使用 `sudo apt install ./music-linux-<version>-amd64.deb` 安装；`Depends` 声明的 GTK、libmpv、GLU、ALSA、`xdg-utils` 与托盘依赖会由包管理器自动解析。
 
 ### 关于发布者与代码签名
 
@@ -106,16 +141,19 @@
 ### 环境要求
 
 - **Flutter** 3.50+「Dart 3.0+」
-- **Rust** 1.80+「`cargo`」
+- **Rust** 1.80+「`cargo`；仅 Windows 原生集成模块需要」
 - **Windows**：Visual Studio Build Tools「C++ 工作负载」
 - **Android**：Android SDK「compileSdk 36，minSdk 24」+ JDK 17「`JAVA_HOME`」，并按 `src\android\key.properties.example` 填好 release keystore 配置
+- **Linux**：`clang`、`cmake`、`ninja-build`、`pkg-config`、`libgtk-3-dev`；需要 StatusNotifierItem 托盘时可安装 `libayatana-appindicator3-dev`，缺失时回退 `GtkStatusIcon`；运行与打包依赖以 `.deb` 的 `Depends` 为准
 
 ### 常用命令
+
+以下命令从仓库根目录开始执行。
 
 #### Windows 端
 
 ```powershell
-# 1. Rust 核心（输出 music_core.dll / libmusic_core.so / libmusic_core.dylib）
+# 1. Rust 原生集成模块（输出 music_core.dll）
 cd src\rust
 cargo build --release
 
@@ -125,19 +163,37 @@ flutter pub get
 flutter build windows --release   # 产物在 build\windows\x64\runner\Release\
 ```
 
-把 Rust 动态库 `music_core.dll` 放到 exe 同目录即可。
+把 Rust 动态库 `src\rust\target\release\music_core.dll` 放到 exe 同目录即可。
 
 #### Android 端
 
 ```powershell
 # release APK（arm64-v8a）；需 JAVA_HOME（JDK 17）与 src\android\key.properties 就位
+cd src
+flutter pub get
 flutter build apk --release --target-platform android-arm64 --no-pub
 # 产物：build\app\outputs\flutter-apk\app-release.apk
+```
+
+#### Linux 端
+
+Debian | Ubuntu 系可先安装构建依赖：
+
+```bash
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev
+```
+
+```bash
+cd src
+flutter pub get
+flutter build linux --release
+# 产物：build/linux/x64/release/bundle/
 ```
 
 #### 自检
 
 ```bash
+cd src
 flutter analyze --no-pub lib test
 flutter test --no-pub
 dart run tool/verify_update_order.dart
@@ -147,31 +203,46 @@ dart run tool/verify_plugin_release.dart
 ### 源码结构
 
 ```
-src/lib/            Dart 层：UI、状态、插件宿主 / QuickJS 运行时、Rust FFI 绑定
-src/rust/           Rust 核心：weapi 加密、悬浮歌词窗口、托盘 / 单实例、SMTC 媒体卡、系统字体
-src/android|windows/    平台壳与原生插件（Kotlin / C++）
-src/test/           widget / golden / 协议与工具自检
-src/tool/           纯 Dart 自检与端到端脚本
+src/lib/                  Dart 层：UI、状态、插件宿主 / QuickJS 运行时、Rust FFI 绑定
+src/rust/                 Rust 原生模块：Windows 悬浮歌词窗口、托盘 / 单实例、SMTC 媒体卡、系统字体与无障碍
+src/android|windows|linux/    平台壳与原生插件（Kotlin / C++ / GTK）
+src/test/                 widget / golden / 协议与工具自检
+src/tool/                 纯 Dart 自检与端到端脚本
 docs/PLUGIN_PROTOCOL.md   插件协议与宿主 API
 ```
+
+### 发版前 README 检查
+
+每次发版前必须检查 README 中以下内容是否受本次改动影响，受影响必须在同一版本更新，并列为发版硬性验收项：
+
+- 平台范围、运行要求与系统集成描述；
+- 下载资产名称、适用平台与 `SHA256SUMS.txt`；
+- 官方插件列表与 `official_plugins.json` 是否一致；
+- 插件协议、登录与 Cookie 能力、歌词与 MV 说明；
+- 数据目录、构建依赖与常用命令；
+- 仓库链接、文件路径、资产名与命令是否有效；
+- 版本日期必须等于 Asia/Shanghai 当天日期，不得晚于当天；测试版同一天序号只能递增、不复用；正式版一天最多一版。
+
+未完成上述检查不得创建版本 tag 或上传 Release。
 
 ## 运行要求
 
 | 平台 | 最低要求 | 推荐配置 |
 | --- | --- | --- |
 | **Windows** | Windows 10 x64 | Windows 10 \| 11 x64 |
-| **Android** | Android 7.0 (API 24) 以上，arm64-v8a | Android 12+ |
+| **Android** | Android 7.0「API 24」以上，arm64-v8a | Android 12+ |
+| **Linux** | Linux x64 \| amd64，glibc 2.35 及以上，支持 `.deb` 的桌面发行版 | Ubuntu 22.04+ \| Debian 12+ \| 同类现代桌面发行版 |
 
-Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体键、悬浮歌词这类能力必须逐平台实现，因此上表按「系统集成是否可用」而非「能不能编译」标注。
+Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体键、系统媒体控件、悬浮歌词这类能力必须逐平台实现，因此上表按「系统集成是否可用」而非「能不能编译」标注。
 
 ## 开源引用
 
 - [Flutter](https://flutter.dev) - Google 推出的跨平台 UI 框架
-- [Rust](https://www.rust-lang.org) - 系统级语言，负责 weapi 加密与 Windows 系统集成核心
-- [media_kit](https://github.com/media-kit/media-kit) | libmpv - 跨平台音视频播放内核
-- [just_audio](https://github.com/ryanheise/just_audio) - 移动端音频播放抽象「Windows 经 `just_audio_media_kit` 落到 libmpv」
-- [quickjs_engine](https://pub.dev/packages/quickjs_engine) | QuickJS - JavaScript 插件运行时「Windows 与 Android 同构」
-- [pointycastle](https://pub.dev/packages/pointycastle) - 纯 Dart 密码学库「weapi 加密」
+- [Rust](https://www.rust-lang.org) - 系统级语言，负责 Windows 悬浮歌词窗口、托盘 / 单实例、SMTC 媒体卡、系统字体与无障碍集成
+- [media_kit](https://github.com/media-kit/media-kit) | libmpv - 桌面音频播放内核「Windows | Linux」
+- [just_audio](https://github.com/ryanheise/just_audio) - 跨平台音频播放抽象「Android 使用原生后端，Windows | Linux 经 `just_audio_media_kit` 落到 libmpv」
+- [quickjs_engine](https://pub.dev/packages/quickjs_engine) | QuickJS - JavaScript 插件运行时「Windows、Android 与 Linux 三端同构」
+- [pointycastle](https://pub.dev/packages/pointycastle) - 纯 Dart 密码学库「本地加密音频格式解码」
 - [qr_flutter](https://pub.dev/packages/qr_flutter) - 登录二维码渲染
 - [provider](https://pub.dev/packages/provider) - 状态管理
 - [windows](https://crates.io/crates/windows) crate - WinRT SMTC 媒体卡与 Win32 窗口集成
@@ -184,4 +255,4 @@ Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体�
 
 ## 开源许可
 
-本项目基于 [GPL-3.0](LICENSE) 许可证开源。Copyright (c) 2026 Rinagi.
+本项目基于 [GPL-3.0](LICENSE) 许可证开源。Copyright © 2026 Rinagi.
