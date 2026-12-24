@@ -172,7 +172,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('尚未保存 Cookie'), findsOneWidget);
+    // 打开账号页时已登录且无已保存 Cookie，会自动补保存并立即刷新卡片。
+    expect(find.textContaining('尚未保存 Cookie'), findsNothing);
+    expect(find.byKey(const ValueKey('saved-cookie-masked')), findsOneWidget);
+    expect(SavedCookieStore.load('netease')?.cookie,
+        'MUSIC_U=exported-cookie-987654');
 
     await tester.ensureVisible(
         find.byKey(const ValueKey('save-current-cookie')));

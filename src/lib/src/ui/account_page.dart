@@ -25,21 +25,27 @@ class AccountPage extends StatefulWidget {
 class _AccountPageState extends State<AccountPage> {
   SourceUserInfo? _detail;
   SourceUserLevel? _level;
-  SavedCookie? _savedCookie;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _savedCookie = SavedCookieStore.load(context.read<MusicSource>().id);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _ensureCookieOnOpen());
     _load();
+  }
+
+  /// 打开账号页时若当前已登录但仍没有有效已保存 Cookie，自动补保存一次并刷新卡片。
+  Future<void> _ensureCookieOnOpen() async {
+    if (!mounted) return;
+    final auth = context.read<AuthController>();
+    if (!auth.isLoggedIn) return;
+    await auth.ensureCurrentAccountCookieSaved();
+    _reloadSavedCookie();
   }
 
   void _reloadSavedCookie() {
     if (!mounted) return;
-    setState(() {
-      _savedCookie = SavedCookieStore.load(context.read<MusicSource>().id);
-    });
+    setState(() {});
   }
 
   Future<void> _load() async {
@@ -440,7 +446,7 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Widget _cookieCard(AuthController auth) {
-    final saved = _savedCookie;
+    final saved = SavedCookieStore.load(auth.api.id);
     final scheme = Theme.of(context).colorScheme;
     return Card(
       margin: EdgeInsets.zero,
@@ -468,6 +474,39 @@ class _AccountPageState extends State<AccountPage> {
                   ),
               ],
             ),
+            if (auth.cookieSaveError != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const ValueKey('cookie-save-error'),
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+                decoration: BoxDecoration(
+                  color: scheme.errorContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.error_outline_rounded,
+                        size: 18, color: scheme.onErrorContainer),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Cookie 保存失败：${auth.cookieSaveError}',
+                        style: TextStyle(
+                            fontSize: 12.5, color: scheme.onErrorContainer),
+                      ),
+                    ),
+                    TextButton(
+                      key: const ValueKey('retry-save-cookie'),
+                      onPressed: auth.loading
+                          ? null
+                          : () => _saveCurrentCookie(auth),
+                      child: const Text('重试保存'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             if (saved == null)
               Text(
@@ -538,7 +577,9 @@ class _AccountPageState extends State<AccountPage> {
     if (!mounted) return;
     _reloadSavedCookie();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(ok ? '已保存当前账号 Cookie' : (auth.error ?? '保存 Cookie 失败')),
+      content: Text(ok
+          ? '已保存当前账号 Cookie'
+          : (auth.cookieSaveError ?? auth.error ?? '保存 Cookie 失败')),
     ));
   }
 
