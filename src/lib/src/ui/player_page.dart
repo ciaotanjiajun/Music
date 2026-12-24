@@ -781,19 +781,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                         15,
                                                                     color: scheme
                                                                         .onSurfaceVariant)),
-                                                            if (!lyric
-                                                                    .loading ||
-                                                                lyric.retrying) ...[
-                                                              const SizedBox(
-                                                                  height: 8),
-                                                              _LyricRetryButton(
-                                                                lyric: lyric,
-                                                                scheme: scheme,
-                                                                buttonKey:
-                                                                    const ValueKey(
-                                                                        'lyric-retry-desktop'),
-                                                              ),
-                                                            ],
                                                           ],
                                                         ),
                                                       ),
@@ -2348,35 +2335,19 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         var p = 0.0;
         var karaoke = false;
         if (lines.isEmpty) {
-          final retrying = lyric.retrying;
           final loading = lyric.loading;
-          final showRetry = !loading || retrying;
           return SizedBox(
             height: 38,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Flexible(
-                  child: Text(
-                    loading ? '歌词加载中…' : lyric.emptyHint,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: kMobileLyricStripBaseFontSize,
-                      color: scheme.onSurface.withValues(alpha: 0.72),
-                    ),
-                  ),
+            child: Center(
+              child: Text(
+                loading ? '歌词加载中…' : lyric.emptyHint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: kMobileLyricStripBaseFontSize,
+                  color: scheme.onSurface.withValues(alpha: 0.72),
                 ),
-                if (showRetry) ...[
-                  const SizedBox(width: 4),
-                  _LyricRetryButton(
-                    lyric: lyric,
-                    scheme: scheme,
-                    dense: true,
-                    buttonKey: const ValueKey('lyric-retry-mobile'),
-                  ),
-                ],
-              ],
+              ),
             ),
           );
         }
@@ -2447,13 +2418,11 @@ class _LyricRetryButton extends StatelessWidget {
     required this.lyric,
     required this.scheme,
     this.buttonKey,
-    this.dense = false,
   });
 
   final LyricController lyric;
   final ColorScheme scheme;
   final Key? buttonKey;
-  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -2462,19 +2431,12 @@ class _LyricRetryButton extends StatelessWidget {
       onPressed: (lyric.loading || lyric.retrying)
           ? null
           : () => lyric.retryLyric(),
-      icon: Icon(Icons.refresh_rounded, size: dense ? 14 : 16),
+      icon: const Icon(Icons.refresh_rounded, size: 16),
       label: Text(lyric.retrying ? '重试中…' : '重试歌词'),
       style: TextButton.styleFrom(
         foregroundColor: scheme.primary,
-        padding: dense
-            ? const EdgeInsets.symmetric(horizontal: 6, vertical: 2)
-            : null,
-        minimumSize: dense ? const Size(0, 28) : null,
-        tapTargetSize:
-            dense ? MaterialTapTargetSize.shrinkWrap : null,
-        visualDensity: dense ? VisualDensity.compact : null,
-        textStyle: TextStyle(
-          fontSize: dense ? 12 : 13,
+        textStyle: const TextStyle(
+          fontSize: 13,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -2771,17 +2733,19 @@ class _LyricsPageState extends State<_LyricsPage> {
   final ValueNotifier<int> _activeIndex = ValueNotifier<int>(-1);
   final ValueNotifier<double> _progress = ValueNotifier<double>(0);
   int _lastIdx = -1;
+  int? _lastSongId;
   List<LyricLine> _linesRef = const [];
 
   @override
   void initState() {
     super.initState();
     _linesRef = widget.lyric.lines;
+    _lastSongId = widget.lyric.songId;
     widget.position.addListener(_syncPosition);
     widget.lyric.addListener(_onLyricChanged);
     _syncPosition();
-    // 日文歌词首屏先不带 rv 快速出原文+译文，进入完整歌词页后再后台补拉
-    // 罗马音（音胶囊已按假名预判提前出现，避免点击时等待）。
+    // 全屏歌词页负责在设置关闭时触发一次读音探测；是否显示「音」只由
+    // 插件返回并解析出的非空读音行决定，与歌词语种无关。
     widget.lyric.prefetchRomaji();
   }
 
@@ -2797,6 +2761,7 @@ class _LyricsPageState extends State<_LyricsPage> {
       oldWidget.lyric.removeListener(_onLyricChanged);
       widget.lyric.addListener(_onLyricChanged);
       _linesRef = widget.lyric.lines;
+      _lastSongId = widget.lyric.songId;
       widget.lyric.prefetchRomaji();
     }
   }
@@ -2817,6 +2782,11 @@ class _LyricsPageState extends State<_LyricsPage> {
       _linesRef = lines;
       _lastIdx = -1;
       _activeIndex.value = -1;
+    }
+    final songId = widget.lyric.songId;
+    if (_lastSongId != songId) {
+      _lastSongId = songId;
+      widget.lyric.prefetchRomaji();
     }
     _syncPosition();
   }
@@ -2971,7 +2941,7 @@ class _LyricsPageState extends State<_LyricsPage> {
               glyph(
                 keySuffix: 'romaji',
                 text: '音',
-                tooltip: romajiActive ? '隐藏音译' : '显示音译',
+                tooltip: romajiActive ? '隐藏读音歌词' : '显示读音歌词',
                 active: romajiActive,
                 onTap: onRomajiTap,
               ),
@@ -2993,9 +2963,7 @@ class _LyricsPageState extends State<_LyricsPage> {
     final lyricDim = scheme.onSurface.withValues(alpha: 0.56);
     final lines = lyric.lines;
     final hasTranslation = lines.any((l) => l.translation.isNotEmpty);
-    final hasAnyRomaji =
-        lines.any((l) => l.romaji.isNotEmpty) ||
-            (lines.isNotEmpty && widget.lyric.mightHaveRomaji);
+    final hasAnyRomaji = lines.any((l) => l.romaji.isNotEmpty);
     final trOn = hasTranslation && settings.showTranslation && !settings.showRomaji;
     final roOn = hasAnyRomaji && settings.showRomaji && !settings.showTranslation;
     final newExtent = lyricsPageLineExtent(lyricSize);

@@ -62,8 +62,7 @@ void main() {
     PlatformShell.debugOverride(NoopShell());
   });
 
-  test('QQ音乐/酷狗音乐/哔哩哔哩/YouTube Music 歌曲只请求所属插件，不请求当前 active 网易云',
-      () async {
+  test('QQ音乐/酷狗音乐/哔哩哔哩/YouTube Music 歌曲只请求所属插件，不请求当前 active 网易云', () async {
     for (final sourceId in const [
       'qqmusic',
       'kugou',
@@ -145,7 +144,7 @@ void main() {
     player.dispose();
   });
 
-  test('罗马音补拉走歌曲所属插件', () async {
+  test('读音歌词补拉走歌曲所属插件', () async {
     final netease = _RoutingSource(
       'netease',
       const SourceLyric(lrc: '[00:00.00] 网易云歌词'),
@@ -169,7 +168,6 @@ void main() {
     final lyric = LyricController(netease, player, sourceFor: resolve);
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
-    expect(lyric.mightHaveRomaji, isTrue);
     lyric.prefetchRomaji();
     await Future<void>.delayed(const Duration(milliseconds: 30));
 

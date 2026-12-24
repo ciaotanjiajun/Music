@@ -149,7 +149,7 @@ class LyricsSettingsPage extends StatelessWidget {
                     ),
                     SettingsSwitchRow(
                       icon: Icons.notes_rounded,
-                      title: '显示罗马音歌词',
+                      title: '显示读音歌词',
                       value: api.showRomaji,
                       onChanged: (v) => api.setShowRomaji(v),
                     ),

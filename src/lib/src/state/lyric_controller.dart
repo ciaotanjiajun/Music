@@ -93,10 +93,12 @@ class LyricController extends ChangeNotifier {
   StreamSubscription<Duration>? _posSub;
   Duration _lastPos = Duration.zero;
 
-  // 罗马音按需加载：首屏先不带 rv 快速拿原文+译文；用户切到「音」时再补拉，
-  // 命中缓存后同一首歌不再重复请求。均按歌曲 id 校验，防止切换歌曲后串词。
+  // 读音歌词按需加载：首屏先不带 rv 快速拿原文+译文；用户开启读音开关时
+  // 后台补拉，或在设置关闭时进入完整歌词页触发一次探测。是否显示只由插件
+  // 返回的 romaji 是否非空决定，不限制歌词语种。命中缓存后同一首歌不再重复请求。
   int? _romajiLoadedFor;
   int? _romajiLoadingFor;
+  bool _readingProbeRequested = false;
 
   // 悬浮歌词高刷外推：just_audio 的 positionStream 在普通歌曲上约 5Hz
   // 才 emit 一次，只靠它驱动悬浮窗会一顿一顿。播放中用 16ms 墙钟定时器
@@ -281,25 +283,39 @@ class LyricController extends ChangeNotifier {
       LrcParser.lineProgress(lines, index, shiftedLyricPosition(pos, offsetMs));
 
   void _onSettingsChanged() {
-    // 译文/罗马音互斥开关在设置页或歌词页胶囊触发；切到「音」时补拉罗马音。
-    if (AppSettings.instance.showRomaji && mightHaveRomaji) {
+    // 译文/读音互斥开关在设置页或歌词页胶囊触发；开启读音时立即补拉当前在线歌曲。
+    if (AppSettings.instance.showRomaji) {
       unawaited(_loadRomajiForCurrent());
     }
   }
 
-  static final RegExp _kanaRe = RegExp(r'[\u3040-\u30ff]');
-
-  /// 当前在线歌词是否可能带罗马音（日语假名）。首屏不拉 romaji 时用它
-  /// 提前显示「音」胶囊，并在打开完整歌词页时后台预取，避免按钮缺失或卡顿。
-  bool get mightHaveRomaji {
-    final song = current;
-    if (song == null || song.filePath != null) return false;
-    return lines.any((l) => _kanaRe.hasMatch(l.text));
+  /// 读音请求只按 [Song.sourceId] 路由到歌曲所属插件，未找到时直接跳过，
+  /// 不回退当前 active 音源，避免把歌曲 ID 发给不相关插件。
+  MusicSource? _sourceForReading(Song song) {
+    final sourceId = song.sourceId.trim();
+    if (sourceId.isEmpty) {
+      _log('读音歌词路由缺少 sourceId，跳过请求 songId=${song.id}');
+      return null;
+    }
+    final resolved = _sourceResolver?.call(sourceId) ??
+        (_sourceIdOf(api) == sourceId ? api : null);
+    if (resolved == null || _sourceIdOf(resolved) != sourceId) {
+      _log('读音歌词路由未找到来源插件，跳过请求 songId=${song.id} '
+          'sourceId=$sourceId resolved=${resolved == null ? '-' : _sourceIdOf(resolved)}');
+      return null;
+    }
+    return resolved;
   }
 
-  /// 打开完整歌词页时调用：日文歌后台补拉罗马音，不阻塞首屏歌词展示。
+  /// 打开完整歌词页时调用：在线歌曲后台探测一次读音歌词，不阻塞首屏原文展示。
+  /// 是否显示「音」只由探测返回并解析出的非空读音行决定，与歌词语种无关。
   void prefetchRomaji() {
-    if (!mightHaveRomaji) return;
+    final song = current;
+    if (song == null || song.filePath != null) return;
+    if (loading) {
+      _readingProbeRequested = true;
+      return;
+    }
     unawaited(_loadRomajiForCurrent());
   }
 
@@ -308,42 +324,39 @@ class LyricController extends ChangeNotifier {
     if (song == null || song.filePath != null) return;
     if (songId != song.id || loading) return;
     if (_romajiLoadedFor == song.id || _romajiLoadingFor == song.id) return;
+    final routed = _sourceForReading(song);
+    if (routed == null) return;
     _romajiLoadingFor = song.id;
-    MusicSource routed = api;
     try {
-      routed = _sourceFor(song);
       final m = await routed.lyric(song.id, withRomaji: true);
       if (songId != song.id) {
-        _log('丢弃过期罗马音歌词响应 songId=${song.id} '
+        _log('丢弃过期读音歌词响应 songId=${song.id} '
             'sourceId=${song.sourceId} routed=${_sourceIdOf(routed)}');
         return;
       }
-      final hasRomaji = m.romaji.trim().isNotEmpty;
-      _log('罗马音歌词请求 songId=${song.id} sourceId=${song.sourceId} '
-          'routed=${_sourceIdOf(routed)} hasRomaji=$hasRomaji');
-      if (!hasRomaji) {
-        _romajiLoadedFor = song.id;
-        return;
-      }
+      final romajiSource = m.romaji.trim().isNotEmpty ? m.romaji : m.yromalrc;
       final parsed = LrcParser.parseLyrics(
         lrc: m.lrc,
         translated: m.translated,
-        romaji: m.romaji,
+        romaji: romajiSource,
         yrc: m.yrc,
         ytlrc: m.ytlrc,
         yromalrc: m.yromalrc,
       );
-      if (parsed.isEmpty) return;
-      lines = parsed;
+      final hasRomaji = parsed.any((l) => l.romaji.trim().isNotEmpty);
+      _log('读音歌词请求 songId=${song.id} sourceId=${song.sourceId} '
+          'routed=${_sourceIdOf(routed)} hasRomaji=$hasRomaji');
       _romajiLoadedFor = song.id;
-      index = LrcParser.indexAt(
-          lines, shiftedLyricPosition(_lastPos, offsetMs));
+      if (!hasRomaji || parsed.isEmpty) return;
+      lines = parsed;
+      index =
+          LrcParser.indexAt(lines, shiftedLyricPosition(_lastPos, offsetMs));
       notifyListeners();
       _pushFloat(_lastPos);
     } catch (e) {
-      _log('罗马音歌词请求失败 songId=${song.id} sourceId=${song.sourceId} '
+      _log('读音歌词请求失败 songId=${song.id} sourceId=${song.sourceId} '
           'routed=${_sourceIdOf(routed)} error=${redactCookieText('$e')}');
-      // 罗马音是副行增强，失败不报错、不打断主歌词展示。
+      // 读音行是副行增强，失败不报错、不打断主歌词展示。
     } finally {
       if (_romajiLoadingFor == song.id) _romajiLoadingFor = null;
     }
@@ -396,6 +409,7 @@ class LyricController extends ChangeNotifier {
     index = -1;
     _romajiLoadedFor = null;
     _romajiLoadingFor = null;
+    _readingProbeRequested = false;
     _lastPos = Duration.zero;
     _tickAnchorPos = Duration.zero;
     _tickAnchorWall = DateTime.now();
@@ -454,9 +468,8 @@ class LyricController extends ChangeNotifier {
       yromalrc: yromalrc,
     );
     if (song.filePath == null) {
-      final routedId = routedSource == null
-          ? _sourceIdOf(api)
-          : _sourceIdOf(routedSource);
+      final routedId =
+          routedSource == null ? _sourceIdOf(api) : _sourceIdOf(routedSource);
       if (requestError != null) {
         _log('歌词请求失败 songId=${song.id} sourceId=${song.sourceId} '
             'routed=$routedId error=${redactCookieText('$requestError')}');
@@ -475,10 +488,13 @@ class LyricController extends ChangeNotifier {
     retrying = false;
     notifyListeners();
     _pushFloat();
-    if (song.filePath == null &&
-        AppSettings.instance.showRomaji &&
-        mightHaveRomaji) {
-      unawaited(_loadRomajiForCurrent());
+    if (song.filePath == null) {
+      final probeRequested = _readingProbeRequested;
+      _readingProbeRequested = false;
+      if (lines.isNotEmpty &&
+          (AppSettings.instance.showRomaji || probeRequested)) {
+        unawaited(_loadRomajiForCurrent());
+      }
     }
   }
 
