@@ -135,9 +135,7 @@ class DownloadManager extends ChangeNotifier {
     final prefs = ProfileStore.instance;
     final saved = prefs.getString(_prefsKey)?.trim();
     // 已保存且不是历史默认值：零等待直接使用（保留用户手动选过的目录）。
-    if (saved != null &&
-        saved.isNotEmpty &&
-        !isLegacyDefaultPath(saved)) {
+    if (saved != null && saved.isNotEmpty && !isLegacyDefaultPath(saved)) {
       _dir = saved;
       notifyListeners();
       return;
@@ -165,7 +163,8 @@ class DownloadManager extends ChangeNotifier {
         ? RegExp(r'^([a-zA-Z]:\\|\\\\)').hasMatch(p)
         : p.startsWith('/');
     if (!absolute) {
-      throw const DownloadException('请输入完整路径 | 例如 D:\\音乐 或 /storage/emulated/0/Music');
+      throw const DownloadException(
+          '请输入完整路径 | 例如 D:\\音乐 或 /storage/emulated/0/Music');
     }
     final dir = Directory(p);
     try {
@@ -173,7 +172,8 @@ class DownloadManager extends ChangeNotifier {
       if (!await dir.exists()) {
         throw const DownloadException('无法创建保存目录');
       }
-      final probe = File('$p$sep.doubao_write_probe_${DateTime.now().microsecondsSinceEpoch}');
+      final probe = File(
+          '$p$sep.doubao_write_probe_${DateTime.now().microsecondsSinceEpoch}');
       await probe.writeAsString('ok', flush: true);
       await probe.delete();
     } on DownloadException {
@@ -297,6 +297,7 @@ class DownloadManager extends ChangeNotifier {
       final outcome = await const HttpFileDownloader().download(
         url: stream.url,
         headers: stream.headers,
+        sourceId: t.song.sourceId,
         directory: _dir,
         stem: '${t.song.artistText} - ${t.song.name}',
         cancelToken: token,

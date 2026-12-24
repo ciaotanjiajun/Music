@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../app_version.dart';
 import '../library/app_release.dart' as app_release;
+import 'network_router.dart';
 import 'profile_store.dart';
 
 /// 检查更新过程中的可预期错误（网络、限流、缺少资产等）。
@@ -73,8 +74,7 @@ class UpdateInfo {
   UpdateAsset? get setup => _pick('music-setup');
 
   /// 便携包，安装包缺失时的退路；兼容旧版 music-win64 命名。
-  UpdateAsset? get portable =>
-      _pick('music-portable') ?? _pick('music-win64');
+  UpdateAsset? get portable => _pick('music-portable') ?? _pick('music-win64');
 
   /// Android 安装包（arm64 APK）。
   UpdateAsset? get androidApk {
@@ -86,8 +86,8 @@ class UpdateInfo {
   }
 
   /// Linux 安装包（amd64 deb）。匹配新命名 `Music-Linux-<版本>-amd64.deb`，
-/// 并兼容旧的小写 `music-linux-<版本>-amd64.deb`；不会把 Linux 便携
-/// tar.gz 误选为应用内更新包。
+  /// 并兼容旧的小写 `music-linux-<版本>-amd64.deb`；不会把 Linux 便携
+  /// tar.gz 误选为应用内更新包。
   UpdateAsset? get linuxDeb {
     for (final a in assets) {
       final n = a.name.toLowerCase();
@@ -164,16 +164,17 @@ class UpdateService {
     UpdatePlatform? platform,
   }) async {
     final target = platform ?? UpdateInfo.currentPlatform;
-    final client = http.Client();
     try {
-      final resp = await client.get(
+      final resp = await NetworkRouter.instance.get(
         Uri.parse('$releasesApi?per_page=50'),
+        purpose: NetworkPurpose.github,
         headers: {
           'Accept': 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
           'User-Agent': '$_ua/${AppVersion.full}',
         },
-      ).timeout(timeout);
+        timeout: timeout,
+      );
 
       if (resp.statusCode == 404) {
         throw UpdateException('仓库还没有发布版本');
@@ -227,11 +228,15 @@ class UpdateService {
         assets: assets,
       );
     } on TimeoutException {
-      throw UpdateException('连接 GitHub 超时');
-    } on SocketException catch (e) {
-      throw UpdateException('网络不可用：${e.message}');
-    } finally {
-      client.close();
+      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+    } on SocketException {
+      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+    } on HandshakeException {
+      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+    } on HttpException {
+      throw UpdateException(NetworkRouter.githubUnavailableMessage);
+    } on http.ClientException {
+      throw UpdateException(NetworkRouter.githubUnavailableMessage);
     }
   }
 
@@ -241,7 +246,8 @@ class UpdateService {
   /// 不把 Linux 便携 tar.gz 或其它 `.deb` 当作应用内更新包；
   /// Windows 认 `Music-Setup` exe 或 `Music-Portable` zip（兼容旧 `music-win64` zip）；
   /// Android 认 `Music-Android*.apk`。其它平台不匹配任何资产。
-  static bool releaseHasPlatformAsset(dynamic release, UpdatePlatform platform) {
+  static bool releaseHasPlatformAsset(
+      dynamic release, UpdatePlatform platform) {
     if (release is! Map) return false;
     final assets = release['assets'];
     if (assets is! List) return false;
@@ -273,9 +279,8 @@ class UpdateService {
     UpdatePlatform platform, {
     bool includeDebug = false,
   }) {
-    final compatible = rawList
-        .where((e) => releaseHasPlatformAsset(e, platform))
-        .toList();
+    final compatible =
+        rawList.where((e) => releaseHasPlatformAsset(e, platform)).toList();
     return app_release.pickLatestAppRelease(
       compatible,
       includeDebug: includeDebug,
@@ -315,36 +320,47 @@ class UpdateService {
     final target = File(_join(dirPath, asset.name));
     if (target.existsSync()) target.deleteSync();
 
-    final client = http.Client();
-    final sink = target.openWrite();
     try {
-      final req = http.Request('GET', Uri.parse(asset.url));
-      req.headers['User-Agent'] = '$_ua/${AppVersion.full}';
-      final resp = await client.send(req).timeout(timeout);
-      if (resp.statusCode != 200) {
-        throw UpdateException('下载失败：HTTP ${resp.statusCode}');
-      }
-      final total = resp.contentLength ?? asset.size;
-      var received = 0;
-      await for (final chunk in resp.stream.timeout(timeout)) {
-        sink.add(chunk);
-        received += chunk.length;
-        onProgress?.call(received, total);
-      }
-      await sink.flush();
-      await sink.close();
-      return target;
+      return await NetworkRouter.instance.runWithFallback<File>(
+        purpose: NetworkPurpose.github,
+        action: (client) async {
+          final sink = target.openWrite();
+          try {
+            final req = http.Request('GET', Uri.parse(asset.url));
+            req.headers['User-Agent'] = '$_ua/${AppVersion.full}';
+            final resp = await client.send(req).timeout(timeout);
+            if (resp.statusCode != 200) {
+              throw UpdateException('下载失败：HTTP ${resp.statusCode}');
+            }
+            final total = resp.contentLength ?? asset.size;
+            var received = 0;
+            await for (final chunk in resp.stream.timeout(timeout)) {
+              sink.add(chunk);
+              received += chunk.length;
+              onProgress?.call(received, total);
+            }
+            await sink.flush();
+            await sink.close();
+            return target;
+          } catch (_) {
+            try {
+              await sink.close();
+            } catch (_) {}
+            if (target.existsSync()) {
+              try {
+                target.deleteSync();
+              } catch (_) {}
+            }
+            rethrow;
+          }
+        },
+      );
     } catch (e) {
-      await sink.close();
-      if (target.existsSync()) {
-        try {
-          target.deleteSync();
-        } catch (_) {}
-      }
       if (e is UpdateException) rethrow;
+      if (NetworkRouter.isNetworkError(e)) {
+        throw UpdateException(NetworkRouter.githubUnavailableMessage);
+      }
       throw UpdateException('下载中断：$e');
-    } finally {
-      client.close();
     }
   }
 
@@ -353,12 +369,14 @@ class UpdateService {
     final sums = info.sums;
     if (sums == null) return null;
     try {
-      final resp = await http.get(
+      final resp = await NetworkRouter.instance.get(
         Uri.parse(sums.url),
+        purpose: NetworkPurpose.github,
         headers: {
           'User-Agent': '$_ua/${AppVersion.full}',
         },
-      ).timeout(const Duration(seconds: 15));
+        timeout: const Duration(seconds: 15),
+      );
       if (resp.statusCode != 200) return null;
       final text = utf8.decode(resp.bodyBytes);
       final name = file.uri.pathSegments.last.toLowerCase();
@@ -454,7 +472,13 @@ class UpdateService {
       final candidate = _join(part, name);
       if (File(candidate).existsSync()) return candidate;
     }
-    for (final fallback in ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin']) {
+    for (final fallback in [
+      '/usr/bin',
+      '/bin',
+      '/usr/sbin',
+      '/sbin',
+      '/usr/local/bin'
+    ]) {
       final candidate = _join(fallback, name);
       if (File(candidate).existsSync()) return candidate;
     }

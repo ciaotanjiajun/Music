@@ -3,8 +3,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
+import '../services/network_router.dart';
 import '../ui/source_image.dart';
 
 /// 封面取色（Monet/莫奈动态取色）。
@@ -23,9 +23,13 @@ Future<Color?> extractAccentFromCover(String url) async {
       final bytes = await File(url).readAsBytes();
       return bytes.isEmpty ? null : await _accentFromBytes(bytes);
     }
-    final resp = await http
-        .get(Uri.parse(sourceImgUrl(url)), headers: sourceImgHeaders)
-        .timeout(const Duration(seconds: 8));
+    final uri = Uri.parse(sourceImgUrl(url));
+    final resp = await NetworkRouter.instance.get(
+      uri,
+      purpose: NetworkRouter.instance.purposeForUrl(uri.toString()),
+      headers: sourceImgHeaders,
+      timeout: const Duration(seconds: 8),
+    );
     if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
     return await _accentFromBytes(resp.bodyBytes);
   } catch (_) {
@@ -87,8 +91,8 @@ Future<Color?> _accentFromBytes(Uint8List bytes) async {
   }
 
   if (best >= 0) {
-    final c = Color.fromARGB(
-        255, rS[best] ~/ cnt[best], gS[best] ~/ cnt[best], bS[best] ~/ cnt[best]);
+    final c = Color.fromARGB(255, rS[best] ~/ cnt[best], gS[best] ~/ cnt[best],
+        bS[best] ~/ cnt[best]);
     // 选到鲜艳主色：略提饱和/明度，让动态色更精神但不刺眼。
     return _boost(c, 1.10, 1.05);
   }

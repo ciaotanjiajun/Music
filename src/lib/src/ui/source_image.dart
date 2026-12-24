@@ -5,8 +5,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
+import '../services/network_router.dart';
 import 'brand_mark.dart';
 
 /// 通用图片请求头（不带任何具体音乐源的域名或 Referer）。
@@ -63,9 +63,12 @@ class SourceImageProvider extends ImageProvider<SourceImageProvider> {
     }
     unawaited(() async {
       try {
-        final resp = await http
-            .get(Uri.parse(normalized), headers: sourceImgHeaders)
-            .timeout(const Duration(seconds: 12));
+        final resp = await NetworkRouter.instance.get(
+          Uri.parse(normalized),
+          purpose: NetworkRouter.instance.purposeForUrl(normalized),
+          headers: sourceImgHeaders,
+          timeout: const Duration(seconds: 12),
+        );
         if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
           _rememberBytes(normalized, resp.bodyBytes);
         }
@@ -94,9 +97,12 @@ class SourceImageProvider extends ImageProvider<SourceImageProvider> {
       Object? lastErr;
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
-          final resp = await http
-              .get(Uri.parse(normalized), headers: sourceImgHeaders)
-              .timeout(const Duration(seconds: 12));
+          final resp = await NetworkRouter.instance.get(
+            Uri.parse(normalized),
+            purpose: NetworkRouter.instance.purposeForUrl(normalized),
+            headers: sourceImgHeaders,
+            timeout: const Duration(seconds: 12),
+          );
           if (resp.statusCode != 200) {
             throw Exception('image http ${resp.statusCode}');
           }
@@ -151,8 +157,8 @@ Widget avatarImage(
   final fallback = ColoredBox(
     color: backgroundColor ?? Colors.transparent,
     child: Center(
-      child: Icon(Icons.person,
-          size: iconSize ?? size * 0.56, color: iconColor),
+      child:
+          Icon(Icons.person, size: iconSize ?? size * 0.56, color: iconColor),
     ),
   );
   return ClipOval(
@@ -208,9 +214,8 @@ Widget appIconFallback({double? width, double? height}) {
             (constraints.hasBoundedWidth ? constraints.maxWidth : null);
         final h = height ??
             (constraints.hasBoundedHeight ? constraints.maxHeight : null);
-        final rawSide = w != null && h != null
-            ? math.min(w, h)
-            : (w ?? h ?? 96.0);
+        final rawSide =
+            w != null && h != null ? math.min(w, h) : (w ?? h ?? 96.0);
         final side = rawSide > 0 && rawSide.isFinite ? rawSide : 96.0;
         return ClipRect(
           child: FittedBox(

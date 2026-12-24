@@ -1,8 +1,7 @@
 import 'dart:async';
 
-import 'package:http/http.dart' as http;
-
 import '../../models/models.dart';
+import '../../services/network_router.dart';
 import '../ipc/json_rpc.dart';
 import '../plugin/plugin_process.dart';
 import 'music_source.dart';
@@ -49,6 +48,7 @@ const String kDefaultProbeUserAgent =
 Future<StreamProbeResult> probeStreamWithHeaders(
   String url, {
   Map<String, String> headers = const {},
+  String? sourceId,
 }) async {
   final Uri uri;
   try {
@@ -65,16 +65,19 @@ Future<StreamProbeResult> probeStreamWithHeaders(
     if (k.isEmpty || value.isEmpty) return;
     reqHeaders[k] = value;
   });
-  final hasRange =
-      reqHeaders.keys.any((k) => k.toLowerCase() == 'range');
+  final hasRange = reqHeaders.keys.any((k) => k.toLowerCase() == 'range');
   if (!hasRange) reqHeaders['Range'] = 'bytes=0-1023';
   if (headers.isEmpty) {
     reqHeaders['User-Agent'] = kDefaultProbeUserAgent;
   }
   try {
-    final resp = await http
-        .get(uri, headers: reqHeaders)
-        .timeout(const Duration(milliseconds: 1500));
+    final resp = await NetworkRouter.instance.get(
+      uri,
+      purpose: NetworkRouter.instance.purposeForSource(sourceId, url: uri),
+      sourceId: sourceId,
+      headers: reqHeaders,
+      timeout: const Duration(milliseconds: 1500),
+    );
     final ok = resp.statusCode == 200 || resp.statusCode == 206;
     return StreamProbeResult(ok: ok, statusCode: resp.statusCode);
   } on TimeoutException {
@@ -225,7 +228,7 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
     String url, {
     Map<String, String> headers = const {},
   }) =>
-      probeStreamWithHeaders(url, headers: headers);
+      probeStreamWithHeaders(url, headers: headers, sourceId: manifestId);
 
   @override
   Future<SourceLyric> lyric(int id, {bool withRomaji = false}) async {
@@ -459,7 +462,8 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   }
 
   @override
-  Future<List<SourcePodcastEpisode>> recentPodcastVoices({int limit = 50}) async {
+  Future<List<SourcePodcastEpisode>> recentPodcastVoices(
+      {int limit = 50}) async {
     final raw = await _call('podcast.recentVoices', {'limit': limit});
     final list = raw is Map ? (raw['items'] ?? raw['list'] ?? raw) : raw;
     return [
@@ -561,9 +565,9 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   }
 
   @override
-  Future<SourceUserInfo> userDetail(int uid) async => SourceUserInfo.fromJson(
-      _asMap(await _call('user.detail', {'uid': uid})),
-      sourceId: manifestId);
+  Future<SourceUserInfo> userDetail(int uid) async =>
+      SourceUserInfo.fromJson(_asMap(await _call('user.detail', {'uid': uid})),
+          sourceId: manifestId);
 
   @override
   Future<SourceUserLevel> userLevel() async =>

@@ -7,6 +7,7 @@ import 'package:quickjs_engine/quickjs_engine.dart';
 
 import '../ipc/json_rpc.dart';
 import '../../app_version.dart';
+import '../../services/network_router.dart';
 import 'plugin_manifest.dart';
 import 'plugin_process.dart';
 
@@ -316,59 +317,81 @@ class JsPluginProcess implements PluginProcessHandle {
     }
     final body = opts['body'] is String ? opts['body'] as String : null;
 
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15);
+    Uri uri;
     try {
-      final uri = Uri.parse(url);
-      final request = await client
-          .openUrl(method, uri)
-          .timeout(const Duration(seconds: 15));
-      request.followRedirects = true;
-      request.maxRedirects = 8;
-      headers.forEach((k, v) {
-        try {
-          request.headers.set(k, v);
-        } catch (_) {
-          // 非法头名跳过，不因单个头失败阻断请求。
-        }
-      });
-      if (body != null) {
-        final bytes = Uint8List.fromList(utf8.encode(body));
-        request.contentLength = bytes.length;
-        request.add(bytes);
-      }
-      final resp = await request.close().timeout(const Duration(seconds: 30));
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
-        builder.add(chunk);
-        if (builder.length > 16 * 1024 * 1024) {
-          throw StateError('响应体超过 16MB 限制');
-        }
-      }
-      final text = utf8.decode(builder.takeBytes(), allowMalformed: true);
-      final respHeaders = <String, String>{};
-      resp.headers.forEach((name, values) {
-        final lower = name.toLowerCase();
-        if (lower == 'set-cookie') {
-          respHeaders[lower] = values.join(', ');
-        } else {
-          respHeaders[lower] = values.join(', ');
-        }
-      });
-      if (!identical(_runtime, rt) || _state == PluginState.stopped) return;
-      rt.evaluate('__musicHostRespond($id, true, ${resp.statusCode}, '
-          '${_jsString(jsonEncode(respHeaders))}, ${_jsString(text)}, ""); 1;');
-      rt.executePendingJob();
+      uri = Uri.parse(url);
     } catch (e) {
       if (identical(_runtime, rt) && _state != PluginState.stopped) {
         rt.evaluate('__musicHostRespond($id, false, 0, "{}", "", '
             '${_jsString(e.toString())}); 1;');
         rt.executePendingJob();
       }
-    } finally {
+      return;
+    }
+    final purpose = NetworkRouter.instance.purposeForPlugin(manifest, uri);
+    await NetworkRouter.instance.ensureDetected();
+    final decisions =
+        NetworkRouter.instance.routePlan(purpose, sourceId: manifest.id);
+
+    for (var i = 0; i < decisions.length; i++) {
+      final decision = decisions[i];
+      final client = NetworkRouter.instance.createHttpClient(
+        purpose,
+        sourceId: manifest.id,
+        decision: decision,
+      );
       try {
-        client.close(force: true);
-      } catch (_) {}
+        final request = await client
+            .openUrl(method, uri)
+            .timeout(const Duration(seconds: 15));
+        request.followRedirects = true;
+        request.maxRedirects = 8;
+        headers.forEach((k, v) {
+          try {
+            request.headers.set(k, v);
+          } catch (_) {
+            // 非法头名跳过，不因单个头失败阻断请求。
+          }
+        });
+        if (body != null) {
+          final bytes = Uint8List.fromList(utf8.encode(body));
+          request.contentLength = bytes.length;
+          request.add(bytes);
+        }
+        final resp = await request.close().timeout(const Duration(seconds: 30));
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
+          builder.add(chunk);
+          if (builder.length > 16 * 1024 * 1024) {
+            throw StateError('响应体超过 16MB 限制');
+          }
+        }
+        final text = utf8.decode(builder.takeBytes(), allowMalformed: true);
+        final respHeaders = <String, String>{};
+        resp.headers.forEach((name, values) {
+          final lower = name.toLowerCase();
+          respHeaders[lower] = values.join(', ');
+        });
+        if (!identical(_runtime, rt) || _state == PluginState.stopped) return;
+        rt.evaluate('__musicHostRespond($id, true, ${resp.statusCode}, '
+            '${_jsString(jsonEncode(respHeaders))}, ${_jsString(text)}, ""); 1;');
+        rt.executePendingJob();
+        return;
+      } catch (e) {
+        final canRetry =
+            i + 1 < decisions.length && NetworkRouter.isNetworkError(e);
+        if (canRetry) continue;
+        if (identical(_runtime, rt) && _state != PluginState.stopped) {
+          rt.evaluate('__musicHostRespond($id, false, 0, "{}", "", '
+              '${_jsString(e.toString())}); 1;');
+          rt.executePendingJob();
+        }
+        return;
+      } finally {
+        try {
+          client.close(force: true);
+        } catch (_) {}
+      }
     }
   }
 

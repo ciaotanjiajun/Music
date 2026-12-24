@@ -4,7 +4,6 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_session/audio_session.dart';
 import '../services/audio_effects.dart';
@@ -13,6 +12,7 @@ import '../services/profile_store.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../services/app_settings.dart';
+import '../services/network_router.dart';
 import '../framework/source/source_exception.dart';
 import '../library/ab_repeat.dart';
 import '../library/encrypted_audio.dart';
@@ -609,9 +609,12 @@ class PlayerController extends ChangeNotifier {
       if (isLocalImagePath(cover)) {
         bytes = await File(cover).readAsBytes();
       } else {
-        final resp = await http
-            .get(Uri.parse(cover), headers: sourceImgHeaders)
-            .timeout(const Duration(seconds: 8));
+        final resp = await NetworkRouter.instance.get(
+          Uri.parse(cover),
+          purpose: NetworkRouter.instance.purposeForUrl(cover),
+          headers: sourceImgHeaders,
+          timeout: const Duration(seconds: 8),
+        );
         if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return;
         bytes = resp.bodyBytes;
       }
