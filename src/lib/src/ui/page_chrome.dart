@@ -15,6 +15,7 @@
 /// 新增页面直接复用这些组件，别再自己拼一套 TextStyle 和按钮。
 library;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'theme.dart' show AppCurve;
@@ -356,7 +357,9 @@ class PageTabs extends StatelessWidget {
       );
 }
 
-/// 页面内二级分段（歌单页的四组、播客页的播客/听书）与设置页小切换共用。
+/// 页面内二级分段（歌单页的收藏歌手/收藏专辑、播客页的播客/听书）与设置页
+/// 小切换共用。固定单行、固定顺序、固定左对齐，不横向滚动也不自动居中；
+/// 选中时只移动高亮指示块，标签位置和宽度不变。
 class PageSubTabs extends StatelessWidget {
   const PageSubTabs({
     super.key,
@@ -370,12 +373,10 @@ class PageSubTabs extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   @override
-  Widget build(BuildContext context) => _SlidingSoftTabs(
+  Widget build(BuildContext context) => _FixedSoftTabs(
         labels: labels,
         selected: selected,
         onSelected: onSelected,
-        compact: true,
-        gap: 6,
         indicatorKey: const ValueKey('page-sub-tabs-indicator'),
       );
 }
@@ -438,8 +439,7 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
   @override
   void didUpdateWidget(covariant _SlidingSoftTabs oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final lengthChanged =
-        oldWidget.labels.length != widget.labels.length;
+    final lengthChanged = oldWidget.labels.length != widget.labels.length;
     _syncKeys();
     if (lengthChanged) {
       _visualIndex = _clamp(widget.selected);
@@ -478,10 +478,8 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
 
   Rect? _measureTab(int i) {
     if (i < 0 || i >= _tabKeys.length) return null;
-    final stackBox =
-        _stackKey.currentContext?.findRenderObject() as RenderBox?;
-    final tabBox =
-        _tabKeys[i].currentContext?.findRenderObject() as RenderBox?;
+    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    final tabBox = _tabKeys[i].currentContext?.findRenderObject() as RenderBox?;
     if (stackBox == null || tabBox == null || !tabBox.hasSize) return null;
     final offset = tabBox.localToGlobal(Offset.zero, ancestor: stackBox);
     return offset & tabBox.size;
@@ -572,7 +570,8 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
         children: [
           if (indicator != null)
             KeyedSubtree(
-              key: ValueKey('page-tabs-indicator-generation-$_indicatorGeneration'),
+              key: ValueKey(
+                  'page-tabs-indicator-generation-$_indicatorGeneration'),
               child: AnimatedPositioned(
                 key: widget.indicatorKey,
                 duration: kPageTabSwitchDuration,
@@ -612,6 +611,378 @@ class _SlidingSoftTabsState extends State<_SlidingSoftTabs> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _FixedSoftTabs extends StatefulWidget {
+  const _FixedSoftTabs({
+    required this.labels,
+    required this.selected,
+    required this.onSelected,
+    required this.indicatorKey,
+  });
+
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onSelected;
+  final Key indicatorKey;
+
+  @override
+  State<_FixedSoftTabs> createState() => _FixedSoftTabsState();
+}
+
+class _FixedSoftTabsState extends State<_FixedSoftTabs> {
+  final GlobalKey _stackKey = GlobalKey();
+  List<GlobalKey> _tabKeys = const [];
+  int _visualIndex = 0;
+  Rect? _indicatorRect;
+  int _indicatorGeneration = 0;
+
+  int _clamp(int i) {
+    final max = widget.labels.length - 1;
+    if (max < 0) return 0;
+    return i.clamp(0, max);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _visualIndex = _clamp(widget.selected);
+    _syncKeys();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncIndicator(snap: true);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _FixedSoftTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final structureChanged = oldWidget.labels.length != widget.labels.length ||
+        !listEquals(oldWidget.labels, widget.labels);
+    _syncKeys();
+    if (structureChanged) {
+      _visualIndex = _clamp(widget.selected);
+      _indicatorRect = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _syncIndicator(snap: true);
+      });
+      return;
+    }
+    // 父级为了显示 loading 重建但 selected 还没更新时，保留本地已提交的
+    // 选择和滑块目标，避免把滑块拽回旧位置。
+    if (widget.selected != oldWidget.selected) {
+      final target = _clamp(widget.selected);
+      if (target != _visualIndex) {
+        _visualIndex = target;
+        final rect = _measureTab(target);
+        if (rect != null) {
+          _indicatorRect = rect;
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _syncIndicator();
+          });
+        }
+      }
+    }
+  }
+
+  void _syncKeys() {
+    if (_tabKeys.length == widget.labels.length) return;
+    _tabKeys = List.generate(widget.labels.length, (_) => GlobalKey());
+  }
+
+  Rect? _measureTab(int i) {
+    if (i < 0 || i >= _tabKeys.length) return null;
+    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    final tabBox = _tabKeys[i].currentContext?.findRenderObject() as RenderBox?;
+    if (stackBox == null || tabBox == null || !tabBox.hasSize) return null;
+    final offset = tabBox.localToGlobal(Offset.zero, ancestor: stackBox);
+    return offset & tabBox.size;
+  }
+
+  /// 校准指示块目标矩形。[snap] 为真时重建动画组件，让首次布局和
+  /// 标签结构变化直接落位而不播放位移动画。
+  void _syncIndicator({bool snap = false}) {
+    final rect = _measureTab(_visualIndex);
+    if (rect == null) return;
+    if (!snap && _indicatorRect == rect) return;
+    setState(() {
+      _indicatorRect = rect;
+      if (snap) _indicatorGeneration++;
+    });
+  }
+
+  void _handleTap(int i) {
+    if (i < 0 || i >= widget.labels.length) return;
+    final rect = _measureTab(i);
+    if (i != _visualIndex) {
+      setState(() {
+        _visualIndex = i;
+        if (rect != null) _indicatorRect = rect;
+      });
+    } else if (rect != null && _indicatorRect == null) {
+      setState(() {
+        _indicatorRect = rect;
+        _indicatorGeneration++;
+      });
+    }
+    // 先同步提交本地选中态与滑块目标矩形，再通知父级启动页面/Tab 切换。
+    widget.onSelected(i);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncIndicator();
+    });
+  }
+
+  _SubTabsMetrics _resolveMetrics(
+      BuildContext context, List<String> labels, double maxWidth) {
+    final baseStyle = DefaultTextStyle.of(context).style;
+    final scaler = MediaQuery.textScalerOf(context);
+    double measure(String label, double fontSize) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: baseStyle.copyWith(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        maxLines: 1,
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+      )..layout();
+      return painter.width;
+    }
+
+    const baseFont = 12.5;
+    const basePadding = 12.0;
+    const baseGap = 6.0;
+    final baseTextWidths = [
+      for (final label in labels) measure(label, baseFont)
+    ];
+    var naturalWidth = 0.0;
+    for (final width in baseTextWidths) {
+      naturalWidth += width + basePadding * 2;
+    }
+    naturalWidth += baseGap * (labels.length - 1);
+    if (!maxWidth.isFinite || naturalWidth <= maxWidth + 0.01) {
+      return _SubTabsMetrics(
+        fontSize: baseFont,
+        horizontalPadding: basePadding,
+        gap: baseGap,
+        fillWidth: false,
+        totalWidth: naturalWidth,
+        textWidths: baseTextWidths,
+      );
+    }
+
+    // 常见 360dp 下 4~5 个中文页签放不进自然宽度：整行等宽排布，并统一
+    // 缩小字号与水平内边距，保证每个标签完整显示、不裁字也不省略。
+    final gap = labels.length <= 1 ? 0.0 : 2.0;
+    final slotWidth = (maxWidth - gap * (labels.length - 1)) / labels.length;
+    const candidates = <double>[
+      12.5,
+      12.0,
+      11.5,
+      11.0,
+      10.5,
+      10.0,
+      9.5,
+      9.0,
+    ];
+    for (var c = 0; c < candidates.length; c++) {
+      final fontSize = candidates[c];
+      var maxText = 0.0;
+      for (final label in labels) {
+        final width = measure(label, fontSize);
+        if (width > maxText) maxText = width;
+      }
+      final minPadding = c == candidates.length - 1 ? 1.0 : 3.0;
+      if (maxText + minPadding * 2 <= slotWidth + 0.01) {
+        final padding =
+            ((slotWidth - maxText) / 2).clamp(minPadding, basePadding);
+        return _SubTabsMetrics(
+          fontSize: fontSize,
+          horizontalPadding: padding,
+          gap: gap,
+          fillWidth: true,
+          totalWidth: maxWidth,
+          textWidths: const [],
+        );
+      }
+    }
+    return _SubTabsMetrics(
+      fontSize: 9.0,
+      horizontalPadding: 1.0,
+      gap: gap,
+      fillWidth: true,
+      totalWidth: maxWidth,
+      textWidths: const [],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = widget.labels;
+    if (labels.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final index = _clamp(_visualIndex);
+    final radius = BorderRadius.circular(14);
+    final indicator = _indicatorRect;
+    // 宽度变化会改变等宽页签的槽位，布局完成后校准一次滑块矩形。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncIndicator();
+    });
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final metrics = _resolveMetrics(context, labels, constraints.maxWidth);
+        final row = Row(
+          mainAxisSize: metrics.fillWidth ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            for (var i = 0; i < labels.length; i++) ...[
+              if (i > 0) SizedBox(width: metrics.gap),
+              if (metrics.fillWidth)
+                Expanded(
+                  child: KeyedSubtree(
+                    key: ValueKey('page-sub-tab-$i'),
+                    child: _FixedSoftTab(
+                      key: _tabKeys[i],
+                      label: labels[i],
+                      selected: i == index,
+                      fontSize: metrics.fontSize,
+                      horizontalPadding: metrics.horizontalPadding,
+                      onTap: () => _handleTap(i),
+                      foreground: scheme.onSecondaryContainer,
+                      idleForeground: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                )
+              else
+                SizedBox(
+                  key: ValueKey('page-sub-tab-$i'),
+                  width: metrics.textWidths[i] + metrics.horizontalPadding * 2,
+                  child: _FixedSoftTab(
+                    key: _tabKeys[i],
+                    label: labels[i],
+                    selected: i == index,
+                    fontSize: metrics.fontSize,
+                    horizontalPadding: metrics.horizontalPadding,
+                    onTap: () => _handleTap(i),
+                    foreground: scheme.onSecondaryContainer,
+                    idleForeground: scheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ],
+        );
+        return SizedBox(
+          width: metrics.fillWidth ? constraints.maxWidth : metrics.totalWidth,
+          child: Stack(
+            key: _stackKey,
+            children: [
+              if (indicator != null)
+                KeyedSubtree(
+                  key: ValueKey(
+                      'page-sub-tabs-indicator-generation-$_indicatorGeneration'),
+                  child: AnimatedPositioned(
+                    key: widget.indicatorKey,
+                    duration: kPageTabSwitchDuration,
+                    curve: AppCurve.decelerate,
+                    left: indicator.left,
+                    top: indicator.top,
+                    width: indicator.width,
+                    height: indicator.height,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: scheme.secondaryContainer,
+                          borderRadius: radius,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              row,
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SubTabsMetrics {
+  const _SubTabsMetrics({
+    required this.fontSize,
+    required this.horizontalPadding,
+    required this.gap,
+    required this.fillWidth,
+    required this.totalWidth,
+    required this.textWidths,
+  });
+
+  final double fontSize;
+  final double horizontalPadding;
+  final double gap;
+  final bool fillWidth;
+  final double totalWidth;
+  final List<double> textWidths;
+}
+
+class _FixedSoftTab extends StatelessWidget {
+  const _FixedSoftTab({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.fontSize,
+    required this.horizontalPadding,
+    required this.onTap,
+    required this.foreground,
+    required this.idleForeground,
+  });
+
+  final String label;
+  final bool selected;
+  final double fontSize;
+  final double horizontalPadding;
+  final VoidCallback onTap;
+  final Color foreground;
+  final Color idleForeground;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(14);
+    return Material(
+      color: Colors.transparent,
+      borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: TouchFeedback.onTap(onTap),
+        borderRadius: radius,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: horizontalPadding,
+            vertical: 7,
+          ),
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: fontSize,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? foreground : idleForeground,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

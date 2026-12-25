@@ -109,7 +109,8 @@ class _AllTabsPendingSource extends _PendingPlaylistSource {
       podcasts.future;
 
   @override
-  Future<List<SourcePodcastEpisode>> recentPodcastVoices({int limit = 50}) async =>
+  Future<List<SourcePodcastEpisode>> recentPodcastVoices(
+          {int limit = 50}) async =>
       const [];
 
   @override
@@ -201,7 +202,8 @@ class _HomeHarness {
   Widget build() => MultiProvider(
         providers: [
           Provider<MusicSource>.value(value: source),
-          ChangeNotifierProvider<AppSettings>.value(value: AppSettings.instance),
+          ChangeNotifierProvider<AppSettings>.value(
+              value: AppSettings.instance),
           ChangeNotifierProvider<AuthController>.value(value: auth),
           ChangeNotifierProvider<PlayerController>.value(value: player),
           ChangeNotifierProvider<SleepTimerController>.value(value: timer),
@@ -233,8 +235,7 @@ void main() {
     PluginHost.instance.debugSetReadyEntriesForTest([]);
   });
 
-  testWidgets('PageTabs 目标数据未返回时点击当帧高亮切换、滑块平滑到位',
-      (tester) async {
+  testWidgets('PageTabs 目标数据未返回时点击当帧高亮切换、滑块平滑到位', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -326,8 +327,7 @@ void main() {
     expect(_tabStyle(tester, PageTabs, '播客').fontWeight, FontWeight.w700);
   });
 
-  testWidgets('PageSubTabs 目标数据未返回时点击当帧高亮切换、滑块平滑到位',
-      (tester) async {
+  testWidgets('PageSubTabs 目标数据未返回时点击当帧高亮切换、滑块平滑到位', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -342,7 +342,13 @@ void main() {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: PageSubTabs(
-                  labels: const ['我喜欢的', '创建的歌单', '收藏的歌单', '收藏的歌手/专辑'],
+                  labels: const [
+                    '我喜欢的',
+                    '创建的歌单',
+                    '收藏的歌单',
+                    '收藏的歌手',
+                    '收藏的专辑',
+                  ],
                   selected: selected,
                   onSelected: (i) {
                     final c = Completer<void>();
@@ -372,38 +378,74 @@ void main() {
     ));
     await tester.pump();
     await tester.pump();
-    final indicator =
-        find.byKey(const ValueKey('page-sub-tabs-indicator'));
+    final indicator = find.byKey(const ValueKey('page-sub-tabs-indicator'));
     expect(indicator, findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(PageSubTabs),
+        matching: find.byType(Scrollable),
+      ),
+      findsNothing,
+    );
     final animated = tester.widget<AnimatedPositioned>(indicator);
     expect(animated.duration, const Duration(milliseconds: 240));
     expect(animated.curve, AppCurve.decelerate);
-    final targetTab = find.descendant(
-      of: find.byType(PageSubTabs),
-      matching: find.text('收藏的歌单'),
-    );
+    Finder tab(String label) => find.descendant(
+          of: find.byType(PageSubTabs),
+          matching: find.text(label),
+        );
+    final targetTab = tab('收藏的歌单');
     final startCenter = tester.getCenter(indicator).dx;
     final targetCenter = tester.getCenter(targetTab).dx;
     expect(targetCenter, greaterThan(startCenter + 40));
+    final beforeRects = {
+      for (final label in const [
+        '我喜欢的',
+        '创建的歌单',
+        '收藏的歌单',
+        '收藏的歌手',
+        '收藏的专辑',
+      ])
+        label: tester.getRect(
+          find.byKey(ValueKey('page-sub-tab-${const [
+            '我喜欢的',
+            '创建的歌单',
+            '收藏的歌单',
+            '收藏的歌手',
+            '收藏的专辑'
+          ].indexOf(label)}')),
+        ),
+    };
 
     await tester.tap(targetTab);
     await tester.pump();
-    expect(_tabStyle(tester, PageSubTabs, '收藏的歌单').fontWeight,
-        FontWeight.w700);
-    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight,
-        FontWeight.w500);
+    // 点击当帧：文字高亮立即切换、滑块从旧位置启动，所有页签矩形保持不变。
+    expect(_tabStyle(tester, PageSubTabs, '收藏的歌单').fontWeight, FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w500);
     expect(selected, 0);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
-    // 横向滚动把目标页签直接带入视口后，滑块从滚动后的起点开始动画。
-    final revealedStartX = tester.getCenter(indicator).dx;
-    final revealedTargetX = tester.getCenter(targetTab).dx;
-    expect(revealedTargetX, greaterThan(revealedStartX + 40));
+    expect(tester.getCenter(indicator).dx, closeTo(startCenter, 0.5));
+    for (final entry in beforeRects.entries) {
+      expect(
+          tester.getRect(find.byKey(ValueKey(
+            'page-sub-tab-${const [
+              '我喜欢的',
+              '创建的歌单',
+              '收藏的歌单',
+              '收藏的歌手',
+              '收藏的专辑'
+            ].indexOf(entry.key)}',
+          ))),
+          entry.value,
+          reason: '点击后页签「${entry.key}」位置或宽度不应改变');
+    }
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 60));
     final midX = tester.getCenter(indicator).dx;
-    expect(midX, greaterThan(revealedStartX + 1));
-    expect(midX, lessThan(revealedTargetX - 1));
+    expect(midX, greaterThan(startCenter + 1));
+    expect(midX, lessThan(targetCenter - 1));
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
 
     await tester.pump(const Duration(milliseconds: 180));
     final endCenter = tester.getCenter(indicator);
@@ -419,8 +461,7 @@ void main() {
     expect(find.text('二级内容'), findsOneWidget);
   });
 
-  testWidgets('PageTabs 快速连点从当前位置平滑转向最后目标，标签数量变化直接定位',
-      (tester) async {
+  testWidgets('PageTabs 快速连点从当前位置平滑转向最后目标，标签数量变化直接定位', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -549,8 +590,7 @@ void main() {
         closeTo(tester.getCenter(tab('播客')).dx, 0.5));
   });
 
-  testWidgets('歌单页二级标签：接口未完成时内容区与高亮立即切到目标页签',
-      (tester) async {
+  testWidgets('歌单页二级标签：接口未完成时内容区与高亮立即切到目标页签', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -590,8 +630,7 @@ void main() {
     await tester.pump();
     // 点击当帧：高亮和 TabController 索引立即切到「创建的歌单」，
     // 内容横向过渡与滑块动画同时启动。
-    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight,
-        FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight, FontWeight.w700);
     expect(tester.widget<TabBarView>(find.byType(TabBarView)).controller!.index,
         1);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
@@ -620,8 +659,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
   });
 
-  testWidgets('PluginPage 一级标签：目标页慢加载时不阻塞高亮与滑块过渡',
-      (tester) async {
+  testWidgets('PluginPage 一级标签：目标页慢加载时不阻塞高亮与滑块过渡', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -659,7 +697,10 @@ void main() {
     expect(_tabStyle(tester, PageTabs, '歌单').fontWeight, FontWeight.w700);
     expect(_tabStyle(tester, PageTabs, '发现').fontWeight, FontWeight.w500);
     expect(
-        tester.widget<TabBarView>(find.byType(TabBarView).first).controller!.index,
+        tester
+            .widget<TabBarView>(find.byType(TabBarView).first)
+            .controller!
+            .index,
         1);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
     expect(tester.getCenter(indicator).dx, closeTo(startX, 0.5));
@@ -684,8 +725,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('PluginPage 顶部歌单、播客、搜索快速连点落到最后目标',
-      (tester) async {
+  testWidgets('PluginPage 顶部歌单、播客、搜索快速连点落到最后目标', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -791,8 +831,7 @@ void main() {
     ));
     await tester.pump();
     expect(view().controller!.index, 3);
-    expect(_tabStyle(tester, PageSubTabs, '我的听书').fontWeight,
-        FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '我的听书').fontWeight, FontWeight.w700);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
     await tester.pump(const Duration(milliseconds: 260));
     await tester.pump();
@@ -813,8 +852,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('本地曲库标签：点击当帧内容区与 PageView 直接切到目标页',
-      (tester) async {
+  testWidgets('本地曲库标签：点击当帧内容区与 PageView 直接切到目标页', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -850,8 +888,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
   });
 
-  testWidgets('底部导航：选中指示与 PageView 同帧切换，插件页加载不阻塞',
-      (tester) async {
+  testWidgets('底部导航：选中指示与 PageView 同帧切换，插件页加载不阻塞', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -878,8 +915,7 @@ void main() {
       of: find.byType(LocalLibraryPage),
       matching: find.byType(PageView),
     );
-    final controller =
-        tester.widget<PageView>(rootPageView.first).controller!;
+    final controller = tester.widget<PageView>(rootPageView.first).controller!;
     expect(controller.page, 0);
 
     await tester.tap(find.text('音源'));

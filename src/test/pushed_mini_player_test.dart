@@ -62,7 +62,13 @@ class _DetailSource implements MusicSource {
   @override
   String get version => '1.0.0';
   @override
-  Set<String> get capabilities => const {'playlist', 'auth', 'lyric'};
+  Set<String> get capabilities => const {
+        'playlist',
+        'auth',
+        'lyric',
+        'user.subscribedArtists',
+        'user.subscribedAlbums',
+      };
   @override
   bool get hasSession => true;
   @override
@@ -239,7 +245,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('收藏的歌手/专辑卡片可进入详情，并统一使用当前插件来源不串源', (tester) async {
+  testWidgets('收藏的歌手与收藏的专辑卡片可分别进入详情，并统一使用当前插件来源不串源', (tester) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -292,7 +298,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
 
-    await tester.tap(find.text('收藏的歌手/专辑'));
+    await tester.tap(find.text('收藏的歌手'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
@@ -308,6 +314,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('收藏的专辑'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
 
     await tester.tap(find.byKey(const ValueKey('sub-album-21')));
     await tester.pump();

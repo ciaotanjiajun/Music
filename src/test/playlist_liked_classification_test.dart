@@ -283,8 +283,7 @@ void main() {
       playlists: [
         _pl(51, '自定义喜欢歌单名', subscribed: true, kind: PlaylistKind.liked),
         _pl(52, '我喜欢的歌单', subscribed: false, kind: PlaylistKind.created),
-        _pl(53, '错标成未收藏的他人歌单',
-            subscribed: false, kind: PlaylistKind.collected),
+        _pl(53, '错标成未收藏的他人歌单', subscribed: false, kind: PlaylistKind.collected),
         _pl(54, '普通自建歌单', subscribed: true, kind: PlaylistKind.created),
       ],
       tracksByPlaylist: {
@@ -313,8 +312,7 @@ void main() {
     expect(find.text('自定义喜欢歌单名'), findsNothing);
   });
 
-  testWidgets('酷狗默认收藏归创建页且不显示重命名/删除，按 kind 放置不再放错',
-      (tester) async {
+  testWidgets('酷狗默认收藏归创建页且不显示重命名/删除，按 kind 放置不再放错', (tester) async {
     final api = _ClassifySource(
       capabilities: const {
         'auth',
@@ -326,8 +324,7 @@ void main() {
       },
       playlists: [
         _pl(61, '我喜欢', subscribed: true, kind: PlaylistKind.liked),
-        _pl(62, '默认收藏', subscribed: false,
-            kind: PlaylistKind.systemDefault),
+        _pl(62, '默认收藏', subscribed: false, kind: PlaylistKind.systemDefault),
         _pl(63, '我的自建', subscribed: false, kind: PlaylistKind.created),
         _pl(64, '收藏歌单', subscribed: false, kind: PlaylistKind.collected),
       ],
@@ -376,11 +373,11 @@ void main() {
     expect(find.text('我喜欢的'), findsOneWidget);
     expect(find.text('创建的歌单'), findsOneWidget);
     expect(find.text('收藏的歌单'), findsNothing);
-    expect(find.text('收藏的歌手/专辑'), findsNothing);
+    expect(find.text('收藏的歌手'), findsNothing);
+    expect(find.text('收藏的专辑'), findsNothing);
   });
 
-  testWidgets('插件显式声明 playlist.sections 但没有任何分区时显示明确不支持文案',
-      (tester) async {
+  testWidgets('插件显式声明 playlist.sections 但没有任何分区时显示明确不支持文案', (tester) async {
     final api = _ClassifySource(
       capabilities: const {'auth', 'playlist', 'playlist.sections'},
       playlists: const [],
