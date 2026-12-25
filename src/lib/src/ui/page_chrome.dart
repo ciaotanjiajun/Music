@@ -633,12 +633,16 @@ class _FixedSoftTabs extends StatefulWidget {
   State<_FixedSoftTabs> createState() => _FixedSoftTabsState();
 }
 
-class _FixedSoftTabsState extends State<_FixedSoftTabs> {
+class _FixedSoftTabsState extends State<_FixedSoftTabs>
+    with SingleTickerProviderStateMixin {
   final GlobalKey _stackKey = GlobalKey();
   List<GlobalKey> _tabKeys = const [];
+  late final AnimationController _anim;
   int _visualIndex = 0;
-  Rect? _indicatorRect;
-  int _indicatorGeneration = 0;
+  Rect? _fromRect;
+  Rect? _toRect;
+  List<double> _fromWeights = const [];
+  List<double> _toWeights = const [];
 
   int _clamp(int i) {
     final max = widget.labels.length - 1;
@@ -646,11 +650,41 @@ class _FixedSoftTabsState extends State<_FixedSoftTabs> {
     return i.clamp(0, max);
   }
 
+  double get _eased => AppCurve.decelerate.transform(_anim.value);
+
+  List<double> _targetWeights(int index) => List<double>.generate(
+      widget.labels.length, (i) => i == index ? 1.0 : 0.0);
+
+  double _weightAt(int i) {
+    if (i < 0) return 0.0;
+    if (i >= _fromWeights.length || i >= _toWeights.length) {
+      return i == _visualIndex ? 1.0 : 0.0;
+    }
+    final t = _eased;
+    return _fromWeights[i] + (_toWeights[i] - _fromWeights[i]) * t;
+  }
+
+  /// 滑块当前位置与文字高亮共用同一个动画进度：始终从当前插值状态出发，
+  /// 避免连续点击时回跳，也避免文字先于滑块完成切换。
+  Rect? get _indicatorRect {
+    final from = _fromRect;
+    final to = _toRect;
+    if (from == null) return to;
+    if (to == null) return from;
+    return Rect.lerp(from, to, _eased);
+  }
+
   @override
   void initState() {
     super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: kPageTabSwitchDuration,
+      value: 1.0,
+    );
     _visualIndex = _clamp(widget.selected);
     _syncKeys();
+    _fromWeights = _toWeights = _targetWeights(_visualIndex);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncIndicator(snap: true);
@@ -665,7 +699,11 @@ class _FixedSoftTabsState extends State<_FixedSoftTabs> {
     _syncKeys();
     if (structureChanged) {
       _visualIndex = _clamp(widget.selected);
-      _indicatorRect = null;
+      _anim.stop();
+      _anim.value = 1.0;
+      _fromRect = null;
+      _toRect = null;
+      _fromWeights = _toWeights = _targetWeights(_visualIndex);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _syncIndicator(snap: true);
@@ -673,19 +711,11 @@ class _FixedSoftTabsState extends State<_FixedSoftTabs> {
       return;
     }
     // 父级为了显示 loading 重建但 selected 还没更新时，保留本地已提交的
-    // 选择和滑块目标，避免把滑块拽回旧位置。
+    // 选择与滑块/文字动画，避免把正在进行的过渡拽回旧位置。
     if (widget.selected != oldWidget.selected) {
       final target = _clamp(widget.selected);
       if (target != _visualIndex) {
-        _visualIndex = target;
-        final rect = _measureTab(target);
-        if (rect != null) {
-          _indicatorRect = rect;
-        } else {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _syncIndicator();
-          });
-        }
+        _startTransition(target, notify: false);
       }
     }
   }
@@ -704,37 +734,96 @@ class _FixedSoftTabsState extends State<_FixedSoftTabs> {
     return offset & tabBox.size;
   }
 
-  /// 校准指示块目标矩形。[snap] 为真时重建动画组件，让首次布局和
-  /// 标签结构变化直接落位而不播放位移动画。
+  /// 从当前滑块位置与文字高亮权重出发，平滑转向 [target]。
+  /// 点击、外部 selected 变化与快速连点都复用同一入口。
+  void _startTransition(int target, {bool notify = true}) {
+    if (target < 0 || target >= widget.labels.length) return;
+    final targetRect = _measureTab(target);
+    final currentRect = _indicatorRect;
+    final fromWeights = [
+      for (var i = 0; i < widget.labels.length; i++) _weightAt(i),
+    ];
+    void apply() {
+      _visualIndex = target;
+      _fromRect = currentRect;
+      _toRect = targetRect;
+      _fromWeights = fromWeights;
+      _toWeights = _targetWeights(target);
+    }
+
+    if (notify) {
+      setState(apply);
+    } else {
+      apply();
+    }
+    if (currentRect != null && targetRect != null) {
+      _anim.forward(from: 0.0);
+    } else {
+      // 极少数布局尚未完成的场景：下一帧直接落位到目标。
+      _anim.stop();
+      _anim.value = 1.0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncIndicator(snap: true);
+      });
+    }
+  }
+
+  /// 校准指示块目标矩形。[snap] 为真时直接落位，不播放过渡动画；
+  /// 首次布局与标签结构变化走 snap，普通布局变化只在空闲时校准。
   void _syncIndicator({bool snap = false}) {
     final rect = _measureTab(_visualIndex);
     if (rect == null) return;
-    if (!snap && _indicatorRect == rect) return;
-    setState(() {
-      _indicatorRect = rect;
-      if (snap) _indicatorGeneration++;
-    });
+    final targetWeights = _targetWeights(_visualIndex);
+    if (snap) {
+      _anim.stop();
+      _anim.value = 1.0;
+      final same = _fromRect == rect &&
+          _toRect == rect &&
+          listEquals(_fromWeights, targetWeights) &&
+          listEquals(_toWeights, targetWeights);
+      if (same) return;
+      setState(() {
+        _fromRect = rect;
+        _toRect = rect;
+        _fromWeights = targetWeights;
+        _toWeights = targetWeights;
+      });
+      return;
+    }
+    if (_anim.isAnimating) {
+      if (_toRect != rect) {
+        setState(() {
+          _toRect = rect;
+        });
+      }
+      return;
+    }
+    final weights = _targetWeights(_visualIndex);
+    if (_fromRect != rect ||
+        _toRect != rect ||
+        !listEquals(_fromWeights, weights) ||
+        !listEquals(_toWeights, weights)) {
+      setState(() {
+        _fromRect = rect;
+        _toRect = rect;
+        _fromWeights = weights;
+        _toWeights = weights;
+      });
+    }
   }
 
   void _handleTap(int i) {
     if (i < 0 || i >= widget.labels.length) return;
-    final rect = _measureTab(i);
     if (i != _visualIndex) {
-      setState(() {
-        _visualIndex = i;
-        if (rect != null) _indicatorRect = rect;
-      });
-    } else if (rect != null && _indicatorRect == null) {
-      setState(() {
-        _indicatorRect = rect;
-        _indicatorGeneration++;
+      _startTransition(i);
+    } else if (_indicatorRect == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncIndicator(snap: true);
       });
     }
-    // 先同步提交本地选中态与滑块目标矩形，再通知父级启动页面/Tab 切换。
+    // 先同步启动本地滑块与文字过渡，再通知父级切换页面/Tab；
+    // 数据加载只影响内容区，不阻塞或不同步动画。
     widget.onSelected(i);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _syncIndicator();
-    });
   }
 
   _SubTabsMetrics _resolveMetrics(
@@ -825,13 +914,17 @@ class _FixedSoftTabsState extends State<_FixedSoftTabs> {
   }
 
   @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final labels = widget.labels;
     if (labels.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
-    final index = _clamp(_visualIndex);
     final radius = BorderRadius.circular(14);
-    final indicator = _indicatorRect;
     // 宽度变化会改变等宽页签的槽位，布局完成后校准一次滑块矩形。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncIndicator();
@@ -839,63 +932,24 @@ class _FixedSoftTabsState extends State<_FixedSoftTabs> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final metrics = _resolveMetrics(context, labels, constraints.maxWidth);
-        final row = Row(
-          mainAxisSize: metrics.fillWidth ? MainAxisSize.max : MainAxisSize.min,
-          children: [
-            for (var i = 0; i < labels.length; i++) ...[
-              if (i > 0) SizedBox(width: metrics.gap),
-              if (metrics.fillWidth)
-                Expanded(
-                  child: KeyedSubtree(
-                    key: ValueKey('page-sub-tab-$i'),
-                    child: _FixedSoftTab(
-                      key: _tabKeys[i],
-                      label: labels[i],
-                      selected: i == index,
-                      fontSize: metrics.fontSize,
-                      horizontalPadding: metrics.horizontalPadding,
-                      onTap: () => _handleTap(i),
-                      foreground: scheme.onSecondaryContainer,
-                      idleForeground: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                )
-              else
-                SizedBox(
-                  key: ValueKey('page-sub-tab-$i'),
-                  width: metrics.textWidths[i] + metrics.horizontalPadding * 2,
-                  child: _FixedSoftTab(
-                    key: _tabKeys[i],
-                    label: labels[i],
-                    selected: i == index,
-                    fontSize: metrics.fontSize,
-                    horizontalPadding: metrics.horizontalPadding,
-                    onTap: () => _handleTap(i),
-                    foreground: scheme.onSecondaryContainer,
-                    idleForeground: scheme.onSurfaceVariant,
-                  ),
-                ),
-            ],
-          ],
-        );
         return SizedBox(
           width: metrics.fillWidth ? constraints.maxWidth : metrics.totalWidth,
           child: Stack(
             key: _stackKey,
             children: [
-              if (indicator != null)
-                KeyedSubtree(
-                  key: ValueKey(
-                      'page-sub-tabs-indicator-generation-$_indicatorGeneration'),
-                  child: AnimatedPositioned(
-                    key: widget.indicatorKey,
-                    duration: kPageTabSwitchDuration,
-                    curve: AppCurve.decelerate,
+              // 滑块与文字共用 _anim 的同一进度与曲线重建。
+              AnimatedBuilder(
+                animation: _anim,
+                builder: (context, _) {
+                  final indicator = _indicatorRect;
+                  if (indicator == null) return const SizedBox.shrink();
+                  return Positioned(
                     left: indicator.left,
                     top: indicator.top,
                     width: indicator.width,
                     height: indicator.height,
                     child: IgnorePointer(
+                      key: widget.indicatorKey,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: scheme.secondaryContainer,
@@ -903,9 +957,56 @@ class _FixedSoftTabsState extends State<_FixedSoftTabs> {
                         ),
                       ),
                     ),
-                  ),
-                ),
-              row,
+                  );
+                },
+              ),
+              AnimatedBuilder(
+                animation: _anim,
+                builder: (context, _) {
+                  final row = Row(
+                    mainAxisSize:
+                        metrics.fillWidth ? MainAxisSize.max : MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < labels.length; i++) ...[
+                        if (i > 0) SizedBox(width: metrics.gap),
+                        if (metrics.fillWidth)
+                          Expanded(
+                            child: KeyedSubtree(
+                              key: ValueKey('page-sub-tab-$i'),
+                              child: _FixedSoftTab(
+                                key: _tabKeys[i],
+                                label: labels[i],
+                                highlight: _weightAt(i),
+                                fontSize: metrics.fontSize,
+                                horizontalPadding: metrics.horizontalPadding,
+                                onTap: () => _handleTap(i),
+                                foreground: scheme.onSecondaryContainer,
+                                idleForeground: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          )
+                        else
+                          SizedBox(
+                            key: ValueKey('page-sub-tab-$i'),
+                            width: metrics.textWidths[i] +
+                                metrics.horizontalPadding * 2,
+                            child: _FixedSoftTab(
+                              key: _tabKeys[i],
+                              label: labels[i],
+                              highlight: _weightAt(i),
+                              fontSize: metrics.fontSize,
+                              horizontalPadding: metrics.horizontalPadding,
+                              onTap: () => _handleTap(i),
+                              foreground: scheme.onSecondaryContainer,
+                              idleForeground: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ],
+                  );
+                  return row;
+                },
+              ),
             ],
           ),
         );
@@ -936,7 +1037,7 @@ class _FixedSoftTab extends StatelessWidget {
   const _FixedSoftTab({
     super.key,
     required this.label,
-    required this.selected,
+    required this.highlight,
     required this.fontSize,
     required this.horizontalPadding,
     required this.onTap,
@@ -945,7 +1046,9 @@ class _FixedSoftTab extends StatelessWidget {
   });
 
   final String label;
-  final bool selected;
+
+  /// 0 = 未选中，1 = 选中；切换动画期间由滑块同一进度插值得到中间值。
+  final double highlight;
   final double fontSize;
   final double horizontalPadding;
   final VoidCallback onTap;
@@ -955,6 +1058,19 @@ class _FixedSoftTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(14);
+    final style = TextStyle.lerp(
+      TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.w500,
+        color: idleForeground,
+      ),
+      TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.w700,
+        color: foreground,
+      ),
+      highlight.clamp(0.0, 1.0),
+    )!;
     return Material(
       color: Colors.transparent,
       borderRadius: radius,
@@ -974,11 +1090,7 @@ class _FixedSoftTab extends StatelessWidget {
                 label,
                 maxLines: 1,
                 softWrap: false,
-                style: TextStyle(
-                  fontSize: fontSize,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? foreground : idleForeground,
-                ),
+                style: style,
               ),
             ),
           ),
