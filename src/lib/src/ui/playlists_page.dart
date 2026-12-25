@@ -19,7 +19,12 @@ import 'pull_refresh.dart';
 import 'theme.dart' show AppCurve;
 import 'touch_feedback.dart';
 
-enum _PlaylistSectionType { liked, playlists, subscriptions }
+enum _PlaylistSectionType {
+  liked,
+  playlists,
+  subscribedArtists,
+  subscribedAlbums,
+}
 
 /// 账号歌单页的一个分区。
 ///
@@ -62,31 +67,40 @@ const _collectedSection = _PlaylistSection(
   kinds: {PlaylistKind.collected},
 );
 
-const _subscriptionsSection = _PlaylistSection(
-  key: 'subscriptions',
-  label: '收藏的歌手/专辑',
-  type: _PlaylistSectionType.subscriptions,
+const _subscribedArtistsSection = _PlaylistSection(
+  key: 'subscribedArtists',
+  label: '收藏的歌手',
+  type: _PlaylistSectionType.subscribedArtists,
 );
 
-/// 旧插件没有声明 `playlist.sections` 时保持原有四个页签，由兼容层分类。
-const _legacyPlaylistSections = [
+const _subscribedAlbumsSection = _PlaylistSection(
+  key: 'subscribedAlbums',
+  label: '收藏的专辑',
+  type: _PlaylistSectionType.subscribedAlbums,
+);
+
+/// 旧插件没有声明 `playlist.sections` 时保留兼容的基础分区；
+/// 收藏的歌手与收藏的专辑按各自能力独立追加，不再合并成一个页签。
+const _legacyBasePlaylistSections = [
   _likedSection,
   _createdSection,
   _collectedSection,
-  _subscriptionsSection,
 ];
 
 List<_PlaylistSection> _playlistSectionsFor(MusicSource source) {
   if (!source.supports('playlist.sections')) {
-    return _legacyPlaylistSections;
+    return [
+      ..._legacyBasePlaylistSections,
+      if (source.supports('user.subscribedArtists')) _subscribedArtistsSection,
+      if (source.supports('user.subscribedAlbums')) _subscribedAlbumsSection,
+    ];
   }
   return [
     if (source.supports('playlist.liked')) _likedSection,
     if (source.supports('playlist.created')) _createdSection,
     if (source.supports('playlist.collected')) _collectedSection,
-    if (source.supports('user.subscribedArtists') ||
-        source.supports('user.subscribedAlbums'))
-      _subscriptionsSection,
+    if (source.supports('user.subscribedArtists')) _subscribedArtistsSection,
+    if (source.supports('user.subscribedAlbums')) _subscribedAlbumsSection,
   ];
 }
 
@@ -116,8 +130,8 @@ bool _sameSections(List<_PlaylistSection> a, List<_PlaylistSection> b) {
   return true;
 }
 
-/// “我的歌单”页（对齐官方）：我喜欢的 / 创建的歌单 / 收藏的歌单 / 我的收藏。
-/// 跟随账号的分区由插件能力动态声明；旧插件回退四页签。
+/// “我的歌单”页：我喜欢的 / 创建的歌单 / 收藏的歌单 / 收藏的歌手 / 收藏的专辑。
+/// 各分区由插件能力动态声明；收藏的歌手与收藏的专辑互为独立页签。
 class PlaylistsPage extends StatefulWidget {
   const PlaylistsPage({super.key, this.nestedTabs});
 
@@ -206,8 +220,10 @@ class _PlaylistsPageState extends State<PlaylistsPage>
             allowsCreate: section.allowsCreate,
           ),
         );
-      case _PlaylistSectionType.subscriptions:
-        return RefreshScope(slot: slot, child: const _SubsTab());
+      case _PlaylistSectionType.subscribedArtists:
+        return RefreshScope(slot: slot, child: const _SubscribedArtistsTab());
+      case _PlaylistSectionType.subscribedAlbums:
+        return RefreshScope(slot: slot, child: const _SubscribedAlbumsTab());
     }
   }
 
@@ -434,8 +450,8 @@ class _PlaylistTabState extends State<_PlaylistTab>
                   return _createPlaylistRow(context);
                 }
                 final p = _playlists[i - (showCreate ? 1 : 0)];
-                final canManage = p.canEditPlaylistInfo ||
-                    p.canUnsubscribePlaylist;
+                final canManage =
+                    p.canEditPlaylistInfo || p.canUnsubscribePlaylist;
                 return ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   leading: ClipRRect(
@@ -966,40 +982,24 @@ class _LikedTabState extends State<_LikedTab>
   }
 }
 
-// ---------------------------------------------------------------- 收藏（歌手 / 专辑）
+// ---------------------------------------------------------- 收藏（歌手 独立页）
 
-class _SubsTab extends StatefulWidget {
-  const _SubsTab();
+class _SubscribedArtistsTab extends StatefulWidget {
+  const _SubscribedArtistsTab();
 
   @override
-  State<_SubsTab> createState() => _SubsTabState();
+  State<_SubscribedArtistsTab> createState() => _SubscribedArtistsTabState();
 }
 
-class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
+class _SubscribedArtistsTabState extends State<_SubscribedArtistsTab>
+    with RefreshScopeBinding<_SubscribedArtistsTab> {
   List<SourceArtist> _artists = [];
-  List<SourceAlbum> _albums = [];
   bool _loading = true;
   String? _error;
   final _refreshGate = RefreshGate();
 
-  Future<void> _fetch(MusicSource api) async {
-    final explicit = api.hasExplicitPlaylistSections;
-    final canArtists =
-        !explicit || api.supports('user.subscribedArtists');
-    final canAlbums = !explicit || api.supports('user.subscribedAlbums');
-    final results = await Future.wait<Object>([
-      if (canArtists)
-        api.subscribedArtists(limit: 50)
-      else
-        Future<List<SourceArtist>>.value(const []),
-      if (canAlbums)
-        api.subscribedAlbums(limit: 50)
-      else
-        Future<List<SourceAlbum>>.value(const []),
-    ]);
-    _artists = results[0] as List<SourceArtist>;
-    _albums = results[1] as List<SourceAlbum>;
-  }
+  Future<List<SourceArtist>> _fetch(MusicSource api) =>
+      api.subscribedArtists(limit: 50);
 
   @override
   void initState() {
@@ -1013,9 +1013,12 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
   Future<void> _onRefresh() => _refreshGate.run(() async {
         final api = context.read<MusicSource>();
         try {
-          await _fetch(api);
+          final artists = await _fetch(api);
           if (!mounted) return;
-          setState(() => _error = null);
+          setState(() {
+            _artists = artists;
+            _error = null;
+          });
         } catch (e) {
           if (mounted) showRefreshFailure(context, '刷新失败：$e');
         }
@@ -1027,7 +1030,9 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
       _error = null;
     });
     try {
-      await _fetch(context.read<MusicSource>());
+      final artists = await _fetch(context.read<MusicSource>());
+      if (!mounted) return;
+      _artists = artists;
     } catch (e) {
       if (mounted) _error = '加载失败：$e';
     }
@@ -1038,14 +1043,14 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
   Widget build(BuildContext context) {
     if (_loading) {
       return RefreshableStateView(
-        refreshKey: const ValueKey('playlists-subs-refresh'),
+        refreshKey: const ValueKey('playlists-subs-artists-refresh'),
         onRefresh: _onRefresh,
         child: const CircularProgressIndicator(),
       );
     }
     if (_error != null) {
       return RefreshableStateView(
-        refreshKey: const ValueKey('playlists-subs-refresh'),
+        refreshKey: const ValueKey('playlists-subs-artists-refresh'),
         onRefresh: _onRefresh,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1058,7 +1063,7 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
       );
     }
     return RefreshIndicator(
-      key: const ValueKey('playlists-subs-refresh'),
+      key: const ValueKey('playlists-subs-artists-refresh'),
       onRefresh: _onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -1070,10 +1075,10 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
           const SizedBox(height: 8),
           if (_artists.isEmpty) const Text('暂无收藏的歌手'),
           for (final a in _artists)
-            _card(
+            _subscriptionCard(
               a.avatarUrl,
               a.name,
-              '专辑 ${a.albumCount} | MV ${a.mvCount}',
+              _artistCountsSubtitle(a),
               Icons.person_rounded,
               key: ValueKey('sub-artist-${a.id}'),
               onTap: () {
@@ -1089,14 +1094,106 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
                 );
               },
             ),
-          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------- 收藏（专辑 独立页）
+
+class _SubscribedAlbumsTab extends StatefulWidget {
+  const _SubscribedAlbumsTab();
+
+  @override
+  State<_SubscribedAlbumsTab> createState() => _SubscribedAlbumsTabState();
+}
+
+class _SubscribedAlbumsTabState extends State<_SubscribedAlbumsTab>
+    with RefreshScopeBinding<_SubscribedAlbumsTab> {
+  List<SourceAlbum> _albums = [];
+  bool _loading = true;
+  String? _error;
+  final _refreshGate = RefreshGate();
+
+  Future<List<SourceAlbum>> _fetch(MusicSource api) =>
+      api.subscribedAlbums(limit: 50);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  Future<void> onPullRefresh() => _onRefresh();
+
+  Future<void> _onRefresh() => _refreshGate.run(() async {
+        final api = context.read<MusicSource>();
+        try {
+          final albums = await _fetch(api);
+          if (!mounted) return;
+          setState(() {
+            _albums = albums;
+            _error = null;
+          });
+        } catch (e) {
+          if (mounted) showRefreshFailure(context, '刷新失败：$e');
+        }
+      });
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final albums = await _fetch(context.read<MusicSource>());
+      if (!mounted) return;
+      _albums = albums;
+    } catch (e) {
+      if (mounted) _error = '加载失败：$e';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-subs-albums-refresh'),
+        onRefresh: _onRefresh,
+        child: const CircularProgressIndicator(),
+      );
+    }
+    if (_error != null) {
+      return RefreshableStateView(
+        refreshKey: const ValueKey('playlists-subs-albums-refresh'),
+        onRefresh: _onRefresh,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_error!),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _load, child: const Text('重试')),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      key: const ValueKey('playlists-subs-albums-refresh'),
+      onRefresh: _onRefresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+        children: [
           Text('收藏的专辑 | ${_albums.length}',
               style:
                   const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           if (_albums.isEmpty) const Text('暂无收藏的专辑'),
           for (final a in _albums)
-            _card(
+            _subscriptionCard(
               a.coverUrl,
               a.name,
               a.artistName,
@@ -1119,31 +1216,41 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
       ),
     );
   }
+}
 
-  Widget _card(String pic, String title, String sub, IconData icon,
-      {Key? key, required VoidCallback onTap}) {
-    // 卡片之间留出 8dp 间距，避免圆角卡片上下贴在一起像连成一整块。
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Card(
-        margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          key: key,
-          leading: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: sourceImage(pic,
-                width: 52,
-                height: 52,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Icon(icon, size: 30)),
-          ),
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: TouchFeedback.onTap(onTap),
+/// 收藏歌手的副标题只在有真实正计数时展示，避免缺失/未知计数变成「专辑 0 | MV 0」。
+String? _artistCountsSubtitle(SourceArtist artist) {
+  final parts = <String>[];
+  if (artist.albumCount > 0) parts.add('专辑 ${artist.albumCount}');
+  if (artist.mvCount > 0) parts.add('MV ${artist.mvCount}');
+  return parts.isEmpty ? null : parts.join(' | ');
+}
+
+Widget _subscriptionCard(String pic, String title, String? sub, IconData icon,
+    {Key? key, required VoidCallback onTap}) {
+  // 卡片之间留出 8dp 间距，避免圆角卡片上下贴在一起像连成一整块。
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        key: key,
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: sourceImage(pic,
+              width: 52,
+              height: 52,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Icon(icon, size: 30)),
         ),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: sub == null
+            ? null
+            : Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: TouchFeedback.onTap(onTap),
       ),
-    );
-  }
+    ),
+  );
 }

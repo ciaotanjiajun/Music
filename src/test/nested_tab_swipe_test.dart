@@ -1,6 +1,6 @@
 // 2026-12-19：插件页嵌套横向页签（播客 / 听书）滑动回归。
 // 目标：在播客页内左右滑切二级页签时，外层插件页不跟着位移，
-// 不会把相邻的「歌单」页（收藏的歌手/专辑）带出来。
+// 不会把相邻的「歌单」页（收藏的歌手、收藏的专辑）带出来。
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +30,7 @@ class _NestedSource implements MusicSource {
         'playlist',
         'podcast',
         'search',
+        'user.subscribedArtists',
       }.contains(capability);
 
   @override
@@ -125,7 +126,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     // 外层插件页不该跟着位移：相邻歌单页的二级页签不能出现在视口里。
-    final peek = find.text('收藏的歌手/专辑').hitTestable();
+    final peek = find.text('收藏的歌手').hitTestable();
     expect(peek, findsNothing, reason: '播客页横滑时外层歌单页被带出来了');
     await gesture.up();
     await tester.pumpAndSettle();
@@ -175,11 +176,11 @@ void main() {
 
     // 先切到歌单，再切播客：必须立即显示播客页的二级页签，绝不显示歌单内容。
     await tapTab('歌单');
-    expect(find.text('收藏的歌手/专辑').hitTestable(), findsOneWidget);
+    expect(find.text('收藏的歌手').hitTestable(), findsOneWidget);
     await tapTab('播客');
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.text('听书').hitTestable(), findsOneWidget);
-    expect(find.text('收藏的歌手/专辑').hitTestable(), findsNothing);
+    expect(find.text('收藏的歌手').hitTestable(), findsNothing);
 
     // 模拟连续快速点四个一级标签（每 10ms 一次，不等动画），最终停在播客。
     for (final label in const ['歌单', '搜索', '发现', '歌单', '播客', '搜索', '播客']) {
@@ -189,7 +190,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tabStyle('播客').fontWeight, FontWeight.w700);
     expect(find.text('听书').hitTestable(), findsOneWidget);
-    expect(find.text('收藏的歌手/专辑').hitTestable(), findsNothing);
+    expect(find.text('收藏的歌手').hitTestable(), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
