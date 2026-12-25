@@ -141,13 +141,46 @@ class Song {
       };
 }
 
+/// 歌单的业务归属类型（在线源协议 v1 可选字段 `kind`）。
+///
+/// 新插件必须在 `playlist.user` / `playlist.get` 的歌单 DTO 中显式返回；
+/// 旧插件未返回时宿主仅在兼容层根据既有字段兜底推断。
+enum PlaylistKind {
+  liked('liked'),
+  created('created'),
+  collected('collected'),
+  systemDefault('systemDefault'),
+  other('other');
+
+  const PlaylistKind(this.wire);
+
+  /// 协议 JSON 中的字符串值。
+  final String wire;
+
+  static PlaylistKind? tryParse(Object? raw) {
+    final value = (raw ?? '').toString().trim();
+    if (value.isEmpty) return null;
+    for (final kind in PlaylistKind.values) {
+      if (kind.wire == value) return kind;
+    }
+    return null;
+  }
+}
+
 class Playlist {
   final int id;
   final String name;
   final String coverUrl;
   final int trackCount;
   final String creatorName;
+
+  /// 旧协议字段：是否收藏/订阅他人的歌单。
+  ///
+  /// 新插件应同时返回 [kind]；此字段保留用于兼容旧宿主和旧插件。
   final bool subscribed;
+
+  /// 歌单语义类型；旧插件可能为 null。
+  final PlaylistKind? kind;
 
   const Playlist({
     required this.id,
@@ -156,10 +189,11 @@ class Playlist {
     required this.trackCount,
     required this.creatorName,
     required this.subscribed,
+    this.kind,
   });
 
   /// 在线源协议 v1 的 Playlist 结构：
-  /// `{id, name, coverUrl, trackCount, creatorName, subscribed}`。
+  /// `{id, name, coverUrl, trackCount, creatorName, subscribed, kind?}`。
   factory Playlist.fromJson(Map<String, dynamic> json) => Playlist(
         id: (json['id'] as num?)?.toInt() ?? 0,
         name: (json['name'] ?? '').toString(),
@@ -167,6 +201,7 @@ class Playlist {
         trackCount: (json['trackCount'] as num?)?.toInt() ?? 0,
         creatorName: (json['creatorName'] ?? '').toString(),
         subscribed: json['subscribed'] == true,
+        kind: PlaylistKind.tryParse(json['kind']),
       );
 
   Map<String, dynamic> toSourceJson() => {
@@ -176,7 +211,48 @@ class Playlist {
         'trackCount': trackCount,
         'creatorName': creatorName,
         'subscribed': subscribed,
+        if (kind != null) 'kind': kind!.wire,
       };
+}
+
+/// 旧版插件没有 `kind` 时的兼容口径。
+///
+/// 这是给未升级插件用的最后兜底，新插件一旦返回 `kind`，宿主不再看歌单名
+/// 或 `subscribed` 来猜测归属。
+bool _legacyLikedPlaylistName(String name) {
+  final n = name.trim();
+  if (n.isEmpty) return false;
+  if (n == '我喜欢' || n == '我喜欢的音乐' || n == '我喜欢的歌单') return true;
+  return n.endsWith('喜欢的音乐') || n.endsWith('我喜欢的歌单');
+}
+
+extension PlaylistSemantics on Playlist {
+  /// 统一业务类型：显式 `kind` 优先；缺省时才走旧插件兼容推断。
+  PlaylistKind get effectiveKind {
+    if (kind != null) return kind!;
+    if (_legacyLikedPlaylistName(name)) return PlaylistKind.liked;
+    return subscribed ? PlaylistKind.collected : PlaylistKind.created;
+  }
+
+  bool get isLikedPlaylist => effectiveKind == PlaylistKind.liked;
+  bool get isCreatedPlaylist => effectiveKind == PlaylistKind.created;
+  bool get isCollectedPlaylist => effectiveKind == PlaylistKind.collected;
+  bool get isSystemDefaultPlaylist =>
+      effectiveKind == PlaylistKind.systemDefault;
+
+  /// 支持重命名 / 删除歌单信息。
+  bool get canEditPlaylistInfo => effectiveKind == PlaylistKind.created;
+
+  /// 支持取消收藏。
+  bool get canUnsubscribePlaylist => effectiveKind == PlaylistKind.collected;
+
+  /// 支持增删曲目、排序；系统默认收藏按平台能力可能允许管理曲目。
+  bool get canManagePlaylistTracks =>
+      effectiveKind == PlaylistKind.created ||
+      effectiveKind == PlaylistKind.systemDefault;
+
+  /// 可作为「添加到歌单」的目标。
+  bool get canAddToPlaylist => canManagePlaylistTracks;
 }
 
 class UserProfile {
