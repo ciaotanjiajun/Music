@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 
+import 'package:music/src/app_version.dart';
 import 'package:music/src/framework/platform/noop_shell.dart';
 import 'package:music/src/framework/platform/platform_shell.dart';
 import 'package:music/src/framework/plugin/plugin_host.dart';
@@ -168,12 +169,18 @@ void main() {
     });
 
     test('已安装未来版本不自动降级，提示手动卸载重装当天修正版', () async {
-      final entry = _entry('demo', '演示插件', version: '2026.12.25');
+      final today = AppVersion.date.split('.').map(int.parse).toList();
+      final tomorrow =
+          DateTime.utc(today[0], today[1], today[2]).add(const Duration(days: 1));
+      final futureVersion = '${tomorrow.year}.'
+          '${tomorrow.month.toString().padLeft(2, '0')}.'
+          '${tomorrow.day.toString().padLeft(2, '0')}';
+      final entry = _entry('demo', '演示插件', version: futureVersion);
       final result = await PluginHost.instance.autoUpdatePlugin(entry);
       expect(result.action, PluginUpdateAction.blocked);
       expect(result.message, contains('已安装未来版本'));
-      expect(result.message, contains('请手动卸载后重装 2026.12.24.x'));
-      expect(entry.lastUpdateError, contains('2026.12.24.x'));
+      expect(result.message, contains('请手动卸载后重装 ${AppVersion.date}.x'));
+      expect(entry.lastUpdateError, contains('${AppVersion.date}.x'));
       expect(entry.lastUpdateCheckAt, isNotNull);
       expect(entry.availableUpdate, isNull);
     });
