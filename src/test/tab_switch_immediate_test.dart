@@ -327,11 +327,12 @@ void main() {
     expect(_tabStyle(tester, PageTabs, '播客').fontWeight, FontWeight.w700);
   });
 
-  testWidgets('PageSubTabs 目标数据未返回时点击当帧高亮切换、滑块平滑到位', (tester) async {
+  testWidgets('PageSubTabs 点击时滑块与文字共用同一动画进度，数据未返回也不延迟到位', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    const labels = ['我喜欢的', '创建的歌单', '收藏的歌单', '收藏的歌手', '收藏的专辑'];
     var selected = 0;
     Completer<void>? gate;
     await tester.pumpWidget(MaterialApp(
@@ -342,13 +343,7 @@ void main() {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: PageSubTabs(
-                  labels: const [
-                    '我喜欢的',
-                    '创建的歌单',
-                    '收藏的歌单',
-                    '收藏的歌手',
-                    '收藏的专辑',
-                  ],
+                  labels: labels,
                   selected: selected,
                   onSelected: (i) {
                     final c = Completer<void>();
@@ -387,71 +382,84 @@ void main() {
       ),
       findsNothing,
     );
-    final animated = tester.widget<AnimatedPositioned>(indicator);
-    expect(animated.duration, const Duration(milliseconds: 240));
-    expect(animated.curve, AppCurve.decelerate);
+    expect(
+      find.descendant(
+        of: find.byType(PageSubTabs),
+        matching: find.byType(AnimatedPositioned),
+      ),
+      findsNothing,
+      reason:
+          '二级页签滑块与文字必须由同一个 AnimationController 驱动，不能再用独立 AnimatedPositioned',
+    );
     Finder tab(String label) => find.descendant(
           of: find.byType(PageSubTabs),
           matching: find.text(label),
         );
+    Color colorOf(String label) => _tabStyle(tester, PageSubTabs, label).color!;
     final targetTab = tab('收藏的歌单');
     final startCenter = tester.getCenter(indicator).dx;
     final targetCenter = tester.getCenter(targetTab).dx;
     expect(targetCenter, greaterThan(startCenter + 40));
+    final selectedColor = colorOf('我喜欢的');
+    final idleColor = colorOf('收藏的歌单');
+    expect(selectedColor.toARGB32(), isNot(idleColor.toARGB32()));
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '收藏的歌单').fontWeight, FontWeight.w500);
     final beforeRects = {
-      for (final label in const [
-        '我喜欢的',
-        '创建的歌单',
-        '收藏的歌单',
-        '收藏的歌手',
-        '收藏的专辑',
-      ])
-        label: tester.getRect(
-          find.byKey(ValueKey('page-sub-tab-${const [
-            '我喜欢的',
-            '创建的歌单',
-            '收藏的歌单',
-            '收藏的歌手',
-            '收藏的专辑'
-          ].indexOf(label)}')),
-        ),
+      for (var i = 0; i < labels.length; i++)
+        i: tester.getRect(find.byKey(ValueKey('page-sub-tab-$i'))),
     };
 
     await tester.tap(targetTab);
     await tester.pump();
-    // 点击当帧：文字高亮立即切换、滑块从旧位置启动，所有页签矩形保持不变。
-    expect(_tabStyle(tester, PageSubTabs, '收藏的歌单').fontWeight, FontWeight.w700);
-    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w500);
+    // 0ms：滑块仍在起点，旧文字仍高亮、新文字仍未选中，禁止文字先切完再让滑块追。
+    expect(_tabStyle(tester, PageSubTabs, '收藏的歌单').fontWeight, FontWeight.w500);
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w700);
+    expect(colorOf('我喜欢的'), selectedColor);
+    expect(colorOf('收藏的歌单'), idleColor);
     expect(selected, 0);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
     expect(tester.getCenter(indicator).dx, closeTo(startCenter, 0.5));
-    for (final entry in beforeRects.entries) {
-      expect(
-          tester.getRect(find.byKey(ValueKey(
-            'page-sub-tab-${const [
-              '我喜欢的',
-              '创建的歌单',
-              '收藏的歌单',
-              '收藏的歌手',
-              '收藏的专辑'
-            ].indexOf(entry.key)}',
-          ))),
-          entry.value,
-          reason: '点击后页签「${entry.key}」位置或宽度不应改变');
+    for (var i = 0; i < labels.length; i++) {
+      expect(tester.getRect(find.byKey(ValueKey('page-sub-tab-$i'))),
+          beforeRects[i],
+          reason: '点击后页签「${labels[i]}」位置或宽度不应改变');
     }
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 60));
+    // 120ms（50%）：滑块位于旧/新之间，旧、新文字颜色都处于同一进度插值中。
+    await tester.pump(const Duration(milliseconds: 120));
     final midX = tester.getCenter(indicator).dx;
     expect(midX, greaterThan(startCenter + 1));
     expect(midX, lessThan(targetCenter - 1));
+    // 用滑块实际进度反推文字字重：两者必须由同一 easing 进度驱动。
+    final rectProgress = (midX - startCenter) / (targetCenter - startCenter);
+    final oldWeight = _tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight!.value;
+    final newWeight = _tabStyle(tester, PageSubTabs, '收藏的歌单').fontWeight!.value;
+    expect(rectProgress, greaterThan(0.1));
+    expect(rectProgress, lessThan(0.99));
+    expect(oldWeight, closeTo(700 - 200 * rectProgress, 1.0));
+    expect(newWeight, closeTo(500 + 200 * rectProgress, 1.0));
+    expect(oldWeight, greaterThan(500));
+    expect(oldWeight, lessThan(700));
+    expect(newWeight, greaterThan(500));
+    expect(newWeight, lessThan(700));
+    expect(colorOf('我喜欢的'), isNot(idleColor));
+    expect(colorOf('收藏的歌单'), isNot(selectedColor));
     expect(tester.binding.transientCallbackCount, greaterThan(0));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 180));
+    // 240ms：滑块与文字同时到达目标页签。
+    await tester.pump(const Duration(milliseconds: 120));
     final endCenter = tester.getCenter(indicator);
     final finalTargetCenter = tester.getCenter(targetTab);
     expect(endCenter.dx, closeTo(finalTargetCenter.dx, 0.5));
     expect(endCenter.dy, closeTo(finalTargetCenter.dy, 0.5));
+    expect(_tabStyle(tester, PageSubTabs, '收藏的歌单').fontWeight, FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w500);
+    expect(colorOf('收藏的歌单'), selectedColor);
+    expect(colorOf('我喜欢的'), idleColor);
+    await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
     gate!.complete();
@@ -459,6 +467,216 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     expect(selected, 2);
     expect(find.text('二级内容'), findsOneWidget);
+  });
+
+  testWidgets('PageSubTabs 快速连续点击从当前位置继续转向最后目标，不回跳抖动', (tester) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const labels = ['我喜欢的', '创建的歌单', '收藏的歌单', '收藏的歌手', '收藏的专辑'];
+    var selected = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(
+          builder: (context, setState) => Padding(
+            padding: const EdgeInsets.all(16),
+            child: PageSubTabs(
+              labels: labels,
+              selected: selected,
+              onSelected: (i) => setState(() => selected = i),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump();
+    final indicator = find.byKey(const ValueKey('page-sub-tabs-indicator'));
+    Finder tab(String label) => find.descendant(
+          of: find.byType(PageSubTabs),
+          matching: find.text(label),
+        );
+    final startX = tester.getCenter(indicator).dx;
+
+    await tester.tap(tab('收藏的歌手'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final firstMidX = tester.getCenter(indicator).dx;
+    expect(firstMidX, greaterThan(startX + 1));
+    final oldColorAtRestart = _tabStyle(tester, PageSubTabs, '我喜欢的').color!;
+
+    // 动画进行中改点最后一个页签：新动画必须从当前位置/当前高亮继续，
+    // 不能在重启时跳回起点或瞬间完成文字高亮。
+    await tester.tap(tab('收藏的专辑'));
+    await tester.pump();
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    expect(tester.getCenter(indicator).dx, closeTo(firstMidX, 0.5));
+    expect(_tabStyle(tester, PageSubTabs, '收藏的专辑').fontWeight,
+        isNot(FontWeight.w700));
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight,
+        isNot(FontWeight.w500));
+    // 重启动画当帧外观必须与上一帧完全衔接，不能跳变。
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').color, oldColorAtRestart);
+
+    final targetX = tester.getCenter(tab('收藏的专辑')).dx;
+    await tester.pump(const Duration(milliseconds: 120));
+    final secondMidX = tester.getCenter(indicator).dx;
+    expect(secondMidX, greaterThan(firstMidX + 1));
+    expect(secondMidX, lessThan(targetX - 1));
+
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
+    expect(tester.getCenter(indicator).dx, closeTo(targetX, 0.5));
+    expect(_tabStyle(tester, PageSubTabs, '收藏的专辑').fontWeight, FontWeight.w700);
+    for (final label in labels.where((l) => l != '收藏的专辑')) {
+      expect(_tabStyle(tester, PageSubTabs, label).fontWeight, FontWeight.w500);
+    }
+  });
+
+  testWidgets('PageSubTabs 随 TabBarView 横滑切换时滑块与文字同步过渡', (tester) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = TabController(length: 3, vsync: const TestVSync());
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) => Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: PageSubTabs(
+                  labels: const ['我喜欢的', '创建的歌单', '收藏的歌手'],
+                  selected: controller.index,
+                  onSelected: (i) => controller.animateTo(
+                    i,
+                    duration: kPageTabSwitchDuration,
+                    curve: AppCurve.decelerate,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: TabBarView(
+                  controller: controller,
+                  children: const [
+                    Center(child: Text('页一')),
+                    Center(child: Text('页二')),
+                    Center(child: Text('页三')),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump();
+    final indicator = find.byKey(const ValueKey('page-sub-tabs-indicator'));
+    Finder tab(String label) => find.descendant(
+          of: find.byType(PageSubTabs),
+          matching: find.text(label),
+        );
+    final startX = tester.getCenter(indicator).dx;
+    final targetX = tester.getCenter(tab('创建的歌单')).dx;
+    final selectedColor =
+        _tabStyle(tester, PageSubTabs, '我喜欢的').color!.toARGB32();
+    final idleColor = _tabStyle(tester, PageSubTabs, '创建的歌单').color!.toARGB32();
+    expect(selectedColor, isNot(idleColor));
+
+    await tester.drag(find.byType(TabBarView), const Offset(-320, 0));
+    await tester.pump();
+    var waited = 0;
+    while (controller.index == 0 && waited < 600) {
+      await tester.pump(const Duration(milliseconds: 16));
+      waited += 16;
+    }
+    expect(controller.index, 1);
+    await tester.pump();
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    expect(tester.getCenter(indicator).dx, closeTo(startX, 0.5));
+    // 横滑切页后同样不能先亮文字：滑块与文字从旧状态一起出发。
+    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight, FontWeight.w500);
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w700);
+
+    await tester.pump(const Duration(milliseconds: 120));
+    final midX = tester.getCenter(indicator).dx;
+    expect(midX, greaterThan(startX + 1));
+    expect(midX, lessThan(targetX - 1));
+    final rectProgress = (midX - startX) / (targetX - startX);
+    expect(rectProgress, greaterThan(0.1));
+    expect(rectProgress, lessThan(0.99));
+    final oldWeight = _tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight!.value;
+    final newWeight = _tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight!.value;
+    expect(oldWeight, closeTo(700 - 200 * rectProgress, 1.0));
+    expect(newWeight, closeTo(500 + 200 * rectProgress, 1.0));
+    expect(oldWeight, greaterThan(500));
+    expect(oldWeight, lessThan(700));
+    expect(newWeight, greaterThan(500));
+    expect(newWeight, lessThan(700));
+    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').color, isNot(selectedColor));
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').color, isNot(selectedColor));
+
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
+    expect(controller.index, 1);
+    expect(tester.getCenter(indicator).dx, closeTo(targetX, 0.5));
+    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight, FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w500);
+    expect(find.text('页二'), findsOneWidget);
+  });
+
+  testWidgets('PageSubTabs 首次布局与标签数量变化直接落位，不播放位移动画', (tester) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var labels = const ['我喜欢的', '创建的歌单', '收藏的歌手'];
+    var selected = 1;
+    late StateSetter rebuild;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(builder: (context, setState) {
+          rebuild = setState;
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: PageSubTabs(
+              labels: labels,
+              selected: selected,
+              onSelected: (_) {},
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump();
+    final indicator = find.byKey(const ValueKey('page-sub-tabs-indicator'));
+    Finder tab(String label) => find.descendant(
+          of: find.byType(PageSubTabs),
+          matching: find.text(label),
+        );
+    expect(tester.getCenter(indicator).dx,
+        closeTo(tester.getCenter(tab('创建的歌单')).dx, 0.5));
+    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight, FontWeight.w700);
+    expect(tester.binding.transientCallbackCount, 0);
+
+    rebuild(() {
+      labels = const ['我喜欢的', '创建的歌单', '收藏的歌手', '收藏的专辑'];
+      selected = 2;
+    });
+    await tester.pump();
+    await tester.pump();
+    // 结构变化后直接落在新的选中页签，不经过旧页签位置，也没有位移动画。
+    expect(tester.getCenter(indicator).dx,
+        closeTo(tester.getCenter(tab('收藏的歌手')).dx, 0.5));
+    expect(tester.binding.transientCallbackCount, 0);
+    expect(_tabStyle(tester, PageSubTabs, '收藏的歌手').fontWeight, FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight, FontWeight.w500);
   });
 
   testWidgets('PageTabs 快速连点从当前位置平滑转向最后目标，标签数量变化直接定位', (tester) async {
@@ -628,9 +846,10 @@ void main() {
       matching: find.text('创建的歌单'),
     ));
     await tester.pump();
-    // 点击当帧：高亮和 TabController 索引立即切到「创建的歌单」，
-    // 内容横向过渡与滑块动画同时启动。
-    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight, FontWeight.w700);
+    // 点击当帧：TabController 索引立即切到目标页，内容横向过渡与滑块/
+    // 文字高亮动画同时启动；文字不能先于滑块完成高亮。
+    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight, FontWeight.w500);
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w700);
     expect(tester.widget<TabBarView>(find.byType(TabBarView)).controller!.index,
         1);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
@@ -654,6 +873,8 @@ void main() {
     await tester.pump();
     expect(find.text('新歌单标题'), findsOneWidget);
     expect(find.textContaining('未找到我喜欢的歌单'), findsNothing);
+    expect(_tabStyle(tester, PageSubTabs, '创建的歌单').fontWeight, FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '我喜欢的').fontWeight, FontWeight.w500);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 20));
@@ -831,19 +1052,21 @@ void main() {
     ));
     await tester.pump();
     expect(view().controller!.index, 3);
-    expect(_tabStyle(tester, PageSubTabs, '我的听书').fontWeight, FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '我的听书').fontWeight, FontWeight.w500);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
     await tester.pump(const Duration(milliseconds: 260));
     await tester.pump();
+    expect(_tabStyle(tester, PageSubTabs, '我的听书').fontWeight, FontWeight.w700);
     expect(find.text('去听书'), findsOneWidget);
 
     await tester.tap(find.text('去听书'));
     await tester.pump();
     expect(view().controller!.index, 1);
-    expect(_tabStyle(tester, PageSubTabs, '听书').fontWeight, FontWeight.w700);
+    expect(_tabStyle(tester, PageSubTabs, '听书').fontWeight, FontWeight.w500);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
     await tester.pump(const Duration(milliseconds: 260));
     await tester.pump();
+    expect(_tabStyle(tester, PageSubTabs, '听书').fontWeight, FontWeight.w700);
     expect(find.byType(TextField), findsOneWidget);
     expect(tester.takeException(), isNull);
     if (!api.podcasts.isCompleted) api.podcasts.complete(const []);

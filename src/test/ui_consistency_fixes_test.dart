@@ -136,8 +136,16 @@ void main() {
     await tester.tap(find.text('圆形'));
     await tester.pump();
 
-    // 单帧内完成选中态切换：不依赖其它页面重建或异步保存。
+    // 设置值当帧立即切换；二级页签的滑块与文字高亮共用 240ms 过渡。
     expect(settings.coverStyle, 'round');
+    expect(styleOf('方形').fontWeight, FontWeight.w700);
+    expect(styleOf('圆形').fontWeight, FontWeight.w500);
+    await tester.pump(const Duration(milliseconds: 120));
+    final midWeight = styleOf('圆形').fontWeight!.value;
+    expect(midWeight, greaterThan(500));
+    expect(midWeight, lessThan(700));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
     expect(styleOf('圆形').fontWeight, FontWeight.w700);
     expect(styleOf('方形').fontWeight, FontWeight.w500);
 
