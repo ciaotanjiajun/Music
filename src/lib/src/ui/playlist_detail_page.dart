@@ -39,10 +39,11 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   static const double _headerBottomGap = 16;
   static const double _listTopGap = 12;
 
-  bool get _own =>
-      !widget.playlist.subscribed &&
-      !(widget.playlist.name.contains('喜欢的音乐') ||
-          widget.playlist.name.endsWith('我喜欢'));
+  /// 系统默认歌单（如酷狗默认收藏）和自建歌单允许曲目管理；
+  /// 只有自建歌单才展示重命名 / 删除，收藏歌单展示取消收藏。
+  bool get _own => widget.playlist.canManagePlaylistTracks;
+  bool get _canEditInfo => widget.playlist.canEditPlaylistInfo;
+  bool get _canUnsubscribe => widget.playlist.canUnsubscribePlaylist;
 
   @override
   void initState() {
@@ -132,23 +133,24 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 icon: const Icon(Icons.checklist_rounded),
                 onPressed: () => setState(() => _mode = 2),
               ),
-            if (canManagePlaylist)
+            if (canManagePlaylist && (_canEditInfo || _canUnsubscribe))
               PopupMenuButton<String>(
                 tooltip: '歌单操作',
                 onSelected: _menuAction,
                 itemBuilder: (_) {
-                  if (p.subscribed) {
+                  if (_canUnsubscribe) {
                     return const [
                       PopupMenuItem(value: 'unsubscribe', child: Text('取消收藏')),
                     ];
                   }
                   return [
-                    if (_own)
+                    if (_canEditInfo)
                       const PopupMenuItem(value: 'rename', child: Text('重命名')),
-                    if (_own)
+                    if (_canEditInfo)
                       const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
-                    const PopupMenuItem(
-                        value: 'subscribe', child: Text('收藏歌单')),
+                    if (_canEditInfo)
+                      const PopupMenuItem(
+                          value: 'subscribe', child: Text('收藏歌单')),
                   ];
                 },
               ),

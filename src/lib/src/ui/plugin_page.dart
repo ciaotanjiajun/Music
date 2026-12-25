@@ -205,7 +205,7 @@ class _PluginPageState extends State<PluginPage>
     if (source.supports('recommend')) {
       out.add(_PluginTab('发现', (_) => const DiscoveryPage()));
     }
-    if (source.supports('auth') && source.supports('playlist')) {
+    if (source.supports('auth') && source.hasAccountPlaylistSections) {
       out.add(_PluginTab(
         '歌单',
         (_) => PlaylistsPage(nestedTabs: _playlistsNested),

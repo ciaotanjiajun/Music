@@ -857,6 +857,38 @@ extension MusicSourcePlaylistAccess on MusicSource {
   /// 当前音源是否允许新建、编辑、删除、收藏歌单以及增删歌曲、排序、喜欢歌曲。
   bool get canWritePlaylists =>
       supports('playlist') && !supports('playlist.readOnly');
+
+  /// 插件是否按新歌单分区契约显式声明可用分区。
+  bool get hasExplicitPlaylistSections => supports('playlist.sections');
+
+  bool get hasLikedPlaylistSection =>
+      !hasExplicitPlaylistSections || supports('playlist.liked');
+
+  bool get hasCreatedPlaylistSection =>
+      !hasExplicitPlaylistSections || supports('playlist.created');
+
+  bool get hasCollectedPlaylistSection =>
+      !hasExplicitPlaylistSections || supports('playlist.collected');
+
+  bool get hasSubscribedPlaylistExtrasSection =>
+      !hasExplicitPlaylistSections ||
+      supports('user.subscribedArtists') ||
+      supports('user.subscribedAlbums');
+
+  /// 当前音源是否应展示账号「歌单」页。
+  ///
+  /// 旧插件未声明 `playlist.sections` 时按旧行为展示；新插件显式声明后，
+  /// 只有至少声明一个可用分区才展示，避免像 YouTube Music 这类只支持
+  /// 浏览公开歌单、不支持读取账号歌单的音源进入后四个页签全部报错。
+  bool get hasAccountPlaylistSections {
+    if (!supports('playlist')) return false;
+    if (!hasExplicitPlaylistSections) return true;
+    return supports('playlist.liked') ||
+        supports('playlist.created') ||
+        supports('playlist.collected') ||
+        supports('user.subscribedArtists') ||
+        supports('user.subscribedAlbums');
+  }
 }
 
 /// 二维码轮询结果。

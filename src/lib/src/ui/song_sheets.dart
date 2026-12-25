@@ -29,11 +29,6 @@ import 'lyric_offset_sheet.dart';
 import 'mv_player.dart';
 import 'track_info_sheet.dart';
 
-/// 「我喜欢的音乐」特殊歌单判定（与歌单页同口径）。
-/// 官方口径：这是系统自建的特殊歌单，走红心按钮，不进「添加到歌单」列表。
-bool _isLikedPlaylist(String name) =>
-    name.contains('喜欢的音乐') || name.endsWith('我喜欢');
-
 /// 歌曲「更多操作」面板：添加到歌单 / 歌曲百科 / 从歌单移除。
 ///
 /// [includeAddToPlaylist] 供播放页关闭：播放页已有独立「添加到歌单」图标入口，
@@ -566,8 +561,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     try {
       final raw = await api.userPlaylists(uid);
       _playlists = raw
-          .where(
-              (p) => !p.subscribed && !_isLikedPlaylist(p.name)) // 只能加进自己创建的歌单
+          .where((p) => p.canAddToPlaylist) // 只能加进自建或可管理的系统歌单
           .toList();
     } catch (_) {}
     if (mounted) setState(() => _loading = false);

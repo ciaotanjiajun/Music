@@ -19,41 +19,105 @@ import 'pull_refresh.dart';
 import 'theme.dart' show AppCurve;
 import 'touch_feedback.dart';
 
-/// 平台喜欢歌单判定（统一口径）：
-/// - 酷狗：「我喜欢」/「我喜欢」；
-/// - 网易云：「我喜欢的音乐」「我喜欢的歌单」，以及带账号昵称前缀的
-///   「xxx喜欢的音乐」等以「喜欢的音乐」结尾的平台喜欢歌单。
-/// 这是系统自建的特殊歌单，只归入「我喜欢的」，绝不进入创建/收藏列表。
-bool _isLikedPlaylist(String name) {
-  final n = name.trim();
-  if (n.isEmpty) return false;
-  if (n == '我喜欢' || n == '我喜欢的音乐' || n == '我喜欢的歌单') return true;
-  return n.endsWith('喜欢的音乐') || n.endsWith('我喜欢的歌单');
+enum _PlaylistSectionType { liked, playlists, subscriptions }
+
+/// 账号歌单页的一个分区。
+///
+/// 新插件通过 `playlist.sections` + `playlist.liked/created/collected` 能力
+/// 声明自己支持哪些分区；宿主只负责把分区渲染成统一页签与列表。
+class _PlaylistSection {
+  const _PlaylistSection({
+    required this.key,
+    required this.label,
+    required this.type,
+    this.kinds = const {},
+    this.allowsCreate = false,
+  });
+
+  final String key;
+  final String label;
+  final _PlaylistSectionType type;
+  final Set<PlaylistKind> kinds;
+  final bool allowsCreate;
 }
 
-/// 从用户歌单中找出平台喜欢歌单：优先 subscribed=false 的本人歌单，
-/// 避免误取别人收藏的同名歌单；若旧插件 DTO 把本人喜欢歌单误标为
-/// subscribed=true，则仍回退到匹配到的第一项，而不是丢掉喜欢歌单。
+const _likedSection = _PlaylistSection(
+  key: 'liked',
+  label: '我喜欢的',
+  type: _PlaylistSectionType.liked,
+);
+
+const _createdSection = _PlaylistSection(
+  key: 'created',
+  label: '创建的歌单',
+  type: _PlaylistSectionType.playlists,
+  kinds: {PlaylistKind.created, PlaylistKind.systemDefault},
+  allowsCreate: true,
+);
+
+const _collectedSection = _PlaylistSection(
+  key: 'collected',
+  label: '收藏的歌单',
+  type: _PlaylistSectionType.playlists,
+  kinds: {PlaylistKind.collected},
+);
+
+const _subscriptionsSection = _PlaylistSection(
+  key: 'subscriptions',
+  label: '收藏的歌手/专辑',
+  type: _PlaylistSectionType.subscriptions,
+);
+
+/// 旧插件没有声明 `playlist.sections` 时保持原有四个页签，由兼容层分类。
+const _legacyPlaylistSections = [
+  _likedSection,
+  _createdSection,
+  _collectedSection,
+  _subscriptionsSection,
+];
+
+List<_PlaylistSection> _playlistSectionsFor(MusicSource source) {
+  if (!source.supports('playlist.sections')) {
+    return _legacyPlaylistSections;
+  }
+  return [
+    if (source.supports('playlist.liked')) _likedSection,
+    if (source.supports('playlist.created')) _createdSection,
+    if (source.supports('playlist.collected')) _collectedSection,
+    if (source.supports('user.subscribedArtists') ||
+        source.supports('user.subscribedAlbums'))
+      _subscriptionsSection,
+  ];
+}
+
+/// 从用户歌单中找出平台喜欢歌单。
+///
+/// 新插件按 `kind=liked` 精确识别；仅旧插件缺省 `kind` 时保留“优先本人
+/// 歌单（subscribed=false），再回退同名项”的兼容策略。
 Playlist? _findLikedPlaylist(List<Playlist> playlists) {
   Playlist? first;
   for (final p in playlists) {
-    if (!_isLikedPlaylist(p.name)) continue;
+    if (!p.isLikedPlaylist) continue;
     first ??= p;
-    if (!p.subscribed) return p;
+    if (p.kind != null || !p.subscribed) return p;
   }
   return first;
 }
 
-/// 创建/收藏歌单无条件排除喜欢歌单，不能只依赖 subscribed 字段。
-List<Playlist> _filterRegularPlaylists(List<Playlist> playlists,
-        {required bool collected}) =>
-    playlists
-        .where((p) => !_isLikedPlaylist(p.name))
-        .where((p) => p.subscribed == collected)
-        .toList();
+List<Playlist> _filterSectionPlaylists(
+        List<Playlist> playlists, Set<PlaylistKind> kinds) =>
+    playlists.where((p) => kinds.contains(p.effectiveKind)).toList();
+
+bool _sameSections(List<_PlaylistSection> a, List<_PlaylistSection> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].key != b[i].key || a[i].label != b[i].label) return false;
+  }
+  return true;
+}
 
 /// “我的歌单”页（对齐官方）：我喜欢的 / 创建的歌单 / 收藏的歌单 / 我的收藏。
-/// 关注列表已移至账号信息页（个人主页体系），不再放在歌单区。
+/// 跟随账号的分区由插件能力动态声明；旧插件回退四页签。
 class PlaylistsPage extends StatefulWidget {
   const PlaylistsPage({super.key, this.nestedTabs});
 
@@ -65,16 +129,47 @@ class PlaylistsPage extends StatefulWidget {
 
 class _PlaylistsPageState extends State<PlaylistsPage>
     with SingleTickerProviderStateMixin, RefreshScopeBinding<PlaylistsPage> {
-  late final TabController _tab = TabController(
-    length: 4,
-    vsync: this,
-    animationDuration: kPageTabSwitchDuration,
-  );
-  final List<RefreshSlot> _subSlots = List.generate(4, (_) => RefreshSlot());
+  MusicSource? _sectionSource;
+  List<_PlaylistSection> _sections = const [];
+  TabController? _tab;
+  List<RefreshSlot> _subSlots = const [];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 监听 MusicSource 变更，切换音源时重建动态分区与 TabController。
+    final source = Provider.of<MusicSource>(context);
+    if (!identical(source, _sectionSource)) {
+      _configureSections(source);
+    }
+  }
+
+  void _configureSections(MusicSource source) {
+    final next = _playlistSectionsFor(source);
+    if (identical(_sectionSource, source) && _sameSections(_sections, next)) {
+      return;
+    }
+    _sectionSource = source;
+    _sections = next;
+    final oldTab = _tab;
+    if (oldTab != null) {
+      widget.nestedTabs?.detach(oldTab);
+      oldTab.dispose();
+    }
+    _tab = _sections.isEmpty
+        ? null
+        : TabController(
+            length: _sections.length,
+            vsync: this,
+            animationDuration: kPageTabSwitchDuration,
+          );
+    _subSlots = List.generate(_sections.length, (_) => RefreshSlot());
+  }
 
   void _selectTab(int i) {
-    if (i < 0 || i >= _tab.length || i == _tab.index) return;
-    _tab.animateTo(
+    final tab = _tab;
+    if (tab == null || i < 0 || i >= tab.length || i == tab.index) return;
+    tab.animateTo(
       i,
       duration: kPageTabSwitchDuration,
       curve: AppCurve.decelerate,
@@ -82,14 +177,38 @@ class _PlaylistsPageState extends State<PlaylistsPage>
   }
 
   @override
-  Future<void> onPullRefresh() =>
-      _subSlots[_tab.index.clamp(0, _subSlots.length - 1)].trigger();
+  Future<void> onPullRefresh() {
+    final tab = _tab;
+    if (tab == null || _subSlots.isEmpty) return Future<void>.value();
+    return _subSlots[tab.index.clamp(0, _subSlots.length - 1)].trigger();
+  }
 
   @override
   void dispose() {
-    widget.nestedTabs?.detach(_tab);
-    _tab.dispose();
+    final tab = _tab;
+    if (tab != null) {
+      widget.nestedTabs?.detach(tab);
+      tab.dispose();
+    }
     super.dispose();
+  }
+
+  Widget _sectionChild(_PlaylistSection section, int index) {
+    final slot = _subSlots[index];
+    switch (section.type) {
+      case _PlaylistSectionType.liked:
+        return RefreshScope(slot: slot, child: const _LikedTab());
+      case _PlaylistSectionType.playlists:
+        return RefreshScope(
+          slot: slot,
+          child: _PlaylistTab(
+            kinds: section.kinds,
+            allowsCreate: section.allowsCreate,
+          ),
+        );
+      case _PlaylistSectionType.subscriptions:
+        return RefreshScope(slot: slot, child: const _SubsTab());
+    }
   }
 
   @override
@@ -98,34 +217,29 @@ class _PlaylistsPageState extends State<PlaylistsPage>
     final loggedIn = auth.isLoggedIn;
     final source = context.read<MusicSource>();
     final readOnly = source.supports('playlist') && source.isPlaylistReadOnly;
+    final tab = _tab;
     // 未登录时没有二级 TabBarView，二级页签槽位必须释放，否则外层横滑会被
     // 误判成「二级页签还有下一给」而卡住。
-    if (loggedIn) {
-      widget.nestedTabs?.attach(_tab);
-    } else {
-      widget.nestedTabs?.detach(_tab);
+    if (loggedIn && tab != null) {
+      widget.nestedTabs?.attach(tab);
+    } else if (tab != null) {
+      widget.nestedTabs?.detach(tab);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 页面内二级分段：与插件页顶部的 PageTabs 同一族但小一号，
-        // 不抢一级分段的视觉重量。
-        Padding(
-          padding: const EdgeInsets.fromLTRB(kPageGutter, 16, kPageGutter, 8),
-          child: AnimatedBuilder(
-            animation: _tab,
-            builder: (context, _) => PageSubTabs(
-              labels: const [
-                '我喜欢的',
-                '创建的歌单',
-                '收藏的歌单',
-                '收藏的歌手/专辑',
-              ],
-              selected: _tab.index,
-              onSelected: _selectTab,
+        if (_sections.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kPageGutter, 16, kPageGutter, 8),
+            child: AnimatedBuilder(
+              animation: tab!,
+              builder: (context, _) => PageSubTabs(
+                labels: [for (final section in _sections) section.label],
+                selected: tab.index,
+                onSelected: _selectTab,
+              ),
             ),
           ),
-        ),
         if (readOnly)
           Padding(
             padding: const EdgeInsets.fromLTRB(kPageGutter, 0, kPageGutter, 8),
@@ -153,25 +267,33 @@ class _PlaylistsPageState extends State<PlaylistsPage>
             ),
           ),
         Expanded(
-          child: loggedIn
-              ? TabBarView(
-                  controller: _tab,
-                  children: [
-                    RefreshScope(slot: _subSlots[0], child: const _LikedTab()),
-                    RefreshScope(
-                        slot: _subSlots[1],
-                        child: const _PlaylistTab(collected: false)),
-                    RefreshScope(
-                        slot: _subSlots[2],
-                        child: const _PlaylistTab(collected: true)),
-                    RefreshScope(slot: _subSlots[3], child: const _SubsTab()),
-                  ],
-                )
-              : _LoginGuide(phase: auth.phase),
+          child: !loggedIn
+              ? _LoginGuide(phase: auth.phase)
+              : tab == null
+                  ? const _NoAccountPlaylistSections()
+                  : TabBarView(
+                      controller: tab,
+                      children: [
+                        for (var i = 0; i < _sections.length; i++)
+                          _sectionChild(_sections[i], i),
+                      ],
+                    ),
         ),
       ],
     );
   }
+}
+
+class _NoAccountPlaylistSections extends StatelessWidget {
+  const _NoAccountPlaylistSections();
+
+  @override
+  Widget build(BuildContext context) => const Center(
+        child: Text(
+          '当前音源暂不支持读取账号歌单',
+          style: TextStyle(fontSize: 14),
+        ),
+      );
 }
 
 class _LoginGuide extends StatelessWidget {
@@ -208,10 +330,16 @@ class _LoginGuide extends StatelessWidget {
 // ------------------------------------------------ 创建的歌单 / 收藏的歌单
 
 class _PlaylistTab extends StatefulWidget {
-  const _PlaylistTab({required this.collected});
+  const _PlaylistTab({
+    required this.kinds,
+    required this.allowsCreate,
+  });
 
-  /// false = 创建的歌单（我建的）；true = 收藏的歌单（订阅别人的）。
-  final bool collected;
+  /// 此页签展示哪些歌单语义类型（例如创建页包含 created + systemDefault）。
+  final Set<PlaylistKind> kinds;
+
+  /// 是否展示「新建歌单」入口。
+  final bool allowsCreate;
 
   @override
   State<_PlaylistTab> createState() => _PlaylistTabState();
@@ -238,8 +366,7 @@ class _PlaylistTabState extends State<_PlaylistTab>
         final api = context.read<MusicSource>();
         try {
           final list = await api.userPlaylists(uid);
-          final filtered =
-              _filterRegularPlaylists(list, collected: widget.collected);
+          final filtered = _filterSectionPlaylists(list, widget.kinds);
           if (!mounted) return;
           setState(() {
             _playlists = filtered;
@@ -258,7 +385,7 @@ class _PlaylistTabState extends State<_PlaylistTab>
     });
     try {
       final list = await context.read<MusicSource>().userPlaylists(uid);
-      _playlists = _filterRegularPlaylists(list, collected: widget.collected);
+      _playlists = _filterSectionPlaylists(list, widget.kinds);
     } catch (e) {
       _error = '歌单加载失败：$e';
     }
@@ -268,7 +395,7 @@ class _PlaylistTabState extends State<_PlaylistTab>
   @override
   Widget build(BuildContext context) {
     final canWrite = context.read<MusicSource>().canWritePlaylists;
-    final showCreate = !widget.collected && canWrite;
+    final showCreate = widget.allowsCreate && canWrite;
     if (_loading) {
       return RefreshableStateView(
         refreshKey: const ValueKey('playlists-tab-refresh'),
@@ -307,6 +434,8 @@ class _PlaylistTabState extends State<_PlaylistTab>
                   return _createPlaylistRow(context);
                 }
                 final p = _playlists[i - (showCreate ? 1 : 0)];
+                final canManage = p.canEditPlaylistInfo ||
+                    p.canUnsubscribePlaylist;
                 return ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   leading: ClipRRect(
@@ -321,7 +450,7 @@ class _PlaylistTabState extends State<_PlaylistTab>
                   title: Text(p.name,
                       maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text('${p.trackCount} 首 | ${p.creatorName}'),
-                  trailing: canWrite
+                  trailing: canWrite && canManage
                       ? PopupMenuButton<String>(
                           tooltip: '歌单操作',
                           onSelected: (v) {
@@ -329,7 +458,7 @@ class _PlaylistTabState extends State<_PlaylistTab>
                             if (v == 'delete') _deletePlaylist(p);
                             if (v == 'unsubscribe') _unsubscribePlaylist(p);
                           },
-                          itemBuilder: (_) => widget.collected
+                          itemBuilder: (_) => p.canUnsubscribePlaylist
                               ? const [
                                   PopupMenuItem(
                                       value: 'unsubscribe',
@@ -425,7 +554,10 @@ class _PlaylistTabState extends State<_PlaylistTab>
   }
 
   Future<void> _renamePlaylist(Playlist p) async {
-    if (!context.read<MusicSource>().canWritePlaylists) return;
+    if (!p.canEditPlaylistInfo ||
+        !context.read<MusicSource>().canWritePlaylists) {
+      return;
+    }
     final ctrl = TextEditingController(text: p.name);
     final name = await showDialog<String>(
       context: context,
@@ -460,7 +592,10 @@ class _PlaylistTabState extends State<_PlaylistTab>
   }
 
   Future<void> _deletePlaylist(Playlist p) async {
-    if (!context.read<MusicSource>().canWritePlaylists) return;
+    if (!p.canEditPlaylistInfo ||
+        !context.read<MusicSource>().canWritePlaylists) {
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -496,7 +631,10 @@ class _PlaylistTabState extends State<_PlaylistTab>
   }
 
   Future<void> _unsubscribePlaylist(Playlist p) async {
-    if (!context.read<MusicSource>().canWritePlaylists) return;
+    if (!p.canUnsubscribePlaylist ||
+        !context.read<MusicSource>().canWritePlaylists) {
+      return;
+    }
     try {
       await context.read<MusicSource>().playlistSubscribe(p.id, t: 0);
       if (mounted) {
@@ -844,6 +982,25 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
   String? _error;
   final _refreshGate = RefreshGate();
 
+  Future<void> _fetch(MusicSource api) async {
+    final explicit = api.hasExplicitPlaylistSections;
+    final canArtists =
+        !explicit || api.supports('user.subscribedArtists');
+    final canAlbums = !explicit || api.supports('user.subscribedAlbums');
+    final results = await Future.wait<Object>([
+      if (canArtists)
+        api.subscribedArtists(limit: 50)
+      else
+        Future<List<SourceArtist>>.value(const []),
+      if (canAlbums)
+        api.subscribedAlbums(limit: 50)
+      else
+        Future<List<SourceAlbum>>.value(const []),
+    ]);
+    _artists = results[0] as List<SourceArtist>;
+    _albums = results[1] as List<SourceAlbum>;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -856,16 +1013,9 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
   Future<void> _onRefresh() => _refreshGate.run(() async {
         final api = context.read<MusicSource>();
         try {
-          final results = await Future.wait<Object>([
-            api.subscribedArtists(limit: 50),
-            api.subscribedAlbums(limit: 50),
-          ]);
+          await _fetch(api);
           if (!mounted) return;
-          setState(() {
-            _artists = results[0] as List<SourceArtist>;
-            _albums = results[1] as List<SourceAlbum>;
-            _error = null;
-          });
+          setState(() => _error = null);
         } catch (e) {
           if (mounted) showRefreshFailure(context, '刷新失败：$e');
         }
@@ -877,15 +1027,7 @@ class _SubsTabState extends State<_SubsTab> with RefreshScopeBinding<_SubsTab> {
       _error = null;
     });
     try {
-      final api = context.read<MusicSource>();
-      final results = await Future.wait<Object>([
-        api.subscribedArtists(limit: 50),
-        api.subscribedAlbums(limit: 50),
-      ]);
-      if (mounted) {
-        _artists = results[0] as List<SourceArtist>;
-        _albums = results[1] as List<SourceAlbum>;
-      }
+      await _fetch(context.read<MusicSource>());
     } catch (e) {
       if (mounted) _error = '加载失败：$e';
     }

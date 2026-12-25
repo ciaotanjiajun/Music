@@ -11,13 +11,16 @@ import 'package:music/src/state/liked_controller.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/ui/playlists_page.dart';
 
-Playlist _pl(int id, String name, {required bool subscribed}) => Playlist(
+Playlist _pl(int id, String name,
+        {required bool subscribed, PlaylistKind? kind}) =>
+    Playlist(
       id: id,
       name: name,
       coverUrl: '',
       trackCount: 1,
       creatorName: subscribed ? '其他用户' : '测试账号',
       subscribed: subscribed,
+      kind: kind,
     );
 
 Song _track(int id, String name) => Song(
@@ -35,6 +38,7 @@ class _ClassifySource implements MusicSource {
     required this.playlists,
     required this.tracksByPlaylist,
     this.failDetail = false,
+    this.capabilities = const {'auth', 'playlist'},
   });
 
   @override
@@ -42,9 +46,9 @@ class _ClassifySource implements MusicSource {
   List<Playlist> playlists;
   final Map<int, List<Song>> tracksByPlaylist;
   bool failDetail;
-
   @override
-  Set<String> get capabilities => const {'auth', 'playlist'};
+  final Set<String> capabilities;
+
   @override
   String get displayName => '归类测试音源';
   @override
@@ -264,5 +268,128 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('详情恢复后的喜欢曲目'), findsOneWidget);
     expect(find.textContaining('加载失败'), findsNothing);
+  });
+
+  testWidgets('显式 kind 优先于歌单名与 subscribed，同名自建和错标收藏不再放错', (tester) async {
+    final api = _ClassifySource(
+      capabilities: const {
+        'auth',
+        'playlist',
+        'playlist.sections',
+        'playlist.liked',
+        'playlist.created',
+        'playlist.collected',
+      },
+      playlists: [
+        _pl(51, '自定义喜欢歌单名', subscribed: true, kind: PlaylistKind.liked),
+        _pl(52, '我喜欢的歌单', subscribed: false, kind: PlaylistKind.created),
+        _pl(53, '错标成未收藏的他人歌单',
+            subscribed: false, kind: PlaylistKind.collected),
+        _pl(54, '普通自建歌单', subscribed: true, kind: PlaylistKind.created),
+      ],
+      tracksByPlaylist: {
+        51: [_track(601, '按 kind 识别的喜欢曲目')],
+        52: [_track(602, '同名自建歌单曲目')],
+        53: [_track(603, '按 kind 识别的收藏曲目')],
+        54: [_track(604, '普通自建歌单曲目')],
+      },
+    );
+    await _pump(tester, api);
+
+    // kind=liked 决定喜欢歌单，不看名字和 subscribed。
+    expect(find.text('按 kind 识别的喜欢曲目'), findsOneWidget);
+    expect(find.text('同名自建歌单曲目'), findsNothing);
+
+    await _tapTab(tester, '创建的歌单');
+    expect(find.text('我喜欢的歌单'), findsOneWidget);
+    expect(find.text('普通自建歌单'), findsOneWidget);
+    expect(find.text('自定义喜欢歌单名'), findsNothing);
+    expect(find.text('错标成未收藏的他人歌单'), findsNothing);
+
+    await _tapTab(tester, '收藏的歌单');
+    expect(find.text('错标成未收藏的他人歌单'), findsOneWidget);
+    expect(find.text('我喜欢的歌单'), findsNothing);
+    expect(find.text('普通自建歌单'), findsNothing);
+    expect(find.text('自定义喜欢歌单名'), findsNothing);
+  });
+
+  testWidgets('酷狗默认收藏归创建页且不显示重命名/删除，按 kind 放置不再放错',
+      (tester) async {
+    final api = _ClassifySource(
+      capabilities: const {
+        'auth',
+        'playlist',
+        'playlist.sections',
+        'playlist.liked',
+        'playlist.created',
+        'playlist.collected',
+      },
+      playlists: [
+        _pl(61, '我喜欢', subscribed: true, kind: PlaylistKind.liked),
+        _pl(62, '默认收藏', subscribed: false,
+            kind: PlaylistKind.systemDefault),
+        _pl(63, '我的自建', subscribed: false, kind: PlaylistKind.created),
+        _pl(64, '收藏歌单', subscribed: false, kind: PlaylistKind.collected),
+      ],
+      tracksByPlaylist: {
+        61: [_track(701, '喜欢曲目')],
+        62: [_track(702, '默认收藏曲目')],
+        63: [_track(703, '自建歌单曲目')],
+        64: [_track(704, '收藏歌单曲目')],
+      },
+    );
+    await _pump(tester, api);
+    expect(find.text('喜欢曲目'), findsOneWidget);
+
+    await _tapTab(tester, '创建的歌单');
+    expect(find.text('默认收藏'), findsOneWidget);
+    expect(find.text('我的自建'), findsOneWidget);
+    // 系统默认收藏只读信息，不显示「重命名 / 删除」菜单；只有自建歌单有菜单。
+    expect(find.byTooltip('歌单操作'), findsOneWidget);
+
+    await _tapTab(tester, '收藏的歌单');
+    expect(find.text('收藏歌单'), findsOneWidget);
+    expect(find.text('默认收藏'), findsNothing);
+    expect(find.text('我的自建'), findsNothing);
+  });
+
+  testWidgets('显式分区能力只显示插件声明的页签，未声明分区不显示假空页', (tester) async {
+    final api = _ClassifySource(
+      capabilities: const {
+        'auth',
+        'playlist',
+        'playlist.sections',
+        'playlist.liked',
+        'playlist.created',
+      },
+      playlists: [
+        _pl(71, '我喜欢', subscribed: false, kind: PlaylistKind.liked),
+        _pl(72, '自建歌单', subscribed: false, kind: PlaylistKind.created),
+      ],
+      tracksByPlaylist: {
+        71: [_track(801, '分区喜欢曲目')],
+        72: [_track(802, '分区自建曲目')],
+      },
+    );
+    await _pump(tester, api);
+
+    expect(find.text('我喜欢的'), findsOneWidget);
+    expect(find.text('创建的歌单'), findsOneWidget);
+    expect(find.text('收藏的歌单'), findsNothing);
+    expect(find.text('收藏的歌手/专辑'), findsNothing);
+  });
+
+  testWidgets('插件显式声明 playlist.sections 但没有任何分区时显示明确不支持文案',
+      (tester) async {
+    final api = _ClassifySource(
+      capabilities: const {'auth', 'playlist', 'playlist.sections'},
+      playlists: const [],
+      tracksByPlaylist: const {},
+    );
+    await _pump(tester, api);
+
+    expect(find.text('当前音源暂不支持读取账号歌单'), findsOneWidget);
+    expect(find.text('我喜欢的'), findsNothing);
+    expect(find.text('创建的歌单'), findsNothing);
   });
 }
