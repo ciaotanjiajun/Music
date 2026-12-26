@@ -15,6 +15,7 @@ import 'brand_mark.dart';
 import 'copy_layout.dart';
 import 'page_chrome.dart';
 import 'theme.dart' show AppCurve, AppMotion;
+import 'touch_feedback.dart';
 
 /// 登录方式页签。
 enum LoginMethod { qr, sms, password, cookie }
@@ -389,6 +390,15 @@ class _LoginMethodSwitchState extends State<_LoginMethodSwitch>
                             selected: widget.selectedIndex == i,
                             child: InkWell(
                               borderRadius: radius,
+                              // 选中胶囊与文字高亮由同一进度驱动，禁用默认按压/splash 覆盖。
+                              overlayColor: selfDrawnSelectionOverlayWithFocus(
+                                scheme.primary.withValues(alpha: 0.14),
+                              ),
+                              splashFactory: NoSplash.splashFactory,
+                              splashColor: Colors.transparent,
+                              highlightColor: Colors.transparent,
+                              hoverColor: Colors.transparent,
+                              focusColor: scheme.primary.withValues(alpha: 0.14),
                               onTap: () => widget.onSelected(widget.methods[i]),
                               child: SizedBox(
                                 height: 44,

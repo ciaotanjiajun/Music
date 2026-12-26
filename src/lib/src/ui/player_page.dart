@@ -3335,6 +3335,15 @@ class _LyricsPageState extends State<_LyricsPage> {
         message: tooltip,
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
+          // 激活胶囊与文字颜色由同一个 Tween 进度驱动，禁用默认按压/splash 覆盖。
+          overlayColor: selfDrawnSelectionOverlayWithFocus(
+            scheme.primary.withValues(alpha: 0.14),
+          ),
+          splashFactory: NoSplash.splashFactory,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          hoverColor: Colors.transparent,
+          focusColor: scheme.primary.withValues(alpha: 0.14),
           onTap: TouchFeedback.onTap(onTap),
           child: TweenAnimationBuilder<double>(
             tween: Tween<double>(begin: active ? 1.0 : 0.0, end: active ? 1.0 : 0.0),

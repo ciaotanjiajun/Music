@@ -1,9 +1,88 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-
-/// 桌面布局断点：窗口宽度达到该值后使用桌面密度与桌面内容宽度。
-/// 默认窗口 1280×720、最小可用窗口 960×640 都落在此档内。
+/// 网格扩展的最小可用宽度（仅用于 [adaptiveGridColumns]，不代表布局分类）。
+/// 页面布局与桌面密度统一由 [appLayoutOf] / [resolveAppLayout] 判断。
 const double kDesktopBreakpoint = 900;
+
+/// 统一布局分类：手机竖屏紧凑布局、窄侧栏（NavigationRail）、常驻侧边栏。
+enum AppLayoutMode { compact, rail, sidebar }
+
+/// [resolveAppLayout] 的统一结果。HomePage、顶栏显示条件、AppDensity 与
+/// showAdaptiveSheet 都读取同一个结果，避免各处再分别写 width 阈值。
+@immutable
+class AppLayout {
+  const AppLayout({
+    required this.mode,
+    required this.desktopDensity,
+    required this.desktopPlatform,
+    required this.largeScreen,
+  });
+
+  final AppLayoutMode mode;
+
+  /// 是否使用桌面密度档位（真实桌面平台，或 shortestSide >= 600dp 的平板）。
+  /// 手机横屏即使宽度达到 840dp 以上也保持移动密度。
+  final bool desktopDensity;
+
+  final bool desktopPlatform;
+  final bool largeScreen;
+
+  bool get isCompact => mode == AppLayoutMode.compact;
+  bool get isRail => mode == AppLayoutMode.rail;
+  bool get isSidebar => mode == AppLayoutMode.sidebar;
+}
+
+const double kLayoutRailMinWidth = 600;
+const double kLayoutSidebarMinWidth = 840;
+const double kLayoutLargeScreenShortestSide = 600;
+
+/// 综合窗口宽高、shortestSide 与平台分类布局：
+/// - 真实桌面（Windows/Linux/macOS）或平板（shortestSide >= 600dp）：
+///   宽 >= 840 用 sidebar，600–840 用 rail；
+/// - 手机横屏（shortestSide < 600dp，宽 >= 600 且宽大于高）：用紧凑 rail，
+///   仍保持移动密度；手机竖屏继续 compact。
+AppLayout resolveAppLayout(Size size, {TargetPlatform? platform}) {
+  final p = platform ?? defaultTargetPlatform;
+  final desktopPlatform = !kIsWeb &&
+      (p == TargetPlatform.windows ||
+          p == TargetPlatform.linux ||
+          p == TargetPlatform.macOS);
+  final largeScreen = size.shortestSide >= kLayoutLargeScreenShortestSide;
+  // 真实桌面与平板走宽布局分类；手机横屏（shortestSide < 600）不能
+  // 因为宽度较大被误判成常驻侧边栏，只在宽度足够时使用紧凑 rail。
+  final wideLayout = desktopPlatform || largeScreen;
+  final AppLayoutMode mode;
+  if (wideLayout) {
+    if (size.width >= kLayoutSidebarMinWidth) {
+      mode = AppLayoutMode.sidebar;
+    } else if (size.width >= kLayoutRailMinWidth) {
+      mode = AppLayoutMode.rail;
+    } else {
+      mode = AppLayoutMode.compact;
+    }
+  } else if (size.width >= kLayoutRailMinWidth && size.width > size.height) {
+    mode = AppLayoutMode.rail;
+  } else {
+    mode = AppLayoutMode.compact;
+  }
+  // 桌面密度：真实桌面平台始终启用；平板在侧边栏宽屏档启用桌面密度
+  // （手机横屏、窄 rail 仍保持移动密度，桌面密度与布局分类统一来源于此）。
+  final desktopDensity =
+      desktopPlatform || (largeScreen && mode == AppLayoutMode.sidebar);
+  return AppLayout(
+    mode: mode,
+    desktopDensity: desktopDensity,
+    desktopPlatform: desktopPlatform,
+    largeScreen: largeScreen,
+  );
+}
+
+/// 当前 BuildContext 的统一布局分类（使用主题平台，便于测试与桌面端一致）。
+AppLayout appLayoutOf(BuildContext context) => resolveAppLayout(
+      MediaQuery.sizeOf(context),
+      platform: Theme.of(context).platform,
+    );
 
 /// 统一的手机 / 桌面两档尺寸 token。
 ///
@@ -89,10 +168,11 @@ class AppDensity {
     miniPlayerMaxWidth: 720,
   );
 
+  /// 桌面密度 / 移动密度的唯一判据来自 [appLayoutOf]：
+  /// 真实桌面或平板（shortestSide >= 600dp）用桌面档位；手机竖屏与手机
+  /// 横屏（含 873×393 这类宽度较大的横屏）都保持移动档位。
   static AppDensity of(BuildContext context) =>
-      MediaQuery.sizeOf(context).width >= kDesktopBreakpoint
-          ? desktop
-          : mobile;
+      appLayoutOf(context).desktopDensity ? desktop : mobile;
 }
 
 /// 页面内容宽度类别：阅读/设置保持窄栏，列表/网格放宽，详情页取中间值。

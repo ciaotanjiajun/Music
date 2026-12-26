@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'source_image.dart';
 import 'package:flutter/material.dart';
@@ -27,11 +28,15 @@ import 'settings_page.dart';
 import 'sleep_timer_sheet.dart';
 import 'touch_feedback.dart';
 
-/// 主页：MD3 自适应布局（Window Size Classes）。
+/// 桌面侧边栏 / 窄侧栏统一宽度：MiniPlayer 宽度约束与布局共用同一来源。
+const double _kSidebarWidth = 216;
+const double _kRailWidth = 80;
+
+/// 主页：MD3 自适应布局（统一走 [appLayoutOf] 分类，不再各自判断宽度）。
 ///
-/// - Compact（<600dp）：单栏 + 底部 NavigationBar。
-/// - Medium（600–840dp）：左侧 NavigationRail + 内容区。
-/// - Expanded（>840dp）：左侧常驻侧边栏（本地曲库 / 流媒体分组）+ 内容区。
+/// - Compact：单栏 + 底部 NavigationBar（手机竖屏继续走原布局）。
+/// - Rail：左侧可滚动 NavigationRail（平板窄宽或手机横屏，保持移动密度）。
+/// - Sidebar：左侧常驻侧边栏（真实桌面或平板宽屏）+ 内容区。
 ///
 /// 导航结构：桌面侧边栏保留「本地曲库 / 流媒体插件分组 / 设置」；
 /// 手机底部导航固定为「本地 / 音源 / 设置」三个入口，当前插件通过顶部
@@ -1044,14 +1049,12 @@ class _HomePageState extends State<HomePage>
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    final compact = width < 600;
-    final medium = width >= 600 && width < 840;
+    final layout = appLayoutOf(context);
     final plugins = PluginHost.instance.ready;
     _syncAuthControllers(plugins);
     final navItems = _buildNavItems(plugins);
 
-    if (compact) {
+    if (layout.isCompact) {
       final scheme = Theme.of(context).colorScheme;
       final safeBottom = MediaQuery.paddingOf(context).bottom;
       final bottomPad = safeBottom < 8 ? 8.0 : safeBottom;
@@ -1077,7 +1080,7 @@ class _HomePageState extends State<HomePage>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    _content(navItems, plugins, showMiniPlayer: false),
+                    _content(navItems, plugins, layout: layout),
                     // 底部渐隐层：同时盖住悬浮迷你播放条与底部导航的高度，
                     // 列表从它们背后滑过时在整块悬浮区上沿柔和淡出，
                     // 不会在迷你播放条上方或两侧露出半截行/硬切口。
@@ -1128,29 +1131,76 @@ class _HomePageState extends State<HomePage>
         ),
       );
     }
+    final density = AppDensity.of(context);
+    final miniMaxWidth = _homeMiniPlayerMaxWidth(context, layout);
+    final miniReserve =
+        density.isDesktop ? kHomeDesktopMiniReserve : kHomeFloatingMiniReserve;
     return Scaffold(
-      body: SafeArea(
-        child: Row(
-          children: [
-            if (medium)
-              _rail(context, navItems)
-            else
-              _sidebar(context, navItems, plugins),
-            Expanded(child: _content(navItems, plugins)),
-          ],
-        ),
+      // 非紧凑布局：侧栏 / rail 与内容区同处 SafeArea；迷你播放条提升到
+      // 根级底部浮层，相对整个窗口水平居中，与推入详情页的 PushedMiniPlayerBar
+      // 使用同一套居中基准与底部安全区；内容区通过 HomeFloatingMiniInset
+      // 获得底部占位，最后一项可以滚到播放条上方。
+      body: Consumer<PlayerController>(
+        builder: (context, player, _) {
+          final hasSong = player.current != null;
+          return HomeFloatingMiniInset(
+            bottom: hasSong ? miniReserve : 0,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                SafeArea(
+                  child: Row(
+                    children: [
+                      if (layout.isRail)
+                        _rail(context, navItems)
+                      else
+                        _sidebar(context, navItems, plugins),
+                      Expanded(
+                        child: _content(navItems, plugins, layout: layout),
+                      ),
+                    ],
+                  ),
+                ),
+                if (hasSong)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: SafeArea(
+                      top: false,
+                      child: MiniPlayer(maxWidth: miniMaxWidth),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
 
-  /// 内容区：顶栏 + 页面（+ 非紧凑布局里的迷你播放条）；页面受 maxWidth 约束居中留白。
-  Widget _content(List<_NavItemData> navItems, List<PluginEntry> plugins,
-      {bool showMiniPlayer = true}) {
+  /// 根级悬浮迷你播放条的最大宽度：桌面上限与「不压住左侧导航」同时满足，
+  /// 水平方向仍由 MiniPlayer 相对整个窗口居中。
+  double _homeMiniPlayerMaxWidth(BuildContext context, AppLayout layout) {
+    final density = AppDensity.of(context);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final navWidth = layout.isSidebar ? _kSidebarWidth : _kRailWidth;
+    final safeWidth =
+        (viewportWidth - 2 * (navWidth + 16)).clamp(0.0, double.infinity);
+    return math.min(density.miniPlayerMaxWidth, safeWidth).toDouble();
+  }
+
+  /// 内容区：顶栏 + 页面；非紧凑布局的迷你播放条已提升到根级底部浮层。
+  Widget _content(
+    List<_NavItemData> navItems,
+    List<PluginEntry> plugins, {
+    required AppLayout layout,
+  }) {
     final currentAuth = _currentPluginAuth(plugins);
     final showTopAccount =
         currentAuth != null && currentAuth.api.supports('auth');
     final density = AppDensity.of(context);
-    final compact = MediaQuery.sizeOf(context).width < 600;
+    final compact = layout.isCompact;
     final sourceItems = _sourceMenuItems(plugins);
     final onPluginPage = _tabKey.startsWith(_pluginPrefix) &&
         _currentPluginEntry(plugins) != null;
@@ -1182,13 +1232,13 @@ class _HomePageState extends State<HomePage>
                   ),
                 ),
               ] else ...[
-                if (MediaQuery.sizeOf(context).width < 840) const _TopBrand(),
+                if (!layout.isSidebar) const _TopBrand(),
                 const Spacer(),
               ],
-              // 移动/无侧栏（<840）时顶部补账号入口；宽屏侧边栏已有用户卡片。
-              // 账号属于当前在线插件的 auth 能力；哔哩哔哩这类未登录插件不显示
-              // 网易云的头像与账号入口。
-              if (showTopAccount && MediaQuery.sizeOf(context).width < 840) ...[
+              // 移动/无侧栏（含 rail 与手机横屏）时顶部补账号入口；宽屏侧边栏
+              // 已有用户卡片。账号属于当前在线插件的 auth 能力；哔哩哔哩这类
+              // 未登录插件不显示网易云的头像与账号入口。
+              if (showTopAccount && !layout.isSidebar) ...[
                 ChangeNotifierProvider<AuthController>.value(
                   value: currentAuth,
                   child: const _TopAccount(),
@@ -1233,7 +1283,6 @@ class _HomePageState extends State<HomePage>
             ),
           ),
         ),
-        if (showMiniPlayer) const MiniPlayer(),
       ],
     );
   }
@@ -1249,32 +1298,53 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // —— Medium：NavigationRail（本地 + 每个插件一个入口 + 设置）——
+  // —— Rail：可滚动的紧凑 NavigationRail（本地 + 每个插件一个入口 + 设置）——
   Widget _rail(BuildContext context, List<_NavItemData> navItems) {
     final selected = navItems.indexWhere((n) => n.key == _tabKey);
-    return NavigationRail(
-      selectedIndex: selected < 0 ? 0 : selected,
-      onDestinationSelected: (i) {
-        TouchFeedback.fire(TouchHaptic.selection);
-        _select(navItems[i].key);
-      },
-      extended: false,
-      leading: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: const BrandMark(size: 30),
+    // 宽度锁定为统一的 _kRailWidth：标签用 FittedBox 缩放适配，不因插件名
+    // 或 150% 字体把 rail 撑宽，这样根级迷你播放条的避让计算与实际 rail 宽度
+    // 始终一致，也不会在窄窗口压住左侧导航。
+    return SizedBox(
+      key: const ValueKey('home-rail'),
+      width: _kRailWidth,
+      child: NavigationRail(
+        minWidth: _kRailWidth,
+        // 插件数量增加或字体缩放 150% 时，标题（leading）固定、导航项整体可滚动，
+        // 设置也始终可以通过滚动到达，绝不出现 RenderFlex overflow 裁切。
+        scrollable: true,
+        selectedIndex: selected < 0 ? 0 : selected,
+        onDestinationSelected: (i) {
+          TouchFeedback.fire(TouchHaptic.selection);
+          _select(navItems[i].key);
+        },
+        extended: false,
+        leading: const Padding(
+          padding: EdgeInsets.symmetric(vertical: 16),
+          child: BrandMark(size: 30),
+        ),
+        destinations: [
+          for (final item in navItems)
+            NavigationRailDestination(
+              icon: Icon(item.icon),
+              selectedIcon: Icon(item.activeIcon),
+              label: KeyedSubtree(
+                key: ValueKey('rail-nav-${item.key}'),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
-      destinations: [
-        for (final item in navItems)
-          NavigationRailDestination(
-            icon: Icon(item.icon),
-            selectedIcon: Icon(item.activeIcon),
-            label: Text(item.label),
-          ),
-      ],
     );
   }
 
-  // —— Expanded：常驻侧边栏（本地曲库 / 流媒体分组）——
+  // —— Sidebar：常驻侧边栏（本地曲库 / 流媒体分组）——
   Widget _sidebar(BuildContext context, List<_NavItemData> navItems,
       List<PluginEntry> plugins) {
     final scheme = Theme.of(context).colorScheme;
@@ -1287,13 +1357,15 @@ class _HomePageState extends State<HomePage>
     final sideAuth = _currentPluginAuth(plugins);
     final showSideAccount = sideAuth != null && sideAuth.api.supports('auth');
     return Container(
-      width: 216,
+      key: const ValueKey('home-sidebar'),
+      width: _kSidebarWidth,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // 标题固定顶部，不随导航项滚动。
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
             child: Row(
@@ -1308,28 +1380,55 @@ class _HomePageState extends State<HomePage>
               ],
             ),
           ),
-          // —— 本地 ——
-          _navItem(local),
-          // —— 在线：每个就绪插件独占一个入口，插件缺席时整组不渲染 ——
-          for (final item in pluginItems) _navItem(item),
-          const Spacer(),
-          // —— 账号卡：只属于支持账号能力的当前插件，位于设置上方 ——
-          if (showSideAccount) ...[
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SizedBox(
-                height: 54,
-                child: ChangeNotifierProvider<AuthController>.value(
-                  value: sideAuth,
-                  child: const _SideUser(),
+          // 导航项、账号卡与设置整体可滚动：插件增多或 150% 字体缩放时，
+          // 空间足够则账号/设置贴底，空间不足则整列滚动，不再用 Spacer 硬撑溢出。
+          Expanded(
+            child: CustomScrollView(
+              key: const ValueKey('home-sidebar-scroll'),
+              slivers: [
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // —— 本地 ——
+                          _navItem(local),
+                          // —— 在线：每个就绪插件独占一个入口，插件缺席时整组不渲染 ——
+                          for (final item in pluginItems) _navItem(item),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // —— 账号卡：只属于支持账号能力的当前插件，位于设置上方 ——
+                          if (showSideAccount) ...[
+                            const SizedBox(height: 8),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
+                              child: ChangeNotifierProvider<AuthController>.value(
+                                value: sideAuth,
+                                child: const _SideUser(
+                                  key: ValueKey('side-user-card'),
+                                ),
+                              ),
+                            ),
+                          ],
+                          // —— 设置：空间足够时常驻最底部，空间不足时随列滚动 ——
+                          _navItem(settings),
+                          const SizedBox(height: 16),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-          // —— 设置：常驻最底部，账号卡出现与否都不改变它的位置 ——
-          _navItem(settings),
-          const SizedBox(height: 16),
+          ),
         ],
       ),
     );
@@ -1344,8 +1443,10 @@ class _HomePageState extends State<HomePage>
 }
 
 /// 桌面侧边栏导航项：背景、图标与文字共用同一个 180ms decelerate 进度，
-/// 选中切换不再让背景先动、图标和文字瞬切。
-class _SideNavItem extends StatelessWidget {
+/// 选中切换不再让背景先动、图标和文字瞬切；hover 由自绘背景承担，InkWell
+/// 只保留点击/键盘焦点与 TouchFeedback.selection 触感，不叠加默认按压/
+/// splash/highlight 覆盖层（键盘焦点用描边环表示）。
+class _SideNavItem extends StatefulWidget {
   const _SideNavItem({
     super.key,
     required this.item,
@@ -1358,12 +1459,20 @@ class _SideNavItem extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_SideNavItem> createState() => _SideNavItemState();
+}
+
+class _SideNavItemState extends State<_SideNavItem> {
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final density = AppDensity.of(context);
     final radius = BorderRadius.circular(density.isDesktop ? 12 : 16);
-    final target = selected ? 1.0 : 0.0;
+    final target = widget.selected ? 1.0 : 0.0;
     final itemHeight = density.isDesktop ? 44.0 : 50.0;
+    final item = widget.item;
     return AdaptiveHoverRegion(
       builder: (context, hovered) {
         return Padding(
@@ -1397,12 +1506,30 @@ class _SideNavItem extends StatelessWidget {
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   borderRadius: radius,
+                  overlayColor: kSelfDrawnSelectionOverlay,
+                  splashFactory: NoSplash.splashFactory,
+                  splashColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
                   hoverColor: Colors.transparent,
-                  focusColor: scheme.primary.withValues(alpha: 0.14),
-                  onTap: TouchFeedback.onTap(onTap),
+                  focusColor: Colors.transparent,
+                  onFocusChange: (value) {
+                    if (mounted && _focused != value) {
+                      setState(() => _focused = value);
+                    }
+                  },
+                  onTap: TouchFeedback.onTap(widget.onTap),
                   child: Container(
                     key: ValueKey('side-nav-surface-${item.key}'),
                     height: itemHeight,
+                    foregroundDecoration: _focused
+                        ? BoxDecoration(
+                            borderRadius: radius,
+                            border: Border.all(
+                              color: scheme.primary.withValues(alpha: 0.78),
+                              width: 1.5,
+                            ),
+                          )
+                        : null,
                     decoration: BoxDecoration(
                       color: bg,
                       borderRadius: radius,
@@ -1453,7 +1580,7 @@ class _SideNavItem extends StatelessWidget {
 
 /// 侧边栏底部用户卡片：点击登录/查看。
 class _SideUser extends StatelessWidget {
-  const _SideUser();
+  const _SideUser({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -1632,6 +1759,7 @@ class _TopAccount extends StatelessWidget {
                   ? '离线 | 账号未确认'
                   : (profile?.nickname ?? signInLabel)),
           child: InkWell(
+            key: const ValueKey('home-top-account'),
             customBorder: const CircleBorder(),
             onTap: TouchFeedback.onTap(() {
               if (!canAuth) {

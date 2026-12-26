@@ -1260,4 +1260,163 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+
+  testWidgets('PageTabs / PageSubTabs 按压未选中项不出现灰块，滑块与文字共享单一进度且键盘焦点可达',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final cases = <({
+      String name,
+      List<String> labels,
+      String target,
+      Widget Function(
+        List<String> labels,
+        int selected,
+        ValueChanged<int> onSelected,
+      ) buildTabs,
+    })>[
+      (
+        name: 'PageTabs',
+        labels: const ['发现', '歌单', '播客', '搜索'],
+        target: '歌单',
+        buildTabs: (labels, selected, onSelected) => PageTabs(
+          labels: labels,
+          selected: selected,
+          onSelected: onSelected,
+        ),
+      ),
+      (
+        name: 'PageSubTabs',
+        labels: const ['我喜欢的', '创建的歌单', '收藏的歌单'],
+        target: '创建的歌单',
+        buildTabs: (labels, selected, onSelected) => PageSubTabs(
+          labels: labels,
+          selected: selected,
+          onSelected: onSelected,
+        ),
+      ),
+    ];
+
+    for (final c in cases) {
+      var selected = 0;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: c.buildTabs(c.labels, selected, (i) {
+                    setState(() => selected = i);
+                  }),
+                ),
+                const Expanded(child: SizedBox.expand()),
+              ],
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+
+      final tabsType =
+          c.name == 'PageTabs' ? PageTabs : PageSubTabs;
+      final indicatorKey = c.name == 'PageTabs'
+          ? const ValueKey('page-tabs-indicator')
+          : const ValueKey('page-sub-tabs-indicator');
+      final indicator = find.byKey(indicatorKey);
+      expect(indicator, findsOneWidget);
+      final target = find.descendant(
+        of: find.byType(tabsType),
+        matching: find.text(c.target),
+      );
+      expect(target, findsOneWidget);
+
+      // 1) 未选中页签的 InkWell 必须关闭默认按压灰块、splash、highlight、
+      // hover 与 focus 覆盖层；普通按钮/列表项的全局 splash 不受影响。
+      final inkFinder = find.ancestor(
+        of: target,
+        matching: find.byType(InkWell),
+      );
+      expect(inkFinder, findsOneWidget, reason: '${c.name} 页签仍保留 InkWell 点击/焦点');
+      final ink = tester.widget<InkWell>(inkFinder);
+      expect(identical(ink.splashFactory, NoSplash.splashFactory), isTrue,
+          reason: '${c.name} 使用 NoSplash，不产生即时 splash');
+      for (final states in [
+        {WidgetState.pressed},
+        {WidgetState.hovered},
+        {WidgetState.focused},
+        {WidgetState.pressed, WidgetState.focused},
+      ]) {
+        final color = ink.overlayColor?.resolve(states);
+        expect(color, isNotNull, reason: '${c.name} 应显式声明透明 overlay');
+        expect(color!.toARGB32(), 0x00000000,
+            reason: '${c.name} $states 不应有即时覆盖层');
+      }
+      expect(ink.highlightColor?.toARGB32(), 0x00000000);
+      expect(ink.splashColor?.toARGB32(), 0x00000000);
+      expect(ink.hoverColor?.toARGB32(), 0x00000000);
+      expect(ink.canRequestFocus, isTrue,
+          reason: '${c.name} 页签必须保持键盘焦点可达');
+
+      final idleStyle = _tabStyle(tester, tabsType, c.target);
+      final idleColor = idleStyle.color!.toARGB32();
+      expect(idleStyle.fontWeight, FontWeight.w500);
+      final startCenter = tester.getCenter(indicator).dx;
+
+      // 2) pointer down 停留在未选中页签：不得出现任何即时视觉变化，
+      // 滑块与文字都保持原位/未选中样式，随后抬手才由同一 progress 驱动。
+      final gesture = await tester.startGesture(tester.getCenter(target));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.getCenter(indicator).dx, closeTo(startCenter, 0.01),
+          reason: '${c.name} pointer down 时滑块不应先动');
+      final downStyle = _tabStyle(tester, tabsType, c.target);
+      expect(downStyle.fontWeight, FontWeight.w500,
+          reason: '${c.name} pointer down 时文字不应先高亮');
+      expect(downStyle.color!.toARGB32(), idleColor);
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+
+      // 3) 中间帧：滑块进度与文字字重插值使用同一个 progress。
+      final targetCenter = tester.getCenter(target).dx;
+      final span = targetCenter - startCenter;
+      final p = ((tester.getCenter(indicator).dx - startCenter) / span)
+          .clamp(0.0, 1.0);
+      expect(p, greaterThan(0.05), reason: '${c.name} 点击后动画已启动');
+      expect(p, lessThan(0.999), reason: '${c.name} 中间帧仍在过渡');
+      final oldWeight = _tabStyle(tester, tabsType, c.labels[0]).fontWeight!.value;
+      final newWeight = _tabStyle(tester, tabsType, c.target).fontWeight!.value;
+      expect(oldWeight, closeTo(700 - 200 * p, 1.5),
+          reason: '${c.name} 旧页签字重必须与滑块同进度');
+      expect(newWeight, closeTo(500 + 200 * p, 1.5),
+          reason: '${c.name} 新页签字重必须与滑块同进度');
+      await tester.pump(const Duration(milliseconds: 240));
+
+      // 4) 键盘焦点可达且有清晰描边焦点态（不依赖灰色填充）。
+      Focus.of(tester.element(target)).requestFocus();
+      await tester.pump();
+      await tester.pump();
+      expect(Focus.of(tester.element(target)).hasFocus, isTrue,
+          reason: '${c.name} 页签 Focus 节点应可获得焦点');
+      final focusRing = find.ancestor(
+        of: target,
+        matching: find.byWidgetPredicate((w) {
+          if (w is! Container) return false;
+          final deco = w.foregroundDecoration;
+          return deco is BoxDecoration &&
+              deco.border != null &&
+              deco.border!.top.width > 0;
+        }),
+      );
+      expect(focusRing, findsWidgets,
+          reason: '${c.name} 页签键盘焦点应有清晰描边环');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+    }
+    expect(tester.takeException(), isNull);
+  });
 }

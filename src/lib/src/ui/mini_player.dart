@@ -8,14 +8,21 @@ import 'player_page.dart';
 import 'touch_feedback.dart';
 
 /// 迷你播放条：胶囊造型 + 细进度线，点击进全屏。
+///
+/// [maxWidth] 为空时使用 [AppDensity.miniPlayerMaxWidth]（桌面 720、手机无上限）；
+/// 主页非紧凑布局在侧栏 / rail 上方通过根级浮层传入更严格的上限，仍相对整个
+/// 窗口水平居中，与推入详情页 [PushedMiniPlayerBar] 的居中基准保持一致。
 class MiniPlayer extends StatelessWidget {
-  const MiniPlayer({super.key});
+  const MiniPlayer({super.key, this.maxWidth});
+
+  final double? maxWidth;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final density = AppDensity.of(context);
     final desktop = density.isDesktop;
+    final effectiveMaxWidth = maxWidth ?? density.miniPlayerMaxWidth;
     return Consumer<PlayerController>(
       builder: (context, player, _) {
         final song = player.current;
@@ -150,7 +157,7 @@ class MiniPlayer extends StatelessWidget {
             heightFactor: 1,
             child: ConstrainedBox(
               key: const ValueKey('mini-player-shell'),
-              constraints: BoxConstraints(maxWidth: density.miniPlayerMaxWidth),
+              constraints: BoxConstraints(maxWidth: effectiveMaxWidth),
               child: bar,
             ),
           ),
