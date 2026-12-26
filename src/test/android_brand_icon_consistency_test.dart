@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:music/src/ui/brand_mark.dart';
+
 /// 解析 SVG/VectorDrawable pathData 中的数字序列，用于比较几何来源。
 List<String> _pathData(String xml) {
   final out = <String>[];
@@ -169,25 +171,67 @@ void main() {
         "Image.asset('assets/app_icon.png')",
         'Image.asset("assets/app_icon.png")',
       ]) {
-        if (text.contains(forbidden)) {
-          // 设置项「关于与更新」保留 38dp 中性底座 + 主题色音符的普通设置图标，
-          // 不属于品牌标识，但设置页绝不能渲染 BrandMark。
-          final hasSettingsRowIcon = entity.path.endsWith('settings_page.dart') &&
-          text.contains('SettingsIconBox(Icons.music_note_rounded)');
-          final isSettingsRowIcon = hasSettingsRowIcon &&
-              (forbidden == 'Icons.music_note_rounded' ||
-                  forbidden == 'Icons.music_note');
-          if (!isSettingsRowIcon) hits.add('${entity.path}: $forbidden');
-        }
+        if (text.contains(forbidden)) hits.add('${entity.path}: $forbidden');
       }
     }
     expect(hits, isEmpty, reason: '品牌占位/logo 必须统一使用 BrandMark 或 BrandMarkMono：$hits');
+  });
+
+  test('BrandMark 默认保持圆角方形，仅设置页音乐行使用 38dp 圆形变体', () {
+    const defaultMark = BrandMark();
+    expect(defaultMark.shape, BrandMarkShape.square);
+    expect(defaultMark.square, isTrue);
+    const circleMark = BrandMark.circle(size: 38);
+    expect(circleMark.shape, BrandMarkShape.circle);
+    expect(circleMark.square, isFalse);
+    expect(circleMark.size, 38);
+    expect(brandMark, contains('const BrandMark.circle'));
+    expect(brandMark, contains('BrandMarkShape.circle'));
+    expect(brandMark, contains('drawOval'));
+
     final settings = File('lib/src/ui/settings_page.dart').readAsStringSync();
-    expect(settings.contains('BrandMark('), isFalse,
-        reason: '设置项图标行不得渲染 BrandMark，应使用 SettingsIconBox(Icons.music_note_rounded)');
-    expect(settings, contains('SettingsIconBox(Icons.music_note_rounded)'));
-    expect(RegExp(r'Icons\.music_note(?!_rounded)').hasMatch(settings), isFalse,
-        reason: '设置页只允许这一个中性音乐图标，且不得使用裸 Icons.music_note');
+    expect(settings, contains('BrandMark.circle(size: 38)'));
+    expect(settings.contains('SettingsIconBox(Icons.music_note_rounded)'), isFalse,
+        reason: '关于与更新音乐行不得退回通用 Material 音符图标');
+    expect(RegExp(r'Icons\.music_note').hasMatch(settings), isFalse,
+        reason: '设置页不得使用 Icons.music_note 系列通用音符替代品牌标识');
+
+    final circleUses = <String>[];
+    for (final entity in Directory('lib/src/ui').listSync(recursive: true)) {
+      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      if (entity.path.endsWith('brand_mark.dart')) continue;
+      final text = entity.readAsStringSync();
+      if (text.contains('BrandMark.circle') ||
+          text.contains('BrandMarkShape.circle')) {
+        circleUses.add(entity.path.replaceAll('\\', '/'));
+      }
+    }
+    expect(circleUses, ['lib/src/ui/settings_page.dart'],
+        reason: '圆形 BrandMark 只允许设置页音乐行使用，登录页/空封面等现有用法保持默认圆角方形');
+    expect(RegExp(r'Color\(0x').hasMatch(brandMark), isFalse,
+        reason: 'BrandMark 颜色必须继续走主题 token，不写死 hex');
+  });
+
+  test('圆形 BrandMark 音符在 38dp 圆内视觉居中且不溢出', () {
+    final rawBounds = brandNotePath(38).getBounds();
+    final bounds = brandCircleNotePath(38).getBounds();
+    expect(bounds.center.dx, closeTo(19, 0.01));
+    expect(bounds.center.dy, closeTo(19, 0.01));
+    expect(bounds.width, closeTo(rawBounds.width, 1e-5));
+    expect(bounds.height, closeTo(rawBounds.height, 1e-5));
+    expect(bounds.width, lessThan(38));
+    expect(bounds.height, lessThan(38));
+    final corners = [
+      bounds.topLeft,
+      bounds.topRight,
+      bounds.bottomLeft,
+      bounds.bottomRight,
+    ];
+    for (final c in corners) {
+      expect((c - bounds.center).distance, lessThan(19),
+          reason: '音符外接框四角必须在 38dp 圆内，避免被圆形底座裁切');
+    }
+    expect(brandMark, contains('brandCircleNotePath'));
   });
 
   test('BrandMarkMono 与品牌单音符几何同源，所有通知图标保持单色', () {

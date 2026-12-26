@@ -2,10 +2,17 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+/// 品牌标识容器形状。
+///
+/// [square] 为默认圆角方形品牌块，[circle] 为设置项使用的正圆形变体，
+/// [note] 为透明底单音符。
+enum BrandMarkShape { square, circle, note }
+
 /// 品牌标识（Brand Mark）＝**应用图标本体**，任何尺寸都由同一段几何绘制。
 ///
 /// 2026-12-19 简约版：纯色圆角底 + 单一超大音符（参考 QQ 音乐 / SPlayer 的
-/// 大主体图标思路），去掉原先占满画面的双符干方块感。
+/// 大主体图标思路），去掉原先占满画面的双符干方块感。设置列表行等需要
+/// 圆形底座的位置显式使用 [BrandMark.circle]，其余位置保持默认 [BrandMarkShape.square]。
 /// 配色不再写死品牌紫，而是取当前 Material 3 主题的 primaryContainer /
 /// onPrimaryContainer：莫奈取色开着时跟着当前歌曲封面动态变化，关闭时回退
 /// 默认紫色主题，与应用其余控件保持一致。
@@ -15,13 +22,25 @@ import 'package:flutter/material.dart';
 /// 用 CustomPainter 而不是贴图：应用内任意 dp 都矢量清晰，也不会出现
 /// 「桌面一套、安卓一套、应用内又是另一套」的漂移。
 class BrandMark extends StatelessWidget {
-  const BrandMark({super.key, this.size = 96, this.square = true});
+  const BrandMark({
+    super.key,
+    this.size = 96,
+    bool square = true,
+    BrandMarkShape? shape,
+  }) : shape = shape ?? (square ? BrandMarkShape.square : BrandMarkShape.note);
+
+  /// 正圆形品牌标识：38dp 设置图标等圆形底座使用。
+  const BrandMark.circle({super.key, this.size = 96})
+      : shape = BrandMarkShape.circle;
 
   /// 容器边长（dp）。
   final double size;
 
-  /// true = 圆角方形品牌块（默认，跟启动器图标一致）；false = 只画音符本体（透明底）。
-  final bool square;
+  /// 形状：默认圆角方形，设置页 logo 显式使用正圆形。
+  final BrandMarkShape shape;
+
+  /// 兼容旧布尔口径：true = 圆角方形，false = 透明底单音符。
+  bool get square => shape == BrandMarkShape.square;
 
   @override
   Widget build(BuildContext context) {
@@ -31,9 +50,11 @@ class BrandMark extends StatelessWidget {
       height: size,
       child: CustomPaint(
         painter: _BrandPainter(
-          square: square,
+          shape: shape,
           background: scheme.primaryContainer,
-          foreground: square ? scheme.onPrimaryContainer : scheme.primary,
+          foreground: shape == BrandMarkShape.note
+              ? scheme.primary
+              : scheme.onPrimaryContainer,
         ),
       ),
     );
@@ -120,14 +141,24 @@ Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
   return out;
 }
 
+/// 正圆形品牌标识内使用的音符路径：按外接框中心在圆内视觉居中。
+/// 不修改 [brandNotePath] 本身的坐标，方形 BrandMark 与启动器图标几何保持原样。
+Path brandCircleNotePath(double s) {
+  final path = brandNotePath(s);
+  final bounds = path.getBounds();
+  return path.shift(
+    Offset(s / 2 - bounds.center.dx, s / 2 - bounds.center.dy),
+  );
+}
+
 class _BrandPainter extends CustomPainter {
   const _BrandPainter({
-    required this.square,
+    required this.shape,
     required this.background,
     required this.foreground,
   });
 
-  final bool square;
+  final BrandMarkShape shape;
   final Color background;
   final Color foreground;
 
@@ -136,17 +167,21 @@ class _BrandPainter extends CustomPainter {
     final s = size.shortestSide;
     final rect = Offset.zero & Size(s, s);
 
-    if (square) {
+    if (shape == BrandMarkShape.square) {
       final bg = RRect.fromRectAndRadius(rect, Radius.circular(s * 0.2265));
       canvas.drawRRect(bg, Paint()..color = background);
+    } else if (shape == BrandMarkShape.circle) {
+      canvas.drawOval(rect, Paint()..color = background);
     }
 
-    canvas.drawPath(brandNotePath(s), Paint()..color = foreground);
+    final note =
+        shape == BrandMarkShape.circle ? brandCircleNotePath(s) : brandNotePath(s);
+    canvas.drawPath(note, Paint()..color = foreground);
   }
 
   @override
   bool shouldRepaint(_BrandPainter old) =>
-      old.square != square ||
+      old.shape != shape ||
       old.background != background ||
       old.foreground != foreground;
 }

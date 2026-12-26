@@ -18,6 +18,7 @@ import '../services/update_service.dart';
 import '../utils/quality_labels.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
+import 'brand_mark.dart';
 import 'download_dir_sheet.dart';
 import 'equalizer_sheet.dart';
 import 'keyboard_shortcuts_sheet.dart';
@@ -580,8 +581,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           horizontal: 8, vertical: 9),
                       child: Row(
                         children: [
-                          // 与其它设置项共用同一 38dp 圆形图标底座，不使用 BrandMark。
-                          const SettingsIconBox(Icons.music_note_rounded),
+                          // 与其它设置图标同为 38dp 圆形底座，使用品牌圆形变体而非通用音符图标。
+                          const BrandMark.circle(size: 38),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(

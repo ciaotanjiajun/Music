@@ -87,7 +87,7 @@ void main() {
     ]);
   });
 
-  testWidgets('设置页 About 行使用 SettingsIconBox(music_note_rounded)，不含 BrandMark',
+  testWidgets('设置页 About 行使用 38dp 圆形 BrandMark，不含通用音乐图标',
       (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -119,11 +119,20 @@ void main() {
     final musicIcon = find.descendant(
       of: aboutCard,
       matching: find.byWidgetPredicate(
-        (w) => w is SettingsIconBox && w.icon == Icons.music_note_rounded,
+        (w) => w is BrandMark && w.shape == BrandMarkShape.circle,
       ),
     );
     expect(musicIcon, findsOneWidget);
+    final brand = tester.widget<BrandMark>(musicIcon);
+    expect(brand.size, 38);
+    expect(brand.shape, BrandMarkShape.circle);
+    expect(brand.square, isFalse);
     expect(tester.getSize(musicIcon), const Size(38, 38));
+    expect(find.descendant(of: aboutCard, matching: find.byType(BrandMark)),
+        findsOneWidget);
+    expect(find.byIcon(Icons.music_note_rounded), findsNothing);
+    expect(find.byIcon(Icons.music_note), findsNothing);
+    expect(find.byType(BrandMark), findsOneWidget);
     final rowIcon = find.descendant(
       of: aboutCard,
       matching: find.byType(SettingsIconBox),
@@ -132,9 +141,10 @@ void main() {
     for (final element in rowIcon.evaluate()) {
       expect((element.widget as SettingsIconBox).size, 38);
     }
-    expect(find.descendant(of: aboutCard, matching: find.byType(BrandMark)),
-        findsNothing);
-    expect(find.byType(BrandMark), findsNothing);
+    // 其他位置的 BrandMark 仍保持默认圆角方形，不随设置页变圆。
+    const defaultBrand = BrandMark();
+    expect(defaultBrand.shape, BrandMarkShape.square);
+    expect(defaultBrand.square, isTrue);
   });
 
   testWidgets('设置页点击 GitHub 仓库在 Linux 走 PlatformShell.openExternalUrl',
