@@ -17,6 +17,7 @@ class AppLayout {
     required this.desktopDensity,
     required this.desktopPlatform,
     required this.largeScreen,
+    this.size = Size.zero,
   });
 
   final AppLayoutMode mode;
@@ -28,9 +29,23 @@ class AppLayout {
   final bool desktopPlatform;
   final bool largeScreen;
 
+  /// 产生本次分类的窗口逻辑尺寸（由 [resolveAppLayout] 写入）。
+  final Size size;
+
   bool get isCompact => mode == AppLayoutMode.compact;
   bool get isRail => mode == AppLayoutMode.rail;
   bool get isSidebar => mode == AppLayoutMode.sidebar;
+
+  /// 手机横屏：非桌面平台、非平板（shortestSide < 600dp）且宽大于高。
+  bool get phoneLandscape =>
+      !desktopPlatform && !largeScreen && size.width > size.height;
+
+  /// 播放页 PC/平板宽屏双栏：桌面平台或平板，并且宽度 >= 840dp。
+  bool get playerWide =>
+      (desktopPlatform || largeScreen) && size.width >= kLayoutSidebarMinWidth;
+
+  /// 兼容语义化读取：播放页宽屏双栏分类。
+  bool get wide => playerWide;
 }
 
 const double kLayoutRailMinWidth = 600;
@@ -75,6 +90,7 @@ AppLayout resolveAppLayout(Size size, {TargetPlatform? platform}) {
     desktopDensity: desktopDensity,
     desktopPlatform: desktopPlatform,
     largeScreen: largeScreen,
+    size: size,
   );
 }
 
@@ -174,6 +190,74 @@ class AppDensity {
   static AppDensity of(BuildContext context) =>
       appLayoutOf(context).desktopDensity ? desktop : mobile;
 }
+
+/// 播放页统一布局结果：由 [resolveAppLayout] / [appLayoutOf] 派生，
+/// AppBar、主体（PC 双栏 / 手机横屏 / 竖屏）、底部控制、最大宽度、padding
+/// 以及红心/添加/音量/评论入口全部读取同一份结果，不在页面内再写宽度阈值。
+@immutable
+class PlayerLayout {
+  const PlayerLayout({
+    required this.appLayout,
+    required this.wide,
+    required this.phoneLandscape,
+    required this.landscapeCompact,
+    required this.compact,
+    required this.portrait,
+  });
+
+  factory PlayerLayout.fromAppLayout(AppLayout appLayout) {
+    final wide = appLayout.playerWide;
+    final phoneLandscape = appLayout.phoneLandscape;
+    // 手机横屏强制走横向紧凑布局；桌面/平板窄窗口横屏也复用横向紧凑布局，
+    // 避免矮窗口误走竖版导致封面被挤没。
+    final landscapeCompact = phoneLandscape ||
+        (!wide && appLayout.size.width > appLayout.size.height);
+    final compact = !wide;
+    final portrait = compact && !landscapeCompact;
+    return PlayerLayout(
+      appLayout: appLayout,
+      wide: wide,
+      phoneLandscape: phoneLandscape,
+      landscapeCompact: landscapeCompact,
+      compact: compact,
+      portrait: portrait,
+    );
+  }
+
+  final AppLayout appLayout;
+
+  /// 桌面平台或平板且宽度 >= 840dp：继续使用现有 PC 宽屏双栏。
+  final bool wide;
+
+  /// 手机横屏：非桌面、非平板（shortestSide < 600dp）且宽大于高。
+  final bool phoneLandscape;
+
+  /// 横向紧凑布局（手机横屏，及窄窗口横屏）。
+  final bool landscapeCompact;
+
+  /// 紧凑布局（非 [wide]）。
+  final bool compact;
+
+  /// 竖屏紧凑页面（手机竖屏、平板竖屏）。
+  final bool portrait;
+
+  double maxContentWidth(AppDensity density) =>
+      wide ? density.maxDetailWidth : 880;
+
+  double horizontalPadding(AppDensity density) =>
+      landscapeCompact ? 12 : (wide ? density.pageGutter : 20);
+
+  double bottomPadding(AppDensity density) =>
+      compact ? 10 : (density.isDesktop ? 20 : 28);
+}
+
+/// 当前 BuildContext 的播放页统一布局结果（内部复用 [appLayoutOf]）。
+PlayerLayout playerLayoutOf(BuildContext context) =>
+    PlayerLayout.fromAppLayout(appLayoutOf(context));
+
+/// 按窗口尺寸与平台解析播放页布局（便于单元测试与无上下文场景）。
+PlayerLayout resolvePlayerLayout(Size size, {TargetPlatform? platform}) =>
+    PlayerLayout.fromAppLayout(resolveAppLayout(size, platform: platform));
 
 /// 页面内容宽度类别：阅读/设置保持窄栏，列表/网格放宽，详情页取中间值。
 enum AdaptivePageKind { reading, list, detail }
@@ -279,7 +363,8 @@ Future<T?> showAdaptiveSheet<T>({
       final scheme = theme.colorScheme;
       final media = MediaQuery.of(dialogContext);
       final maxWidth = (desktopMaxWidth ?? 440).clamp(360.0, 520.0).toDouble();
-      final maxHeight = (media.size.height * 0.85).clamp(240.0, 900.0).toDouble();
+      final maxHeight =
+          (media.size.height * 0.85).clamp(240.0, 900.0).toDouble();
       Widget content = Builder(builder: builder);
       if (desktopScrollable) {
         content = SingleChildScrollView(
