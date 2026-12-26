@@ -11,13 +11,13 @@
 /// `.github\workflows\build-windows.yml` 里 rcedit / zip 的版本串。
 class AppVersion {
   /// 发布通道：`release` 正式版 / `debug` debug 版
-  static const String channel = 'debug';
+  static const String channel = 'release';
 
   /// 版本日期：`YYYY.MM.DD`
-  static const String date = '2026.12.26';
+  static const String date = '2026.12.27';
 
   /// 当天版本序号（仅 debug 版生效）：`.1` = 当天第 1 版，`.2` = 当天第 2 版…
-  static const int pre = 6;
+  static const int pre = 0;
 
   /// 是否 debug 版
   static const bool isDebug = channel == 'debug';
