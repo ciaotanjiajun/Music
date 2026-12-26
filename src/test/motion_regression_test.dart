@@ -277,59 +277,75 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('完整歌词切换：目标页当帧挂载、300ms 中间帧淡入上移，播控与底部区域不动', (tester) async {
+  testWidgets('完整歌词切换：同帧直接替换、首帧定位当前行且无透明度位移，播控位置不变', (tester) async {
     final h = _PlayerHarness();
     addTearDown(h.dispose);
     await _pumpLyricsPlayer(tester, h);
+    h.player.debugEmitPosition(const Duration(seconds: 55));
+    await tester.pump();
 
     final nextBefore = tester.getCenter(find.byTooltip('下一首'));
+    final prevBefore = tester.getCenter(find.byTooltip('上一首'));
+    final playBefore = tester.getCenter(find.byIcon(Icons.play_arrow_rounded));
+    final sliderBefore = tester.getRect(find.byType(Slider).first);
+
     await tester.tapAt(const Offset(20, 260));
     await tester.pump();
-    // 目标歌词页当帧挂载（不等动画结束）。
-    expect(find.byKey(const ValueKey('full-lyrics-list')), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 150));
-    final opacityFinder = find
-        .ancestor(
-          of: find.byKey(const ValueKey('full-lyrics-list')),
-          matching: find.byType(Opacity),
-        )
-        .first;
-    final midOpacity = tester.widget<Opacity>(opacityFinder).opacity;
-    expect(midOpacity, greaterThan(0.0));
-    expect(midOpacity, lessThan(1.0));
-    final transformFinder = find
-        .ancestor(
-          of: find.byKey(const ValueKey('full-lyrics-list')),
-          matching: find.byType(Transform),
-        )
-        .first;
-    final midDy = tester
-        .widget<Transform>(transformFinder)
-        .transform
-        .getTranslation()
-        .y;
-    expect(midDy, greaterThan(0.0));
-    expect(midDy, lessThanOrEqualTo(24.01));
-    expect(tester.getCenter(find.byTooltip('下一首')).dy,
-        closeTo(nextBefore.dy, 0.01));
+    final list = find.byKey(const ValueKey('full-lyrics-list'));
+    expect(list, findsOneWidget);
+    expect(find.byTooltip('返回播放页').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('返回').hitTestable(), findsNothing);
+    expect(tester.getCenter(find.byTooltip('下一首')), nextBefore);
+    expect(tester.getCenter(find.byTooltip('上一首')), prevBefore);
+    expect(tester.getCenter(find.byIcon(Icons.play_arrow_rounded)), playBefore);
+    expect(tester.getRect(find.byType(Slider).first), sliderBefore);
     expect(find.byType(Scaffold), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 180));
-    final endOpacity = tester.widget<Opacity>(opacityFinder).opacity;
-    expect(endOpacity, closeTo(1.0, 0.01));
-    final endDy = tester.widget<Transform>(transformFinder).transform.getTranslation().y;
-    expect(endDy, closeTo(0.0, 0.01));
+    // 首帧已经以最终状态显示，不存在中间透明度或位移。
+    final firstFrameRect = tester.getRect(list);
+    final partialOpacityAncestors = tester
+        .widgetList<Opacity>(
+          find.ancestor(of: list, matching: find.byType(Opacity)),
+        )
+        .where((o) => o.opacity < 1.0);
+    expect(partialOpacityAncestors, isEmpty);
+    final translatedAncestors = tester
+        .widgetList<Transform>(
+          find.ancestor(of: list, matching: find.byType(Transform)),
+        )
+        .where((t) => t.transform.getTranslation().y.abs() > 0.01);
+    expect(translatedAncestors, isEmpty);
 
-    // 退出：目标页不立刻消失，动画过半仍在淡出，结束后卸载。
+    // 首次进入直接定位当前行，不从顶部滚下来。
+    final activeLine = find.byKey(const ValueKey('lyric-active-11'));
+    expect(activeLine, findsOneWidget);
+    expect(
+      (tester.getCenter(activeLine).dy - tester.getCenter(list).dy).abs(),
+      lessThan(36.0),
+    );
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(of: list, matching: find.byType(Scrollable)).first,
+    );
+    expect(scrollable.position.pixels, greaterThan(0));
+
+    // 150ms 后仍保持首帧最终状态，没有延迟播放的转场。
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(tester.getRect(list), firstFrameRect);
+    expect(tester.getCenter(find.byTooltip('下一首')), nextBefore);
+
+    // 退出同一帧卸载歌词页并恢复播放页，底部播控位置不变。
     await tester.tap(find.byTooltip('返回播放页'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
-    final exitOpacity = tester.widget<Opacity>(opacityFinder).opacity;
-    expect(exitOpacity, greaterThan(0.0));
-    expect(exitOpacity, lessThan(1.0));
-    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('full-lyrics-list')), findsNothing);
+    expect(find.byTooltip('返回播放页'), findsNothing);
+    expect(find.byTooltip('返回').hitTestable(), findsOneWidget);
+    expect(tester.getCenter(find.byTooltip('下一首')), nextBefore);
+    expect(tester.getCenter(find.byTooltip('上一首')), prevBefore);
+    expect(tester.getCenter(find.byIcon(Icons.play_arrow_rounded)), playBefore);
+    expect(tester.getRect(find.byType(Slider).first), sliderBefore);
+    // 排空播放控制器在进度回调中创建的短时恢复位置计时器。
+    await tester.pump(const Duration(milliseconds: 600));
   });
 
   testWidgets('歌词自动滚动遇用户拖动暂停，约 2.5 秒后恢复跟随', (tester) async {

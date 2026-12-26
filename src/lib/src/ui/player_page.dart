@@ -147,12 +147,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   String? _lastSongKey;
 
   /// 手机端是否处于完整歌词视图。只替换底部播控以上的内容区，
-  /// 底部进度/播控/背景/定时胶囊保持不动；前景歌词以 300ms decelerate
-  /// 推入/淡入（约 24dp 垂直位移），退出使用加速曲线。
+  /// 底部进度/播控/背景/定时胶囊保持不动；进入与退出同帧直接替换，
+  /// 不播放任何淡入淡出、推入或位移转场。
   bool _showLyrics = false;
   bool _lyricsMounted = false;
-  late final AnimationController _lyricsAnim;
-  late final CurvedAnimation _lyricsCurve;
   bool _disableAnimations = false;
   bool _desktopLyricsDragging = false;
   int _lastDesktopLyricIndex = 0;
@@ -162,16 +160,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _posTicker = createTicker(_onPositionTick);
-    _lyricsAnim = AnimationController(
-      vsync: this,
-      duration: AppMotion.largeContent,
-      reverseDuration: AppMotion.largeContent,
-    );
-    _lyricsCurve = CurvedAnimation(
-      parent: _lyricsAnim,
-      curve: AppCurve.decelerate,
-      reverseCurve: AppCurve.accelerate,
-    );
   }
 
   void _enterLyrics() {
@@ -181,28 +169,14 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       _showLyrics = true;
       _lyricsMounted = true;
     });
-    if (_disableAnimations) {
-      _lyricsAnim.value = 1.0;
-    } else {
-      // 目标歌词页当帧挂载并直接定位当前行，动画只作用于前景推入/淡入。
-      _lyricsAnim.forward();
-    }
   }
 
   void _exitLyrics() {
     if (!_showLyrics) return;
     _hiddenPos.value = _pos.value;
-    setState(() => _showLyrics = false);
-    if (_disableAnimations) {
-      _lyricsAnim.value = 0.0;
-      setState(() => _lyricsMounted = false);
-      return;
-    }
-    _lyricsAnim.reverse().whenComplete(() {
-      if (!mounted) return;
-      if (!_showLyrics) {
-        setState(() => _lyricsMounted = false);
-      }
+    setState(() {
+      _showLyrics = false;
+      _lyricsMounted = false;
     });
   }
 
@@ -332,9 +306,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     super.didChangeDependencies();
     _bindPlayer();
     _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (_disableAnimations) {
-      _lyricsAnim.value = _showLyrics ? 1.0 : 0.0;
-    }
     // 封面兜底补全完成后刷新界面（部分接口的曲目不带封面）。
     if (!_coverBound) {
       _coverBound = true;
@@ -356,8 +327,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     _pos.dispose();
     _hiddenPos.dispose();
     _desktopLyricsResume?.cancel();
-    _lyricsCurve.dispose();
-    _lyricsAnim.dispose();
     _lyricScroll.dispose();
     super.dispose();
   }
@@ -1974,7 +1943,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     );
   }
 
-  /// 手机竖屏主页面：顶部内容（封面/信息/歌词条 ↔ 完整歌词）做连续推入切换，
+  /// 手机竖屏主页面：顶部内容（封面/信息/歌词条 ↔ 完整歌词）同帧直接替换，
   /// 底部进度与三键播控固定在同一个位置、同一份组件，切歌词时不会跳动或错位。
   Widget _buildPortraitPage(
     BuildContext context,
@@ -2058,26 +2027,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                             Positioned.fill(
                               child: IgnorePointer(
                                 ignoring: !_showLyrics,
-                                child: AnimatedBuilder(
-                                  animation: _lyricsCurve,
-                                  child: _LyricsPage(
-                                    player: player,
-                                    lyric: lyric,
-                                    onExit: _exitLyrics,
-                                    position: _pos,
-                                  ),
-                                  builder: (context, child) {
-                                    final t = _disableAnimations
-                                        ? (_showLyrics ? 1.0 : 0.0)
-                                        : _lyricsCurve.value.clamp(0.0, 1.0);
-                                    return Opacity(
-                                      opacity: t,
-                                      child: Transform.translate(
-                                        offset: Offset(0, 24 * (1 - t)),
-                                        child: child,
-                                      ),
-                                    );
-                                  },
+                                child: _LyricsPage(
+                                  player: player,
+                                  lyric: lyric,
+                                  onExit: _exitLyrics,
+                                  position: _pos,
                                 ),
                               ),
                             ),
