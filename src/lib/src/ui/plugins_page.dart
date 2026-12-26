@@ -845,15 +845,7 @@ class _PluginsPageState extends State<PluginsPage> {
               ],
             ),
           ),
-          if (e.futureVersionHint != null) ...[
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.only(left: 30, right: 8),
-              child: Text(e.futureVersionHint!,
-                  style: TextStyle(
-                      fontSize: 12, color: scheme.error, height: 1.4)),
-            ),
-          ] else if (e.lastUpdateError != null) ...[
+          if (e.lastUpdateError != null) ...[
             const SizedBox(height: 4),
             Padding(
               padding: const EdgeInsets.only(left: 30, right: 8),
@@ -986,11 +978,6 @@ class _PluginsPageState extends State<PluginsPage> {
                       fontSize: 12,
                       height: 1.4,
                       color: scheme.onSurfaceVariant)),
-              if (e.futureVersionHint != null) ...[
-                const SizedBox(height: 6),
-                Text(e.futureVersionHint!,
-                    style: TextStyle(fontSize: 12, color: scheme.error)),
-              ],
               const SizedBox(height: 8),
               Text('最近检查：${_formatCheckTime(e.lastUpdateCheckAt)}',
                   style:
