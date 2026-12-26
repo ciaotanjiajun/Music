@@ -148,17 +148,7 @@ void main() {
     await ProfileStore.instance.flush();
   });
 
-  group('未来版本与结果文案', () {
-    test('未来日期版本识别，修正后的当天版本不误判', () {
-      expect(pluginVersionHasFutureDate('2026.12.25', '2026.12.24'), isTrue);
-      expect(pluginVersionHasFutureDate('2026.12.26', '2026.12.24'), isTrue);
-      expect(pluginVersionHasFutureDate('2026.12.27', '2026.12.24'), isTrue);
-      expect(pluginVersionHasFutureDate('2026.12.24', '2026.12.24'), isFalse);
-      expect(
-          pluginVersionHasFutureDate('2026.12.24.2', '2026.12.24'), isFalse);
-      expect(pluginVersionHasFutureDate('2026.12.23.9', '2026.12.24'), isFalse);
-    });
-
+  group('插件版本与结果文案', () {
     test('自动更新结果文案：成功 / 已是最新 / 失败带具体原因', () {
       expect(PluginUpdateResult.updated('2026.12.24.3').message, '已更新到 2026.12.24.3');
       expect(PluginUpdateResult.upToDate().message, '已是最新版本');
@@ -168,7 +158,8 @@ void main() {
       expect(failed.error, 'GitHub API HTTP 403');
     });
 
-    test('已安装未来版本不自动降级，提示手动卸载重装当天修正版', () async {
+    test('插件版本由插件自身提供，日期晚于主程序版本仍可正常检查与自动更新',
+        () async {
       final today = AppVersion.date.split('.').map(int.parse).toList();
       final tomorrow =
           DateTime.utc(today[0], today[1], today[2]).add(const Duration(days: 1));
@@ -176,13 +167,20 @@ void main() {
           '${tomorrow.month.toString().padLeft(2, '0')}.'
           '${tomorrow.day.toString().padLeft(2, '0')}';
       final entry = _entry('demo', '演示插件', version: futureVersion);
-      final result = await PluginHost.instance.autoUpdatePlugin(entry);
-      expect(result.action, PluginUpdateAction.blocked);
-      expect(result.message, contains('已安装未来版本'));
-      expect(result.message, contains('请手动卸载后重装 ${AppVersion.date}.x'));
-      expect(entry.lastUpdateError, contains('${AppVersion.date}.x'));
-      expect(entry.lastUpdateCheckAt, isNotNull);
-      expect(entry.availableUpdate, isNull);
+      final client = MockClient((req) async => http.Response(
+            '/* @id demo\n @name Demo\n @version $futureVersion */\n'
+            'module.exports = { dispatch() {} };',
+            200,
+          ));
+      final result = await http.runWithClient(
+        () => PluginHost.instance.autoUpdatePlugin(entry),
+        () => client,
+      );
+      expect(result.action, PluginUpdateAction.upToDate,
+          reason: '${result.message} | ${entry.lastUpdateError}');
+      expect(result.message, '已是最新版本');
+      expect(entry.lastUpdateError, isNull);
+      expect(entry.lastUpdateResult, '已是最新版本');
     });
 
     test('测试版渠道检查失败时记录原因，不静默回退旧稳定版地址', () async {
