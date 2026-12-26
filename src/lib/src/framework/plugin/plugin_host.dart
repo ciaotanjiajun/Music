@@ -48,14 +48,6 @@ class PluginEntry {
   String? lastUpdateError;
   String? lastUpdateResult;
 
-  /// 已安装版本号的日期是否晚于当前版本日期（历史错误未来版本，不能自动降级）。
-  bool get isFutureVersion =>
-      pluginVersionHasFutureDate(manifest.version, AppVersion.date);
-
-  /// 未来版本提示文案；不是未来版本返回 null。
-  String? get futureVersionHint =>
-      isFutureVersion ? '已安装未来版本 | 请手动卸载后重装 ${AppVersion.date}.x' : null;
-
   String get id => manifest.id;
 
   bool get enabled =>
@@ -446,10 +438,14 @@ class PluginHost {
         }
         final old = previous[manifest.id];
         final PluginEntry entry;
+        // 启动中（ready 之前）的条目也必须复用：此时进程已经创建、start 仍在
+        // await，若扫描重建条目会把正在启动的旧条目从宿主表里挤掉，新条目停在
+        // discovered，界面上就表现为插件偶发「掉运行」。
         if (old != null &&
             old.process != null &&
-            old.state == PluginState.ready &&
-            old.manifest.version == manifest.version) {
+            old.manifest.version == manifest.version &&
+            (old.state == PluginState.ready ||
+                old.state == PluginState.starting)) {
           entry = old;
         } else {
           entry = PluginEntry(manifest.copyWith(dir: sub));
@@ -1035,7 +1031,7 @@ class PluginHost {
   /// - JS 插件：拉取 `updateUrl` 返回的脚本，按 `@version` 比较；
   /// - 历史 exe 插件：按 GitHub Release tag 筛选。
   ///
-  /// 返回远端最新版本；没有更新、未来版本或检查失败返回 null。
+  /// 返回远端最新版本；没有更新或检查失败返回 null。
   /// 是否失败记在 [PluginEntry.updateCheckFailed] 上供批量检查汇总区分，
   /// 具体失败原因记在 [PluginEntry.lastUpdateError] 供卡片提示与详情查看。
   /// 测试版渠道官方插件检查失败时不会静默回退到旧稳定版地址。
@@ -1044,17 +1040,6 @@ class PluginHost {
     entry.updateCheckFailed = false;
     entry.lastUpdateError = null;
     entry.lastUpdateResult = null;
-
-    final futureHint = entry.futureVersionHint;
-    if (futureHint != null) {
-      entry.availableUpdate = null;
-      entry.availableScript = null;
-      entry.availableRelease = null;
-      entry.lastUpdateError = futureHint;
-      _log('跳过更新检查 ${m.id}: $futureHint');
-      _emit();
-      return null;
-    }
 
     if (!m.canUpdate) {
       _emit();
@@ -1153,7 +1138,6 @@ class PluginHost {
 
   /// 自动更新单个插件：立即按当前更新渠道检查、下载并安装。
   ///
-  /// 已安装未来日期版本不自动降级，返回提示让用户手动卸载重装；
   /// 检查失败、下载失败或校验失败都会记录最近失败原因，不抛出到调用方。
   Future<PluginUpdateResult> autoUpdatePlugin(PluginEntry entry) async {
     final runner = _debugAutoUpdateRunner;
@@ -1172,14 +1156,6 @@ class PluginHost {
     }
 
     entry.lastUpdateCheckAt = _autoSyncNow();
-    final futureHint = entry.futureVersionHint;
-    if (futureHint != null) {
-      entry.lastUpdateError = futureHint;
-      entry.lastUpdateResult = null;
-      _log('跳过自动更新 ${entry.id}: $futureHint');
-      _emit();
-      return PluginUpdateResult.blocked(futureHint);
-    }
     if (!entry.manifest.canUpdate) {
       const msg = '该插件没有在线更新地址';
       entry.lastUpdateError = msg;
