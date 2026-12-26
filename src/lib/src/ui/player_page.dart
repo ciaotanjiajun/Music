@@ -460,13 +460,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final songSource = _sourceForSong(song);
     final coverUrl = _coverOf(song);
     final density = AppDensity.of(context);
-    final mqSize = MediaQuery.sizeOf(context);
-    final wide = mqSize.width >= 840;
-    // 手机横屏（宽 > 高 且未到 PC 双栏阈值）：左封面 + 右信息/歌词/紧凑控制。
-    final landscapeCompact = !wide && mqSize.width > mqSize.height;
-    final compact = !wide;
-    final portrait = compact && !landscapeCompact;
-    final lyricsActive = _showLyrics && portrait;
+    // 播放页布局统一由 adaptive.dart 的 resolveAppLayout / appLayoutOf 派生：
+    // 手机横屏、平板竖屏、桌面宽屏等全部使用同一份分类，不在页面内裸写宽度阈值。
+    final layout = PlayerLayout.fromAppLayout(appLayoutOf(context));
+    final lyricsActive = _showLyrics && layout.portrait;
     // 完整歌词页盖住播放页时，底层控件改听冻结通知器，不再跟着 60Hz 重建。
     final playerPos = lyricsActive ? _hiddenPos : _pos;
     // 播放页始终使用深色氛围底：由莫奈主色与深色基底调和出同色系蓝调渐变，
@@ -524,7 +521,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                     ),
                   ),
                 ),
-                if (portrait)
+                if (layout.portrait)
                   _buildPortraitPage(
                     context,
                     player,
@@ -533,12 +530,16 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                     scheme,
                     settings,
                     lines,
+                    layout: layout,
                     coverRound: coverRound,
                     coverSpin: coverSpin,
                     isVip: isVip,
                   ),
-                if (!portrait)
-                  Stack(
+                if (!layout.portrait)
+                  KeyedSubtree(
+                    key: ValueKey(
+                        'player-layout-${layout.phoneLandscape ? 'phone-landscape' : (layout.wide ? 'wide' : 'compact-landscape')}'),
+                    child: Stack(
                     fit: StackFit.expand,
                     children: [
                       SafeArea(
@@ -546,12 +547,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                           child: ConstrainedBox(
                             // PC 横版给足宽度（封面+歌词），窄屏限宽保证可读；与 AppBar 红心同一判定基准。
                             constraints: BoxConstraints(
-                                maxWidth: wide ? density.maxDetailWidth : 880),
+                                maxWidth: layout.maxContentWidth(density)),
                             child: Padding(
                               padding: EdgeInsets.symmetric(
-                                  horizontal: landscapeCompact
-                                      ? 12
-                                      : (wide ? density.pageGutter : 20)),
+                                  horizontal:
+                                      layout.horizontalPadding(density)),
                               child: Column(
                                 children: [
                                   _buildPlayerAppBar(
@@ -559,16 +559,17 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                     player,
                                     song,
                                     scheme,
-                                    wide: wide,
-                                    compact: compact,
+                                    layout: layout,
                                   ),
                                   // 主体：宽屏=PC 横版（左封面+右歌词），窄屏=手机竖版（封面+信息）。
                                   Expanded(
                                     child: LayoutBuilder(
                                       builder: (context, constraints) {
-                                        // 判定基准与 AppBar 红心一致（窗口宽度），避免“PC 却套移动版”。
-                                        if (wide) {
+                                        // 统一使用同一份 PlayerLayout 分类，避免“PC 却套移动版”。
+                                        if (layout.wide) {
                                           return Row(
+                                            key: const ValueKey(
+                                                'player-wide-body'),
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
@@ -1160,7 +1161,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                               },
                                               child: child,
                                             );
-                                        if (landscapeCompact) {
+                                        if (layout.landscapeCompact) {
                                           return _mobileLandscapeBody(
                                               player,
                                               lyric,
@@ -1186,15 +1187,14 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                     ),
                                   ),
                                   // 底部：控制区 + 进度条（手机竖屏 / PC 共用；手机横屏把控制放进右栏）。
-                                  if (!landscapeCompact) ...[
+                                  if (!layout.landscapeCompact) ...[
                                     ValueListenableBuilder<Duration>(
                                       valueListenable: playerPos,
                                       builder: (context, pos, _) {
                                         final total = player.player.duration ??
                                             song.duration;
-                                        final bottom = compact
-        ? 10.0
-        : (density.isDesktop ? 20.0 : 28.0);
+                                        final bottom =
+                                            layout.bottomPadding(density);
                                         const side = 0.0;
                                         return Center(
                                           child: ConstrainedBox(
@@ -1203,12 +1203,12 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                             child: Padding(
                                               padding: EdgeInsets.fromLTRB(
                                                   side,
-                                                  compact ? 2 : 12,
+                                                  layout.compact ? 2 : 12,
                                                   side,
                                                   bottom),
                                               child: Column(
                                                 children: [
-                                                  if (compact) ...[
+                                                  if (layout.compact) ...[
                                                     // 参考网易云播放页：细进度条与时间在上，
                                                     // 极简三键播控在下；音质选择移入工具行。
                                                     _progressRow(player, pos,
@@ -1310,7 +1310,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                       // 紧贴 AppBar 下方居中显示，激活/取消定时既不抬高控件也不遮挡播放键。
                       Positioned(
                         top: MediaQuery.paddingOf(context).top +
-                            (compact ? 44 : kToolbarHeight) +
+                            (layout.compact ? 44 : kToolbarHeight) +
                             6,
                         left: 16,
                         right: 16,
@@ -1354,6 +1354,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                         ),
                       ),
                     ],
+                  ),
                   ),
               ],
             ),
@@ -1858,10 +1859,12 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     PlayerController player,
     Song song,
     ColorScheme scheme, {
-    required bool wide,
-    required bool compact,
+    required PlayerLayout layout,
   }) {
+    final wide = layout.wide;
+    final compact = layout.compact;
     return AppBar(
+      key: ValueKey(wide ? 'player-wide-appbar' : 'player-compact-appbar'),
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
@@ -1981,10 +1984,12 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     ColorScheme scheme,
     AppSettings settings,
     List<LyricLine> lines, {
+    required PlayerLayout layout,
     required bool coverRound,
     required bool coverSpin,
     required bool isVip,
   }) {
+    final density = AppDensity.of(context);
     final playerPos = (_showLyrics ? _hiddenPos : _pos);
     final playerTop = Column(
       children: [
@@ -1993,8 +1998,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
           player,
           song,
           scheme,
-          wide: false,
-          compact: true,
+          layout: layout,
         ),
         Expanded(
           child: LayoutBuilder(
@@ -2023,11 +2027,14 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       ],
     );
     return SafeArea(
+      key: const ValueKey('player-layout-portrait'),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 880),
+          constraints:
+              BoxConstraints(maxWidth: layout.maxContentWidth(density)),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: EdgeInsets.symmetric(
+                horizontal: layout.horizontalPadding(density)),
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -2186,6 +2193,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     if (song == null) return const SizedBox.shrink();
     final coverUrl = _coverOf(song);
     return LayoutBuilder(
+      key: const ValueKey('player-mobile-body'),
       builder: (context, constraints) {
         final availH =
             constraints.maxHeight.isFinite ? constraints.maxHeight : 800.0;
@@ -2438,7 +2446,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     );
   }
 
-  /// 手机横屏专用布局：左封面 + 右歌名/歌词/进度/紧凑控制，避免竖版控件在矮屏溢出。
+  /// 手机横屏专用布局：左封面 + 右歌名/歌手/当前歌词条/进度/紧凑播控。
+  /// 封面按可用高度等比缩放且保底可见，右栏在极矮窗口可滚动兜底，避免溢出。
   Widget _mobileLandscapeBody(
       PlayerController player,
       LyricController lyric,
@@ -2453,55 +2462,143 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     if (song == null) return const SizedBox.shrink();
     final coverUrl = _coverOf(song);
     return LayoutBuilder(
+      key: const ValueKey('player-phone-landscape-body'),
       builder: (context, constraints) {
         final maxH =
             constraints.maxHeight.isFinite ? constraints.maxHeight : 280.0;
-        final coverW = (constraints.maxWidth * 0.34).clamp(120.0, 320.0);
-        final cover = (maxH - 8).clamp(110.0, coverW).toDouble();
+        final maxW =
+            constraints.maxWidth.isFinite ? constraints.maxWidth : 720.0;
+        final short = maxH < 260;
+        final gap = short ? 12.0 : 20.0;
+        // 封面约占可用宽度 34%，但不能超过可用高度（矮屏下至少保留可读尺寸）。
+        final coverW = (maxW * 0.34).clamp(96.0, 300.0).toDouble();
+        final maxCoverH = math.max(48.0, maxH - 8.0);
+        final cover =
+            math.min(coverW, maxCoverH).clamp(48.0, 300.0).toDouble();
+        final showInlineActions = song.filePath == null;
         return Row(
           children: [
             Center(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: _mobileCover(coverUrl, cover, coverRound, coverSpin,
-                    player.playing, scheme),
+                child: SizedBox(
+                  key: const ValueKey('player-phone-landscape-cover'),
+                  width: cover,
+                  height: cover,
+                  child: _mobileCover(coverUrl, cover, coverRound, coverSpin,
+                      player.playing, scheme),
+                ),
               ),
             ),
-            const SizedBox(width: 20),
+            SizedBox(width: gap),
             Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(song.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurface)),
-                  const SizedBox(height: 2),
-                  SongArtistsText(
-                    song,
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w400,
-                        color: scheme.onSurface.withValues(alpha: 0.72)),
-                  ),
-                  const SizedBox(height: 6),
-                  _mobileLyricStrip(player, lyric, lines, scheme, position),
-                  const SizedBox(height: 6),
-                  ValueListenableBuilder<Duration>(
-                    valueListenable: position,
-                    builder: (context, pos, _) {
-                      final total = player.player.duration ?? song.duration;
-                      return _progressRow(player, pos, total, scheme,
-                          compact: true);
-                    },
-                  ),
-                  const SizedBox(height: 2),
-                  _transportRow(player, scheme, compact: true),
-                ],
+              child: LayoutBuilder(
+                builder: (context, rightBox) {
+                  final tightH = rightBox.maxHeight < 230;
+                  return Center(
+                    child: SingleChildScrollView(
+                      physics: const ClampingScrollPhysics(),
+                      child: SizedBox(
+                        width: rightBox.maxWidth,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        song.name,
+                                        key: const ValueKey(
+                                            'player-phone-landscape-title'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.onSurface),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      SongArtistsText(
+                                        song,
+                                        style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w400,
+                                            color: scheme.onSurface
+                                                .withValues(alpha: 0.72)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (showInlineActions) ...[
+                                  if (_canLike(song))
+                                    LikeButton(
+                                        songId: song.id,
+                                        sourceId: song.sourceId,
+                                        size: 22),
+                                  _plainControl(
+                                    icon: Icons.chat_bubble_outline_rounded,
+                                    tooltip: '评论',
+                                    color: scheme.onSurfaceVariant,
+                                    size: 20,
+                                    touch: 36,
+                                    onTap: () => CommentsSheet.show(
+                                        context, song.id, song.name,
+                                        source: _sourceForSong(song),
+                                        sourceId: song.sourceId),
+                                  ),
+                                  if (_canManagePlaylist(song))
+                                    _plainControl(
+                                      icon: Icons.playlist_add_rounded,
+                                      tooltip: '添加到歌单',
+                                      color: scheme.onSurfaceVariant,
+                                      size: 21,
+                                      touch: 36,
+                                      onTap: () => showAddToPlaylist(
+                                          context, song,
+                                          source: _sourceForSong(song)),
+                                    ),
+                                ],
+                              ],
+                            ),
+                            SizedBox(height: tightH ? 2 : 6),
+                            KeyedSubtree(
+                              key: const ValueKey(
+                                  'player-phone-landscape-lyric-strip'),
+                              child: _mobileLyricStrip(
+                                  player, lyric, lines, scheme, position),
+                            ),
+                            SizedBox(height: tightH ? 2 : 6),
+                            ValueListenableBuilder<Duration>(
+                              key: const ValueKey(
+                                  'player-phone-landscape-progress'),
+                              valueListenable: position,
+                              builder: (context, pos, _) {
+                                final total =
+                                    player.player.duration ?? song.duration;
+                                return _progressRow(player, pos, total, scheme,
+                                    compact: true);
+                              },
+                            ),
+                            SizedBox(height: tightH ? 0 : 2),
+                            KeyedSubtree(
+                              key: const ValueKey(
+                                  'player-phone-landscape-controls'),
+                              child:
+                                  _transportRow(player, scheme, compact: true),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ],
