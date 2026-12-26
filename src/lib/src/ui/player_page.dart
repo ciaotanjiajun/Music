@@ -50,8 +50,9 @@ import 'song_tags.dart';
 import 'home_page.dart' show formatDuration;
 import 'settings_subpages.dart';
 import 'sleep_timer_sheet.dart';
-import 'theme.dart' show AppCurve;
+import 'theme.dart' show AppCurve, AppMotion;
 import 'tick.dart';
+import 'adaptive.dart';
 import 'touch_feedback.dart';
 
 /// 打开当前歌曲的专辑页：本地歌曲进本地专辑页，在线歌曲按 albumId 进在线专辑页。
@@ -140,32 +141,69 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   PlayerController? _boundPlayer;
   StreamSubscription<Duration>? _rawPosSub;
   StreamSubscription<Duration>? _seekSub;
-  final Stopwatch _posClock = Stopwatch();
   final LyricPlaybackPosition _playbackPos = LyricPlaybackPosition();
   bool _wasPlaying = false;
   ProcessingState? _lastProcessingState;
   String? _lastSongKey;
 
-  /// 手机端是否处于完整歌词视图。只直接替换底部播控以上的内容区，
-  /// 底部进度/播控保持原位不动；不做整页推入/淡入动画，避免切换时“跳一下”。
+  /// 手机端是否处于完整歌词视图。只替换底部播控以上的内容区，
+  /// 底部进度/播控/背景/定时胶囊保持不动；前景歌词以 300ms decelerate
+  /// 推入/淡入（约 24dp 垂直位移），退出使用加速曲线。
   bool _showLyrics = false;
+  bool _lyricsMounted = false;
+  late final AnimationController _lyricsAnim;
+  late final CurvedAnimation _lyricsCurve;
+  bool _disableAnimations = false;
+  bool _desktopLyricsDragging = false;
+  int _lastDesktopLyricIndex = 0;
+  Timer? _desktopLyricsResume;
 
   @override
   void initState() {
     super.initState();
     _posTicker = createTicker(_onPositionTick);
+    _lyricsAnim = AnimationController(
+      vsync: this,
+      duration: AppMotion.largeContent,
+      reverseDuration: AppMotion.largeContent,
+    );
+    _lyricsCurve = CurvedAnimation(
+      parent: _lyricsAnim,
+      curve: AppCurve.decelerate,
+      reverseCurve: AppCurve.accelerate,
+    );
   }
 
   void _enterLyrics() {
     if (_showLyrics) return;
     _hiddenPos.value = _pos.value;
-    setState(() => _showLyrics = true);
+    setState(() {
+      _showLyrics = true;
+      _lyricsMounted = true;
+    });
+    if (_disableAnimations) {
+      _lyricsAnim.value = 1.0;
+    } else {
+      // 目标歌词页当帧挂载并直接定位当前行，动画只作用于前景推入/淡入。
+      _lyricsAnim.forward();
+    }
   }
 
   void _exitLyrics() {
     if (!_showLyrics) return;
     _hiddenPos.value = _pos.value;
     setState(() => _showLyrics = false);
+    if (_disableAnimations) {
+      _lyricsAnim.value = 0.0;
+      setState(() => _lyricsMounted = false);
+      return;
+    }
+    _lyricsAnim.reverse().whenComplete(() {
+      if (!mounted) return;
+      if (!_showLyrics) {
+        setState(() => _lyricsMounted = false);
+      }
+    });
   }
 
   void _bindPlayer() {
@@ -198,9 +236,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     // seek 后旧锚点立即作废，等新的真实 position 回调重新锚定，期间不按墙钟外推。
     _playbackPos.onSeek(target);
     _posTicker?.stop();
-    _posClock
-      ..stop()
-      ..reset();
     _pos.value = _playbackPos.lastRaw;
   }
 
@@ -209,15 +244,12 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     _pos.value = _playbackPos.lastRaw;
     final player = _boundPlayer;
     if (player != null && _canExtrapolate(player)) {
-      _posClock
-        ..reset()
-        ..start();
-      _ensurePosTicker();
+      // 每次真实位置都作为新锚点，重新起算补间时钟（ticker 使用帧时间，
+      // 避免墙钟在卡顿/测试环境下导致进度无谓越跑）。
+      _posTicker?.stop();
+      _posTicker?.start();
     } else {
       _posTicker?.stop();
-      _posClock
-        ..stop()
-        ..reset();
     }
   }
 
@@ -228,9 +260,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     if (key != _lastSongKey) {
       _lastSongKey = key;
       _playbackPos.reset();
-      _posClock
-        ..stop()
-        ..reset();
+      _posTicker?.stop();
       _pos.value = Duration.zero;
     }
     final wasPlaying = _wasPlaying;
@@ -251,9 +281,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         state: proc,
       );
       _posTicker?.stop();
-      _posClock
-        ..stop()
-        ..reset();
       if (_pos.value != _playbackPos.lastRaw) {
         _pos.value = _playbackPos.lastRaw;
       }
@@ -269,15 +296,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     if (!active) {
       // 起播、暂停恢复或缓冲恢复：旧锚点作废，等真实回调重新锚定后再外推。
       _posTicker?.stop();
-      _posClock
-        ..stop()
-        ..reset();
       if (_pos.value != _playbackPos.lastRaw) {
         _pos.value = _playbackPos.lastRaw;
       }
       return;
     }
-    if (!_posClock.isRunning) _posClock.start();
     _ensurePosTicker();
   }
 
@@ -286,7 +309,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     if (ticker != null && !ticker.isActive) ticker.start();
   }
 
-  void _onPositionTick(Duration _) {
+  void _onPositionTick(Duration elapsed) {
     final player = _boundPlayer;
     if (player == null ||
         !_canExtrapolate(player) ||
@@ -295,7 +318,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       return;
     }
     final estimate = _playbackPos.estimate(
-      elapsed: _posClock.elapsed,
+      elapsed: elapsed,
       rate: player.playbackSpeed,
       duration: player.player.duration,
     );
@@ -308,6 +331,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _bindPlayer();
+    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (_disableAnimations) {
+      _lyricsAnim.value = _showLyrics ? 1.0 : 0.0;
+    }
     // 封面兜底补全完成后刷新界面（部分接口的曲目不带封面）。
     if (!_coverBound) {
       _coverBound = true;
@@ -328,22 +355,50 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     _posTicker?.dispose();
     _pos.dispose();
     _hiddenPos.dispose();
+    _desktopLyricsResume?.cancel();
+    _lyricsCurve.dispose();
+    _lyricsAnim.dispose();
     _lyricScroll.dispose();
     super.dispose();
   }
 
-  /// 歌词自动滚动到当前行（平滑居中）。
-  void _autoScroll(int idx) {
-    if (!_lyricScroll.hasClients || idx < 0 || idx == _lastLyricIdx) return;
+  /// 桌面宽屏歌词自动滚动到当前行（与手机完整歌词统一 320ms decelerate）。
+  /// 用户手动拖动时暂停自动居中，停止拖动约 2.5 秒后恢复跟随。
+  void _autoScroll(int idx, {bool force = false}) {
+    if (_desktopLyricsDragging && !force) return;
+    if (!_lyricScroll.hasClients || idx < 0) return;
+    if (idx == _lastLyricIdx && !force) return;
     _lastLyricIdx = idx;
     final viewport = _lyricScroll.position.viewportDimension;
     final target = (idx * _lyricExtent - viewport / 2 + _lyricExtent / 2)
         .clamp(0.0, _lyricScroll.position.maxScrollExtent);
+    if (_disableAnimations) {
+      _lyricScroll.jumpTo(target);
+      return;
+    }
     _lyricScroll.animateTo(
       target,
-      duration: const Duration(milliseconds: 480),
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.lyrics,
+      curve: AppCurve.decelerate,
     );
+  }
+
+  bool _onDesktopLyricScroll(ScrollNotification n) {
+    if (n is ScrollStartNotification && n.dragDetails != null) {
+      _desktopLyricsDragging = true;
+      _desktopLyricsResume?.cancel();
+      _desktopLyricsResume = null;
+    } else if (n is ScrollEndNotification && _desktopLyricsDragging) {
+      _desktopLyricsResume?.cancel();
+      _desktopLyricsResume = Timer(const Duration(milliseconds: 2500), () {
+        if (!mounted) return;
+        _desktopLyricsDragging = false;
+        _desktopLyricsResume = null;
+        _lastLyricIdx = -1;
+        _autoScroll(_lastDesktopLyricIndex, force: true);
+      });
+    }
+    return false;
   }
 
   @override
@@ -404,6 +459,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final lines = lyric.lines;
     final songSource = _sourceForSong(song);
     final coverUrl = _coverOf(song);
+    final density = AppDensity.of(context);
     final mqSize = MediaQuery.sizeOf(context);
     final wide = mqSize.width >= 840;
     // 手机横屏（宽 > 高 且未到 PC 双栏阈值）：左封面 + 右信息/歌词/紧凑控制。
@@ -489,12 +545,13 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                         child: Center(
                           child: ConstrainedBox(
                             // PC 横版给足宽度（封面+歌词），窄屏限宽保证可读；与 AppBar 红心同一判定基准。
-                            constraints:
-                                BoxConstraints(maxWidth: wide ? 1200 : 880),
+                            constraints: BoxConstraints(
+                                maxWidth: wide ? density.maxDetailWidth : 880),
                             child: Padding(
                               padding: EdgeInsets.symmetric(
-                                  horizontal:
-                                      landscapeCompact ? 12 : (wide ? 24 : 20)),
+                                  horizontal: landscapeCompact
+                                      ? 12
+                                      : (wide ? density.pageGutter : 20)),
                               child: Column(
                                 children: [
                                   _buildPlayerAppBar(
@@ -584,8 +641,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                               28),
                                                                       child: sourceImage(
                                                                           coverUrl,
-                                                                          gaplessPlayback:
-                                                                              false,
                                                                           width:
                                                                               300,
                                                                           height:
@@ -907,16 +962,21 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                         lines,
                                                                         i,
                                                                         eff);
+                                                            _lastDesktopLyricIndex = i;
                                                             WidgetsBinding
                                                                 .instance
                                                                 .addPostFrameCallback(
                                                                     (_) =>
                                                                         _autoScroll(
                                                                             i));
-                                                            return ListView
-                                                                .builder(
-                                                              controller:
-                                                                  _lyricScroll,
+                                                            return NotificationListener<
+                                                                ScrollNotification>(
+                                                              onNotification:
+                                                                  _onDesktopLyricScroll,
+                                                              child: ListView
+                                                                  .builder(
+                                                                controller:
+                                                                    _lyricScroll,
                                                               physics:
                                                                   const BouncingScrollPhysics(),
                                                               padding:
@@ -947,19 +1007,37 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                             .showRomaji &&
                                                                         line.romaji
                                                                             .isNotEmpty;
-                                                                final subSize =
+                                                                final subSizeIdle =
                                                                     lyricTranslationFontSize(
                                                                         lyricSize,
                                                                         active:
-                                                                            active);
-                                                                final subColor = active
-                                                                    ? scheme
-                                                                        .onSurface
-                                                                    : scheme
-                                                                        .onSurfaceVariant;
+                                                                            false);
+                                                                final subSizeActive =
+                                                                    lyricTranslationFontSize(
+                                                                        lyricSize,
+                                                                        active:
+                                                                            true);
+                                                                final subStyleIdle =
+                                                                    TextStyle(
+                                                                  fontSize:
+                                                                      subSizeIdle,
+                                                                  height: 1.2,
+                                                                  color: scheme
+                                                                      .onSurfaceVariant,
+                                                                );
+                                                                final subStyleActive =
+                                                                    TextStyle(
+                                                                  fontSize:
+                                                                      subSizeActive,
+                                                                  height: 1.2,
+                                                                  color: scheme
+                                                                      .onSurface,
+                                                                );
                                                                 final targetSigma =
                                                                     lyricsLineBlurSigma(
                                                                         li, i);
+                                                                final targetActive =
+                                                                    active ? 1.0 : 0.0;
                                                                 final row =
                                                                     GestureDetector(
                                                                   onTap: TouchFeedback.onTap(
@@ -969,131 +1047,97 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                       haptic: TouchHaptic
                                                                           .medium),
                                                                   child:
-                                                                      AnimatedContainer(
-                                                                    duration: const Duration(
-                                                                        milliseconds:
-                                                                            320),
+                                                                      TweenAnimationBuilder<
+                                                                          double>(
+                                                                    key: ValueKey(
+                                                                        'desktop-lyric-active-$li'),
+                                                                    tween: Tween<
+                                                                            double>(
+                                                                        begin:
+                                                                            targetActive,
+                                                                        end:
+                                                                            targetActive),
+                                                                    duration:
+                                                                        AppMotion
+                                                                            .lyrics,
                                                                     curve: AppCurve
                                                                         .decelerate,
-                                                                    padding: const EdgeInsets
-                                                                        .symmetric(
-                                                                        horizontal:
-                                                                            56),
-                                                                    child:
-                                                                        Column(
-                                                                      mainAxisAlignment:
-                                                                          MainAxisAlignment
-                                                                              .center,
-                                                                      children: [
-                                                                        // 当前行：逐字/逐词进度填充（无 YRC 时回退整行线性）
-                                                                        LyricText(
-                                                                          text:
-                                                                              line.text,
-                                                                          active:
-                                                                              active,
-                                                                          progress: active
-                                                                              ? progress
-                                                                              : 0,
-                                                                          baseSize:
-                                                                              lyricSize,
-                                                                          activeSize:
-                                                                              activeLyricFontSize(lyricSize),
-                                                                        ),
-                                                                        if (hasTrans ||
-                                                                            hasRomaji)
-                                                                          AnimatedSize(
-                                                                            duration:
-                                                                                const Duration(milliseconds: 260),
-                                                                            curve:
-                                                                                AppCurve.decelerate,
-                                                                            child:
-                                                                                AnimatedOpacity(
-                                                                              duration: const Duration(milliseconds: 260),
-                                                                              opacity: active ? 1.0 : 0.45,
-                                                                              child: Column(
-                                                                                mainAxisSize: MainAxisSize.min,
-                                                                                children: [
-                                                                                  if (hasTrans)
-                                                                                    Padding(
-                                                                                      padding: const EdgeInsets.only(top: 4),
-                                                                                      child: Text(
-                                                                                        line.translation,
-                                                                                        textAlign: TextAlign.center,
-                                                                                        maxLines: 1,
-                                                                                        overflow: TextOverflow.ellipsis,
-                                                                                        style: TextStyle(
-                                                                                          fontSize: subSize,
-                                                                                          height: 1.2,
-                                                                                          // 与歌词同色系：
-                                                                                          // 当前行用 onSurface、其余用
-                                                                                          // onSurfaceVariant，仅靠
-                                                                                          // AnimatedOpacity 区分层级。
-                                                                                          color: subColor,
-                                                                                        ),
-                                                                                      ),
-                                                                                    ),
-                                                                                  if (hasRomaji)
-                                                                                    Padding(
-                                                                                      padding: EdgeInsets.only(top: hasTrans ? 2 : 4),
-                                                                                      child: Text(
-                                                                                        line.romaji,
-                                                                                        textAlign: TextAlign.center,
-                                                                                        maxLines: 1,
-                                                                                        overflow: TextOverflow.ellipsis,
-                                                                                        style: TextStyle(
-                                                                                          fontSize: subSize,
-                                                                                          height: 1.2,
-                                                                                          color: subColor,
-                                                                                        ),
-                                                                                      ),
-                                                                                    ),
-                                                                                ],
-                                                                              ),
+                                                                    builder: (context,
+                                                                        activeT,
+                                                                        _) {
+                                                                      final subStyle =
+                                                                          TextStyle.lerp(
+                                                                              subStyleIdle,
+                                                                              subStyleActive,
+                                                                              activeT)!;
+                                                                      return Padding(
+                                                                        padding: const EdgeInsets.symmetric(
+                                                                            horizontal:
+                                                                                56),
+                                                                        child: Column(
+                                                                          mainAxisAlignment:
+                                                                              MainAxisAlignment.center,
+                                                                          children: [
+                                                                            // 当前行：逐字/逐词进度填充（无 YRC 时回退整行线性）
+                                                                            LyricText(
+                                                                              text: line.text,
+                                                                              active: active,
+                                                                              progress: active ? progress : 0,
+                                                                              baseSize: lyricSize,
+                                                                              activeSize: activeLyricFontSize(lyricSize),
                                                                             ),
-                                                                          ),
-                                                                      ],
-                                                                    ),
+                                                                            if (hasTrans || hasRomaji)
+                                                                              AnimatedSize(
+                                                                                duration: AppMotion.lyrics,
+                                                                                curve: AppCurve.decelerate,
+                                                                                child: Opacity(
+                                                                                  opacity: 0.45 + 0.55 * activeT,
+                                                                                  child: Column(
+                                                                                    mainAxisSize: MainAxisSize.min,
+                                                                                    children: [
+                                                                                      if (hasTrans)
+                                                                                        Padding(
+                                                                                          padding: const EdgeInsets.only(top: 4),
+                                                                                          child: Text(
+                                                                                            line.translation,
+                                                                                            textAlign: TextAlign.center,
+                                                                                            maxLines: 1,
+                                                                                            overflow: TextOverflow.ellipsis,
+                                                                                            style: subStyle,
+                                                                                          ),
+                                                                                        ),
+                                                                                      if (hasRomaji)
+                                                                                        Padding(
+                                                                                          padding: EdgeInsets.only(top: hasTrans ? 2 : 4),
+                                                                                          child: Text(
+                                                                                            line.romaji,
+                                                                                            textAlign: TextAlign.center,
+                                                                                            maxLines: 1,
+                                                                                            overflow: TextOverflow.ellipsis,
+                                                                                            style: subStyle,
+                                                                                          ),
+                                                                                        ),
+                                                                                    ],
+                                                                                  ),
+                                                                                ),
+                                                                              ),
+                                                                          ],
+                                                                        ),
+                                                                      );
+                                                                    },
                                                                   ),
                                                                 );
-                                                                return TweenAnimationBuilder<
-                                                                    double>(
+                                                                return _LyricBlurTransition(
                                                                   key: ValueKey(
                                                                       'desktop-lyric-blur-$li'),
-                                                                  tween: Tween<
-                                                                          double>(
-                                                                      begin:
-                                                                          targetSigma,
-                                                                      end:
-                                                                          targetSigma),
-                                                                  duration: const Duration(
-                                                                      milliseconds:
-                                                                          220),
-                                                                  curve: Curves
-                                                                      .easeOut,
-                                                                  builder:
-                                                                      (context,
-                                                                          sigma,
-                                                                          child) {
-                                                                    if (sigma <=
-                                                                        0.001) {
-                                                                      return child!;
-                                                                    }
-                                                                    return ImageFiltered(
-                                                                      key: ValueKey(
-                                                                          'desktop-lyric-blur-filter-$li'),
-                                                                      imageFilter: ui.ImageFilter.blur(
-                                                                          sigmaX:
-                                                                              sigma,
-                                                                          sigmaY:
-                                                                              sigma),
-                                                                      child:
-                                                                          child,
-                                                                    );
-                                                                  },
+                                                                  sigma: targetSigma,
+                                                                  filterKey: ValueKey(
+                                                                      'desktop-lyric-blur-filter-$li'),
                                                                   child: row,
                                                                 );
                                                               },
-                                                            );
+                                                            ),
+                                                          );
                                                           },
                                                         ),
                                                       ),
@@ -1148,7 +1192,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                       builder: (context, pos, _) {
                                         final total = player.player.duration ??
                                             song.duration;
-                                        final bottom = compact ? 10.0 : 28.0;
+                                        final bottom = compact
+        ? 10.0
+        : (density.isDesktop ? 20.0 : 28.0);
                                         const side = 0.0;
                                         return Center(
                                           child: ConstrainedBox(
@@ -1321,12 +1367,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final vip =
         isVip ?? (context.read<AuthController>().profile?.vipType ?? 0) != 0;
     final selected = effectiveQualityBr(api.qualityBr, isVip: vip);
-    showModalBottomSheet<void>(
+    showAdaptiveSheet<void>(
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1518,9 +1561,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       haptic: TouchHaptic.medium,
       splashColor: scheme.onSurface.withValues(alpha: 0.16),
       onTap: player.toggle,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: AppCurve.decelerate,
+      child: Container(
         width: playSize,
         height: playSize,
         decoration: BoxDecoration(
@@ -1531,10 +1572,25 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             width: 1,
           ),
         ),
-        child: Icon(
-          player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-          size: compact ? 34 : 40,
-          color: scheme.onSurface,
+        child: AnimatedSwitcher(
+          duration: AppMotion.iconSwap,
+          switchInCurve: AppCurve.decelerate,
+          switchOutCurve: AppCurve.accelerate,
+          transitionBuilder: (child, animation) {
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.8, end: 1.0).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: Icon(
+            player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            key: ValueKey<bool>(player.playing),
+            size: compact ? 34 : 40,
+            color: scheme.onSurface,
+          ),
         ),
       ),
     );
@@ -1724,7 +1780,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       bool coverSpin, bool playing, ColorScheme scheme) {
     Widget img = sourceImage(
       coverUrl,
-      gaplessPlayback: false,
       width: cover,
       height: cover,
       fit: BoxFit.cover,
@@ -1992,13 +2047,31 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                               ),
                             ),
                           ),
-                          if (_showLyrics)
+                          if (_lyricsMounted)
                             Positioned.fill(
-                              child: _LyricsPage(
-                                player: player,
-                                lyric: lyric,
-                                onExit: _exitLyrics,
-                                position: _pos,
+                              child: IgnorePointer(
+                                ignoring: !_showLyrics,
+                                child: AnimatedBuilder(
+                                  animation: _lyricsCurve,
+                                  child: _LyricsPage(
+                                    player: player,
+                                    lyric: lyric,
+                                    onExit: _exitLyrics,
+                                    position: _pos,
+                                  ),
+                                  builder: (context, child) {
+                                    final t = _disableAnimations
+                                        ? (_showLyrics ? 1.0 : 0.0)
+                                        : _lyricsCurve.value.clamp(0.0, 1.0);
+                                    return Opacity(
+                                      opacity: t,
+                                      child: Transform.translate(
+                                        offset: Offset(0, 24 * (1 - t)),
+                                        child: child,
+                                      ),
+                                    );
+                                  },
+                                ),
                               ),
                             ),
                         ],
@@ -2449,7 +2522,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       child: Center(
         child: ClipOval(
           child: sourceImage(coverUrl,
-              gaplessPlayback: false,
               width: inner,
               height: inner,
               fit: BoxFit.cover,
@@ -2604,13 +2676,31 @@ class _CoverBackdrop extends StatefulWidget {
   State<_CoverBackdrop> createState() => _CoverBackdropState();
 }
 
-class _CoverBackdropState extends State<_CoverBackdrop> {
+class _CoverBackdropState extends State<_CoverBackdrop>
+    with SingleTickerProviderStateMixin {
   static const int _textureWidth = 300;
   ui.Image? _image;
+  ui.Image? _outgoing;
+  bool _fading = false;
+  late final AnimationController _cross = AnimationController(
+    vsync: this,
+    duration: AppMotion.largeContent,
+    value: 1.0,
+  );
+  late final CurvedAnimation _crossCurve =
+      CurvedAnimation(parent: _cross, curve: AppCurve.decelerate);
   ImageStream? _stream;
   ImageStreamListener? _listener;
   String? _bakeKey;
   int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _cross.addStatusListener((status) {
+      if (status == AnimationStatus.completed) _finishCross();
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -2623,6 +2713,9 @@ class _CoverBackdropState extends State<_CoverBackdrop> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.coverUrl != widget.coverUrl) _ensureBaked();
   }
+
+  bool get _disableAnimations =>
+      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
   void _ensureBaked() {
     final media = MediaQuery.maybeOf(context);
@@ -2674,7 +2767,10 @@ class _CoverBackdropState extends State<_CoverBackdrop> {
         _bake(info.image, logicalW, logicalH, gen);
       },
       onError: (Object _, StackTrace? __) {
-        if (mounted && gen == _generation) _stopStream();
+        if (mounted && gen == _generation) {
+          _stopStream();
+          _replaceImage(null);
+        }
       },
     );
     _stream = stream;
@@ -2733,29 +2829,90 @@ class _CoverBackdropState extends State<_CoverBackdrop> {
   void _replaceImage(ui.Image? next) {
     final old = _image;
     if (identical(old, next)) return;
-    setState(() => _image = next);
-    if (old != null) {
-      // RawImage 可能还在画旧帧，等本帧结束再释放旧纹理。
-      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    if (_disableAnimations || old == null && next == null) {
+      setState(() {
+        _image = next;
+      });
+      _disposeLater(old);
+      return;
     }
+    // 保留旧纹理作为底层，新图（或空封面时的兜底色）通过 300ms decelerate
+    // 交叉淡化进入；旧纹理在动画完成后再释放，避免先清空闪白/闪默认图。
+    final staleOutgoing = _outgoing;
+    setState(() {
+      _outgoing = old ?? staleOutgoing;
+      _image = next;
+      _fading = true;
+    });
+    if (old != null && !identical(staleOutgoing, old)) {
+      _disposeLater(staleOutgoing);
+    } else if (old == null && staleOutgoing != null) {
+      _outgoing = null;
+      _disposeLater(staleOutgoing);
+    }
+    _cross.forward(from: 0.0);
+  }
+
+  void _finishCross() {
+    if (!mounted) return;
+    final outgoing = _outgoing;
+    setState(() {
+      _outgoing = null;
+      _fading = false;
+    });
+    _disposeLater(outgoing);
+  }
+
+  void _disposeLater(ui.Image? image) {
+    if (image == null) return;
+    // RawImage 可能还在画旧帧，等本帧结束再释放旧纹理。
+    WidgetsBinding.instance.addPostFrameCallback((_) => image.dispose());
   }
 
   @override
   void dispose() {
     _stopStream();
     _generation++;
+    _crossCurve.dispose();
+    _cross.dispose();
     _image?.dispose();
+    _outgoing?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final image = _image;
-    if (image == null) return ColoredBox(color: widget.fallback);
-    return RawImage(
-      image: image,
-      fit: BoxFit.fill,
-      filterQuality: FilterQuality.low,
+    final outgoing = _outgoing;
+    return AnimatedBuilder(
+      animation: _crossCurve,
+      builder: (context, _) {
+        final t = _fading ? _crossCurve.value.clamp(0.0, 1.0) : 1.0;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: widget.fallback),
+            if (outgoing != null)
+              Opacity(
+                opacity: 1.0 - t,
+                child: RawImage(
+                  image: outgoing,
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.low,
+                ),
+              ),
+            if (image != null)
+              Opacity(
+                opacity: t,
+                child: RawImage(
+                  image: image,
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.low,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -2812,6 +2969,7 @@ class _SpinningCoverState extends State<_SpinningCover>
     vsync: this,
     duration: const Duration(seconds: 24),
   );
+  bool _disableAnimations = false;
 
   @override
   void initState() {
@@ -2820,8 +2978,23 @@ class _SpinningCoverState extends State<_SpinningCover>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disabled = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (disabled == _disableAnimations) return;
+    _disableAnimations = disabled;
+    _c.stop();
+    if (disabled) {
+      _c.value = 0;
+    } else if (widget.playing) {
+      _c.repeat();
+    }
+  }
+
+  @override
   void didUpdateWidget(_SpinningCover old) {
     super.didUpdateWidget(old);
+    if (_disableAnimations) return;
     if (widget.playing && !_c.isAnimating) {
       _c.repeat();
     } else if (!widget.playing && _c.isAnimating) {
@@ -2837,6 +3010,7 @@ class _SpinningCoverState extends State<_SpinningCover>
 
   @override
   Widget build(BuildContext context) {
+    if (_disableAnimations) return widget.child;
     return AnimatedBuilder(
       animation: _c,
       child: widget.child,
@@ -2844,6 +3018,92 @@ class _SpinningCoverState extends State<_SpinningCover>
         angle: _c.value * 2 * math.pi,
         child: child,
       ),
+    );
+  }
+}
+
+/// 歌词行模糊强度过渡：独立 controller 保证父级文字动画每帧重建时不会打断模糊补间。
+class _LyricBlurTransition extends StatefulWidget {
+  const _LyricBlurTransition({
+    super.key,
+    required this.sigma,
+    required this.filterKey,
+    required this.child,
+  });
+
+  final double sigma;
+  final Key filterKey;
+  final Widget child;
+
+  @override
+  State<_LyricBlurTransition> createState() => _LyricBlurTransitionState();
+}
+
+class _LyricBlurTransitionState extends State<_LyricBlurTransition>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: AppMotion.lyrics,
+    value: 1,
+  );
+  late double _from = widget.sigma;
+  late double _to = widget.sigma;
+  bool _disableAnimations = false;
+
+  double get _current {
+    if (_disableAnimations) return _to;
+    final t = AppCurve.decelerate.transform(_controller.value);
+    return _from + (_to - _from) * t;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (_disableAnimations) {
+      _controller.stop();
+      _controller.value = 1;
+      _from = _to;
+    }
+  }
+
+  @override
+  void didUpdateWidget(_LyricBlurTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sigma == widget.sigma) return;
+    if (_disableAnimations) {
+      _controller.stop();
+      _controller.value = 1;
+      _from = widget.sigma;
+      _to = widget.sigma;
+      return;
+    }
+    _from = _current;
+    _to = widget.sigma;
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, child) {
+        final sigma = _current;
+        if (sigma <= 0.001) return child!;
+        return ImageFiltered(
+          key: widget.filterKey,
+          imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: child,
+        );
+      },
     );
   }
 }
@@ -2894,6 +3154,10 @@ class _LyricsPageState extends State<_LyricsPage> {
   final ValueNotifier<int> _activeIndex = ValueNotifier<int>(-1);
   final ValueNotifier<double> _progress = ValueNotifier<double>(0);
   int _lastIdx = -1;
+  int _activeIdx = -1;
+  bool _dragging = false;
+  Timer? _resumeTimer;
+  bool _disableAnimations = false;
   int? _lastSongId;
   List<LyricLine> _linesRef = const [];
 
@@ -2933,8 +3197,15 @@ class _LyricsPageState extends State<_LyricsPage> {
     widget.lyric.removeListener(_onLyricChanged);
     _activeIndex.dispose();
     _progress.dispose();
+    _resumeTimer?.cancel();
     _scroll?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
   }
 
   void _onLyricChanged() {
@@ -2964,6 +3235,7 @@ class _LyricsPageState extends State<_LyricsPage> {
     final eff = shiftedLyricPosition(widget.position.value, lyric.offsetMs);
     final i = LrcParser.indexAt(lines, eff);
     final p = LrcParser.lineProgress(lines, i, eff);
+    _activeIdx = i;
     if (i != _activeIndex.value) _activeIndex.value = i;
     if (p != _progress.value) _progress.value = p;
     if (i != _lastIdx) {
@@ -2985,20 +3257,39 @@ class _LyricsPageState extends State<_LyricsPage> {
   }
 
   void _autoScroll(int idx) {
+    if (_dragging) return;
     final scroll = _scroll;
     if (scroll == null || !scroll.hasClients || idx < 0) return;
     final viewport = scroll.position.viewportDimension;
     final target = (idx * _lyricExtent - viewport / 2 + _lyricExtent / 2)
         .clamp(0.0, scroll.position.maxScrollExtent)
         .toDouble();
-    if (!_hasPositioned) {
+    if (!_hasPositioned || _disableAnimations) {
       _hasPositioned = true;
       scroll.jumpTo(target);
       return;
     }
     scroll.animateTo(target,
-        duration: const Duration(milliseconds: 320),
-        curve: AppCurve.decelerate);
+        duration: AppMotion.lyrics, curve: AppCurve.decelerate);
+  }
+
+  /// 用户手动拖动完整歌词列表时暂停自动居中，停止拖动约 2.5 秒后恢复跟随。
+  bool _onLyricScroll(ScrollNotification n) {
+    if (n is ScrollStartNotification && n.dragDetails != null) {
+      _dragging = true;
+      _resumeTimer?.cancel();
+      _resumeTimer = null;
+    } else if (n is ScrollEndNotification && _dragging) {
+      _resumeTimer?.cancel();
+      _resumeTimer = Timer(const Duration(milliseconds: 2500), () {
+        if (!mounted) return;
+        _dragging = false;
+        _resumeTimer = null;
+        _lastIdx = -1;
+        _autoScroll(_activeIdx);
+      });
+    }
+    return false;
   }
 
   Widget _headerIcon({
@@ -3045,27 +3336,33 @@ class _LyricsPageState extends State<_LyricsPage> {
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
           onTap: TouchFeedback.onTap(onTap),
-          child: AnimatedContainer(
-            key: ValueKey('$keyName-$keySuffix'),
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOut,
-            width: 30,
-            height: 26,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: active ? scheme.primary : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              text,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 1.0,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                color: active ? scheme.onPrimary : lyricDim,
-              ),
-            ),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: active ? 1.0 : 0.0, end: active ? 1.0 : 0.0),
+            duration: AppMotion.smallState,
+            curve: AppCurve.decelerate,
+            builder: (context, t, _) {
+              return Container(
+                key: ValueKey('$keyName-$keySuffix'),
+                width: 30,
+                height: 26,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: Color.lerp(Colors.transparent, scheme.primary, t),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.0,
+                    fontWeight:
+                        FontWeight.lerp(FontWeight.w600, FontWeight.w700, t),
+                    color: Color.lerp(lyricDim, scheme.onPrimary, t),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       );
@@ -3299,7 +3596,10 @@ class _LyricsPageState extends State<_LyricsPage> {
                                 ],
                               ),
                             )
-                          : ListView.builder(
+                          : NotificationListener<ScrollNotification>(
+                              onNotification: _onLyricScroll,
+                              child: ListView.builder(
+                              key: const ValueKey('full-lyrics-list'),
                               controller: scroll,
                               physics: const BouncingScrollPhysics(),
                               padding: const EdgeInsets.fromLTRB(0, 20, 0, 20),
@@ -3313,117 +3613,136 @@ class _LyricsPageState extends State<_LyricsPage> {
                                 final hasRomaji = !hasTrans &&
                                     settings.showRomaji &&
                                     line.romaji.isNotEmpty;
+                                final subIdle = TextStyle(
+                                  fontSize: lyricsPageTranslationFontSize(
+                                      lyricSize,
+                                      active: false),
+                                  height: 1.2,
+                                  color: lyricDim,
+                                );
+                                final subActive = TextStyle(
+                                  fontSize: lyricsPageTranslationFontSize(
+                                      lyricSize,
+                                      active: true),
+                                  height: 1.2,
+                                  color: lyricBright.withValues(alpha: 0.86),
+                                );
                                 return ValueListenableBuilder<int>(
                                   valueListenable: _activeIndex,
                                   builder: (context, activeIndex, _) {
                                     final active = activeIndex == li;
-                                    final text = active
-                                        ? ValueListenableBuilder<double>(
-                                            valueListenable: _progress,
-                                            builder: (context, p, _) =>
-                                                LyricText(
-                                              text: line.text,
-                                              active: true,
-                                              progress: p,
-                                              baseSize: lyricsPageBaseFontSize(
-                                                  lyricSize),
-                                              activeSize:
-                                                  lyricsPageActiveFontSize(
-                                                      lyricSize),
-                                              brightColor: lyricBright,
-                                              dimColor: lyricDim,
-                                            ),
-                                          )
-                                        : LyricText(
-                                            text: line.text,
-                                            active: false,
-                                            progress: 0,
-                                            baseSize: lyricsPageBaseFontSize(
-                                                lyricSize),
-                                            activeSize:
-                                                lyricsPageActiveFontSize(
-                                                    lyricSize),
-                                            brightColor: lyricBright,
-                                            dimColor: lyricDim,
-                                          );
-                                    final targetSigma =
-                                        lyricsLineBlurSigma(li, activeIndex);
-                                    final row = GestureDetector(
-                                      onTap: TouchFeedback.onTap(
-                                          () => player.seek(line.time),
-                                          haptic: TouchHaptic.medium),
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          text,
-                                          if (hasTrans)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.only(top: 3),
-                                              child: Text(line.translation,
-                                                  textAlign: TextAlign.center,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                      fontSize:
-                                                          lyricsPageTranslationFontSize(
-                                                              lyricSize,
-                                                              active: active),
-                                                      height: 1.2,
-                                                      color: active
-                                                          ? lyricBright
-                                                              .withValues(
-                                                                  alpha: 0.86)
-                                                          : lyricDim)),
-                                            ),
-                                          if (hasRomaji)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.only(top: 3),
-                                              child: Text(line.romaji,
-                                                  textAlign: TextAlign.center,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                      fontSize:
-                                                          lyricsPageTranslationFontSize(
-                                                              lyricSize,
-                                                              active: active),
-                                                      height: 1.2,
-                                                      color: active
-                                                          ? lyricBright
-                                                              .withValues(
-                                                                  alpha: 0.86)
-                                                          : lyricDim)),
-                                            ),
-                                        ],
-                                      ),
-                                    );
+                                    final targetActive = active ? 1.0 : 0.0;
                                     return TweenAnimationBuilder<double>(
-                                      key: ValueKey('lyric-blur-$li'),
+                                      key: ValueKey('lyric-active-$li'),
                                       tween: Tween<double>(
-                                          begin: targetSigma, end: targetSigma),
-                                      duration:
-                                          const Duration(milliseconds: 220),
-                                      curve: Curves.easeOut,
-                                      builder: (context, sigma, child) {
-                                        if (sigma <= 0.001) return child!;
-                                        return ImageFiltered(
-                                          key:
-                                              ValueKey('lyric-blur-filter-$li'),
-                                          imageFilter: ui.ImageFilter.blur(
-                                              sigmaX: sigma, sigmaY: sigma),
-                                          child: child,
+                                          begin: targetActive,
+                                          end: targetActive),
+                                      duration: AppMotion.lyrics,
+                                      curve: AppCurve.decelerate,
+                                      builder: (context, activeT, _) {
+                                        final subStyle = TextStyle.lerp(
+                                            subIdle, subActive, activeT)!;
+                                        final text = active
+                                            ? ValueListenableBuilder<double>(
+                                                valueListenable: _progress,
+                                                builder: (context, p, _) =>
+                                                    LyricText(
+                                                  text: line.text,
+                                                  active: true,
+                                                  progress: p,
+                                                  baseSize:
+                                                      lyricsPageBaseFontSize(
+                                                          lyricSize),
+                                                  activeSize:
+                                                      lyricsPageActiveFontSize(
+                                                          lyricSize),
+                                                  brightColor: lyricBright,
+                                                  dimColor: lyricDim,
+                                                ),
+                                              )
+                                            : LyricText(
+                                                text: line.text,
+                                                active: false,
+                                                progress: 0,
+                                                baseSize:
+                                                    lyricsPageBaseFontSize(
+                                                        lyricSize),
+                                                activeSize:
+                                                    lyricsPageActiveFontSize(
+                                                        lyricSize),
+                                                brightColor: lyricBright,
+                                                dimColor: lyricDim,
+                                              );
+                                        final targetSigma =
+                                            lyricsLineBlurSigma(li, activeIndex);
+                                        final row = GestureDetector(
+                                          onTap: TouchFeedback.onTap(
+                                              () => player.seek(line.time),
+                                              haptic: TouchHaptic.medium),
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              text,
+                                              if (hasTrans || hasRomaji)
+                                                Opacity(
+                                                  opacity:
+                                                      0.45 + 0.55 * activeT,
+                                                  child: Column(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      if (hasTrans)
+                                                        Padding(
+                                                          padding:
+                                                              const EdgeInsets.only(
+                                                                  top: 3),
+                                                          child: Text(
+                                                              line.translation,
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .center,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: subStyle),
+                                                        ),
+                                                      if (hasRomaji)
+                                                        Padding(
+                                                          padding:
+                                                              const EdgeInsets.only(
+                                                                  top: 3),
+                                                          child: Text(
+                                                              line.romaji,
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .center,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: subStyle),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        );
+                                        return _LyricBlurTransition(
+                                          key: ValueKey('lyric-blur-$li'),
+                                          sigma: targetSigma,
+                                          filterKey: ValueKey(
+                                              'lyric-blur-filter-$li'),
+                                          child: row,
                                         );
                                       },
-                                      child: row,
                                     );
                                   },
                                 );
                               },
+                            ),
                             ),
                     ),
                   ],

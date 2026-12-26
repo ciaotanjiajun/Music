@@ -7,10 +7,11 @@ import '../models/models.dart';
 import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import 'auth_route.dart';
+import 'adaptive.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
-import 'theme.dart' show AppCurve;
+import 'theme.dart' show AppCurve, AppMotion;
 import 'touch_feedback.dart';
 
 /// 播客 / 听书页：
@@ -35,7 +36,7 @@ class _PodcastsPageState extends State<PodcastsPage>
   late final TabController _tab = TabController(
     length: 4,
     vsync: this,
-    animationDuration: kPageTabSwitchDuration,
+    animationDuration: AppMotion.tab,
   );
   final List<RefreshSlot> _subSlots = List.generate(4, (_) => RefreshSlot());
 
@@ -43,7 +44,7 @@ class _PodcastsPageState extends State<PodcastsPage>
     if (i < 0 || i >= _tab.length || i == _tab.index) return;
     _tab.animateTo(
       i,
-      duration: kPageTabSwitchDuration,
+      duration: AppMotion.tab,
       curve: AppCurve.decelerate,
     );
   }
@@ -72,13 +73,22 @@ class _PodcastsPageState extends State<PodcastsPage>
       children: [
         // 二级分段与歌单页同一套 chips：比插件页顶部的一级分段小一号。
         Padding(
-          padding: const EdgeInsets.fromLTRB(kPageGutter, 16, kPageGutter, 8),
+          padding: EdgeInsets.fromLTRB(
+              AppDensity.of(context).isDesktop
+                  ? AppDensity.of(context).pageGutter
+                  : kPageGutter,
+              16,
+              AppDensity.of(context).isDesktop
+                  ? AppDensity.of(context).pageGutter
+                  : kPageGutter,
+              8),
           child: AnimatedBuilder(
             animation: _tab,
             builder: (context, _) => PageSubTabs(
               labels: const ['播客', '听书', '我的播客', '我的听书'],
               selected: _tab.index,
               onSelected: _selectTab,
+              animation: _tab.animation,
             ),
           ),
         ),
@@ -212,11 +222,10 @@ class _DjTabState extends State<_DjTab>
     return RefreshIndicator(
       key: const ValueKey('podcasts-tab-refresh'),
       onRefresh: _onRefresh,
-      child: ListView.separated(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      child: _adaptivePodcastList(
+        context: context,
+        desktopGridKey: const ValueKey('podcasts-desktop-grid'),
         itemCount: _items.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 6),
         itemBuilder: (context, i) {
           final ep = _items[i];
           final song = ep.song;
@@ -295,8 +304,9 @@ void showEpisodesSheet(
   String? error,
   VoidCallback? onRetry,
 }) {
-  showModalBottomSheet<void>(
+  showAdaptiveSheet<void>(
     context: context,
+    desktopScrollable: false,
     builder: (ctx) => SafeArea(
       child: SizedBox(
         height: 480,
@@ -537,6 +547,35 @@ class _AudiobookTabState extends State<_AudiobookTab>
                 ),
               ),
             )
+          else if (AppDensity.of(context).isDesktop)
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                  AppDensity.of(context).pageGutter, 8,
+                  AppDensity.of(context).pageGutter, bottomPad),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  if (_playlists.isNotEmpty) ...[
+                    const _SectionTitle('有声书 / 歌单'),
+                    _resultGrid(
+                      context,
+                      key: const ValueKey('audiobooks-playlists-desktop-grid'),
+                      itemCount: _playlists.length,
+                      itemBuilder: (context, i) => _playlistTile(_playlists[i]),
+                    ),
+                  ],
+                  if (_radios.isNotEmpty) ...[
+                    if (_playlists.isNotEmpty) const SizedBox(height: 12),
+                    const _SectionTitle('电台 / 播客'),
+                    _resultGrid(
+                      context,
+                      key: const ValueKey('audiobooks-radios-desktop-grid'),
+                      itemCount: _radios.length,
+                      itemBuilder: (context, i) => _radioTile(_radios[i]),
+                    ),
+                  ],
+                ]),
+              ),
+            )
           else
             SliverPadding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad),
@@ -559,6 +598,30 @@ class _AudiobookTabState extends State<_AudiobookTab>
     );
   }
 
+  Widget _resultGrid(
+    BuildContext context, {
+    required Key key,
+    required int itemCount,
+    required IndexedWidgetBuilder itemBuilder,
+  }) {
+    final density = AppDensity.of(context);
+    final columns = adaptiveGridColumns(MediaQuery.sizeOf(context).width,
+        isDesktop: true, minTileWidth: 230);
+    return GridView.builder(
+      key: key,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        crossAxisSpacing: density.gridGap,
+        mainAxisSpacing: density.gridGap,
+        mainAxisExtent: 94,
+      ),
+      itemCount: itemCount,
+      itemBuilder: itemBuilder,
+    );
+  }
   Widget _playlistTile(Playlist p) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -622,6 +685,45 @@ class _AudiobookTabState extends State<_AudiobookTab>
       loadAndShowEpisodes(context, showId: showId, title: title, asc: true);
 }
 
+/// 播客/听书卡片列表：手机沿用单列列表；桌面按可用宽度切成 2–4 列网格。
+Widget _adaptivePodcastList({
+  required BuildContext context,
+  required Key desktopGridKey,
+  required int itemCount,
+  required IndexedWidgetBuilder itemBuilder,
+}) {
+  return LayoutBuilder(
+    builder: (context, constraints) {
+      final density = AppDensity.of(context);
+      if (!density.isDesktop) {
+        return ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(
+              16, 12, 16, homeScrollBottom(context, 24)),
+          itemCount: itemCount,
+          separatorBuilder: (_, __) => const SizedBox(height: 6),
+          itemBuilder: itemBuilder,
+        );
+      }
+      final columns = adaptiveGridColumns(constraints.maxWidth,
+          isDesktop: true, minTileWidth: 230);
+      return GridView.builder(
+        key: desktopGridKey,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(density.pageGutter, 12, density.pageGutter,
+            homeScrollBottom(context, 24)),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          crossAxisSpacing: density.gridGap,
+          mainAxisSpacing: density.gridGap,
+          mainAxisExtent: 94,
+        ),
+        itemCount: itemCount,
+        itemBuilder: itemBuilder,
+      );
+    },
+  );
+}
 class _SectionTitle extends StatelessWidget {
   const _SectionTitle(this.text);
   final String text;
@@ -870,11 +972,10 @@ class _MyBooksTabState extends State<_MyBooksTab>
     return RefreshIndicator(
       key: const ValueKey('podcasts-tab-refresh'),
       onRefresh: _onRefresh,
-      child: ListView.separated(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      child: _adaptivePodcastList(
+        context: context,
+        desktopGridKey: const ValueKey('audiobooks-desktop-grid'),
         itemCount: _items.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 6),
         itemBuilder: (context, i) {
           final ep = _items[i];
           final song = ep.song;
@@ -1067,11 +1168,10 @@ class _MyPodcastsTabState extends State<_MyPodcastsTab>
     return RefreshIndicator(
       key: const ValueKey('podcasts-tab-refresh'),
       onRefresh: _onRefresh,
-      child: ListView.separated(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+      child: _adaptivePodcastList(
+        context: context,
+        desktopGridKey: const ValueKey('podcasts-shows-desktop-grid'),
         itemCount: _items.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 6),
         itemBuilder: (context, i) {
           final show = _items[i];
           return Card(

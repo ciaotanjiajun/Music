@@ -31,6 +31,7 @@ import 'src/state/lyric_controller.dart';
 import 'src/state/monet_controller.dart';
 import 'src/state/player_controller.dart';
 import 'src/state/sleep_timer_controller.dart';
+import 'src/ui/adaptive.dart';
 import 'src/ui/app_shortcuts.dart';
 import 'src/ui/home_page.dart';
 import 'src/ui/theme.dart';
@@ -476,21 +477,24 @@ class MusicApp extends StatelessWidget {
             // Edge-to-edge：状态栏 / 导航栏保持透明，底色由页面 surface 承担；
             // 图标明暗随主题亮度切换（Android + iOS 同一套 token 语义）。
             final isDark = Theme.of(context).brightness == Brightness.dark;
-            return AnnotatedRegion<SystemUiOverlayStyle>(
-              value: SystemUiOverlayStyle(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness:
-                    isDark ? Brightness.light : Brightness.dark,
-                statusBarBrightness:
-                    isDark ? Brightness.dark : Brightness.light,
-                systemNavigationBarColor: Colors.transparent,
-                systemNavigationBarIconBrightness:
-                    isDark ? Brightness.light : Brightness.dark,
-                systemNavigationBarDividerColor: Colors.transparent,
-                systemStatusBarContrastEnforced: false,
-                systemNavigationBarContrastEnforced: false,
+            return Theme(
+              data: adaptiveThemeData(context, Theme.of(context)),
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: SystemUiOverlayStyle(
+                  statusBarColor: Colors.transparent,
+                  statusBarIconBrightness:
+                      isDark ? Brightness.light : Brightness.dark,
+                  statusBarBrightness:
+                      isDark ? Brightness.dark : Brightness.light,
+                  systemNavigationBarColor: Colors.transparent,
+                  systemNavigationBarIconBrightness:
+                      isDark ? Brightness.light : Brightness.dark,
+                  systemNavigationBarDividerColor: Colors.transparent,
+                  systemStatusBarContrastEnforced: false,
+                  systemNavigationBarContrastEnforced: false,
+                ),
+                child: child ?? const SizedBox.shrink(),
               ),
-              child: child ?? const SizedBox.shrink(),
             );
           },
           home: const RootGate(),

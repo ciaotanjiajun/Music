@@ -12,7 +12,7 @@ import 'playlists_page.dart';
 import 'podcasts_page.dart';
 import 'pull_refresh.dart';
 import 'search_page.dart';
-import 'theme.dart' show AppCurve;
+import 'theme.dart' show AppCurve, AppMotion;
 
 /// 单个在线插件自己的页面容器。
 ///
@@ -160,7 +160,7 @@ class _PluginPageState extends State<PluginPage>
     _tab = TabController(
       length: _tabs.isEmpty ? 1 : _tabs.length,
       vsync: this,
-      animationDuration: kPageTabSwitchDuration,
+      animationDuration: AppMotion.tab,
     );
   }
 
@@ -238,7 +238,7 @@ class _PluginPageState extends State<PluginPage>
     if (added) _builtRevision.value++;
     tab.animateTo(
       i,
-      duration: kPageTabSwitchDuration,
+      duration: AppMotion.tab,
       curve: AppCurve.decelerate,
     );
     // 进入歌单页时确保当前来源的喜欢集合已发起加载（已就绪/在途会自动去重）。
@@ -322,6 +322,7 @@ class _PluginPageState extends State<PluginPage>
                 labels: labels,
                 selected: tab.index,
                 onSelected: _select,
+                animation: tab.animation,
               ),
             ),
           ),

@@ -1,3 +1,4 @@
+import 'adaptive.dart';
 import 'package:flutter/material.dart';
 
 import '../library/equalizer.dart';
@@ -9,13 +10,11 @@ import '../state/player_controller.dart';
 /// 交互（选预设/拖滑杆）会自动打开均衡器；开关关闭时保留增益数值但旁路效果。
 Future<void> showEqualizerSheet(BuildContext context, PlayerController player) {
   final scheme = Theme.of(context).colorScheme;
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     isScrollControlled: true,
+    desktopScrollable: false,
     backgroundColor: scheme.surfaceContainerHigh,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(

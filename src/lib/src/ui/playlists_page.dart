@@ -9,6 +9,7 @@ import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import '../state/liked_controller.dart';
 import '../state/player_controller.dart';
+import 'adaptive.dart';
 import 'album_page.dart';
 import 'artist_page.dart';
 import 'auth_route.dart';
@@ -16,7 +17,8 @@ import 'like_button.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
-import 'theme.dart' show AppCurve;
+import 'song_sheets.dart';
+import 'theme.dart' show AppCurve, AppMotion;
 import 'touch_feedback.dart';
 
 enum _PlaylistSectionType {
@@ -175,7 +177,7 @@ class _PlaylistsPageState extends State<PlaylistsPage>
         : TabController(
             length: _sections.length,
             vsync: this,
-            animationDuration: kPageTabSwitchDuration,
+            animationDuration: AppMotion.tab,
           );
     _subSlots = List.generate(_sections.length, (_) => RefreshSlot());
   }
@@ -185,7 +187,7 @@ class _PlaylistsPageState extends State<PlaylistsPage>
     if (tab == null || i < 0 || i >= tab.length || i == tab.index) return;
     tab.animateTo(
       i,
-      duration: kPageTabSwitchDuration,
+      duration: AppMotion.tab,
       curve: AppCurve.decelerate,
     );
   }
@@ -253,6 +255,7 @@ class _PlaylistsPageState extends State<PlaylistsPage>
                 labels: [for (final section in _sections) section.label],
                 selected: tab.index,
                 onSelected: _selectTab,
+                animation: tab.animation,
               ),
             ),
           ),
@@ -433,6 +436,10 @@ class _PlaylistTabState extends State<_PlaylistTab>
         ),
       );
     }
+    final density = AppDensity.of(context);
+    if (density.isDesktop) {
+      return _buildDesktopGrid(context, density, showCreate, canWrite);
+    }
     return Column(
       children: [
         Expanded(
@@ -506,6 +513,169 @@ class _PlaylistTabState extends State<_PlaylistTab>
           ),
         ),
       ],
+    );
+  }
+
+  /// 桌面端歌单卡片网格：列数随可用宽度在 2–4 列间自适应，保留同一套
+/// 新建 / 重命名 / 删除 / 取消收藏逻辑与右键菜单。
+  Widget _buildDesktopGrid(
+      BuildContext context, AppDensity density, bool showCreate, bool canWrite) {
+    final scheme = Theme.of(context).colorScheme;
+    return RefreshIndicator(
+      key: const ValueKey('playlists-tab-refresh'),
+      onRefresh: _onRefresh,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = adaptiveGridColumns(
+            constraints.maxWidth,
+            isDesktop: true,
+            minTileWidth: 220,
+          );
+          final count = _playlists.length + (showCreate ? 1 : 0);
+          return GridView.builder(
+            key: const ValueKey('playlists-desktop-grid'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(density.pageGutter, 8,
+                density.pageGutter, homeScrollBottom(context, 24)),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              crossAxisSpacing: density.gridGap,
+              mainAxisSpacing: density.gridGap,
+              childAspectRatio: 0.82,
+            ),
+            itemCount: count,
+            itemBuilder: (context, i) {
+              if (showCreate && i == 0) {
+                return _createPlaylistCard(context, density);
+              }
+              final p = _playlists[i - (showCreate ? 1 : 0)];
+              final canManage =
+                  p.canEditPlaylistInfo || p.canUnsubscribePlaylist;
+              final page = Material(
+                color: scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(density.cardRadius),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  hoverColor:
+                      scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                  focusColor: scheme.primary.withValues(alpha: 0.14),
+                  onTap: TouchFeedback.onTap(() {
+                    final source = context.read<MusicSource>();
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => Provider<MusicSource>.value(
+                          value: source,
+                          child: PlaylistDetailPage(playlist: p),
+                        ),
+                      ),
+                    );
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: sourceImage(p.coverUrl,
+                                width: double.infinity,
+                                height: double.infinity,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => ColoredBox(
+                                      color: scheme.surfaceContainerHighest,
+                                      child: Icon(Icons.queue_music_rounded,
+                                          size: 34,
+                                          color: scheme.onSurfaceVariant),
+                                    )),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(p.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 13.5, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 2),
+                        Text('${p.trackCount} 首 | ${p.creatorName}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                color: scheme.onSurfaceVariant)),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+              return AdaptiveContextMenuRegion(
+                itemsBuilder: (_) => [
+                  if (canWrite && canManage && p.canUnsubscribePlaylist)
+                    PopupMenuItem<Object?>(
+                      value: 'unsubscribe',
+                      onTap: () => _unsubscribePlaylist(p),
+                      child: const Text('取消收藏'),
+                    ),
+                  if (canWrite && canManage && p.canEditPlaylistInfo) ...[
+                    PopupMenuItem<Object?>(
+                      value: 'rename',
+                      onTap: () => _renamePlaylist(p),
+                      child: const Text('重命名'),
+                    ),
+                    PopupMenuItem<Object?>(
+                      value: 'delete',
+                      onTap: () => _deletePlaylist(p),
+                      child: const Text('删除歌单'),
+                    ),
+                  ],
+                ],
+                child: AdaptiveHoverRegion(
+                  builder: (context, hovered) => page,
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _createPlaylistCard(BuildContext context, AppDensity density) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(density.cardRadius),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        hoverColor: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        focusColor: scheme.primary.withValues(alpha: 0.14),
+        onTap: TouchFeedback.onTap(_createPlaylist),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(Icons.add_rounded, color: scheme.primary),
+              ),
+              const SizedBox(height: 10),
+              const Text('新建歌单',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text('创建空白歌单',
+                  style:
+                      TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -907,6 +1077,8 @@ class _LikedTabState extends State<_LikedTab>
         child: const Text('还没有喜欢的歌曲'),
       );
     }
+    final density = AppDensity.of(context);
+    final scheme = Theme.of(context).colorScheme;
     return RefreshIndicator(
       key: const ValueKey('playlists-liked-refresh'),
       onRefresh: _onRefresh,
@@ -951,27 +1123,77 @@ class _LikedTabState extends State<_LikedTab>
           Expanded(
             child: ListView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding:
-                  EdgeInsets.fromLTRB(16, 4, 16, homeScrollBottom(context, 24)),
+              padding: EdgeInsets.fromLTRB(density.pageGutter, 4,
+                  density.pageGutter, homeScrollBottom(context, 24)),
               itemCount: songs.length,
               itemBuilder: (context, i) {
                 final s = songs[i];
-                return ListTile(
+                final tile = ListTile(
+                  key: ValueKey('liked-song-${s.id}'),
                   dense: true,
+                  visualDensity: density.isDesktop
+                      ? const VisualDensity(horizontal: -2, vertical: -2)
+                      : null,
+                  minVerticalPadding: density.isDesktop ? 2 : 4,
+                  contentPadding: EdgeInsets.symmetric(
+                      horizontal: density.isDesktop ? 8 : 4),
+                  horizontalTitleGap: density.isDesktop ? 10 : 16,
+                  hoverColor:
+                      scheme.surfaceContainerHighest.withValues(alpha: 0.42),
+                  focusColor: scheme.primary.withValues(alpha: 0.14),
+                  mouseCursor: SystemMouseCursors.click,
                   leading: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: sourceImage(s.coverUrl,
-                        width: 48, height: 48, fit: BoxFit.cover),
+                        width: density.isDesktop ? 40 : 48,
+                        height: density.isDesktop ? 40 : 48,
+                        fit: BoxFit.cover),
                   ),
                   title: Text(s.name,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: density.isDesktop ? 13.5 : null)),
                   subtitle: Text(s.artistText,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: density.isDesktop ? 11.5 : null)),
                   trailing: canWrite
-                      ? LikeButton(songId: s.id, sourceId: s.sourceId, size: 22)
+                      ? LikeButton(
+                          songId: s.id,
+                          sourceId: s.sourceId,
+                          size: density.isDesktop ? 20 : 22)
                       : null,
                   onTap: TouchFeedback.onTap(() =>
                       context.read<PlayerController>().playQueue(songs, i)),
+                );
+                return AdaptiveContextMenuRegion(
+                  itemsBuilder: (_) => [
+                    PopupMenuItem<Object?>(
+                      value: 'play',
+                      onTap: () => context
+                          .read<PlayerController>()
+                          .playQueue(songs, i),
+                      child: const Text('播放'),
+                    ),
+                    PopupMenuItem<Object?>(
+                      value: 'add',
+                      onTap: () => showAddToPlaylist(context, s),
+                      child: const Text('添加到歌单'),
+                    ),
+                    PopupMenuItem<Object?>(
+                      value: 'info',
+                      onTap: () => showSongInfo(context, s),
+                      child: const Text('歌曲百科'),
+                    ),
+                    PopupMenuItem<Object?>(
+                      value: 'actions',
+                      onTap: () => showSongActions(context, s),
+                      child: const Text('更多操作'),
+                    ),
+                  ],
+                  child: tile,
                 );
               },
             ),
@@ -1062,38 +1284,84 @@ class _SubscribedArtistsTabState extends State<_SubscribedArtistsTab>
         ),
       );
     }
+    final density = AppDensity.of(context);
+    Widget artistTile(SourceArtist a) => _subscriptionCard(
+          a.avatarUrl,
+          a.name,
+          _artistCountsSubtitle(a),
+          Icons.person_rounded,
+          key: ValueKey('sub-artist-${a.id}'),
+          onTap: () {
+            final source = context.read<MusicSource>();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => Provider<MusicSource>.value(
+                  value: source,
+                  child: ArtistPage(artistId: a.id, artistName: a.name),
+                ),
+              ),
+            );
+          },
+        );
+    Widget artistGridTile(SourceArtist a) => _subscriptionGridCard(
+          a.avatarUrl,
+          a.name,
+          _artistCountsSubtitle(a),
+          Icons.person_rounded,
+          key: ValueKey('sub-artist-${a.id}'),
+          onTap: () {
+            final source = context.read<MusicSource>();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => Provider<MusicSource>.value(
+                  value: source,
+                  child: ArtistPage(artistId: a.id, artistName: a.name),
+                ),
+              ),
+            );
+          },
+        );
     return RefreshIndicator(
       key: const ValueKey('playlists-subs-artists-refresh'),
       onRefresh: _onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+        padding: EdgeInsets.fromLTRB(density.pageGutter, 12,
+            density.pageGutter, homeScrollBottom(context, 24)),
         children: [
           Text('收藏的歌手 | ${_artists.length}',
-              style:
-                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+              style: TextStyle(
+                  fontSize: density.isDesktop ? 14 : 15,
+                  fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           if (_artists.isEmpty) const Text('暂无收藏的歌手'),
-          for (final a in _artists)
-            _subscriptionCard(
-              a.avatarUrl,
-              a.name,
-              _artistCountsSubtitle(a),
-              Icons.person_rounded,
-              key: ValueKey('sub-artist-${a.id}'),
-              onTap: () {
-                final source = context.read<MusicSource>();
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => Provider<MusicSource>.value(
-                      value: source,
-                      child: ArtistPage(artistId: a.id, artistName: a.name),
-                    ),
+          if (density.isDesktop)
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = adaptiveGridColumns(
+                  constraints.maxWidth,
+                  isDesktop: true,
+                  minTileWidth: 210,
+                );
+                return GridView.builder(
+                  key: const ValueKey('artists-desktop-grid'),
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _artists.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: density.gridGap,
+                    mainAxisSpacing: density.gridGap,
+                    childAspectRatio: 0.82,
                   ),
+                  itemBuilder: (context, i) => artistGridTile(_artists[i]),
                 );
               },
-            ),
+            )
+          else
+            for (final a in _artists) artistTile(a),
         ],
       ),
     );
@@ -1180,38 +1448,84 @@ class _SubscribedAlbumsTabState extends State<_SubscribedAlbumsTab>
         ),
       );
     }
+    final density = AppDensity.of(context);
+    Widget albumTile(SourceAlbum a) => _subscriptionCard(
+          a.coverUrl,
+          a.name,
+          a.artistName,
+          Icons.album_rounded,
+          key: ValueKey('sub-album-${a.id}'),
+          onTap: () {
+            final source = context.read<MusicSource>();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => Provider<MusicSource>.value(
+                  value: source,
+                  child: AlbumPage(albumId: a.id, albumName: a.name),
+                ),
+              ),
+            );
+          },
+        );
+    Widget albumGridTile(SourceAlbum a) => _subscriptionGridCard(
+          a.coverUrl,
+          a.name,
+          a.artistName,
+          Icons.album_rounded,
+          key: ValueKey('sub-album-${a.id}'),
+          onTap: () {
+            final source = context.read<MusicSource>();
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => Provider<MusicSource>.value(
+                  value: source,
+                  child: AlbumPage(albumId: a.id, albumName: a.name),
+                ),
+              ),
+            );
+          },
+        );
     return RefreshIndicator(
       key: const ValueKey('playlists-subs-albums-refresh'),
       onRefresh: _onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(16, 12, 16, homeScrollBottom(context, 24)),
+        padding: EdgeInsets.fromLTRB(density.pageGutter, 12,
+            density.pageGutter, homeScrollBottom(context, 24)),
         children: [
           Text('收藏的专辑 | ${_albums.length}',
-              style:
-                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+              style: TextStyle(
+                  fontSize: density.isDesktop ? 14 : 15,
+                  fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           if (_albums.isEmpty) const Text('暂无收藏的专辑'),
-          for (final a in _albums)
-            _subscriptionCard(
-              a.coverUrl,
-              a.name,
-              a.artistName,
-              Icons.album_rounded,
-              key: ValueKey('sub-album-${a.id}'),
-              onTap: () {
-                final source = context.read<MusicSource>();
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => Provider<MusicSource>.value(
-                      value: source,
-                      child: AlbumPage(albumId: a.id, albumName: a.name),
-                    ),
+          if (density.isDesktop)
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = adaptiveGridColumns(
+                  constraints.maxWidth,
+                  isDesktop: true,
+                  minTileWidth: 210,
+                );
+                return GridView.builder(
+                  key: const ValueKey('albums-desktop-grid'),
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _albums.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: density.gridGap,
+                    mainAxisSpacing: density.gridGap,
+                    childAspectRatio: 0.82,
                   ),
+                  itemBuilder: (context, i) => albumGridTile(_albums[i]),
                 );
               },
-            ),
+            )
+          else
+            for (final a in _albums) albumTile(a),
         ],
       ),
     );
@@ -1224,6 +1538,63 @@ String? _artistCountsSubtitle(SourceArtist artist) {
   if (artist.albumCount > 0) parts.add('专辑 ${artist.albumCount}');
   if (artist.mvCount > 0) parts.add('MV ${artist.mvCount}');
   return parts.isEmpty ? null : parts.join(' | ');
+}
+
+/// 收藏歌手/专辑的桌面网格卡片：方形封面 + 标题 + 副标题，悬停高亮与手型光标。
+Widget _subscriptionGridCard(String pic, String title, String? sub,
+    IconData icon, {Key? key, required VoidCallback onTap}) {
+  return Builder(builder: (context) {
+    final scheme = Theme.of(context).colorScheme;
+    final density = AppDensity.of(context);
+    final card = Material(
+      key: key,
+      color: scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(density.cardRadius),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        hoverColor: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        focusColor: scheme.primary.withValues(alpha: 0.14),
+        onTap: TouchFeedback.onTap(onTap),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: sourceImage(pic,
+                      width: double.infinity,
+                      height: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => ColoredBox(
+                            color: scheme.surfaceContainerHighest,
+                            child:
+                                Center(child: Icon(icon, size: 34)),
+                          )),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 13.5, fontWeight: FontWeight.w700)),
+              if (sub != null) ...[
+                const SizedBox(height: 2),
+                Text(sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 11.5, color: scheme.onSurfaceVariant)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    return AdaptiveHoverRegion(builder: (_, __) => card);
+  });
 }
 
 Widget _subscriptionCard(String pic, String title, String? sub, IconData icon,

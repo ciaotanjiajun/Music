@@ -19,6 +19,8 @@ import '../state/sleep_timer_controller.dart';
 import 'auth_route.dart';
 import 'local_library_page.dart';
 import 'mini_player.dart';
+import 'adaptive.dart';
+import 'motion.dart';
 import 'page_chrome.dart';
 import 'plugin_page.dart';
 import 'settings_page.dart';
@@ -149,8 +151,8 @@ class HomeSourceMenuButton extends StatefulWidget {
   State<HomeSourceMenuButton> createState() => _HomeSourceMenuButtonState();
 }
 
-const Duration _kSourceMenuDuration = Duration(milliseconds: 120);
-const Curve _kSourceMenuCurve = Cubic(0.05, 0.7, 0.1, 1.0);
+const Duration _kSourceMenuDuration = AppMotion.micro;
+const Curve _kSourceMenuCurve = AppCurve.decelerate;
 
 class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton>
     with TickerProviderStateMixin {
@@ -180,14 +182,14 @@ class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton>
     _menuCurve = CurvedAnimation(
       parent: _menuAnim,
       curve: _kSourceMenuCurve,
-      reverseCurve: _kSourceMenuCurve,
+      reverseCurve: AppCurve.accelerate,
     );
     _menuFade = _menuCurve;
     _menuScale = Tween<double>(begin: 0.94, end: 1).animate(_menuCurve);
     _flashAnim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 180),
-      reverseDuration: const Duration(milliseconds: 180),
+      duration: AppMotion.smallState,
+      reverseDuration: AppMotion.smallState,
     )..addListener(_onFlashTick);
   }
 
@@ -340,8 +342,8 @@ class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton>
         highlighted ? scheme.primaryContainer : scheme.surfaceContainerHigh;
     return AnimatedScale(
       scale: _pressed ? 0.97 : 1.0,
-      duration: _kSourceMenuDuration,
-      curve: _kSourceMenuCurve,
+      duration: AppMotion.press,
+      curve: AppCurve.press,
       child: TweenAnimationBuilder<Color?>(
         tween: ColorTween(end: targetColor),
         duration: _kSourceMenuDuration,
@@ -581,7 +583,8 @@ class _SourceMenuRow extends StatelessWidget {
   }
 }
 
-class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+class _HomePageState extends State<HomePage>
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   static const _localKey = 'local';
   static const _settingsKey = 'settings';
   static const _pluginPrefix = 'plugin:';
@@ -589,6 +592,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String _tabKey = _localKey;
   String? _lastPluginKey;
   final PageController _page = PageController();
+  late final AnimationController _pageFade;
+  late final CurvedAnimation _pageFadeCurve;
+  bool _disableAnimations = false;
   final SwipeEdgeHandle _localTabs = SwipeEdgeHandle();
   int? _swipePointer;
   Offset? _swipeStart;
@@ -693,6 +699,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (key.startsWith(_pluginPrefix)) _lastPluginKey = key;
     });
     _syncLikedForPluginKey(key);
+    if (!_disableAnimations) _pageFade.forward(from: 0.0);
     if (_page.hasClients) {
       _page.jumpToPage(target);
     } else {
@@ -817,8 +824,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _showSourceSheet(List<_NavItemData> items) async {
     final current = _tabKey;
-    final picked = await showModalBottomSheet<String>(
+    final picked = await showAdaptiveSheet<String>(
       context: context,
+      desktopScrollable: false,
       showDragHandle: true,
       builder: (sheetCtx) {
         return SafeArea(
@@ -892,6 +900,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _pageFade = AnimationController(
+      vsync: this,
+      duration: AppMotion.pageReveal,
+      value: 1.0,
+    );
+    _pageFadeCurve = CurvedAnimation(
+      parent: _pageFade,
+      curve: AppCurve.decelerate,
+    );
     WidgetsBinding.instance.addObserver(this);
     // 启动后延迟静默检查一次主程序更新；失败不打扰用户。
     // 插件自动同步改为插件宿主 ready 后立即执行（见 main.dart），不再等这 10 秒。
@@ -919,8 +936,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (_disableAnimations) _pageFade.value = 1.0;
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _pageFadeCurve.dispose();
+    _pageFade.dispose();
     _pluginSub?.cancel();
     _updateTimer?.cancel();
     _page.dispose();
@@ -1123,18 +1149,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final currentAuth = _currentPluginAuth(plugins);
     final showTopAccount =
         currentAuth != null && currentAuth.api.supports('auth');
+    final density = AppDensity.of(context);
     final compact = MediaQuery.sizeOf(context).width < 600;
     final sourceItems = _sourceMenuItems(plugins);
     final onPluginPage = _tabKey.startsWith(_pluginPrefix) &&
         _currentPluginEntry(plugins) != null;
     final showSourceMenu =
         compact && onPluginPage && sourceItems.isNotEmpty;
+    final pageKind = _tabKey == _settingsKey
+        ? AdaptivePageKind.reading
+        : AdaptivePageKind.list;
     return Column(
       children: [
         // 统一的顶栏：无侧栏时左侧给品牌标、右侧账号与定时入口。
         // 紧凑布局有多个插件时，品牌标右侧放当前音源下拉，切源不必回到设置。
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+          padding: EdgeInsets.fromLTRB(
+              density.isDesktop ? density.pageGutter : 16, 4, 8, 0),
           child: Row(
             children: [
               if (showSourceMenu) ...[
@@ -1176,23 +1207,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             onPointerCancel: _onTopPointerCancel,
             child: Align(
               alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1080),
+              child: AdaptiveContent(
+                kind: pageKind,
                 child: ClipRect(
-                  child: PageView(
-                    controller: _page,
-                    // PageView 本身按视口懒构建，开 allowImplicitScrolling 后相邻页（首页 +
-                    // 第一个插件）会提前建好并保活：插件页在本地页停留时就开始拉
-                    // 发现页数据，首次点进插件页不再现建页面等网络转圈。
-                    allowImplicitScrolling: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    children: [
-                      for (final item in navItems)
-                        KeepAlivePage(
-                          key: ValueKey('slot:${item.key}'),
-                          child: _pageFor(item, plugins),
-                        ),
-                    ],
+                  child: FadeTransition(
+                    opacity: _pageFadeCurve,
+                    child: PageView(
+                      controller: _page,
+                      // PageView 本身按视口懒构建，开 allowImplicitScrolling 后相邻页（首页 +
+                      // 第一个插件）会提前建好并保活：插件页在本地页停留时就开始拉
+                      // 发现页数据，首次点进插件页不再现建页面等网络转圈。
+                      allowImplicitScrolling: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: [
+                        for (final item in navItems)
+                          KeepAlivePage(
+                            key: ValueKey('slot:${item.key}'),
+                            child: _pageFor(item, plugins),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1301,44 +1335,118 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _navItem(_NavItemData item) {
-    final selected = _tabKey == item.key;
+  Widget _navItem(_NavItemData item) => _SideNavItem(
+        key: ValueKey('side-nav-${item.key}'),
+        item: item,
+        selected: _tabKey == item.key,
+        onTap: () => _select(item.key),
+      );
+}
+
+/// 桌面侧边栏导航项：背景、图标与文字共用同一个 180ms decelerate 进度，
+/// 选中切换不再让背景先动、图标和文字瞬切。
+class _SideNavItem extends StatelessWidget {
+  const _SideNavItem({
+    super.key,
+    required this.item,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _NavItemData item;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: TouchFeedback.onTap(() => _select(item.key)),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: selected ? scheme.secondaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(16),
+    final density = AppDensity.of(context);
+    final radius = BorderRadius.circular(density.isDesktop ? 12 : 16);
+    final target = selected ? 1.0 : 0.0;
+    final itemHeight = density.isDesktop ? 44.0 : 50.0;
+    return AdaptiveHoverRegion(
+      builder: (context, hovered) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: target, end: target),
+            duration: AppMotion.smallState,
+            curve: AppCurve.decelerate,
+            builder: (context, t, _) {
+              final hoverBg = scheme.surfaceContainerHighest
+                  .withValues(alpha: hovered ? 0.62 : 0.0);
+              final bg = Color.lerp(hoverBg, scheme.secondaryContainer, t)!;
+              final iconColor = Color.lerp(
+                  scheme.onSurfaceVariant, scheme.onSecondaryContainer, t)!;
+              final textColor = Color.lerp(
+                  scheme.onSurfaceVariant, scheme.onSecondaryContainer, t)!;
+              final textStyle = TextStyle.lerp(
+                TextStyle(
+                    fontSize: density.isDesktop ? 13.5 : 14,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurfaceVariant),
+                TextStyle(
+                    fontSize: density.isDesktop ? 13.5 : 14,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSecondaryContainer),
+                t,
+              )!;
+              return Material(
+                color: Colors.transparent,
+                borderRadius: radius,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  borderRadius: radius,
+                  hoverColor: Colors.transparent,
+                  focusColor: scheme.primary.withValues(alpha: 0.14),
+                  onTap: TouchFeedback.onTap(onTap),
+                  child: Container(
+                    key: ValueKey('side-nav-surface-${item.key}'),
+                    height: itemHeight,
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: radius,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Opacity(
+                                opacity: (1 - t).clamp(0.0, 1.0),
+                                child: Icon(item.icon,
+                                    size: 22, color: iconColor),
+                              ),
+                              Opacity(
+                                opacity: t.clamp(0.0, 1.0),
+                                child: Icon(item.activeIcon,
+                                    size: 22, color: iconColor),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            item.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textStyle.copyWith(color: textColor),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
-          child: Row(
-            children: [
-              Icon(selected ? item.activeIcon : item.icon,
-                  size: 22,
-                  color: selected
-                      ? scheme.onSecondaryContainer
-                      : scheme.onSurfaceVariant),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                        color: selected
-                            ? scheme.onSecondaryContainer
-                            : scheme.onSurfaceVariant)),
-              ),
-            ],
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

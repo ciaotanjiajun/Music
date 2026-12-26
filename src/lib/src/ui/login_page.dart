@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -13,6 +14,7 @@ import '../state/auth_controller.dart';
 import 'brand_mark.dart';
 import 'copy_layout.dart';
 import 'page_chrome.dart';
+import 'theme.dart' show AppCurve, AppMotion;
 
 /// 登录方式页签。
 enum LoginMethod { qr, sms, password, cookie }
@@ -51,36 +53,38 @@ class _LoginPageState extends State<LoginPage>
     with SingleTickerProviderStateMixin {
   LoginMethod _tab = LoginMethod.qr;
   late final AnimationController _contentController;
-  late final CurvedAnimation _contentFade;
-  late final CurvedAnimation _contentSlideCurve;
+  late final CurvedAnimation _contentCurve;
   late final Animation<Offset> _contentSlide;
+  bool _disableAnimations = false;
 
   @override
   void initState() {
     super.initState();
     _contentController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 180),
+      duration: AppMotion.tab,
       value: 1,
     );
-    _contentFade = CurvedAnimation(
-      parent: _contentController,
-      curve: Curves.easeOut,
-    );
-    _contentSlideCurve = CurvedAnimation(
+    _contentCurve = CurvedAnimation(
       parent: _contentController,
       curve: AppCurve.decelerate,
+      reverseCurve: AppCurve.accelerate,
     );
     _contentSlide = Tween<Offset>(
-      begin: const Offset(0, 0.015),
+      begin: const Offset(0, 0.02),
       end: Offset.zero,
-    ).animate(_contentSlideCurve);
+    ).animate(_contentCurve);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
   }
 
   @override
   void dispose() {
-    _contentFade.dispose();
-    _contentSlideCurve.dispose();
+    _contentCurve.dispose();
     _contentController.dispose();
     super.dispose();
   }
@@ -89,8 +93,13 @@ class _LoginPageState extends State<LoginPage>
     if (_tab == method) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _tab = method);
-    // 仅重播内容区淡入/轻微上移，IndexedStack 子树保持不变，扫码状态不丢。
-    _contentController.forward(from: 0);
+    // 仅重播内容区 240ms decelerate 淡入/轻微上移，IndexedStack 子树保持不变，
+    // 扫码状态不丢；目标页在同一帧完成挂载。
+    if (_disableAnimations) {
+      _contentController.value = 1;
+    } else {
+      _contentController.forward(from: 0);
+    }
   }
 
   @override
@@ -148,7 +157,8 @@ class _LoginPageState extends State<LoginPage>
                                     ?.copyWith(color: scheme.onSurfaceVariant)),
                             const SizedBox(height: 24),
 
-                            // 胶囊切换：按当前插件能力展示登录方式，独立滑块按当前下标定位
+                            // 胶囊切换：按当前插件能力展示登录方式；滑块与文字高亮由同一个
+                            // 240ms decelerate 进度驱动，等宽槽位不因字重切换抖动。
                             if (methods.isNotEmpty)
                               Container(
                                 padding: const EdgeInsets.all(4),
@@ -156,48 +166,12 @@ class _LoginPageState extends State<LoginPage>
                                   color: scheme.surfaceContainerHighest,
                                   borderRadius: BorderRadius.circular(999),
                                 ),
-                                child: Stack(
-                                  children: [
-                                    Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: AnimatedAlign(
-                                          key: const ValueKey(
-                                              'login-tab-indicator'),
-                                          duration:
-                                              const Duration(milliseconds: 240),
-                                          curve: AppCurve.decelerate,
-                                          alignment: Alignment(
-                                            methods.length <= 1
-                                                ? 0
-                                                : -1 +
-                                                    2 *
-                                                        selectedIndex /
-                                                        (methods.length - 1),
-                                            0,
-                                          ),
-                                          child: FractionallySizedBox(
-                                            key: const ValueKey(
-                                                'login-tab-indicator-block'),
-                                            widthFactor: 1 / methods.length,
-                                            heightFactor: 1,
-                                            child: DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                color: scheme.primaryContainer,
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Row(
-                                      children: [
-                                        for (final m in methods)
-                                          _segTab(_methodLabel(m), m, scheme),
-                                      ],
-                                    ),
-                                  ],
+                                child: _LoginMethodSwitch(
+                                  methods: methods,
+                                  selectedIndex: selectedIndex,
+                                  labelOf: _methodLabel,
+                                  scheme: scheme,
+                                  onSelected: _selectTab,
                                 ),
                               ),
                             if (methods.isNotEmpty) const SizedBox(height: 20),
@@ -212,7 +186,7 @@ class _LoginPageState extends State<LoginPage>
                                 // 用 IndexedStack 保留登录组件状态：切换立即完成，
                                 // 扫码不会因为切走再切回而重新拉取二维码。
                                 child: FadeTransition(
-                                  opacity: _contentFade,
+                                  opacity: _contentCurve,
                                   child: SlideTransition(
                                     position: _contentSlide,
                                     child: IndexedStack(
@@ -273,44 +247,185 @@ class _LoginPageState extends State<LoginPage>
           CookieLoginTab(key: ValueKey('ck'), active: active),
       };
 
-  Widget _segTab(String label, LoginMethod method, ColorScheme scheme) {
-    final selected = _tab == method;
-    return Expanded(
-      child: Semantics(
-        key: ValueKey('login-tab-${method.name}'),
-        button: true,
-        selected: selected,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: () => _selectTab(method),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 240),
-              curve: AppCurve.decelerate,
-              style: TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-                color: selected
-                    ? scheme.onPrimaryContainer
-                    : scheme.onSurfaceVariant,
-              ),
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-        ),
+  }
+
+/// 登录方式分段：选中胶囊位置、文字颜色与字重全部由同一个 AnimationController
+/// 进度驱动；槽位等宽固定，切换/快速连点都不会让标签发生位移。
+class _LoginMethodSwitch extends StatefulWidget {
+  const _LoginMethodSwitch({
+    required this.methods,
+    required this.selectedIndex,
+    required this.labelOf,
+    required this.scheme,
+    required this.onSelected,
+  });
+
+  final List<LoginMethod> methods;
+  final int selectedIndex;
+  final String Function(LoginMethod) labelOf;
+  final ColorScheme scheme;
+  final ValueChanged<LoginMethod> onSelected;
+
+  @override
+  State<_LoginMethodSwitch> createState() => _LoginMethodSwitchState();
+}
+
+class _LoginMethodSwitchState extends State<_LoginMethodSwitch>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim;
+  double _from = 0;
+  double _to = 0;
+  bool _disableAnimations = false;
+
+  double get _current {
+    final eased = AppCurve.decelerate.transform(_anim.value);
+    return (_from + (_to - _from) * eased).clamp(0.0, 1.0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: AppMotion.tab,
+      value: 1.0,
+    );
+    _to = _normalized(widget.selectedIndex);
+    _from = _to;
+  }
+
+  double _normalized(int index) {
+    final max = widget.methods.length - 1;
+    if (max <= 0) return 0;
+    return index.clamp(0, max) / max;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (_disableAnimations) {
+      _anim.stop();
+      _anim.value = 1.0;
+      _to = _normalized(widget.selectedIndex);
+      _from = _to;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _LoginMethodSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final structureChanged = oldWidget.methods.length != widget.methods.length ||
+        !listEquals(oldWidget.methods, widget.methods);
+    final target = _normalized(widget.selectedIndex);
+    if (structureChanged) {
+      _anim.stop();
+      _anim.value = 1.0;
+      _to = target;
+      _from = target;
+      return;
+    }
+    if (oldWidget.selectedIndex != widget.selectedIndex) {
+      if (_disableAnimations) {
+        _anim.stop();
+        _anim.value = 1.0;
+        _to = target;
+        _from = target;
+        return;
+      }
+      _from = _current;
+      _to = target;
+      _anim.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = widget.scheme;
+    final count = widget.methods.length;
+    final radius = BorderRadius.circular(999);
+    return SizedBox(
+      height: 44,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final slot = constraints.maxWidth / count;
+          return AnimatedBuilder(
+            key: const ValueKey('login-tab-indicator'),
+            animation: _anim,
+            builder: (context, _) {
+              final p = _disableAnimations ? _to : _current;
+              final position = p * (count - 1);
+              return Stack(
+                children: [
+                  Positioned(
+                    left: slot * position,
+                    top: 0,
+                    bottom: 0,
+                    width: slot,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        key: const ValueKey('login-tab-indicator-block'),
+                        decoration: BoxDecoration(
+                          color: scheme.primaryContainer,
+                          borderRadius: radius,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      for (var i = 0; i < count; i++)
+                        Expanded(
+                          child: Semantics(
+                            key: ValueKey(
+                                'login-tab-${widget.methods[i].name}'),
+                            button: true,
+                            selected: widget.selectedIndex == i,
+                            child: InkWell(
+                              borderRadius: radius,
+                              onTap: () => widget.onSelected(widget.methods[i]),
+                              child: SizedBox(
+                                height: 44,
+                                child: Center(
+                                  child: Text(
+                                    widget.labelOf(widget.methods[i]),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle.lerp(
+                                      TextStyle(
+                                        fontWeight: FontWeight.w500,
+                                        fontSize: 13,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                      TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                        color: scheme.onPrimaryContainer,
+                                      ),
+                                      (1.0 - (position - i).abs())
+                                          .clamp(0.0, 1.0),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          );
+        },
       ),
     );
   }
-}
-
-/// 动效曲线（Material 3 emphasized）。
-class AppCurve {
-  static const decelerate = Cubic(0.05, 0.7, 0.1, 1.0);
-  static const accelerate = Cubic(0.3, 0.0, 0.8, 0.15);
 }
 
 Future<void> _openExternal(String url) async {
@@ -553,26 +668,33 @@ class _QrLoginTabState extends State<QrLoginTab> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // 白底圆角二维码卡片
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            curve: AppCurve.decelerate,
+          // 白底圆角二维码卡片（不再使用无变化属性的 AnimatedContainer）
+          Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(28),
             ),
-            child: key != null && (_qrData ?? '').isNotEmpty
-                ? QrImageView(
-                    data: _qrData!,
-                    size: 216,
-                    backgroundColor: Colors.white,
-                  )
-                : const SizedBox(
-                    width: 216,
-                    height: 216,
-                    child: Center(child: CircularProgressIndicator()),
-                  ),
+            child: AnimatedSwitcher(
+              duration: AppMotion.qrReveal,
+              switchInCurve: AppCurve.decelerate,
+              switchOutCurve: AppCurve.accelerate,
+              transitionBuilder: (child, animation) =>
+                  FadeTransition(opacity: animation, child: child),
+              child: key != null && (_qrData ?? '').isNotEmpty
+                  ? QrImageView(
+                      key: ValueKey('qr-image-$_qrData'),
+                      data: _qrData!,
+                      size: 216,
+                      backgroundColor: Colors.white,
+                    )
+                  : const SizedBox(
+                      key: ValueKey('qr-loading'),
+                      width: 216,
+                      height: 216,
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+            ),
           ),
           const SizedBox(height: 20),
           if (_error != null)

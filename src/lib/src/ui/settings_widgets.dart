@@ -1,3 +1,4 @@
+import 'adaptive.dart';
 import 'package:flutter/material.dart';
 
 import 'touch_feedback.dart';
@@ -17,22 +18,26 @@ class SettingsSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final density = AppDensity.of(context);
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(density.cardRadius),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+            padding: EdgeInsets.fromLTRB(density.isDesktop ? 16 : 20,
+                density.isDesktop ? 14 : 18, density.isDesktop ? 16 : 20, 6),
             child: Text(title,
-                style: const TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w700)),
+                style: TextStyle(
+                    fontSize: density.isDesktop ? 14 : 15,
+                    fontWeight: FontWeight.w700)),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            padding: EdgeInsets.fromLTRB(
+                density.isDesktop ? 8 : 12, 0, density.isDesktop ? 8 : 12, 10),
             child: child,
           ),
         ],
@@ -85,39 +90,53 @@ class SettingsNavRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: TouchFeedback.onTap(onTap),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-        child: Row(
-          children: [
-            SettingsIconBox(icon),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Text(title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15)),
+    final density = AppDensity.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(density.isDesktop ? 12 : 16),
+        hoverColor: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        focusColor: scheme.primary.withValues(alpha: 0.14),
+        onTap: TouchFeedback.onTap(onTap),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: density.isDesktop ? density.listRowHeight : 0,
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: density.isDesktop ? 10 : 8,
+                vertical: density.isDesktop ? 4 : 9),
+            child: Row(
+              children: [
+                SettingsIconBox(icon),
+                SizedBox(width: density.isDesktop ? 12 : 14),
+                Expanded(
+                  child: Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: density.isDesktop ? 13.5 : 15)),
+                ),
+                if (value != null)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 132),
+                    child: Text(value!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: density.isDesktop ? 12.5 : 13,
+                            color: scheme.onSurfaceVariant)),
+                  ),
+                if (trailing != null) ...[
+                  const SizedBox(width: 6),
+                  trailing!,
+                ] else ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.chevron_right_rounded,
+                      size: 20, color: scheme.onSurfaceVariant),
+                ],
+              ],
             ),
-            if (value != null)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 132),
-                child: Text(value!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 13, color: scheme.onSurfaceVariant)),
-              ),
-            if (trailing != null) ...[
-              const SizedBox(width: 6),
-              trailing!,
-            ] else ...[
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded,
-                  size: 20, color: scheme.onSurfaceVariant),
-            ],
-          ],
+          ),
         ),
       ),
     );
@@ -141,23 +160,31 @@ class SettingsSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final density = AppDensity.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      child: Row(
-        children: [
-          SettingsIconBox(icon),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Text(title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15)),
-          ),
-          Switch(
-            value: value,
-            onChanged: TouchFeedback.onChanged(onChanged),
-          ),
-        ],
+      padding: EdgeInsets.symmetric(
+          horizontal: density.isDesktop ? 10 : 8,
+          vertical: density.isDesktop ? 1 : 3),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: density.isDesktop ? density.listRowHeight : 0,
+        ),
+        child: Row(
+          children: [
+            SettingsIconBox(icon),
+            SizedBox(width: density.isDesktop ? 12 : 14),
+            Expanded(
+              child: Text(title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: density.isDesktop ? 13.5 : 15)),
+            ),
+            Switch(
+              value: value,
+              onChanged: TouchFeedback.onChanged(onChanged),
+            ),
+          ],
+        ),
       ),
     );
   }

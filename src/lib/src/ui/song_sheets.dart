@@ -17,6 +17,7 @@ import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
 import 'ab_repeat_sheet.dart';
 import 'source_image.dart';
+import 'adaptive.dart';
 import 'touch_feedback.dart';
 import 'song_source_route.dart';
 import 'artist_page.dart';
@@ -64,8 +65,9 @@ void showSongActions(BuildContext context, Song song,
       (song.sourceId.isEmpty || song.sourceId == src.id);
   final canManagePlaylist =
       src != null && src.canWritePlaylists && ownPlaylist && playlistId != null;
-  showModalBottomSheet<void>(
+  showAdaptiveSheet<void>(
     context: context,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
@@ -227,9 +229,10 @@ void showSongActions(BuildContext context, Song song,
 /// 本地曲目（能按 `filePath` 在本地曲库查到）直接展示本地详情面板（续82）。
 void showSongInfo(BuildContext context, Song song, {MusicSource? source}) {
   final src = source ?? _readSource(context);
-  showModalBottomSheet<void>(
+  showAdaptiveSheet<void>(
     context: context,
     isScrollControlled: true,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: true,
     builder: (_) => _SongInfoSheet(song: song, source: src),
@@ -520,11 +523,12 @@ void showAddToPlaylistSongs(BuildContext context, List<Song> songs,
     );
     return;
   }
-  showModalBottomSheet<void>(
+  showAdaptiveSheet<void>(
     context: context,
     useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,
+    desktopScrollable: false,
     builder: (_) => FractionallySizedBox(
       heightFactor: 0.72,
       child: _AddToPlaylistSheet(songs: songs, source: src),

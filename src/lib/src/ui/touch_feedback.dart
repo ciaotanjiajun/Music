@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'motion.dart';
+
 /// 触摸反馈强度。桌面端自动 no-op，仅 Android / iOS 发送震动。
 enum TouchHaptic { selection, light, medium, heavy }
 
@@ -95,40 +97,93 @@ class AppPressable extends StatefulWidget {
 
 class _AppPressableState extends State<AppPressable> {
   bool _pressed = false;
+  bool _hovered = false;
+  bool _focused = false;
 
   void _setPressed(bool value) {
     if (!mounted || _pressed == value) return;
     setState(() => _pressed = value);
   }
 
+  void _setHovered(bool value) {
+    if (!mounted || _hovered == value) return;
+    setState(() => _hovered = value);
+  }
+
+  void _setFocused(bool value) {
+    if (!mounted || _focused == value) return;
+    setState(() => _focused = value);
+  }
+
   @override
   Widget build(BuildContext context) {
     final shape = widget.shape;
     final radius = widget.borderRadius;
-    return AnimatedScale(
-      scale: _pressed && widget.onTap != null ? widget.pressedScale : 1.0,
-      duration: const Duration(milliseconds: 90),
-      curve: Curves.easeOut,
-      child: Material(
-        type: MaterialType.transparency,
-        shape: shape,
-        borderRadius: shape == null ? radius : null,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          customBorder: shape,
+    final scheme = Theme.of(context).colorScheme;
+    final interactive = widget.onTap != null;
+    return MouseRegion(
+      cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: (_) => _setHovered(true),
+      onExit: (_) => _setHovered(false),
+      child: AnimatedScale(
+        scale: _pressed && interactive ? widget.pressedScale : 1.0,
+        duration: AppMotion.press,
+        curve: AppCurve.press,
+        child: Material(
+          type: MaterialType.transparency,
+          shape: shape,
           borderRadius: shape == null ? radius : null,
-          splashColor: widget.splashColor,
-          highlightColor: widget.highlightColor,
-          enableFeedback: false,
-          onHighlightChanged: _setPressed,
-          onTap: TouchFeedback.onTap(widget.onTap, haptic: widget.haptic),
-          onLongPress: widget.onLongPress == null
-              ? null
-              : () {
-                  unawaited(TouchFeedback.heavy());
-                  widget.onLongPress!();
-                },
-          child: widget.child,
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              InkWell(
+                customBorder: shape,
+                borderRadius: shape == null ? radius : null,
+                splashColor: widget.splashColor,
+                highlightColor: widget.highlightColor,
+                hoverColor: scheme.surfaceContainerHighest
+                    .withValues(alpha: _hovered ? 0.35 : 0.0),
+                focusColor: scheme.primary.withValues(alpha: 0.14),
+                enableFeedback: false,
+                onHighlightChanged: _setPressed,
+                onFocusChange: _setFocused,
+                onTap: TouchFeedback.onTap(widget.onTap, haptic: widget.haptic),
+                onLongPress: widget.onLongPress == null
+                    ? null
+                    : () {
+                        unawaited(TouchFeedback.heavy());
+                        widget.onLongPress!();
+                      },
+                child: widget.child,
+              ),
+              // 悬停/键盘焦点覆盖层：部分卡片自带不透明底色，InkWell 的水波纹
+              // 与 hoverColor 会被底色盖住，这里用前景轻量高亮保证鼠标反馈可见。
+              if (interactive)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: AnimatedContainer(
+                      duration: AppMotion.press,
+                      curve: AppCurve.press,
+                      decoration: BoxDecoration(
+                        color: _focused
+                            ? scheme.primary.withValues(alpha: 0.10)
+                            : (_hovered
+                                ? scheme.onSurface.withValues(alpha: 0.05)
+                                : Colors.transparent),
+                        borderRadius: shape is CircleBorder
+                            ? BorderRadius.circular(999)
+                            : (radius ?? BorderRadius.circular(12)),
+                        border: _focused
+                            ? Border.all(
+                                color: scheme.primary.withValues(alpha: 0.75),
+                                width: 1.5)
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

@@ -1,3 +1,4 @@
+import 'adaptive.dart';
 import 'package:flutter/material.dart';
 
 import '../library/lyric_offset.dart';
@@ -10,12 +11,9 @@ import '../state/lyric_controller.dart';
 Future<void> showLyricOffsetSheet(
     BuildContext context, LyricController lyric) {
   final scheme = Theme.of(context).colorScheme;
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     backgroundColor: scheme.surfaceContainerHigh,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => SafeArea(
       child: ListenableBuilder(
         listenable: lyric,

@@ -1,3 +1,4 @@
+import 'adaptive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -8,7 +9,7 @@ import '../services/download_manager.dart';
 /// 下载保存位置选择面板：支持系统文件夹选择（桌面原生对话框）、
 /// 手动输入绝对路径与恢复默认目录；保存前校验可创建、可写。
 Future<void> showDownloadDirSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,

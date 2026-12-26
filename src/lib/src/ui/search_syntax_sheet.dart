@@ -6,14 +6,16 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'adaptive.dart';
 
 import '../library/local_search.dart';
 
 /// 打开搜索语法面板；返回用户点中的示例查询（直接关闭返回 null）。
 Future<String?> showSearchSyntaxSheet(BuildContext context) {
-  return showModalBottomSheet<String>(
+  return showAdaptiveSheet<String>(
     context: context,
     isScrollControlled: true,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: true,
     builder: (ctx) => SearchSyntaxSheet(

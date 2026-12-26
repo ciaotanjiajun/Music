@@ -558,9 +558,6 @@ void main() {
     );
     final indicator = find.byKey(const ValueKey('page-tabs-indicator'));
     expect(indicator, findsOneWidget);
-    final animated = tester.widget<AnimatedPositioned>(indicator);
-    expect(animated.duration, const Duration(milliseconds: 240));
-    expect(animated.curve, AppCurve.decelerate);
     final start = tester.getCenter(indicator).dx;
     final target = tester
         .getCenter(find.descendant(
