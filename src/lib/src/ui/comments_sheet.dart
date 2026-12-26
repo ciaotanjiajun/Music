@@ -1008,6 +1008,15 @@ class _CommentModeToggleState extends State<_CommentModeToggle>
       child: InkWell(
         key: ValueKey(keyName),
         borderRadius: BorderRadius.circular(999),
+        // 白色滑块与文字高亮由同一进度驱动，禁用默认按压/splash 覆盖。
+        overlayColor: selfDrawnSelectionOverlayWithFocus(
+          scheme.primary.withValues(alpha: 0.14),
+        ),
+        splashFactory: NoSplash.splashFactory,
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        focusColor: scheme.primary.withValues(alpha: 0.14),
         onTap: () => widget.onSelected(mode),
         child: SizedBox(
           height: 34,

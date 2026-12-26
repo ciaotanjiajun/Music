@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../framework/platform/platform_shell.dart';
 import '../state/sleep_timer_controller.dart';
 import 'motion.dart';
+import 'touch_feedback.dart';
 
 /// 定时关闭面板（参考网易云音乐）：
 /// - 顶部主卡片：「选择时间」总开关 + 6 个圆形时长 + 「自定义」；
@@ -383,6 +384,15 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                   InkWell(
                     key: const ValueKey('sleep-after-current'),
                     borderRadius: BorderRadius.circular(14),
+                    // 圆形勾选与文字由同一进度动画驱动，禁用默认按压/splash 覆盖。
+                    overlayColor: selfDrawnSelectionOverlayWithFocus(
+                      scheme.primary.withValues(alpha: 0.14),
+                    ),
+                    splashFactory: NoSplash.splashFactory,
+                    splashColor: Colors.transparent,
+                    highlightColor: Colors.transparent,
+                    hoverColor: Colors.transparent,
+                    focusColor: scheme.primary.withValues(alpha: 0.14),
                     onTap: () {
                       final t = context.read<SleepTimerController>();
                       if (afterCurrent) {
@@ -528,6 +538,15 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
         radius: size * 0.62,
         containedInkWell: true,
         borderRadius: BorderRadius.circular(size),
+        // 选中圆块与数字高亮由同一进度动画驱动，禁用默认按压/splash 覆盖。
+        overlayColor: selfDrawnSelectionOverlayWithFocus(
+                      scheme.primary.withValues(alpha: 0.14),
+                    ),
+        splashFactory: NoSplash.splashFactory,
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        focusColor: scheme.primary.withValues(alpha: 0.14),
         child: _SelectProgress(
           selected: selected,
           builder: (context, t) {

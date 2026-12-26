@@ -6,6 +6,22 @@ import 'package:flutter/services.dart';
 
 import 'motion.dart';
 
+/// 自绘选中块控件专用：透明覆盖层，关闭 Material 默认按压灰块、splash、
+/// highlight 与 hover 灰色反馈。仅用于视觉反馈由自绘指示块承担的组件，
+/// 普通按钮、列表项、图标按钮仍保留各自的水波纹。
+const WidgetStateProperty<Color?> kSelfDrawnSelectionOverlay =
+    WidgetStatePropertyAll<Color?>(Colors.transparent);
+
+/// 同样只由自绘选中块承担按压/splash/hover 反馈；键盘聚焦时额外给一层
+/// 轻量 primary 覆盖，保留清晰的桌面键盘焦点态（其它状态全部透明）。
+WidgetStateProperty<Color?> selfDrawnSelectionOverlayWithFocus(Color focusColor) {
+  return WidgetStateProperty.resolveWith<Color?>(
+    (states) => states.contains(WidgetState.focused)
+        ? focusColor
+        : Colors.transparent,
+  );
+}
+
 /// 触摸反馈强度。桌面端自动 no-op，仅 Android / iOS 发送震动。
 enum TouchHaptic { selection, light, medium, heavy }
 

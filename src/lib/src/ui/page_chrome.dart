@@ -119,11 +119,14 @@ class SwipeEdgeHandle {
 /// 外上 4 / 外下 10），再多留 15dp 呼吸位；底部导航高度由首页按安全区另加。
 const double kHomeFloatingMiniReserve = 92;
 
-/// 把「悬浮迷你播放条 + 悬浮底部导航占据的底部空间」传给首页内各个可滚动页面。
-///
-/// 紧凑首页的迷你条与底部导航都悬浮在内容之上（对齐网易云 / Apple Music：
-/// 内容从它们下面滚过、底部渐隐，不再被独立占位的导航条硬切）。列表末尾必须补上
-/// 这段 padding，否则最后一项滑不到悬浮控件上方。非紧凑布局调用方不使用本组件。
+/// 非紧凑布局（侧边栏 / NavigationRail）里根级悬浮迷你播放条的底部占位：
+/// 桌面密度下播放条约 58dp 高，再留 18dp 呼吸位；手机横屏保持移动密度时
+/// 继续使用 [kHomeFloatingMiniReserve]。
+const double kHomeDesktopMiniReserve = 76;
+
+/// 把悬浮迷你播放条（以及紧凑布局的底部导航）占据的底部空间传给首页内
+/// 各个可滚动页面：紧凑布局里内容从悬浮控件下面滚过，非紧凑布局里迷你播放条
+/// 也改为根级底部浮层；列表末尾统一补上这段 padding，最后一项能滚到悬浮控件上方。
 class HomeFloatingMiniInset extends InheritedWidget {
   const HomeFloatingMiniInset({
     super.key,
@@ -1421,7 +1424,7 @@ class _SubTabsMetrics {
   final List<double> textWidths;
 }
 
-class _FixedSoftTab extends StatelessWidget {
+class _FixedSoftTab extends StatefulWidget {
   const _FixedSoftTab({
     super.key,
     required this.label,
@@ -1444,38 +1447,66 @@ class _FixedSoftTab extends StatelessWidget {
   final Color idleForeground;
 
   @override
+  State<_FixedSoftTab> createState() => _FixedSoftTabState();
+}
+
+class _FixedSoftTabState extends State<_FixedSoftTab> {
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(14);
     final style = TextStyle.lerp(
       TextStyle(
-        fontSize: fontSize,
+        fontSize: widget.fontSize,
         fontWeight: FontWeight.w500,
-        color: idleForeground,
+        color: widget.idleForeground,
       ),
       TextStyle(
-        fontSize: fontSize,
+        fontSize: widget.fontSize,
         fontWeight: FontWeight.w700,
-        color: foreground,
+        color: widget.foreground,
       ),
-      highlight.clamp(0.0, 1.0),
+      widget.highlight.clamp(0.0, 1.0),
     )!;
     return Material(
       color: Colors.transparent,
       borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: TouchFeedback.onTap(onTap),
+        onTap: TouchFeedback.onTap(widget.onTap),
         borderRadius: radius,
-        child: Padding(
+        // 自绘选中块与文字高亮共用同一个动画进度；禁用 InkWell 默认按压灰块、
+        // splash、highlight 与 hover 覆盖，避免点击时出现「先灰块、后色块」。
+        overlayColor: kSelfDrawnSelectionOverlay,
+        splashFactory: NoSplash.splashFactory,
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        focusColor: Colors.transparent,
+        onFocusChange: (value) {
+          if (mounted && _focused != value) setState(() => _focused = value);
+        },
+        child: Container(
+          foregroundDecoration: _focused
+              ? BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.75),
+                    width: 1.5,
+                  ),
+                )
+              : null,
           padding: EdgeInsets.symmetric(
-            horizontal: horizontalPadding,
+            horizontal: widget.horizontalPadding,
             vertical: 7,
           ),
           child: Center(
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                label,
+                widget.label,
                 maxLines: 1,
                 softWrap: false,
                 style: style,
@@ -1488,7 +1519,7 @@ class _FixedSoftTab extends StatelessWidget {
   }
 }
 
-class _SoftTab extends StatelessWidget {
+class _SoftTab extends StatefulWidget {
   const _SoftTab({
     super.key,
     required this.label,
@@ -1509,29 +1540,37 @@ class _SoftTab extends StatelessWidget {
   final bool compact;
 
   @override
+  State<_SoftTab> createState() => _SoftTabState();
+}
+
+class _SoftTabState extends State<_SoftTab> {
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(compact ? 14 : 18);
+    final scheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(widget.compact ? 14 : 18);
     final baseStyle = DefaultTextStyle.of(context).style;
-    final fontSize = compact ? 12.5 : 13.5;
+    final fontSize = widget.compact ? 12.5 : 13.5;
     final idleStyle = baseStyle.copyWith(
       fontSize: fontSize,
       fontWeight: FontWeight.w500,
-      color: idleForeground,
+      color: widget.idleForeground,
     );
     final activeStyle = baseStyle.copyWith(
       fontSize: fontSize,
       fontWeight: FontWeight.w700,
-      color: foreground,
+      color: widget.foreground,
     );
     final style = TextStyle.lerp(
       idleStyle,
       activeStyle,
-      highlight.clamp(0.0, 1.0),
+      widget.highlight.clamp(0.0, 1.0),
     )!;
     // 用选中态字重预先量出固定文本宽度，动画期间字重/颜色插值不会让
     // 标签自身及相邻标签产生横向抖动。
     final painter = TextPainter(
-      text: TextSpan(text: label, style: activeStyle),
+      text: TextSpan(text: widget.label, style: activeStyle),
       maxLines: 1,
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
@@ -1541,17 +1580,37 @@ class _SoftTab extends StatelessWidget {
       borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: TouchFeedback.onTap(onTap),
+        onTap: TouchFeedback.onTap(widget.onTap),
         borderRadius: radius,
-        child: Padding(
+        // 与 _FixedSoftTab 相同：页签只由滑块与文字共享的进度做视觉反馈，
+        // 不叠加即时出现的 Material 默认按压覆盖层。
+        overlayColor: kSelfDrawnSelectionOverlay,
+        splashFactory: NoSplash.splashFactory,
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        focusColor: Colors.transparent,
+        onFocusChange: (value) {
+          if (mounted && _focused != value) setState(() => _focused = value);
+        },
+        child: Container(
+          foregroundDecoration: _focused
+              ? BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.75),
+                    width: 1.5,
+                  ),
+                )
+              : null,
           padding: EdgeInsets.symmetric(
-            horizontal: compact ? 12 : 15,
-            vertical: compact ? 7 : 10,
+            horizontal: widget.compact ? 12 : 15,
+            vertical: widget.compact ? 7 : 10,
           ),
           child: SizedBox(
             width: painter.width,
             child: Text(
-              label,
+              widget.label,
               maxLines: 1,
               softWrap: false,
               textAlign: TextAlign.center,
