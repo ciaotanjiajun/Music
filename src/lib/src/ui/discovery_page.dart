@@ -8,6 +8,7 @@ import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import 'auth_route.dart';
 import 'charts_page.dart';
+import 'adaptive.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
@@ -264,12 +265,14 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
         child: const CircularProgressIndicator(),
       );
     }
+    final density = AppDensity.of(context);
     return RefreshIndicator(
       key: const ValueKey('discovery-refresh'),
       onRefresh: _onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(16, 8, 16, homeScrollBottom(context, 24)),
+        padding: EdgeInsets.fromLTRB(density.pageGutter, 8, density.pageGutter,
+            homeScrollBottom(context, 24)),
         children: [
           // 每日推荐主视觉卡：仅插件声明 recommend.daily 时渲染
           if (canDaily)
@@ -278,10 +281,10 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
               margin: EdgeInsets.zero,
               color: scheme.primaryContainer,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(density.cardRadius),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(20),
+                padding: EdgeInsets.all(density.isDesktop ? 16 : 20),
                 child: Row(
                   children: [
                     Container(
@@ -387,8 +390,15 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
             LayoutBuilder(
               builder: (context, box) {
                 const gap = 16.0;
-                // 两列起、宽屏自动增列；卡宽按可用宽度均分，左右留白严格对称。
-                final columns = (box.maxWidth / 172).floor().clamp(2, 6);
+                // 手机保持原两列自适应；桌面统一 2–4 列，不再无限增列。
+                final desktopColumns = adaptiveGridColumns(
+                  box.maxWidth,
+                  isDesktop: true,
+                  minTileWidth: 220,
+                );
+                final columns = AppDensity.of(context).isDesktop
+                    ? desktopColumns
+                    : (box.maxWidth / 172).floor().clamp(2, 6);
                 final cardWidth =
                     (box.maxWidth - gap * (columns - 1)) / columns;
                 return Wrap(

@@ -5,6 +5,7 @@ import '../framework/ipc/json_rpc.dart';
 import '../framework/source/music_source.dart';
 import '../framework/source/source_exception.dart';
 import 'mini_player.dart';
+import 'adaptive.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
 import 'source_image.dart';
@@ -298,13 +299,15 @@ class _SocialUserListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final density = AppDensity.of(context);
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView.separated(
-        padding: EdgeInsets.fromLTRB(16, 8, 16, pageBottomInset(context, 24)),
+        padding: EdgeInsets.fromLTRB(density.pageGutter, 8, density.pageGutter,
+            pageBottomInset(context, 24)),
         physics: const AlwaysScrollableScrollPhysics(),
         itemCount: items.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 4),
+        separatorBuilder: (_, __) => SizedBox(height: density.isDesktop ? 2 : 4),
         itemBuilder: (context, i) => _SocialUserTile(user: items[i]),
       ),
     );
@@ -319,20 +322,40 @@ class _SocialUserTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final density = AppDensity.of(context);
     final sign = user.signature.trim();
-    return ListTile(
+    final tile = ListTile(
+      hoverColor: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+      focusColor: scheme.primary.withValues(alpha: 0.14),
+      mouseCursor: SystemMouseCursors.click,
       leading: avatarImage(
         user.avatarUrl,
-        size: 44,
+        size: density.isDesktop ? 38 : 44,
         backgroundColor: scheme.surfaceContainerHighest,
         iconColor: scheme.onSurfaceVariant,
       ),
-      title: Text(user.nickname, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(user.nickname,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: density.isDesktop ? 13.5 : null)),
       subtitle: sign.isEmpty
           ? null
-          : Text(sign, maxLines: 1, overflow: TextOverflow.ellipsis),
+          : Text(sign,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: density.isDesktop ? 11.5 : null)),
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: TouchFeedback.onTap(() => _showUserDetail(context, user)),
+    );
+    return AdaptiveContextMenuRegion(
+      itemsBuilder: (_) => [
+        PopupMenuItem<Object?>(
+          value: 'detail',
+          onTap: () => _showUserDetail(context, user),
+          child: const Text('查看用户资料'),
+        ),
+      ],
+      child: tile,
     );
   }
 

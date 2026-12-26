@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
+import 'adaptive.dart';
 import 'artist_page.dart';
 import 'comments_sheet.dart';
 import 'page_chrome.dart';
@@ -537,7 +538,17 @@ class _SearchPageState extends State<SearchPage> {
             ? () => _switchCategory(_SearchCategory.artists)
             : null,
       ));
-      children.addAll(_artists.take(3).map((a) => _artistTile(context, a)));
+      final previewArtists = _artists.take(3).toList();
+      if (AppDensity.of(context).isDesktop) {
+        children.add(_resultGrid(
+          context,
+          key: const ValueKey('search-all-artists-desktop-grid'),
+          itemCount: previewArtists.length,
+          itemBuilder: (context, i) => _artistTile(context, previewArtists[i]),
+        ));
+      } else {
+        children.addAll(previewArtists.map((a) => _artistTile(context, a)));
+      }
       if (_artists.length > 3) {
         children.add(_moreRow(
           '查看全部 $_artistTotal 位歌手',
@@ -554,7 +565,17 @@ class _SearchPageState extends State<SearchPage> {
             ? () => _switchCategory(_SearchCategory.users)
             : null,
       ));
-      children.addAll(_users.take(3).map((u) => _userTile(context, u)));
+      final previewUsers = _users.take(3).toList();
+      if (AppDensity.of(context).isDesktop) {
+        children.add(_resultGrid(
+          context,
+          key: const ValueKey('search-all-users-desktop-grid'),
+          itemCount: previewUsers.length,
+          itemBuilder: (context, i) => _userTile(context, previewUsers[i]),
+        ));
+      } else {
+        children.addAll(previewUsers.map((u) => _userTile(context, u)));
+      }
       if (_users.length > 3) {
         children.add(_moreRow(
           '查看全部 $_userTotal 位用户',
@@ -596,7 +617,7 @@ class _SearchPageState extends State<SearchPage> {
     return ListView(
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
+      padding: EdgeInsets.fromLTRB(AppDensity.of(context).isDesktop ? AppDensity.of(context).pageGutter : 8, 2, AppDensity.of(context).isDesktop ? AppDensity.of(context).pageGutter : 8, homeScrollBottom(context, 24)),
       children: children,
     );
   }
@@ -621,7 +642,7 @@ class _SearchPageState extends State<SearchPage> {
     return ListView.builder(
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
+      padding: EdgeInsets.fromLTRB(AppDensity.of(context).isDesktop ? AppDensity.of(context).pageGutter : 8, 2, AppDensity.of(context).isDesktop ? AppDensity.of(context).pageGutter : 8, homeScrollBottom(context, 24)),
       itemCount: _songs.length + 1,
       itemBuilder: (context, i) {
         if (i == _songs.length) {
@@ -654,22 +675,63 @@ class _SearchPageState extends State<SearchPage> {
             : const [],
       ));
     }
-    return ListView.builder(
-      controller: _scroll,
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
-      itemCount: _artists.length + 1,
-      itemBuilder: (context, i) {
-        if (i == _artists.length) {
-          return _footer(
-            loadingMore: _artistLoadingMore,
-            hasMore: _artistHasMore,
-            onLoadMore: _loadMoreArtists,
-          );
-        }
-        return _artistTile(context, _artists[i]);
-      },
-    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final density = AppDensity.of(context);
+      if (!density.isDesktop) {
+        return ListView.builder(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding:
+              EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
+          itemCount: _artists.length + 1,
+          itemBuilder: (context, i) {
+            if (i == _artists.length) {
+              return _footer(
+                loadingMore: _artistLoadingMore,
+                hasMore: _artistHasMore,
+                onLoadMore: _loadMoreArtists,
+              );
+            }
+            return _artistTile(context, _artists[i]);
+          },
+        );
+      }
+      final columns = adaptiveGridColumns(constraints.maxWidth,
+          isDesktop: true, minTileWidth: 210);
+      return CustomScrollView(
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(density.pageGutter, 12,
+                density.pageGutter, 8),
+            sliver: SliverGrid(
+              key: const ValueKey('search-artists-desktop-grid'),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                crossAxisSpacing: density.gridGap,
+                mainAxisSpacing: density.gridGap,
+                mainAxisExtent: 78,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, i) => _artistTile(context, _artists[i]),
+                childCount: _artists.length,
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: _footer(
+              loadingMore: _artistLoadingMore,
+              hasMore: _artistHasMore,
+              onLoadMore: _loadMoreArtists,
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: SizedBox(height: homeScrollBottom(context, 24)),
+          ),
+        ],
+      );
+    });
   }
 
   Widget _buildUsers(BuildContext context, ColorScheme scheme) {
@@ -689,24 +751,90 @@ class _SearchPageState extends State<SearchPage> {
             : const [],
       ));
     }
-    return ListView.builder(
-      controller: _scroll,
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
-      itemCount: _users.length + 1,
-      itemBuilder: (context, i) {
-        if (i == _users.length) {
-          return _footer(
-            loadingMore: _userLoadingMore,
-            hasMore: _userHasMore,
-            onLoadMore: _loadMoreUsers,
-          );
-        }
-        return _userTile(context, _users[i]);
-      },
-    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final density = AppDensity.of(context);
+      if (!density.isDesktop) {
+        return ListView.builder(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding:
+              EdgeInsets.fromLTRB(8, 2, 8, homeScrollBottom(context, 24)),
+          itemCount: _users.length + 1,
+          itemBuilder: (context, i) {
+            if (i == _users.length) {
+              return _footer(
+                loadingMore: _userLoadingMore,
+                hasMore: _userHasMore,
+                onLoadMore: _loadMoreUsers,
+              );
+            }
+            return _userTile(context, _users[i]);
+          },
+        );
+      }
+      final columns = adaptiveGridColumns(constraints.maxWidth,
+          isDesktop: true, minTileWidth: 210);
+      return CustomScrollView(
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(density.pageGutter, 12,
+                density.pageGutter, 8),
+            sliver: SliverGrid(
+              key: const ValueKey('search-users-desktop-grid'),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                crossAxisSpacing: density.gridGap,
+                mainAxisSpacing: density.gridGap,
+                mainAxisExtent: 78,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, i) => _userTile(context, _users[i]),
+                childCount: _users.length,
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: _footer(
+              loadingMore: _userLoadingMore,
+              hasMore: _userHasMore,
+              onLoadMore: _loadMoreUsers,
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: SizedBox(height: homeScrollBottom(context, 24)),
+          ),
+        ],
+      );
+    });
   }
 
+  /// 桌面端歌手/用户结果：按可用宽度切成 2–4 列网格；手机端保持原有单列列表。
+  Widget _resultGrid(
+    BuildContext context, {
+    required Key key,
+    required int itemCount,
+    required IndexedWidgetBuilder itemBuilder,
+  }) {
+    final density = AppDensity.of(context);
+    final columns = adaptiveGridColumns(MediaQuery.sizeOf(context).width,
+        isDesktop: true, minTileWidth: 210);
+    return GridView.builder(
+      key: key,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        crossAxisSpacing: density.gridGap,
+        mainAxisSpacing: density.gridGap,
+        mainAxisExtent: 78,
+      ),
+      itemCount: itemCount,
+      itemBuilder: itemBuilder,
+    );
+  }
   Widget _sectionHeader(BuildContext context, String title, int total,
       {VoidCallback? onAll}) {
     final scheme = Theme.of(context).colorScheme;

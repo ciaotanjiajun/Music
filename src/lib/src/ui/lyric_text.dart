@@ -59,6 +59,9 @@ class LyricText extends StatelessWidget {
     final dim = dimColor ?? scheme.onSurfaceVariant;
     // SPlayer 式简洁纯色：已唱亮、未唱暗，无描边。
     final bright = brightColor ?? scheme.onSurface;
+    // 颜色放进被 AnimatedDefaultTextStyle 驱动的样式里，激活/失活时随同一
+    // 320ms decelerate 进度过渡；内层 Text 不再写死颜色造成瞬切。
+    final animatedBase = base.copyWith(color: active ? bright : dim);
     // 单层歌词：用 ShaderMask 渐变做「逐句填充」，取代旧的「底色行 + 裁剪填充行」
     // 双层 Stack——双层文字在某些缩放下会错位重影，导致歌词乱码错位。
     Widget line = Text(
@@ -66,7 +69,6 @@ class LyricText extends StatelessWidget {
       textAlign: TextAlign.center,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: active ? Colors.white : dim),
     );
     if (active) {
       final p = progress.clamp(0.0, 1.0);
@@ -80,9 +82,9 @@ class LyricText extends StatelessWidget {
       );
     }
     return AnimatedDefaultTextStyle(
-      duration: const Duration(milliseconds: 320),
+      duration: AppMotion.lyrics,
       curve: AppCurve.decelerate,
-      style: base,
+      style: animatedBase,
       child: line,
     );
   }

@@ -11,7 +11,9 @@ import '../framework/ipc/json_rpc.dart';
 import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import 'auth_route.dart';
+import 'motion.dart';
 import 'song_source_route.dart';
+import 'adaptive.dart';
 import 'touch_feedback.dart';
 
 /// 歌曲评论区：热门评论 + 最新评论，滑到底自动加载更多。
@@ -37,9 +39,12 @@ class CommentsSheet extends StatefulWidget {
       {MusicSource? source, String sourceId = ''}) {
     final resolved = source ??
         resolveSongSourceIdOrNull(context, songId, sourceId, action: '评论');
-    showModalBottomSheet<void>(
+    showAdaptiveSheet<void>(
       context: context,
       isScrollControlled: true,
+      desktopScrollable: false,
+      desktopSidePanel: true,
+      desktopMaxWidth: 480,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -270,7 +275,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
   Future<void> _showCommentActions(SourceComment c, bool own) async {
     final scheme = Theme.of(context).colorScheme;
     final busy = _withdrawing.contains(c.commentId);
-    final action = await showModalBottomSheet<String>(
+    final action = await showAdaptiveSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       elevation: 0,
@@ -519,8 +524,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
                       ),
               ),
               AnimatedSize(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
+                duration: AppMotion.smallState,
+                curve: AppCurve.decelerate,
                 child: _feedback == null
                     ? const SizedBox(width: double.infinity)
                     : Padding(
@@ -648,48 +653,6 @@ class _CommentsSheetState extends State<CommentsSheet> {
   }
 
   Widget _modeToggle(ColorScheme scheme) {
-    Widget pill(String label, _CommentMode mode, String keyName) {
-      final selected = _mode == mode;
-      return Expanded(
-        child: InkWell(
-          key: ValueKey(keyName),
-          borderRadius: BorderRadius.circular(999),
-          onTap: () {
-            if (_mode == mode) return;
-            setState(() => _mode = mode);
-            if (_scroll.hasClients) _scroll.jumpTo(0);
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            height: 34,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? scheme.surface : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        blurRadius: 6,
-                        offset: const Offset(0, 1),
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 0, 20, 8),
       padding: const EdgeInsets.all(3),
@@ -697,11 +660,13 @@ class _CommentsSheetState extends State<CommentsSheet> {
         color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Row(
-        children: [
-          pill('最新', _CommentMode.latest, 'comments-mode-latest'),
-          pill('热门', _CommentMode.hot, 'comments-mode-hot'),
-        ],
+      child: _CommentModeToggle(
+        mode: _mode,
+        onSelected: (mode) {
+          if (_mode == mode) return;
+          setState(() => _mode = mode);
+          if (_scroll.hasClients) _scroll.jumpTo(0);
+        },
       ),
     );
   }
@@ -801,7 +766,7 @@ void showUserInfo(BuildContext context,
     required String nickname,
     required String avatarUrl,
     MusicSource? source}) {
-  showModalBottomSheet<void>(
+  showAdaptiveSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
@@ -951,6 +916,156 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _CommentModeToggle extends StatefulWidget {
+  const _CommentModeToggle({required this.mode, required this.onSelected});
+
+  final _CommentMode mode;
+  final ValueChanged<_CommentMode> onSelected;
+
+  @override
+  State<_CommentModeToggle> createState() => _CommentModeToggleState();
+}
+
+class _CommentModeToggleState extends State<_CommentModeToggle>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim;
+  double _from = 0;
+  double _to = 0;
+  bool _disableAnimations = false;
+
+  double _targetOf(_CommentMode mode) => mode == _CommentMode.hot ? 1.0 : 0.0;
+
+  double get _current {
+    final base = _from + (_to - _from) * AppCurve.decelerate.transform(_anim.value);
+    return base.clamp(0.0, 1.0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: AppMotion.smallState,
+      value: 1.0,
+    );
+    _from = _to = _targetOf(widget.mode);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (_disableAnimations) {
+      _anim.stop();
+      _anim.value = 1.0;
+      _from = _to = _targetOf(widget.mode);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _CommentModeToggle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.mode == oldWidget.mode) return;
+    final target = _targetOf(widget.mode);
+    if (_disableAnimations) {
+      _anim.stop();
+      _anim.value = 1.0;
+      _from = _to = target;
+      return;
+    }
+    final current = _current;
+    _from = current;
+    _to = target;
+    _anim.forward(from: 0.0);
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  Widget _pill(BuildContext context, ColorScheme scheme, String label,
+      _CommentMode mode, String keyName, double highlight) {
+    final style = TextStyle.lerp(
+      TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+        color: scheme.onSurfaceVariant,
+      ),
+      TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+        color: scheme.onSurface,
+      ),
+      highlight.clamp(0.0, 1.0),
+    )!;
+    return Expanded(
+      child: InkWell(
+        key: ValueKey(keyName),
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => widget.onSelected(mode),
+        child: SizedBox(
+          height: 34,
+          child: Center(child: Text(label, style: style)),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final slot = constraints.maxWidth / 2;
+        return SizedBox(
+          height: 34,
+          child: AnimatedBuilder(
+            animation: _anim,
+            builder: (context, _) {
+              final t = _disableAnimations ? _to : _current;
+              final bgColor =
+                  Color.lerp(Colors.transparent, scheme.surface, t)!;
+              return Stack(
+                children: [
+                  Positioned(
+                    left: slot * t,
+                    top: 0,
+                    bottom: 0,
+                    width: slot,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: bgColor,
+                        borderRadius: BorderRadius.circular(999),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.08 * t),
+                            blurRadius: 6,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      _pill(context, scheme, '最新', _CommentMode.latest,
+                          'comments-mode-latest', 1 - t),
+                      _pill(context, scheme, '热门', _CommentMode.hot,
+                          'comments-mode-hot', t),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

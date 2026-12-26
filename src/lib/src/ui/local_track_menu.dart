@@ -21,6 +21,7 @@ import '../state/player_controller.dart';
 import 'lyric_file_sheet.dart';
 import 'playlist_undo_snackbar.dart';
 import 'track_info_sheet.dart';
+import 'adaptive.dart';
 import 'touch_feedback.dart';
 
 /// 打开曲目「更多」菜单。[tracks] 是要操作的目标（一首或多首）。
@@ -30,8 +31,9 @@ Future<void> showLocalTrackMenu(
 ) async {
   if (tracks.isEmpty) return;
   final scheme = Theme.of(context).colorScheme;
-  final action = await showModalBottomSheet<String>(
+  final action = await showAdaptiveSheet<String>(
     context: context,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
@@ -387,8 +389,9 @@ Future<Object?> _pickPlaylistSheet(
 ) async {
   final scheme = Theme.of(context).colorScheme;
   final text = Theme.of(context).textTheme;
-  return showModalBottomSheet<Object>(
+  return showAdaptiveSheet<Object>(
     context: context,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,

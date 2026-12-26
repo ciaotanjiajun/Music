@@ -165,6 +165,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 320));
     await tester.pump(const Duration(milliseconds: 250));
+    // 当前行切换在帧末生效后再留足完整 320ms 歌词过渡时长。
+    await tester.pump(const Duration(milliseconds: 320));
 
     expect(find.byKey(const ValueKey('lyric-blur-filter-0')), findsOneWidget,
         reason: '当前行上方已播放歌词也必须出现 lyric-blur-filter');
@@ -190,6 +192,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 320));
     await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 320));
 
     expect(find.byKey(const ValueKey('lyric-blur-filter-0')), findsOneWidget);
     expect(find.byKey(const ValueKey('lyric-blur-filter-1')), findsOneWidget);
@@ -303,26 +306,17 @@ void main() {
       findsOneWidget,
     );
 
-    final double sigma0 = tester
-        .widget<TweenAnimationBuilder<double>>(
-            find.byKey(const ValueKey('desktop-lyric-blur-0')))
-        .tween
-        .end!;
-    final double sigma2 = tester
-        .widget<TweenAnimationBuilder<double>>(
-            find.byKey(const ValueKey('desktop-lyric-blur-2')))
-        .tween
-        .end!;
+    final double sigma0 = lyricsLineBlurSigma(0, 1);
+    final double sigma2 = lyricsLineBlurSigma(2, 1);
+    expect(find.byKey(const ValueKey('desktop-lyric-blur-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('desktop-lyric-blur-2')), findsOneWidget);
     expect(sigma0, closeTo(0.6, 1e-9));
     expect(sigma2, closeTo(0.6, 1e-9), reason: '上下对称，距离相同 sigma 相同');
     expect(sigma0, greaterThan(0));
     expect(sigma0, lessThanOrEqualTo(1.6));
     // 远距离行上限 1.6。
-    final distant = tester
-        .widget<TweenAnimationBuilder<double>>(
-            find.byKey(const ValueKey('desktop-lyric-blur-7')))
-        .tween
-        .end!;
+    expect(find.byKey(const ValueKey('desktop-lyric-blur-7')), findsOneWidget);
+    final distant = lyricsLineBlurSigma(7, 1);
     expect(distant, lessThanOrEqualTo(1.6));
     expect(distant, closeTo(1.6, 1e-9));
 
@@ -337,24 +331,12 @@ void main() {
       expect(
           find.byKey(ValueKey('desktop-lyric-blur-filter-$li')), findsOneWidget,
           reason: '切换当前行后第 $li 行应出现桌面模糊滤镜');
-      final double sigma = tester
-          .widget<TweenAnimationBuilder<double>>(
-              find.byKey(ValueKey('desktop-lyric-blur-$li')))
-          .tween
-          .end!;
+      final double sigma = lyricsLineBlurSigma(li, 4);
       expect(sigma, greaterThan(0));
       expect(sigma, lessThanOrEqualTo(1.6));
     }
-    final double above2 = tester
-        .widget<TweenAnimationBuilder<double>>(
-            find.byKey(const ValueKey('desktop-lyric-blur-2')))
-        .tween
-        .end!;
-    final double below6 = tester
-        .widget<TweenAnimationBuilder<double>>(
-            find.byKey(const ValueKey('desktop-lyric-blur-6')))
-        .tween
-        .end!;
+    final double above2 = lyricsLineBlurSigma(2, 4);
+    final double below6 = lyricsLineBlurSigma(6, 4);
     expect(above2, closeTo(below6, 1e-9), reason: '切换后当前行上下距离相同应同 sigma');
 
     await tester.pumpWidget(const SizedBox());

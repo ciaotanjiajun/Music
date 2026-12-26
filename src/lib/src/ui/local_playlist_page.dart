@@ -34,6 +34,7 @@ import 'playlist_undo_snackbar.dart';
 import 'relink_preview_sheet.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover_sheet.dart';
+import 'adaptive.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
 import 'touch_feedback.dart';
@@ -666,7 +667,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     if (rawIndex < 0) return;
 
     final svc = LocalPlaylistService.instance;
-    final action = await showModalBottomSheet<String>(
+    final action = await showAdaptiveSheet<String>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,

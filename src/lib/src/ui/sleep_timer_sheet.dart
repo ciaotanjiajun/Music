@@ -1,8 +1,10 @@
+import 'adaptive.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../framework/platform/platform_shell.dart';
 import '../state/sleep_timer_controller.dart';
+import 'motion.dart';
 
 /// 定时关闭面板（参考网易云音乐）：
 /// - 顶部主卡片：「选择时间」总开关 + 6 个圆形时长 + 「自定义」；
@@ -14,9 +16,10 @@ import '../state/sleep_timer_controller.dart';
 class SleepTimerSheet extends StatefulWidget {
   const SleepTimerSheet({super.key});
 
-  static Future<void> show(BuildContext context) => showModalBottomSheet(
+  static Future<void> show(BuildContext context) => showAdaptiveSheet(
         context: context,
         isScrollControlled: true,
+        desktopScrollable: false,
         showDragHandle: false,
         backgroundColor: Colors.transparent,
         barrierColor: Colors.black54,
@@ -389,48 +392,58 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                       }
                       setState(() {});
                     },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 12),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            width: 22,
-                            height: 22,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: afterCurrent
-                                  ? scheme.primary
-                                  : Colors.transparent,
-                              border: Border.all(
-                                color: afterCurrent
-                                    ? scheme.primary
-                                    : scheme.outline,
-                                width: 1.6,
+                    child: _SelectProgress(
+                      selected: afterCurrent,
+                      builder: (context, t) {
+                        final circleColor = Color.lerp(
+                            Colors.transparent, scheme.primary, t)!;
+                        final borderColor =
+                            Color.lerp(scheme.outline, scheme.primary, t)!;
+                        final textStyle = TextStyle.lerp(
+                          TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w500,
+                            color: scheme.onSurface,
+                          ),
+                          TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.primary,
+                          ),
+                          t,
+                        )!;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 12),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: circleColor,
+                                  border: Border.all(
+                                    color: borderColor,
+                                    width: 1.6,
+                                  ),
+                                ),
+                                child: Opacity(
+                                  opacity: t.clamp(0.0, 1.0),
+                                  child: Transform.scale(
+                                    scale: 0.75 + 0.25 * t,
+                                    child: Icon(Icons.check_rounded,
+                                        size: 15, color: scheme.onPrimary),
+                                  ),
+                                ),
                               ),
-                            ),
-                            child: afterCurrent
-                                ? Icon(Icons.check_rounded,
-                                    size: 15, color: scheme.onPrimary)
-                                : null,
+                              const SizedBox(width: 10),
+                              Text('播完整首歌再停止播放', style: textStyle),
+                            ],
                           ),
-                          const SizedBox(width: 10),
-                          Text(
-                            '播完整首歌再停止播放',
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: afterCurrent
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: afterCurrent
-                                  ? scheme.primary
-                                  : scheme.onSurface,
-                            ),
-                          ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -515,28 +528,36 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
         radius: size * 0.62,
         containedInkWell: true,
         borderRadius: BorderRadius.circular(size),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          width: size,
-          height: size,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: selected
-                ? scheme.primaryContainer
-                : scheme.surfaceContainerHighest,
-          ),
-          child: Text(
-            '$minutes',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: selected
-                  ? scheme.onPrimaryContainer
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
+        child: _SelectProgress(
+          selected: selected,
+          builder: (context, t) {
+            final bg = Color.lerp(
+                scheme.surfaceContainerHighest, scheme.primaryContainer, t)!;
+            final textStyle = TextStyle.lerp(
+              TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+              ),
+              TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: scheme.onPrimaryContainer,
+              ),
+              t,
+            )!;
+            return AnimatedContainer(
+              duration: Duration.zero,
+              width: size,
+              height: size,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: bg,
+              ),
+              child: Text('$minutes', style: textStyle),
+            );
+          },
         ),
       ),
     );
@@ -688,4 +709,26 @@ class _SmartSleepPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SmartSleepPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+/// 选中进度构建器：背景、边框、勾选图标与文字共用同一个 0→1 进度，
+/// 统一 180ms decelerate，首次构建直接落位。
+class _SelectProgress extends StatelessWidget {
+  const _SelectProgress({required this.selected, required this.builder});
+
+  final bool selected;
+  final Widget Function(BuildContext context, double t) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final disable = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (disable) return builder(context, selected ? 1.0 : 0.0);
+    final value = selected ? 1.0 : 0.0;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: value, end: value),
+      duration: AppMotion.smallState,
+      curve: AppCurve.decelerate,
+      builder: (context, t, _) => builder(context, t.clamp(0.0, 1.0)),
+    );
+  }
 }

@@ -1,0 +1,415 @@
+import 'package:flutter/material.dart';
+
+
+/// 桌面布局断点：窗口宽度达到该值后使用桌面密度与桌面内容宽度。
+/// 默认窗口 1280×720、最小可用窗口 960×640 都落在此档内。
+const double kDesktopBreakpoint = 900;
+
+/// 统一的手机 / 桌面两档尺寸 token。
+///
+/// 页面与公共组件只通过 [AppDensity.of] 取尺寸，不在业务代码里散落
+/// `Platform.isWindows` 判断；颜色、图标、字体族与 Material 3 语义保持不变。
+@immutable
+class AppDensity {
+  const AppDensity({
+    required this.isDesktop,
+    required this.buttonHeight,
+    required this.iconButtonSize,
+    required this.listRowHeight,
+    required this.cardRadius,
+    required this.smallRadius,
+    required this.pageGutter,
+    required this.titleSize,
+    required this.bodySize,
+    required this.lineHeight,
+    required this.gridGap,
+    required this.sectionGap,
+    required this.tileMinWidth,
+    required this.maxListWidth,
+    required this.maxReadingWidth,
+    required this.maxDetailWidth,
+    required this.miniPlayerMaxWidth,
+  });
+
+  final bool isDesktop;
+  final double buttonHeight;
+  final double iconButtonSize;
+  final double listRowHeight;
+  final double cardRadius;
+  final double smallRadius;
+  final double pageGutter;
+  final double titleSize;
+  final double bodySize;
+  final double lineHeight;
+  final double gridGap;
+  final double sectionGap;
+  final double tileMinWidth;
+  final double maxListWidth;
+  final double maxReadingWidth;
+  final double maxDetailWidth;
+  final double miniPlayerMaxWidth;
+
+  static const mobile = AppDensity(
+    isDesktop: false,
+    buttonHeight: 48,
+    iconButtonSize: 44,
+    listRowHeight: 62,
+    cardRadius: 24,
+    smallRadius: 14,
+    pageGutter: 16,
+    titleSize: 28,
+    bodySize: 14,
+    lineHeight: 1.45,
+    gridGap: 14,
+    sectionGap: 16,
+    tileMinWidth: 156,
+    maxListWidth: double.infinity,
+    maxReadingWidth: double.infinity,
+    maxDetailWidth: double.infinity,
+    miniPlayerMaxWidth: double.infinity,
+  );
+
+  static const desktop = AppDensity(
+    isDesktop: true,
+    buttonHeight: 42,
+    iconButtonSize: 38,
+    listRowHeight: 54,
+    cardRadius: 18,
+    smallRadius: 12,
+    pageGutter: 28,
+    titleSize: 25,
+    bodySize: 13.5,
+    lineHeight: 1.35,
+    gridGap: 18,
+    sectionGap: 14,
+    tileMinWidth: 190,
+    maxListWidth: 1320,
+    maxReadingWidth: 840,
+    maxDetailWidth: 1120,
+    miniPlayerMaxWidth: 720,
+  );
+
+  static AppDensity of(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= kDesktopBreakpoint
+          ? desktop
+          : mobile;
+}
+
+/// 页面内容宽度类别：阅读/设置保持窄栏，列表/网格放宽，详情页取中间值。
+enum AdaptivePageKind { reading, list, detail }
+
+/// 统一内容宽度与居中：手机端保持原样（无额外约束），桌面端按页面类型限制
+/// 最大宽度并居中，避免所有页面都挤在 1080 或单列拉满整屏。
+class AdaptiveContent extends StatelessWidget {
+  const AdaptiveContent({
+    super.key,
+    required this.child,
+    this.kind = AdaptivePageKind.list,
+    this.maxWidth,
+  });
+
+  final Widget child;
+  final AdaptivePageKind kind;
+  final double? maxWidth;
+
+  double _resolvedMaxWidth(AppDensity density) {
+    if (maxWidth != null) return maxWidth!;
+    if (!density.isDesktop) return double.infinity;
+    switch (kind) {
+      case AdaptivePageKind.reading:
+        return density.maxReadingWidth;
+      case AdaptivePageKind.detail:
+        return density.maxDetailWidth;
+      case AdaptivePageKind.list:
+        return density.maxListWidth;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final density = AppDensity.of(context);
+    final limit = _resolvedMaxWidth(density);
+    if (!limit.isFinite) return child;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: limit),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// 卡片网格列数：手机端沿用原有 2 列，桌面端按可用宽度在 2–4 列之间自适应。
+int adaptiveGridColumns(
+  double availableWidth, {
+  bool isDesktop = true,
+  double minTileWidth = 190,
+  int mobileColumns = 2,
+}) {
+  if (!isDesktop || availableWidth < kDesktopBreakpoint) {
+    return mobileColumns;
+  }
+  final columns = (availableWidth / minTileWidth).floor();
+  return columns.clamp(2, 4);
+}
+
+/// 统一的 adaptive 浮层入口。
+///
+/// - 手机端继续使用 [showModalBottomSheet]，参数、外观与返回语义不变；
+/// - 桌面端（[AppDensity.isDesktop]）改为居中对话框或右侧面板，宽度限制在
+///   360–520，最大高度不超过窗口 85%，Escape / 点击遮罩关闭，返回值一致。
+///
+/// 内部已经自带 `Expanded` + `ListView` 的长内容面板（队列、评论）保持
+/// false；普通表单/选项面板若自身没有滚动容器，可传 true 由入口包一层滚动。
+Future<T?> showAdaptiveSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool isScrollControlled = false,
+  bool useSafeArea = false,
+  bool showDragHandle = false,
+  Color? backgroundColor,
+  ShapeBorder? shape,
+  double? elevation,
+  Color? barrierColor,
+  double? desktopMaxWidth,
+  bool desktopSidePanel = false,
+  bool desktopScrollable = true,
+}) {
+  final density = AppDensity.of(context);
+  if (!density.isDesktop) {
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: isScrollControlled,
+      useSafeArea: useSafeArea,
+      showDragHandle: showDragHandle,
+      backgroundColor: backgroundColor,
+      elevation: elevation,
+      barrierColor: barrierColor,
+      shape: shape,
+      builder: builder,
+    );
+  }
+  return showDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    useSafeArea: true,
+    builder: (dialogContext) {
+      final theme = Theme.of(dialogContext);
+      final scheme = theme.colorScheme;
+      final media = MediaQuery.of(dialogContext);
+      final maxWidth = (desktopMaxWidth ?? 440).clamp(360.0, 520.0).toDouble();
+      final maxHeight = (media.size.height * 0.85).clamp(240.0, 900.0).toDouble();
+      Widget content = Builder(builder: builder);
+      if (desktopScrollable) {
+        content = SingleChildScrollView(
+          key: const ValueKey('adaptive-sheet-scroll'),
+          padding: EdgeInsets.zero,
+          child: content,
+        );
+      }
+      final panel = Material(
+        key: const ValueKey('adaptive-sheet-panel'),
+        color: backgroundColor ?? scheme.surfaceContainerHigh,
+        elevation: 12,
+        shadowColor: Colors.black.withValues(alpha: 0.28),
+        borderRadius: BorderRadius.circular(
+            desktopSidePanel ? density.cardRadius : density.cardRadius),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: maxWidth,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: content,
+          ),
+        ),
+      );
+      return Dialog(
+        key: const ValueKey('adaptive-sheet-dialog'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: desktopSidePanel
+            ? const EdgeInsets.symmetric(horizontal: 20, vertical: 20)
+            : const EdgeInsets.all(24),
+        alignment:
+            desktopSidePanel ? Alignment.centerRight : Alignment.center,
+        child: Semantics(
+          explicitChildNodes: true,
+          scopesRoute: true,
+          namesRoute: true,
+          label: '面板',
+          child: panel,
+        ),
+      );
+    },
+  );
+}
+
+/// 悬停包装器：鼠标进入/离开时回调，并显示手型光标（桌面交互统一入口）。
+class AdaptiveHoverRegion extends StatefulWidget {
+  const AdaptiveHoverRegion({
+    super.key,
+    required this.builder,
+    this.cursor = SystemMouseCursors.click,
+  });
+
+  final Widget Function(BuildContext context, bool hovered) builder;
+  final MouseCursor cursor;
+
+  @override
+  State<AdaptiveHoverRegion> createState() => _AdaptiveHoverRegionState();
+}
+
+class _AdaptiveHoverRegionState extends State<AdaptiveHoverRegion> {
+  bool _hovered = false;
+
+  void _set(bool value) {
+    if (!mounted || _hovered == value) return;
+    setState(() => _hovered = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: widget.cursor,
+      onEnter: (_) => _set(true),
+      onExit: (_) => _set(false),
+      child: widget.builder(context, _hovered),
+    );
+  }
+}
+
+/// 桌面右键菜单区域：桌面端右键时在鼠标位置弹出菜单，复用调用方已有操作；
+/// 手机端完全透传，不改变触控行为与长按手势。
+class AdaptiveContextMenuRegion extends StatelessWidget {
+  const AdaptiveContextMenuRegion({
+    super.key,
+    required this.child,
+    required this.itemsBuilder,
+  });
+
+  final Widget child;
+  final List<PopupMenuEntry<Object?>> Function(BuildContext context)
+      itemsBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!AppDensity.of(context).isDesktop) return child;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapDown: (details) {
+        final items = itemsBuilder(context);
+        if (items.isEmpty) return;
+        showAdaptiveContextMenu<Object?>(
+          context,
+          details.globalPosition,
+          items,
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+/// 在全局位置弹出桌面右键菜单（自动适配窗口边界）。
+Future<T?> showAdaptiveContextMenu<T>(
+  BuildContext context,
+  Offset globalPosition,
+  List<PopupMenuEntry<T>> items,
+) {
+  final overlay =
+      Overlay.of(context, rootOverlay: true).context.findRenderObject() as RenderBox?;
+  final size = overlay?.size ?? MediaQuery.sizeOf(context);
+  final position = RelativeRect.fromLTRB(
+    globalPosition.dx.clamp(8.0, size.width - 8.0).toDouble(),
+    globalPosition.dy.clamp(8.0, size.height - 8.0).toDouble(),
+    (size.width - globalPosition.dx).clamp(8.0, size.width).toDouble(),
+    (size.height - globalPosition.dy).clamp(8.0, size.height).toDouble(),
+  );
+  return showMenu<T>(
+    context: context,
+    position: position,
+    items: items,
+    elevation: 8,
+  );
+}
+
+/// 统一桌面/手机正文文字样式（保留主题字体族与颜色语义）。
+TextStyle adaptiveBodyStyle(BuildContext context, {Color? color}) {
+  final density = AppDensity.of(context);
+  final base = Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
+  return base.copyWith(
+    fontSize: density.bodySize,
+    height: density.lineHeight,
+    color: color ?? base.color,
+  );
+}
+
+/// 统一页面标题样式：手机 28dp / 桌面 25dp，w800，字距收紧。
+TextStyle adaptiveTitleStyle(BuildContext context) {
+  final density = AppDensity.of(context);
+  return TextStyle(
+    fontSize: density.titleSize,
+    height: 1.12,
+    letterSpacing: density.isDesktop ? -0.2 : -0.6,
+    fontWeight: FontWeight.w800,
+  );
+}
+
+/// 在共享主题上叠加桌面密度档位：按钮高度 40–44、图标按钮热区 36–40、
+/// 列表行更紧凑、卡片圆角 16–20，并补 hover / focus 语义；手机端原样返回，
+/// 不改动任何颜色、图标、字体族和 Material 3 语义。
+ThemeData adaptiveThemeData(BuildContext context, ThemeData base) {
+  final density = AppDensity.of(context);
+  if (!density.isDesktop) return base;
+  final s = base.colorScheme;
+  final desktopRadius = BorderRadius.circular(density.cardRadius);
+  return base.copyWith(
+    hoverColor: s.onSurface.withValues(alpha: 0.06),
+    focusColor: s.primary.withValues(alpha: 0.14),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: Size(64, density.buttonHeight),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        minimumSize: Size(64, density.buttonHeight),
+        shape: const StadiumBorder(),
+        elevation: 0,
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: Size(64, density.buttonHeight),
+        shape: const StadiumBorder(),
+        side: BorderSide(color: s.outline),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        shape: const StadiumBorder(),
+        minimumSize: const Size(44, 38),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        minimumSize: Size(density.iconButtonSize, density.iconButtonSize),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    ),
+    cardTheme: base.cardTheme.copyWith(
+      shape: RoundedRectangleBorder(borderRadius: desktopRadius),
+    ),
+    listTileTheme: base.listTileTheme.copyWith(
+      dense: true,
+      visualDensity: const VisualDensity(horizontal: -2, vertical: -2),
+      minVerticalPadding: 4,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      mouseCursor: const WidgetStatePropertyAll(SystemMouseCursors.click),
+    ),
+  );
+}

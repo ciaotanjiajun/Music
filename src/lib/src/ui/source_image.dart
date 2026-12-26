@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../services/network_router.dart';
 import 'brand_mark.dart';
+import 'motion.dart';
 
 /// 通用图片请求头（不带任何具体音乐源的域名或 Referer）。
 const Map<String, String> sourceImgHeaders = {
@@ -228,14 +229,40 @@ Widget appIconFallback({double? width, double? height}) {
   );
 }
 
-/// 封面：网络地址走统一图片通道，本地文件直接读盘（同一个入口）。
-///
-/// [placeholder] 不传时回退软件应用图标（[appIconFallback]）；传了 [errorBuilder]
-/// 的调用点仍由自己的 errorBuilder 接管空封面与加载失败（如头像用人物图标）。
-/// [maxDecodeWidth] 是「没有显式宽高、但也不需要原图」的场景（模糊背景这类）
-/// 的解码上限：按 1080 宽解码，既够铺满高分屏，又不会把整张 3000px 封面塞进
-/// 解码缓存。
-Widget sourceImage(
+/// 解码尺寸：给了显示宽高就按 2.5× 取（覆盖 3x 屏），否则用调用方给的上限。
+int? _decodeWidthFor({double? width, double? maxDecodeWidth}) {
+  final decodeFrom = width ?? maxDecodeWidth;
+  return decodeFrom == null ? null : (decodeFrom * 2.5).round();
+}
+
+/// 统一的 [ImageProvider]：网络走 [SourceImageProvider]，本地走 [FileImage]，
+/// 并按显示尺寸做缩放解码。
+ImageProvider<Object> sourceImageProviderFor(
+  String url, {
+  double? width,
+  double? maxDecodeWidth,
+}) {
+  final u = sourceImgUrl(url);
+  final decodeWidth = _decodeWidthFor(width: width, maxDecodeWidth: maxDecodeWidth);
+  ImageProvider<Object> provider;
+  if (isLocalImagePath(u)) {
+    provider = FileImage(io.File(u));
+  } else {
+    provider = SourceImageProvider(u);
+  }
+  if (decodeWidth != null && decodeWidth > 0) {
+    provider = ResizeImage(
+      provider,
+      width: decodeWidth,
+      allowUpscaling: false,
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+  return provider;
+}
+
+Widget _sourceImageNow(
+  BuildContext context,
   String url, {
   double? width,
   double? height,
@@ -243,7 +270,6 @@ Widget sourceImage(
   Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
   Widget? placeholder,
   double? maxDecodeWidth,
-  bool gaplessPlayback = true,
 }) {
   Widget fallback() =>
       placeholder ?? appIconFallback(width: width, height: height);
@@ -260,9 +286,8 @@ Widget sourceImage(
           : fallback(),
     );
   }
-  // 解码尺寸：给了显示宽高就按 2.5× 取（覆盖 3x 屏），否则用调用方给的上限。
-  final decodeFrom = width ?? maxDecodeWidth;
-  final decodeWidth = decodeFrom == null ? null : (decodeFrom * 2.5).round();
+  final decodeWidth =
+      _decodeWidthFor(width: width, maxDecodeWidth: maxDecodeWidth);
   if (isLocalImagePath(u)) {
     return Image.file(
       io.File(u),
@@ -270,7 +295,8 @@ Widget sourceImage(
       height: height,
       fit: fit,
       cacheWidth: decodeWidth,
-      gaplessPlayback: gaplessPlayback,
+      // 图片组件内部也保留旧帧，避免同地址重建时闪空。
+      gaplessPlayback: true,
       errorBuilder: err,
     );
   }
@@ -293,7 +319,211 @@ Widget sourceImage(
     width: width,
     height: height,
     fit: fit,
-    gaplessPlayback: gaplessPlayback,
+    gaplessPlayback: true,
     errorBuilder: err,
   );
+}
+
+/// 封面：网络地址走统一图片通道，本地文件直接读盘（同一个入口）。
+///
+/// 地址变化时先保留旧图直到新图解码完成（或失败确认），再用 240ms
+/// `AppCurve.decelerate` 交叉淡化到新图/兜底图；切歌时不会闪空或闪默认图。
+/// [placeholder] 不传时回退软件应用图标（[appIconFallback]）；传了
+/// [errorBuilder] 的调用点仍由自己的 errorBuilder 接管空封面与加载失败。
+/// [maxDecodeWidth] 是「没有显式宽高、但也不需要原图」的场景（模糊背景这类）
+/// 的解码上限：按 1080 宽解码，既够铺满高分屏，又不会把整张 3000px 封面塞进
+/// 解码缓存。
+Widget sourceImage(
+  String url, {
+  double? width,
+  double? height,
+  BoxFit? fit,
+  Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
+  Widget? placeholder,
+  double? maxDecodeWidth,
+  bool gaplessPlayback = true,
+}) {
+  return _CrossFadeSourceImage(
+    url: url,
+    width: width,
+    height: height,
+    fit: fit,
+    errorBuilder: errorBuilder,
+    placeholder: placeholder,
+    maxDecodeWidth: maxDecodeWidth,
+  );
+}
+
+class _CrossFadeSourceImage extends StatefulWidget {
+  const _CrossFadeSourceImage({
+    required this.url,
+    required this.width,
+    required this.height,
+    required this.fit,
+    required this.errorBuilder,
+    required this.placeholder,
+    required this.maxDecodeWidth,
+  });
+
+  final String url;
+  final double? width;
+  final double? height;
+  final BoxFit? fit;
+  final Widget Function(BuildContext, Object, StackTrace?)? errorBuilder;
+  final Widget? placeholder;
+  final double? maxDecodeWidth;
+
+  @override
+  State<_CrossFadeSourceImage> createState() => _CrossFadeSourceImageState();
+}
+
+class _CrossFadeSourceImageState extends State<_CrossFadeSourceImage>
+    with SingleTickerProviderStateMixin {
+  late String _displayedUrl;
+  String? _previousUrl;
+  AnimationController? _controller;
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+  int _generation = 0;
+  bool _disableAnimations = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _displayedUrl = widget.url;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+  }
+
+  @override
+  void didUpdateWidget(covariant _CrossFadeSourceImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url == widget.url) return;
+    _beginChange(widget.url);
+  }
+
+  void _cancelPending() {
+    final stream = _stream;
+    final listener = _listener;
+    if (stream != null && listener != null) {
+      stream.removeListener(listener);
+    }
+    _stream = null;
+    _listener = null;
+  }
+
+  void _beginChange(String nextUrl) {
+    _generation++;
+    final generation = _generation;
+    _cancelPending();
+    final normalized = sourceImgUrl(nextUrl);
+    if (normalized.isEmpty || _displayedUrl.isEmpty) {
+      _scheduleSwap(nextUrl, generation);
+      return;
+    }
+    final provider = sourceImageProviderFor(
+      nextUrl,
+      width: widget.width,
+      maxDecodeWidth: widget.maxDecodeWidth,
+    );
+    final stream = provider.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, synchronousCall) {
+        if (generation != _generation || !mounted) return;
+        _cancelPending();
+        _scheduleSwap(nextUrl, generation);
+      },
+      onError: (error, stackTrace) {
+        if (generation != _generation || !mounted) return;
+        _cancelPending();
+        // 解码失败也平滑切到 errorBuilder/应用图标兜底，保留旧图直到这一刻。
+        _scheduleSwap(nextUrl, generation);
+      },
+    );
+    _stream = stream;
+    _listener = listener;
+    stream.addListener(listener);
+  }
+
+  void _scheduleSwap(String nextUrl, int generation) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || generation != _generation) return;
+      // 等待期间父级又给了更新的地址时，只跟随最新的 widget.url。
+      if (widget.url != nextUrl) return;
+      _swapTo(nextUrl);
+    });
+    // 图片在应用空闲时解码完成也可能没有任何待绘帧，主动安排一帧让 post-frame 切换执行。
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _swapTo(String nextUrl) {
+    if (!mounted) return;
+    if (sourceImgUrl(nextUrl) == sourceImgUrl(_displayedUrl) &&
+        _previousUrl == null) {
+      return;
+    }
+    setState(() {
+      _previousUrl = _displayedUrl;
+      _displayedUrl = nextUrl;
+    });
+    if (_disableAnimations) {
+      setState(() => _previousUrl = null);
+      return;
+    }
+    final controller = _controller ??= AnimationController(
+      vsync: this,
+      duration: AppMotion.tab,
+      value: 0,
+    );
+    controller.forward(from: 0).whenComplete(() {
+      if (!mounted) return;
+      setState(() => _previousUrl = null);
+    });
+  }
+
+  Widget _buildUrl(BuildContext context, String url) => _sourceImageNow(
+        context,
+        url,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        errorBuilder: widget.errorBuilder,
+        placeholder: widget.placeholder,
+        maxDecodeWidth: widget.maxDecodeWidth,
+      );
+
+  @override
+  void dispose() {
+    _cancelPending();
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _buildUrl(context, _displayedUrl);
+    final previous = _previousUrl;
+    final controller = _controller;
+    if (previous == null || controller == null) return current;
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final t = AppCurve.decelerate.transform(controller.value);
+        return Stack(
+          alignment: Alignment.center,
+          fit: StackFit.passthrough,
+          children: [
+            Opacity(opacity: (1 - t).clamp(0.0, 1.0),
+                child: _buildUrl(context, previous)),
+            Opacity(opacity: t.clamp(0.0, 1.0), child: current),
+          ],
+        );
+      },
+    );
+  }
 }

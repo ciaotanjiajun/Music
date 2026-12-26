@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:provider/provider.dart';
 
 import '../framework/platform/file_picker.dart';
@@ -28,7 +29,9 @@ import 'local_search_history_bar.dart';
 import 'local_selection_bar.dart';
 import 'local_track_menu.dart';
 import 'local_widgets.dart';
+import 'adaptive.dart';
 import 'page_chrome.dart';
+import 'motion.dart';
 import 'path_prompt.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover_sheet.dart';
@@ -54,11 +57,23 @@ class LocalLibraryPage extends StatefulWidget {
   State<LocalLibraryPage> createState() => _LocalLibraryPageState();
 }
 
-class _LocalLibraryPageState extends State<LocalLibraryPage> {
+class _LocalLibraryPageState extends State<LocalLibraryPage>
+    with TickerProviderStateMixin {
   final LibraryService _lib = LibraryService.instance;
   final LocalPlaylistService _lists = LocalPlaylistService.instance;
   final TextEditingController _search = TextEditingController();
   final PageController _page = PageController();
+
+  /// 连续页位置：横滑时逐帧跟随 PageController.page，点击时由
+  /// [_tabMotion] 以 240ms decelerate 从当前位置平滑转向目标页签。
+  final PageIndexAnimation _tabPosition = PageIndexAnimation();
+  late final AnimationController _tabMotion;
+  late final AnimationController _tabFade;
+  late final CurvedAnimation _tabFadeCurve;
+  double _tabFrom = 0;
+  double _tabTo = 0;
+  bool _suppressPagePosition = false;
+  bool _disableAnimations = false;
 
   int _tab = 0;
   String _query = '';
@@ -109,7 +124,45 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   @override
   void initState() {
     super.initState();
+    _tabMotion = AnimationController(
+      vsync: this,
+      duration: AppMotion.tab,
+    )..addListener(_onTabMotionTick);
+    _tabFade = AnimationController(
+      vsync: this,
+      duration: AppMotion.pageReveal,
+      value: 1.0,
+    );
+    _tabFadeCurve = CurvedAnimation(
+      parent: _tabFade,
+      curve: AppCurve.decelerate,
+    );
+    _page.addListener(_onPageScroll);
     _boot();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (_disableAnimations) {
+      _tabMotion.stop();
+      _tabPosition.setValue(_tab.toDouble());
+      _tabFade.value = 1.0;
+    }
+  }
+
+  void _onTabMotionTick() {
+    final t = AppCurve.decelerate.transform(_tabMotion.value);
+    _tabPosition.setValue(_tabFrom + (_tabTo - _tabFrom) * t);
+  }
+
+  void _onPageScroll() {
+    if (!mounted || !_page.hasClients) return;
+    if (_tabMotion.isAnimating || _suppressPagePosition) return;
+    final p = _page.page;
+    if (p == null) return;
+    _tabPosition.setValue(p.clamp(0.0, 5.0).toDouble());
   }
 
   /// 首帧即刻显示页面，不等任何 IO：索引/歌单/统计读完自己通知刷新。
@@ -131,6 +184,12 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   @override
   void dispose() {
+    _page.removeListener(_onPageScroll);
+    _tabMotion.removeListener(_onTabMotionTick);
+    _tabFadeCurve.dispose();
+    _tabMotion.dispose();
+    _tabFade.dispose();
+    _tabPosition.dispose();
     _search.dispose();
     _page.dispose();
     super.dispose();
@@ -353,8 +412,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   Future<void> _showResumePicker(
       BuildContext context, List<ResumePoint> list) async {
     final scheme = Theme.of(context).colorScheme;
-    final picked = await showModalBottomSheet<ResumePoint>(
+    final picked = await showAdaptiveSheet<ResumePoint>(
       context: context,
+      desktopScrollable: false,
       useSafeArea: true,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -562,20 +622,32 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
               child: Stack(
                 children: [
                   Positioned.fill(
-                    child: PageView.builder(
-                      controller: _page,
-                      physics: canSwipeTabs
-                          ? const PageScrollPhysics()
-                          : const NeverScrollableScrollPhysics(),
-                      itemCount: 6,
-                      onPageChanged: _onTabPageChanged,
-                      itemBuilder: (context, i) => KeepAlivePage(
-                        child: KeyedSubtree(
-                          key: ValueKey('local-tab-$i'),
-                          child: emptyLibrary
-                              ? _refreshable(_empty())
-                              : _refreshable(
-                                  _tabContent(context, scheme, currentPath, i)),
+                    child: FadeTransition(
+                      opacity: _tabFadeCurve,
+                      child: NotificationListener<UserScrollNotification>(
+                        onNotification: (n) {
+                          if (n.direction != ScrollDirection.idle &&
+                              _tabMotion.isAnimating) {
+                            _tabMotion.stop();
+                          }
+                          return false;
+                        },
+                        child: PageView.builder(
+                          controller: _page,
+                          physics: canSwipeTabs
+                              ? const PageScrollPhysics()
+                              : const NeverScrollableScrollPhysics(),
+                          itemCount: 6,
+                          onPageChanged: _onTabPageChanged,
+                          itemBuilder: (context, i) => KeepAlivePage(
+                            child: KeyedSubtree(
+                              key: ValueKey('local-tab-$i'),
+                              child: emptyLibrary
+                                  ? _refreshable(_empty())
+                                  : _refreshable(_tabContent(
+                                      context, scheme, currentPath, i)),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -846,13 +918,15 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         selected: _tab,
         onSelected: _selectTab,
         compact: true,
+        animation: _tabPosition,
       ),
     );
   }
 
   /// 切换页签时同时清空搜索词，避免出现「换了页签仍显示搜索结果」的错位。
-  /// 点页签直接 jumpToPage，选中态与目标页同一帧切换；左右滑时仍由
-  /// PageView 跟手拖动并在回调里同步页签。
+  /// 点页签直接 jumpToPage，选中态与目标页同一帧切换（数据与页面主体立即
+  /// 挂载），滑块/文字高亮由 [_tabMotion] 平滑转向，内容区只做 180ms 淡入；
+  /// 左右滑时由 PageView 跟手拖动，滑块与文字按 PageController.page 连续变化。
   void _selectTab(int i, {bool fromSwipe = false}) {
     final changed = i != _tab;
     setState(() {
@@ -864,8 +938,38 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       }
     });
     FocusManager.instance.primaryFocus?.unfocus();
-    if (!fromSwipe && changed && _page.hasClients) {
+    if (fromSwipe) {
+      _tabMotion.stop();
+      if (_page.hasClients) {
+        final p = _page.page;
+        if (p != null) {
+          _tabPosition.setValue(p.clamp(0.0, 5.0).toDouble());
+        }
+      }
+      return;
+    }
+    if (!changed) return;
+    if (_page.hasClients) {
+      _suppressPagePosition = true;
       _page.jumpToPage(i);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _suppressPagePosition = false;
+      });
+    }
+    if (_disableAnimations) {
+      _tabMotion.stop();
+      _tabPosition.setValue(i.toDouble());
+      _tabFade.value = 1.0;
+      return;
+    }
+    _tabFade.forward(from: 0.0);
+    final current = _tabPosition.value.clamp(0.0, 5.0).toDouble();
+    if ((current - i).abs() < 0.001) {
+      _tabPosition.setValue(i.toDouble());
+    } else {
+      _tabFrom = current;
+      _tabTo = i.toDouble();
+      _tabMotion.forward(from: 0.0);
     }
   }
 
@@ -1278,6 +1382,37 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
         ],
       );
     }
+    final density = AppDensity.of(context);
+    if (density.isDesktop) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = adaptiveGridColumns(constraints.maxWidth,
+              isDesktop: true, minTileWidth: 176);
+          return GridView.builder(
+            key: const ValueKey('local-albums-desktop-grid'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(density.pageGutter, 0,
+                density.pageGutter, homeScrollBottom(context, 24)),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              childAspectRatio: 176 / 214,
+              crossAxisSpacing: density.gridGap,
+              mainAxisSpacing: density.gridGap,
+            ),
+            itemCount: albums.length,
+            itemBuilder: (context, i) {
+              final a = albums[i];
+              return _AlbumCard(
+                album: a,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => LocalAlbumPage(album: a)),
+                ),
+              );
+            },
+          );
+        },
+      );
+    }
     return GridView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(16, 0, 16, homeScrollBottom(context, 24)),
@@ -1406,7 +1541,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   /// 再选重命名，四步；管理入口跟着对象走才是正常预期。
   Future<void> _playlistRowMenu(BuildContext context, LocalPlaylist p) async {
     final scheme = Theme.of(context).colorScheme;
-    final action = await showModalBottomSheet<String>(
+    final action = await showAdaptiveSheet<String>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,

@@ -700,7 +700,7 @@ void main() {
     expect(find.byKey(const ValueKey('lyrics-romaji-toggle')), findsNothing);
     final baseExtent = tester.widget<ListView>(find.byType(ListView)).itemExtent;
     Color? pillBg(String key) {
-      final box = tester.widget<AnimatedContainer>(find.byKey(ValueKey(key)));
+      final box = tester.widget<Container>(find.byKey(ValueKey(key)));
       return (box.decoration as BoxDecoration?)?.color;
     }
 
@@ -711,6 +711,7 @@ void main() {
     expect(find.text('/'), findsNothing);
     await tester.tap(
         find.byKey(const ValueKey('lyrics-yinyi-toggle-translation')));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('第一次去卢浮宫时'), findsOneWidget);
     expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
@@ -721,6 +722,7 @@ void main() {
 
     // 直接点「音」：译文 → 音译，一步切换，不用先点一轮关闭；高亮切到「音」。
     await tester.tap(find.byKey(const ValueKey('lyrics-yinyi-toggle-romaji')));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('ha ji me te no ruu bu ru wa'), findsOneWidget);
     expect(find.text('第一次去卢浮宫时'), findsNothing);
@@ -732,6 +734,7 @@ void main() {
     // 直接点「译」：音译 → 译文，同样一步切回，高亮回到「译」。
     await tester.tap(
         find.byKey(const ValueKey('lyrics-yinyi-toggle-translation')));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('第一次去卢浮宫时'), findsOneWidget);
     expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
@@ -743,6 +746,7 @@ void main() {
     // 再点当前项：关闭，副行全部隐藏，原文保留，两项都不高亮。
     await tester.tap(
         find.byKey(const ValueKey('lyrics-yinyi-toggle-translation')));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('第一次去卢浮宫时'), findsNothing);
     expect(find.text('ha ji me te no ruu bu ru wa'), findsNothing);
@@ -752,6 +756,7 @@ void main() {
 
     // 都关闭时直接点「音」也能一步打开音译并高亮，不再走整颗循环。
     await tester.tap(find.byKey(const ValueKey('lyrics-yinyi-toggle-romaji')));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('ha ji me te no ruu bu ru wa'), findsOneWidget);
     expect(pillBg('lyrics-yinyi-toggle-translation'), Colors.transparent);

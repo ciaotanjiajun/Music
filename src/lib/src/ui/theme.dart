@@ -4,16 +4,16 @@ import 'package:flutter/material.dart';
 
 import '../framework/platform/font_stack.dart';
 import '../framework/platform/platform_shell.dart';
+import 'motion.dart';
+
+export 'motion.dart';
 
 /// 引擎字体族名：main() 启动时把「系统当前字体」文件装进该族，
 /// 全部文字（含歌词）因此走系统当前字体——换过系统字体也走对。
 const kWinSysFontFamily = 'WinSysFont';
 
-/// 动效曲线（Material 3 emphasized easing）。
-class AppCurve {
-  static const decelerate = Cubic(0.05, 0.7, 0.1, 1.0);
-  static const accelerate = Cubic(0.3, 0.0, 0.8, 0.15);
-}
+/// 底部面板统一顶部圆角（与主题一致）。
+const double kBottomSheetTopRadius = 28;
 
 /// Material 3 主题（Expressive 视觉语言）。
 ///
@@ -22,10 +22,6 @@ class AppCurve {
 /// 不支持时以 [accent]（或默认种子色）走 [ColorScheme.fromSeed] 降级。
 /// 完整支持 Light / Dark 双模式。
 class AppTheme {
-  /// Material 3 emphasized easing（减速 / 加速曲线）。
-  static const emphasizedDecelerate = Cubic(0.05, 0.7, 0.1, 1.0);
-  static const emphasizedAccelerate = Cubic(0.3, 0.0, 0.8, 0.15);
-
   /// 默认种子色（靛紫）。
   static const seed = Color(0xFF8B5CF6);
 
@@ -93,6 +89,18 @@ class AppTheme {
       fontFamilyFallback: _systemFontFallback,
       scaffoldBackgroundColor: s.surface,
       textTheme: _textTheme(s, brightness),
+
+      // 统一页面转场：Android / Windows / Linux 共用同一套淡入 + 轻微上移。
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: AppPageTransitionsBuilder(),
+          TargetPlatform.windows: AppPageTransitionsBuilder(),
+          TargetPlatform.linux: AppPageTransitionsBuilder(),
+          TargetPlatform.macOS: AppPageTransitionsBuilder(),
+          TargetPlatform.iOS: AppPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: AppPageTransitionsBuilder(),
+        },
+      ),
 
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
@@ -225,7 +233,8 @@ class AppTheme {
         modalBarrierColor: s.scrim.withValues(alpha: 0.32),
         showDragHandle: true,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(kBottomSheetTopRadius)),
         ),
       ),
 

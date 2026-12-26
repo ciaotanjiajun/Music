@@ -26,6 +26,7 @@ import 'playback_speed_sheet.dart';
 import 'plugins_page.dart';
 import 'settings_subpages.dart';
 import 'settings_widgets.dart';
+import 'adaptive.dart';
 import 'touch_feedback.dart';
 import 'volume_sheet.dart';
 
@@ -62,7 +63,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _showAudioCacheSheet(BuildContext context, AppSettings api) {
-    showModalBottomSheet<void>(
+    showAdaptiveSheet<void>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,
@@ -394,10 +395,15 @@ class _SettingsPageState extends State<SettingsPage> {
         // 与本地曲库 / 插件页同一套页头：同一字号、同一左基线、同一上下留白。
         const PageHeader(title: '设置'),
         Expanded(
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-                kPageGutter, 4, kPageGutter, homeScrollBottom(context, 32)),
-            children: [
+          child: AdaptiveContent(
+            kind: AdaptivePageKind.reading,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                  AppDensity.of(context).pageGutter,
+                  4,
+                  AppDensity.of(context).pageGutter,
+                  homeScrollBottom(context, 32)),
+              children: [
               if (online) ...[
                 SettingsSectionCard(
                   title: '流媒体',
@@ -652,13 +658,14 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          ),
         ),
       ],
     );
   }
 
   void _showUpdateChannelSheet(BuildContext context, AppSettings api) {
-    showModalBottomSheet<void>(
+    showAdaptiveSheet<void>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,
@@ -741,7 +748,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _showQualitySheet(BuildContext context, AppSettings api, bool isVip) {
     final selected = effectiveQualityBr(api.qualityBr, isVip: isVip);
-    showModalBottomSheet<void>(
+    showAdaptiveSheet<void>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,
@@ -852,11 +859,12 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _showDownloads(BuildContext context) {
     final api = context.read<MusicSource>();
-    showModalBottomSheet<void>(
+    showAdaptiveSheet<void>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,
       isScrollControlled: true,
+      desktopScrollable: false,
       builder: (_) => FractionallySizedBox(
         heightFactor: 0.72,
         child: ListenableBuilder(

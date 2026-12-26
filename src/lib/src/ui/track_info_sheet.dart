@@ -5,6 +5,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'adaptive.dart';
 import 'package:flutter/services.dart';
 
 import '../framework/platform/platform_shell.dart';
@@ -19,9 +20,10 @@ Future<void> showLocalTrackInfoSheet(
   VoidCallback? onViewAlbum,
   VoidCallback? onViewArtist,
 }) {
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     isScrollControlled: true,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: true,
     builder: (_) => TrackInfoPanel(

@@ -4,12 +4,11 @@
 /// 曲目行」，各写一份迟早长歪（尺寸、选中色、时长格式各不相同）。
 library;
 
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../library/local_track.dart';
 import 'brand_mark.dart';
+import 'source_image.dart';
 import 'touch_feedback.dart';
 
 /// 本地封面：读盘渲染，缺失/损坏一律退回占位图标。
@@ -54,17 +53,14 @@ class LocalCover extends StatelessWidget {
             child: BrandMark(size: size),
           );
     if (path.isEmpty) return fallback;
-    final file = File(path);
-    if (!file.existsSync()) return fallback;
     return ClipRRect(
       borderRadius: br,
-      child: Image.file(
-        file,
+      child: sourceImage(
+        path,
         width: size,
         height: size,
         fit: BoxFit.cover,
-        cacheWidth: (size * 2.5).round(),
-        gaplessPlayback: true,
+        placeholder: fallback,
         errorBuilder: (_, __, ___) => fallback,
       ),
     );

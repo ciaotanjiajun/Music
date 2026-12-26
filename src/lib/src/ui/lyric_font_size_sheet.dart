@@ -1,3 +1,4 @@
+import 'adaptive.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -13,12 +14,9 @@ import 'lyric_text.dart';
 Future<void> showLyricFontSizeSheet(
     BuildContext context, AppSettings settings) {
   final scheme = Theme.of(context).colorScheme;
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     backgroundColor: scheme.surfaceContainerHigh,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => SafeArea(
       child: ListenableBuilder(
         listenable: settings,

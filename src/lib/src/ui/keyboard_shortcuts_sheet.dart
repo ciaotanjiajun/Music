@@ -1,3 +1,4 @@
+import 'adaptive.dart';
 import 'package:flutter/material.dart';
 
 import '../library/keyboard_shortcuts.dart';
@@ -151,9 +152,10 @@ class _ShortcutRow extends StatelessWidget {
 
 Future<void> showKeyboardShortcutsSheet(BuildContext context) {
   final cs = Theme.of(context).colorScheme;
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     isScrollControlled: true,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: false,
     backgroundColor: cs.surfaceContainerLow,

@@ -192,7 +192,9 @@ void main() {
 
     await tester.tap(find.byType(LikeButton));
     await tester.pump();
-    expect(icon().icon, Icons.favorite_rounded, reason: '点击后红心应立即乐观变红');
+    // 180ms 图标交叉过渡中先显示新旧图标叠化，结束后落到实心红心。
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(icon().icon, Icons.favorite_rounded, reason: '点击后红心应过渡到实心变红');
     expect(api.likeCalls, 1);
 
     await tester.tap(find.byType(LikeButton));

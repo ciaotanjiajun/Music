@@ -6,6 +6,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'adaptive.dart';
 import 'package:provider/provider.dart';
 
 import '../framework/platform/file_picker.dart';
@@ -22,9 +23,10 @@ Future<void> showLyricFileSheet(BuildContext context, Song song) {
   final audioPath = (song.filePath ?? '').trim();
   if (audioPath.isEmpty) return Future.value();
   final lyric = context.read<LyricController>();
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     isScrollControlled: true,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: true,
     builder: (ctx) => LyricFileSheet(

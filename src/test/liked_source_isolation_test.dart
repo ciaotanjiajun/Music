@@ -320,6 +320,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('like-beta')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(iconOf('like-alpha').icon, Icons.favorite_rounded);
     expect(iconOf('like-beta').icon, Icons.favorite_rounded);
     expect(b.likeLog, [(42, true)]);
@@ -327,6 +328,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('like-alpha')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(iconOf('like-alpha').icon, Icons.favorite_outline_rounded);
     expect(iconOf('like-beta').icon, Icons.favorite_rounded);
     expect(a.likeLog, [(42, false)]);

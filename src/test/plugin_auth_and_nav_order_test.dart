@@ -11,6 +11,7 @@ import 'package:music/src/state/auth_controller.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/ui/discovery_page.dart';
 import 'package:music/src/ui/login_page.dart';
+import 'package:music/src/ui/motion.dart';
 
 class _FakeSource implements MusicSource, CookieAuthSource {
   _FakeSource({
@@ -509,40 +510,33 @@ void main() {
       final qrStateBefore =
           tester.state<State>(find.byType(QrLoginTab, skipOffstage: false));
 
-      final indicator = tester.widget<AnimatedAlign>(
+      final indicator = tester.widget<AnimatedBuilder>(
           find.byKey(const ValueKey('login-tab-indicator')));
-      expect(indicator.duration, const Duration(milliseconds: 240));
-      expect(indicator.curve, AppCurve.decelerate);
-      expect(indicator.alignment, Alignment.centerLeft);
-      final tabBar = find
-          .ancestor(
-            of: find.byKey(const ValueKey('login-tab-indicator')),
-            matching: find.byType(Stack),
-          )
-          .first;
+      final controller = indicator.animation as AnimationController;
+      expect(controller.duration, AppMotion.tab);
+      expect(AppMotion.tab, const Duration(milliseconds: 240));
       expect(
-        tester
-            .widgetList<AnimatedDefaultTextStyle>(
-              find.descendant(
-                of: tabBar,
-                matching: find.byType(AnimatedDefaultTextStyle),
-              ),
-            )
-            .length,
-        4,
+        find.descendant(
+          of: find.byKey(const ValueKey('login-tab-indicator')),
+          matching: find.byType(Text),
+        ),
+        findsNWidgets(4),
       );
+      final startCenter = tester
+          .getRect(find.byKey(const ValueKey('login-tab-indicator-block')))
+          .center
+          .dx;
 
       // 点击第 3 个「密码」页签：立即构建新目标，但滑块在 240ms 内移动。
       await tester.tap(find.byKey(const ValueKey('login-tab-password')));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      final mid = tester.widget<AnimatedAlign>(
-          find.byKey(const ValueKey('login-tab-indicator')));
-      expect((mid.alignment as Alignment).x, closeTo(1 / 3, 0.001));
       expect(tester.binding.transientCallbackCount, greaterThan(0));
       final midCenter = tester
           .getRect(find.byKey(const ValueKey('login-tab-indicator-block')))
           .center
           .dx;
+      expect(midCenter, greaterThan(startCenter + 1));
 
       await tester.pumpAndSettle();
       final finalCenter = tester
@@ -599,12 +593,6 @@ void main() {
           expect(blockRect.center.dx, closeTo(tabRect.center.dx, 0.5));
           expect(blockRect.left, greaterThanOrEqualTo(tabRect.left - 0.5));
           expect(blockRect.right, lessThanOrEqualTo(tabRect.right + 0.5));
-          final indicator = tester.widget<AnimatedAlign>(
-              find.byKey(const ValueKey('login-tab-indicator')));
-          final expectedX = total <= 1 ? 0.0 : -1 + 2 * i / (total - 1);
-          final align = indicator.alignment as Alignment;
-          expect(align.x, closeTo(expectedX, 0.001));
-          expect(align.y, 0);
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());

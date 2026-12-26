@@ -6,6 +6,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'adaptive.dart';
 
 import '../framework/platform/file_picker.dart';
 import '../framework/platform/platform_facts.dart';
@@ -78,13 +79,11 @@ Future<PlaylistCoverAction?> showPlaylistCoverSheet(
   required bool hasCustomCover,
 }) {
   final scheme = Theme.of(context).colorScheme;
-  return showModalBottomSheet<PlaylistCoverAction>(
+  return showAdaptiveSheet<PlaylistCoverAction>(
     context: context,
     isScrollControlled: true,
+    desktopScrollable: false,
     backgroundColor: scheme.surfaceContainerHigh,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(

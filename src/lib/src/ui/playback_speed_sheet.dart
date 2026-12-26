@@ -1,3 +1,4 @@
+import 'adaptive.dart';
 import 'package:flutter/material.dart';
 
 import '../library/playback_speed.dart';
@@ -10,12 +11,9 @@ import '../state/player_controller.dart';
 Future<void> showPlaybackSpeedSheet(
     BuildContext context, PlayerController player) {
   final scheme = Theme.of(context).colorScheme;
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     backgroundColor: scheme.surfaceContainerHigh,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => SafeArea(
       child: ListenableBuilder(
         listenable: player,

@@ -6,6 +6,7 @@ import '../library/queue_clear.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'source_image.dart';
+import 'adaptive.dart';
 import 'touch_feedback.dart';
 import 'song_sheets.dart';
 import 'song_tags.dart';
@@ -21,11 +22,14 @@ import 'song_tags.dart';
 /// 默认手柄本身是个图标，同一条红线管着。长按整行起拖虽然没有抓手明显，
 /// 但至少不会「看不见但能拖」。
 void showPlayQueue(BuildContext context) {
-  showModalBottomSheet<void>(
+  showAdaptiveSheet<void>(
     context: context,
     useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,
+    desktopScrollable: false,
+    desktopSidePanel: true,
+    desktopMaxWidth: 480,
     builder: (_) => FractionallySizedBox(
       heightFactor: 0.8,
       child: const _PlayQueueSheet(),
@@ -240,19 +244,24 @@ class QueueRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final density = AppDensity.of(context);
     const actionPadding = EdgeInsets.fromLTRB(0, 0, 16, 0);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+    final row = Padding(
+      padding: EdgeInsets.symmetric(vertical: density.isDesktop ? 2 : 3),
       child: Material(
         color: isCurrent
             ? scheme.primaryContainer.withValues(alpha: 0.25)
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(density.isDesktop ? 12 : 16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          hoverColor: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+          focusColor: scheme.primary.withValues(alpha: 0.14),
+          mouseCursor: SystemMouseCursors.click,
           onTap: TouchFeedback.onTap(onTap),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
+            padding: EdgeInsets.fromLTRB(
+                10, density.isDesktop ? 5 : 8, 8, density.isDesktop ? 4 : 6),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -323,6 +332,33 @@ class QueueRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+    return AdaptiveContextMenuRegion(
+      itemsBuilder: (_) => [
+        if (!isCurrent)
+          PopupMenuItem<Object?>(
+            value: 'play-next',
+            onTap: () => onPlayNext(),
+            child: const Text('下一首播放'),
+          ),
+        if (song.filePath == null && _canAddToPlaylist(context))
+          PopupMenuItem<Object?>(
+            value: 'add',
+            onTap: () => showAddToPlaylist(context, song),
+            child: const Text('加入歌单'),
+          ),
+        PopupMenuItem<Object?>(
+          value: 'actions',
+          onTap: () => showSongActions(context, song),
+          child: const Text('更多操作'),
+        ),
+        PopupMenuItem<Object?>(
+          value: 'remove',
+          onTap: onRemove,
+          child: const Text('从队列移除'),
+        ),
+      ],
+      child: row,
     );
   }
 }

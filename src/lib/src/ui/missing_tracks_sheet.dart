@@ -35,6 +35,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'adaptive.dart';
 
 import '../library/local_playlist.dart'
     show RemovedTrack, playlistFileName, playlistParentDir;
@@ -66,8 +67,9 @@ Future<void> showMissingTracksSheet(
   required Future<List<RemovedTrack>?> Function(List<String> paths) onClean,
   Future<List<String>> Function(List<RemovedTrack> removed)? onUndoClean,
 }) {
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
+    desktopScrollable: false,
     useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,

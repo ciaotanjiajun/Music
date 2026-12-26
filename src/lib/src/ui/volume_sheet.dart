@@ -1,3 +1,4 @@
+import 'adaptive.dart';
 import 'package:flutter/material.dart';
 
 import '../library/playback_volume.dart';
@@ -22,12 +23,9 @@ IconData volumeIconFor(double volume, {bool muted = false}) {
 /// 只控制本机播放输出；音量按 5% 步进，拖动滑块自动取消静音，重启后保持。
 Future<void> showVolumeSheet(BuildContext context, PlayerController player) {
   final scheme = Theme.of(context).colorScheme;
-  return showModalBottomSheet<void>(
+  return showAdaptiveSheet<void>(
     context: context,
     backgroundColor: scheme.surfaceContainerHigh,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => SafeArea(
       child: ListenableBuilder(
         listenable: player,

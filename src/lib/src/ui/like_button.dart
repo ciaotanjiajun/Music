@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../state/auth_controller.dart';
 import '../state/liked_controller.dart';
+import 'motion.dart';
 import 'touch_feedback.dart';
 
 /// 红心按钮：喜欢 / 取消喜欢（加入 / 移出「我喜欢的音乐」）。
@@ -33,6 +34,7 @@ class LikeButton extends StatefulWidget {
 class _LikeButtonState extends State<LikeButton> {
   /// 同一按钮的请求进行中标记：连点只提交一次，避免重复 like/unlike。
   bool _busy = false;
+  bool _pressed = false;
 
   Future<void> _onTap() async {
     if (_busy) return;
@@ -87,22 +89,65 @@ class _LikeButtonState extends State<LikeButton> {
     final isLiked =
         likedCtl.isLiked(widget.songId, sourceId: effectiveSourceId, uid: uid);
     final canUse = widget.enabled && loggedIn && !_busy;
-    return IconButton(
-      tooltip: !loggedIn
-          ? authNeedLoginText(auth.phase,
-              signIn: '登录后可添加到我喜欢的音乐', offline: '离线中，暂时加不了喜欢')
-          : isLiked
-              ? '取消喜欢'
-              : '添加到我喜欢的音乐',
-      iconSize: widget.size,
-      splashRadius: widget.size,
-      icon: Icon(
-        isLiked ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
-        color: isLiked ? scheme.error : (widget.color ?? scheme.onSurfaceVariant),
+    final target = isLiked ? 1.0 : 0.0;
+    final idleColor = widget.color ?? scheme.onSurfaceVariant;
+    final icon = TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: target, end: target),
+      duration: AppMotion.smallState,
+      curve: AppCurve.decelerate,
+      builder: (context, t, _) {
+        final color = Color.lerp(idleColor, scheme.error, t)!;
+        return AnimatedSwitcher(
+          duration: AppMotion.smallState,
+          switchInCurve: AppCurve.decelerate,
+          switchOutCurve: AppCurve.accelerate,
+          transitionBuilder: (child, animation) {
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.8, end: 1.0).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: Icon(
+            isLiked ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
+            key: ValueKey(isLiked ? 'liked' : 'unliked'),
+            size: widget.size,
+            color: color,
+          ),
+        );
+      },
+    );
+    return Listener(
+      onPointerDown: (_) {
+        if (canUse) setState(() => _pressed = true);
+      },
+      onPointerUp: (_) {
+        if (_pressed) setState(() => _pressed = false);
+      },
+      onPointerCancel: (_) {
+        if (_pressed) setState(() => _pressed = false);
+      },
+      child: AnimatedScale(
+        scale: _pressed && canUse ? 0.96 : 1.0,
+        duration: AppMotion.press,
+        curve: AppCurve.press,
+        child: IconButton(
+          tooltip: !loggedIn
+              ? authNeedLoginText(auth.phase,
+                  signIn: '登录后可添加到我喜欢的音乐', offline: '离线中，暂时加不了喜欢')
+              : isLiked
+                  ? '取消喜欢'
+                  : '添加到我喜欢的音乐',
+          iconSize: widget.size,
+          splashRadius: widget.size,
+          icon: icon,
+          onPressed: canUse
+              ? TouchFeedback.onTap(_onTap, haptic: TouchHaptic.medium)
+              : null,
+        ),
       ),
-      onPressed: canUse
-          ? TouchFeedback.onTap(_onTap, haptic: TouchHaptic.medium)
-          : null,
     );
   }
 }
