@@ -192,6 +192,8 @@ class PluginHost {
   /// [force] 为 true 时忽略 5 分钟节流（插件页打开 / 手动刷新时用）。
   /// 拉取失败返回 false，但不会清空当前目录，继续使用缓存或内置兜底。
   Future<bool> refreshOfficialCatalog({bool force = false}) {
+    final debugRefresh = _debugRefreshCatalogForTest;
+    if (debugRefresh != null) return debugRefresh(force);
     _ensureOfficialCatalogLoaded();
     final inflight = _catalogRefresh;
     if (inflight != null) return inflight;
@@ -326,6 +328,29 @@ class PluginHost {
   DateTime Function() _autoSyncNow = DateTime.now;
   Future<bool>? _autoSyncInFlight;
   Future<PluginUpdateResult> Function(PluginEntry)? _debugAutoUpdateRunner;
+  String? _debugPluginsDirForTest;
+  Future<bool> Function(bool force)? _debugRefreshCatalogForTest;
+  Future<void> Function()? _debugScanForTest;
+  Future<PluginUpdateSummary> Function()? _debugCheckAllPluginUpdatesForTest;
+
+  /// 单次插件更新检查的总超时；网络异常时避免批量检查长期挂起。
+  static const Duration pluginUpdateCheckTimeout = Duration(seconds: 15);
+
+  /// 测试用：替换插件目录，避免扫描/写入真实用户数据目录。
+  void debugSetPluginsDirForTest(String? path) {
+    _debugPluginsDirForTest = path;
+  }
+
+  /// 测试用：替换目录刷新、扫描与批量更新检查，避免真实网络与磁盘。
+  void debugSetRefreshHooksForTest({
+    Future<bool> Function(bool force)? refreshCatalog,
+    Future<void> Function()? scan,
+    Future<PluginUpdateSummary> Function()? checkAllUpdates,
+  }) {
+    _debugRefreshCatalogForTest = refreshCatalog;
+    _debugScanForTest = scan;
+    _debugCheckAllPluginUpdatesForTest = checkAllUpdates;
+  }
 
   /// 最近一次自动同步开始时间（含启动同步、前台恢复节流检查）。
   DateTime? get lastAutoSyncAt => _lastAutoSyncAt;
@@ -378,6 +403,7 @@ class PluginHost {
   }
 
   String get pluginsDir =>
+      _debugPluginsDirForTest ??
       '${ProfileStore.instance.rootPath}${Platform.pathSeparator}$_pluginsDirName';
 
   File get _logFile {
@@ -403,6 +429,11 @@ class PluginHost {
   /// 必须复用仍在运行的条目，避免刷新一次重复创建 JS 运行时；
   /// 旧的没有 process 的条目也会被新的清单替换。
   Future<void> scan() async {
+    final debugScan = _debugScanForTest;
+    if (debugScan != null) {
+      await debugScan();
+      return;
+    }
     final previous = Map<String, PluginEntry>.from(_entries);
     _entries.clear();
     _order.clear();
@@ -1282,8 +1313,13 @@ class PluginHost {
   /// 更新渠道检查：稳定版只看正式发布，测试版含 Pre-release；插件自身的
   /// 「自动更新」开关不影响这里的手动检查。结果同时写回每个条目的
   /// [PluginEntry.availableUpdate]，供「全部更新」和卡片上的「更新到」直接安装。
-  /// 单个插件网络 / 解析失败记入 [PluginUpdateSummary.failedNames]，不影响其余插件。
-  Future<PluginUpdateSummary> checkAllPluginUpdates() async {
+  /// 单个插件网络 / 解析失败记入 [PluginUpdateSummary.failedNames]，不影响其余插件；
+  /// [perPluginTimeout] 限制单个插件的检查总耗时，超时记为失败并继续下一个。
+  Future<PluginUpdateSummary> checkAllPluginUpdates({
+    Duration perPluginTimeout = pluginUpdateCheckTimeout,
+  }) async {
+    final debugCheck = _debugCheckAllPluginUpdatesForTest;
+    if (debugCheck != null) return debugCheck();
     await refreshOfficialCatalog();
     final updates = <PluginUpdateItem>[];
     final failed = <String>[];
@@ -1292,7 +1328,16 @@ class PluginHost {
       final m = entry.manifest;
       if (!m.canUpdate) continue;
       checked++;
-      final remote = await checkUpdate(entry);
+      String? remote;
+      try {
+        remote = await checkUpdate(entry).timeout(perPluginTimeout);
+      } on TimeoutException {
+        _log('检查更新超时 ${m.id}');
+        entry.updateCheckFailed = true;
+        entry.lastUpdateError = '检查超时';
+        entry.lastUpdateResult = null;
+        _emit();
+      }
       if (remote != null) {
         updates.add(PluginUpdateItem(
           id: m.id,

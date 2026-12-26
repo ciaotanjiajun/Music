@@ -1913,16 +1913,12 @@ class UserMenu extends StatelessWidget {
                 ],
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: CircleAvatar(
-              radius: 16,
+            child: avatarImage(
+              profile?.avatarUrl ?? '',
+              size: 32,
+              iconSize: 18,
+              iconColor: scheme.onSurfaceVariant,
               backgroundColor: scheme.surfaceContainerHighest,
-              backgroundImage: (profile?.avatarUrl.isNotEmpty ?? false)
-                  ? sourceImageProvider(profile!.avatarUrl)
-                  : null,
-              child: profile?.avatarUrl.isNotEmpty ?? false
-                  ? null
-                  : Icon(Icons.person,
-                      size: 18, color: scheme.onSurfaceVariant),
             ),
           ),
         );

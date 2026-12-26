@@ -92,30 +92,28 @@ class _PluginsPageState extends State<PluginsPage> {
         final host = PluginHost.instance;
         setState(() {
           _busy = true;
-          _checkingUpdates = true;
         });
         try {
           await host.refreshOfficialCatalog(force: true);
           await host.scan();
-          final entries = sortPluginEntries(host.entries);
-          final summary = await host.checkAllPluginUpdates();
           if (!mounted) return;
           setState(() {
-            _entries = entries;
-            _updateSummary = summary;
+            _entries = sortPluginEntries(host.entries);
             _notice = null;
             _busy = false;
-            _checkingUpdates = false;
           });
         } catch (e) {
           if (!mounted) return;
           setState(() {
             _busy = false;
-            _checkingUpdates = false;
             _notice = '刷新失败：$e';
           });
           showRefreshFailure(context, '刷新失败：$e');
+          return;
         }
+        // 扫描完成后立刻结束下拉刷新指示器并恢复操作按钮；
+        // 全部已装插件的网络更新检查放到后台继续，不阻塞刷新动画。
+        _startUpdateCheckAfterRefresh();
       });
 
   /// 重扫磁盘并按需刷新远程官方插件目录；所有变更都会发布到界面与主导航。
@@ -243,30 +241,39 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   /// 一键检查全部已装插件的更新：只检查、不安装，结果汇总在顶部「插件更新」卡片。
+  ///
+  /// 检查更新是只读网络操作，不再占用 [_busy]，避免把右上角添加与刷新入口一起置灰。
   Future<void> _checkAllUpdates() async {
     if (_checkingUpdates) return;
     final channel = AppSettings.instance.isBetaUpdateChannel ? '测试版' : '稳定版';
     setState(() {
-      _busy = true;
       _checkingUpdates = true;
       _notice = '正在按$channel渠道检查全部已装插件的更新…';
     });
+    await _completeUpdateCheck();
+  }
+
+  void _startUpdateCheckAfterRefresh() {
+    if (!mounted || _checkingUpdates) return;
+    setState(() => _checkingUpdates = true);
+    unawaited(_completeUpdateCheck());
+  }
+
+  Future<void> _completeUpdateCheck() async {
     try {
       final summary = await PluginHost.instance.checkAllPluginUpdates();
       if (!mounted) return;
       setState(() {
         _updateSummary = summary;
         _notice = null;
+        _checkingUpdates = false;
       });
     } catch (err) {
-      if (mounted) setState(() => _notice = '检查更新失败：$err');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _checkingUpdates = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _notice = '检查更新失败：$err';
+        _checkingUpdates = false;
+      });
     }
   }
 
@@ -699,7 +706,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 ),
                 const SizedBox(width: 10),
                 FilledButton.tonalIcon(
-                  onPressed: _busy ? null : _checkAllUpdates,
+                  onPressed:
+                      _busy || _checkingUpdates ? null : _checkAllUpdates,
                   icon: _checkingUpdates
                       ? const SizedBox(
                           width: 16,
@@ -741,7 +749,8 @@ class _PluginsPageState extends State<PluginsPage> {
               if (summary.hasUpdates) ...[
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _busy ? null : _updateAllUpdates,
+                  onPressed:
+                      _busy || _checkingUpdates ? null : _updateAllUpdates,
                   icon: _updatingAll
                       ? const SizedBox(
                           width: 16,

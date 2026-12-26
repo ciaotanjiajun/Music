@@ -700,13 +700,12 @@ class _CommentsSheetState extends State<CommentsSheet> {
           children: [
             GestureDetector(
               onTap: openUser,
-              child: CircleAvatar(
-                radius: 18,
+              child: avatarImage(
+                avatar,
+                size: 36,
+                iconSize: 20,
+                iconColor: scheme.onSurfaceVariant,
                 backgroundColor: scheme.surfaceContainerHighest,
-                foregroundImage:
-                    avatar.isNotEmpty ? sourceImageProvider(avatar) : null,
-                child: Icon(Icons.person,
-                    size: 20, color: scheme.onSurfaceVariant),
               ),
             ),
             const SizedBox(width: 12),
@@ -857,12 +856,12 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 32,
+              avatarImage(
+                avatar,
+                size: 64,
+                iconSize: 32,
+                iconColor: scheme.onSurfaceVariant,
                 backgroundColor: scheme.surfaceContainerHighest,
-                foregroundImage:
-                    avatar.isNotEmpty ? sourceImageProvider(avatar) : null,
-                child: const Icon(Icons.person, size: 32),
               ),
               const SizedBox(width: 16),
               Expanded(
