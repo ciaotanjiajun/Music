@@ -16,6 +16,7 @@ import 'package:music/src/services/app_settings.dart';
 import 'package:music/src/services/profile_store.dart';
 import 'package:music/src/state/auth_controller.dart';
 import 'package:music/src/state/player_controller.dart';
+import 'package:music/src/theme/brand_color.dart';
 import 'package:music/src/ui/brand_mark.dart';
 import 'package:music/src/ui/page_chrome.dart';
 import 'package:music/src/ui/plugin_page.dart';
@@ -193,6 +194,50 @@ void main() {
     expect(b.$1, green.primaryContainer);
     expect(b.$2, green.onPrimaryContainer);
     expect(a.$1, isNot(b.$1));
+  });
+
+  testWidgets('BrandMark 圆形变体使用设置图标灰圆底与主题色音符，默认方形保持原品牌配色',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(120, 120);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Future<(Color bg, Color fg)> render(
+        ColorScheme scheme, BrandMark mark) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(useMaterial3: true, colorScheme: scheme),
+          home: Scaffold(
+            body: Center(
+              child: RepaintBoundary(
+                key: key,
+                child: mark,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return _sample(tester, key);
+    }
+
+    final scheme = ColorScheme.fromSeed(seedColor: kBrandSeed);
+    final circle = await render(scheme, const BrandMark.circle(size: 64));
+    expect(circle.$1, scheme.surfaceContainerHighest,
+        reason: '圆形 BrandMark 圆底应跟随设置图标的 surfaceContainerHighest');
+    expect(circle.$2, scheme.primary,
+        reason: '圆形 BrandMark 音符应跟随设置图标的前景色 primary');
+    expect(circle.$1, isNot(scheme.primaryContainer));
+    expect(circle.$2, isNot(scheme.onPrimaryContainer));
+
+    final square = await render(scheme, const BrandMark(size: 64));
+    expect(square.$1, scheme.primaryContainer,
+        reason: '其他位置的默认 BrandMark 仍使用原品牌底色');
+    expect(square.$2, scheme.onPrimaryContainer,
+        reason: '其他位置的默认 BrandMark 仍使用原品牌音符色');
   });
 
   testWidgets('appIconFallback 随主题 primaryContainer 动态取色并按短边适配',

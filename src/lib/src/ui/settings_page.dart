@@ -581,7 +581,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           horizontal: 8, vertical: 9),
                       child: Row(
                         children: [
-                          // 与其它设置图标同为 38dp 圆形底座，使用品牌圆形变体而非通用音符图标。
+                          // 与其它设置图标同为 38dp 圆形底座；圆形 BrandMark 默认使用表面容器圆底与主题色音符。
                           const BrandMark.circle(size: 38),
                           const SizedBox(width: 14),
                           Expanded(

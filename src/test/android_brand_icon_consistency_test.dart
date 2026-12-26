@@ -188,9 +188,21 @@ void main() {
     expect(brandMark, contains('const BrandMark.circle'));
     expect(brandMark, contains('BrandMarkShape.circle'));
     expect(brandMark, contains('drawOval'));
+    expect(brandMark, contains('scheme.surfaceContainerHighest'),
+        reason: '圆形 BrandMark 圆底必须与同页 SettingsIconBox 使用同一主题 token');
+    expect(brandMark, contains('scheme.primaryContainer'),
+        reason: '默认方形 BrandMark 继续保留原品牌底色');
+    expect(brandMark, contains('scheme.onPrimaryContainer'),
+        reason: '默认方形 BrandMark 继续保留原品牌音符色');
+    expect(brandMark, contains('this.background'));
+    expect(brandMark, contains('this.foreground'));
 
     final settings = File('lib/src/ui/settings_page.dart').readAsStringSync();
     expect(settings, contains('BrandMark.circle(size: 38)'));
+    expect(settings.contains('primaryContainer'), isFalse,
+        reason: '设置页圆形 BrandMark 不得退回 primaryContainer 品牌底色');
+    expect(settings.contains('onPrimaryContainer'), isFalse,
+        reason: '设置页圆形 BrandMark 不得退回 onPrimaryContainer 音符色');
     expect(settings.contains('SettingsIconBox(Icons.music_note_rounded)'), isFalse,
         reason: '关于与更新音乐行不得退回通用 Material 音符图标');
     expect(RegExp(r'Icons\.music_note').hasMatch(settings), isFalse,

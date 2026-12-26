@@ -128,6 +128,15 @@ void main() {
     expect(brand.shape, BrandMarkShape.circle);
     expect(brand.square, isFalse);
     expect(tester.getSize(musicIcon), const Size(38, 38));
+    final scheme = Theme.of(tester.element(musicIcon)).colorScheme;
+    expect(brand.resolveBackground(scheme), scheme.surfaceContainerHighest,
+        reason: '设置页音乐行应使用与其他 SettingsIconBox 一致的灰圆底');
+    expect(brand.resolveForeground(scheme), scheme.primary,
+        reason: '设置页音乐行音符应使用与其他 SettingsIconBox 一致的 primary');
+    expect(brand.resolveBackground(scheme), isNot(scheme.primaryContainer));
+    expect(brand.resolveForeground(scheme), isNot(scheme.onPrimaryContainer));
+    expect(brand.background, isNull);
+    expect(brand.foreground, isNull);
     expect(find.descendant(of: aboutCard, matching: find.byType(BrandMark)),
         findsOneWidget);
     expect(find.byIcon(Icons.music_note_rounded), findsNothing);
@@ -145,6 +154,10 @@ void main() {
     const defaultBrand = BrandMark();
     expect(defaultBrand.shape, BrandMarkShape.square);
     expect(defaultBrand.square, isTrue);
+    expect(defaultBrand.resolveBackground(scheme), scheme.primaryContainer,
+        reason: '登录页、空封面等默认 BrandMark 仍保持原品牌底色');
+    expect(defaultBrand.resolveForeground(scheme), scheme.onPrimaryContainer,
+        reason: '登录页、空封面等默认 BrandMark 仍保持原品牌音符色');
   });
 
   testWidgets('设置页点击 GitHub 仓库在 Linux 走 PlatformShell.openExternalUrl',

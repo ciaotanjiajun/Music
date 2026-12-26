@@ -13,9 +13,10 @@ enum BrandMarkShape { square, circle, note }
 /// 2026-12-19 简约版：纯色圆角底 + 单一超大音符（参考 QQ 音乐 / SPlayer 的
 /// 大主体图标思路），去掉原先占满画面的双符干方块感。设置列表行等需要
 /// 圆形底座的位置显式使用 [BrandMark.circle]，其余位置保持默认 [BrandMarkShape.square]。
-/// 配色不再写死品牌紫，而是取当前 Material 3 主题的 primaryContainer /
-/// onPrimaryContainer：莫奈取色开着时跟着当前歌曲封面动态变化，关闭时回退
-/// 默认紫色主题，与应用其余控件保持一致。
+/// 配色不再写死品牌紫，而是取当前 Material 3 主题 token：默认方形与透明底单音符
+/// 使用 primaryContainer / onPrimaryContainer，圆形设置图标使用 surfaceContainerHighest /
+/// primary，与同页 SettingsIconBox 保持一致；也支持通过 background / foreground 覆盖。
+/// 莫奈取色开着时跟着当前歌曲封面动态变化，关闭时回退默认主题，与应用其余控件保持一致。
 ///
 /// 几何与 `_setup\make_icon.ps1` / Android 矢量自适应前景（同一套坐标）对齐。
 ///
@@ -27,11 +28,21 @@ class BrandMark extends StatelessWidget {
     this.size = 96,
     bool square = true,
     BrandMarkShape? shape,
+    this.background,
+    this.foreground,
   }) : shape = shape ?? (square ? BrandMarkShape.square : BrandMarkShape.note);
 
   /// 正圆形品牌标识：38dp 设置图标等圆形底座使用。
-  const BrandMark.circle({super.key, this.size = 96})
-      : shape = BrandMarkShape.circle;
+  ///
+  /// 默认圆底为 [ColorScheme.surfaceContainerHighest]、音符为
+  /// [ColorScheme.primary]，与设置页其它 [SettingsIconBox] 一致；可通过
+  /// [background] / [foreground] 显式覆盖。
+  const BrandMark.circle({
+    super.key,
+    this.size = 96,
+    this.background,
+    this.foreground,
+  }) : shape = BrandMarkShape.circle;
 
   /// 容器边长（dp）。
   final double size;
@@ -39,8 +50,28 @@ class BrandMark extends StatelessWidget {
   /// 形状：默认圆角方形，设置页 logo 显式使用正圆形。
   final BrandMarkShape shape;
 
+  /// 可选圆底颜色覆盖；空值按当前形状使用主题默认 token。
+  final Color? background;
+
+  /// 可选前景颜色覆盖；空值按当前形状使用主题默认 token。
+  final Color? foreground;
+
   /// 兼容旧布尔口径：true = 圆角方形，false = 透明底单音符。
   bool get square => shape == BrandMarkShape.square;
+
+  /// 当前形状实际使用的圆底颜色：圆形走设置图标灰圆底，其余保持品牌底色。
+  Color resolveBackground(ColorScheme scheme) =>
+      background ??
+      (shape == BrandMarkShape.circle
+          ? scheme.surfaceContainerHighest
+          : scheme.primaryContainer);
+
+  /// 当前形状实际使用的前景颜色：方形保持 onPrimaryContainer，其余走 primary。
+  Color resolveForeground(ColorScheme scheme) =>
+      foreground ??
+      (shape == BrandMarkShape.square
+          ? scheme.onPrimaryContainer
+          : scheme.primary);
 
   @override
   Widget build(BuildContext context) {
@@ -51,10 +82,8 @@ class BrandMark extends StatelessWidget {
       child: CustomPaint(
         painter: _BrandPainter(
           shape: shape,
-          background: scheme.primaryContainer,
-          foreground: shape == BrandMarkShape.note
-              ? scheme.primary
-              : scheme.onPrimaryContainer,
+          background: resolveBackground(scheme),
+          foreground: resolveForeground(scheme),
         ),
       ),
     );
