@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/app_settings.dart';
+import '../theme/brand_color.dart';
 import '../utils/cover_palette.dart';
 import 'player_controller.dart';
 
@@ -15,7 +16,7 @@ class MonetController extends ChangeNotifier {
     _onSongChanged();
   }
 
-  static const fallback = Color(0xFF8B5CF6);
+  static const fallback = kBrandSeed;
 
   final PlayerController _player;
   Color? _accent;

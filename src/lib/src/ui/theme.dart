@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../framework/platform/font_stack.dart';
 import '../framework/platform/platform_shell.dart';
+import '../theme/brand_color.dart';
 import 'motion.dart';
 
 export 'motion.dart';
@@ -23,7 +24,7 @@ const double kBottomSheetTopRadius = 28;
 /// 完整支持 Light / Dark 双模式。
 class AppTheme {
   /// 默认种子色（靛紫）。
-  static const seed = Color(0xFF8B5CF6);
+  static const seed = kBrandSeed;
 
   /// 系统字体（主）：跟随「系统当前字体」。
   /// Windows = [kWinSysFontFamily]（启动时装入的系统字体文件）；
@@ -55,6 +56,7 @@ class AppTheme {
     return ColorScheme.fromSeed(
       seedColor: accent ?? seed,
       brightness: brightness,
+      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
     );
   }
 
