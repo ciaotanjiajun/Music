@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 由 _setup/make_icon.ps1 从唯一母版 src/assets/app_icon.png 的同一套音符几何生成，勿手改。
-     通知栏 / 媒体控制卡片小图标：透明背景的纯白（#FFFFFFFF）单色单音符。 -->
+     通知栏 / 媒体控制卡片小图标：透明背景的纯白（#FFFFFFFF）单色单音符。
+     保持现有 24dp 满幅清晰度，不套用桌面图标留白比例。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

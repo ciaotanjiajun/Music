@@ -94,14 +94,21 @@ class BrandMark extends StatelessWidget {
 /// 不再贴满自适应图标圆形安全区（Android 前景矢量同步用 0.53 组缩放）。
 const double brandNoteScale = 0.76;
 
+/// 1024 基准下的光学校正：左下符头实心面积大、右上符尾细，按外接框居中时
+/// 着色面积重心约在 x=0.469，视觉偏左。整体右移 30px 让着色面积重心回到
+/// 画布水平中心 ±0.5%；外接框左留白约 310px、右约 246px 是预期结果，
+/// 不得再按外接框自动回中。各端图标与 [brandCircleNotePath] 共用这一偏移。
+const double brandNoteOpticalOffsetX = 30.0;
+
 /// 1024 基准下的单音符几何。所有端（Flutter / PowerShell / Android）共用同一套坐标。
 ///
 /// 结构对齐 QQ 音乐：圆角符头 + 圆角竖符干 + 右上弯钩符尾。
-/// 符头 -22° 倾斜；按 [brandNoteScale] 绕外接框中心 (514,515) 缩小并回正到 (512,512)。
+/// 符头 -22° 倾斜；按 [brandNoteScale] 绕外接框中心 (514,515) 缩小并回正到 (512,512)，
+/// 再整体右移 [brandNoteOpticalOffsetX] 做视觉重心校正。
 Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
   final k = s / 1024.0;
   Offset p(double x, double y) => Offset(
-        s / 2 + (x - 514) * k * brandNoteScale + dx * k,
+        s / 2 + (x - 514) * k * brandNoteScale + (brandNoteOpticalOffsetX + dx) * k,
         s / 2 + (y - 515) * k * brandNoteScale + dy * k,
       );
 
@@ -129,7 +136,7 @@ Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
 
   // 符头：-22° 倾斜椭圆（4 段三次贝塞尔，避免多边形折线）。
   const cx = 402.0, cy = 694.0, rx = 200.0, ry = 162.0;
-  final rot = -22 * math.pi / 180;
+  const rot = -22 * math.pi / 180;
   final cosR = math.cos(rot);
   final sinR = math.sin(rot);
   Offset e(double ux, double uy) {
@@ -170,15 +177,9 @@ Path brandNotePath(double s, {double dx = 0, double dy = 0}) {
   return out;
 }
 
-/// 正圆形品牌标识内使用的音符路径：按外接框中心在圆内视觉居中。
-/// 不修改 [brandNotePath] 本身的坐标，方形 BrandMark 与启动器图标几何保持原样。
-Path brandCircleNotePath(double s) {
-  final path = brandNotePath(s);
-  final bounds = path.getBounds();
-  return path.shift(
-    Offset(s / 2 - bounds.center.dx, s / 2 - bounds.center.dy),
-  );
-}
+/// 正圆形品牌标识内使用的音符路径：直接复用已含光学校正的 [brandNotePath]。
+/// 不得再按外接框中心回中，否则会抵消 [brandNoteOpticalOffsetX] 的右移。
+Path brandCircleNotePath(double s) => brandNotePath(s);
 
 class _BrandPainter extends CustomPainter {
   const _BrandPainter({

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -35,21 +36,37 @@ void main() {
     brandMark = _read('lib/src/ui/brand_mark.dart');
   });
 
-  test('通知栏小图标复用启动器前景的同一套单音符路径坐标', () {
+  test('通知栏小图标保持原 24dp 满幅路径，自适应前景同步光学校正', () {
     final statPaths = _pathData(statMusic);
     final fgPaths = _pathData(foreground);
-    expect(statPaths.length, 3, reason: '单音符由符尾、符干、符头三部分组成');
-    expect(fgPaths.length, 3);
+    const legacyPaths = [
+      'M11.8359,4.4297 C15.8203,4.5469 18.8672,6.7734 19.2422,11.2266 C18.3516,8.8828 16.2422,7.3828 11.8359,7.1953 Z',
+      'M11.8359,6.1875 A1.03125,1.03125 0 0 1 13.8984,6.1875 L13.8984,15.6094 A1.03125,1.03125 0 0 1 11.8359,15.6094 Z',
+      'M9.4219,12.4688 A4.6875,3.7969 0 1 0 9.4219,20.0625 A4.6875,3.7969 0 1 0 9.4219,12.4688 Z',
+    ];
+    expect(statPaths, legacyPaths,
+        reason: '通知栏小图标保持原 24dp 满幅几何，不套用桌面留白或光学校正');
+    expect(fgPaths.length, 3, reason: '单音符由符尾、符干、符头三部分组成');
     for (final path in fgPaths) {
-      expect(statPaths, contains(path),
-          reason: 'ic_stat_music 必须复用 ic_launcher_foreground 的单音符路径');
+      expect(statPaths, isNot(contains(path)),
+          reason: '自适应前景必须同步光学校正，不能与未校正的通知栏路径相同');
+      expect(path.startsWith('M11.8359'), isFalse);
+      expect(path.startsWith('M9.4219'), isFalse);
     }
     expect(statMusic.contains('android:rotation="-22"'), isTrue);
     expect(statMusic.contains('android:pivotX="9.4219"'), isTrue);
     expect(statMusic.contains('android:pivotY="16.2656"'), isTrue);
+
+    // 自适应前景可见遮罩 72dp 对应 16/24 视口单位，组缩放 0.53 前需要放大位移。
+    const fgShift = brandNoteOpticalOffsetX * 16 / 1024 / 0.53;
+    expect(foreground,
+        contains('android:pivotX="${(402 * 24 / 1024 + fgShift).toStringAsFixed(4)}"'));
+    expect(foreground, contains('android:pivotY="16.2656"'));
+    expect(foreground.contains('android:pivotX="9.4219"'), isFalse,
+        reason: '自适应前景不能保留未做光学校正的旧符头 pivot');
   });
 
-  test('Android 自适应前景缩放 0.53 保持三段 pathData，通知栏保持 24dp 原比例', () {
+  test('Android 自适应前景缩放 0.53 保持三段 pathData 并同步光学校正；通知栏保持 24dp 原比例', () {
     final fgScales = RegExp(r'android:scale[XY]="([^"]+)"')
         .allMatches(foreground)
         .map((m) => m.group(1)!)
@@ -61,16 +78,25 @@ void main() {
         reason: '自适应前景不得回退旧版 0.60 缩放');
     expect(statMusic.contains('android:scale'), isFalse,
         reason: '通知栏图标继续使用 24dp 原比例，不套用桌面图标的大留白缩放');
-    expect(foreground, contains('M11.8359,4.4297'));
+    // 桌面图标光学校正（可见 1024 基准右移 30px）已换算到自适应前景 24 视口坐标。
+    expect(foreground, contains('M12.7204,4.4297'));
     expect(foreground,
-        contains('M11.8359,6.1875 A1.03125,1.03125 0 0 1 13.8984,6.1875'));
+        contains('M12.7204,6.1875 A1.03125,1.03125 0 0 1 14.7829,6.1875'));
     expect(foreground,
-        contains('M9.4219,12.4688 A4.6875,3.7969 0 1 0 9.4219,20.0625 A4.6875,3.7969 0 1 0 9.4219,12.4688 Z'));
+        contains('M10.3063,12.4688 A4.6875,3.7969 0 1 0 10.3063,20.0625 A4.6875,3.7969 0 1 0 10.3063,12.4688 Z'));
+    expect(foreground.contains('M11.8359,4.4297'), isFalse);
+    expect(foreground.contains('M9.4219,12.4688'), isFalse);
+    // 通知栏与播控小图标保持原 24dp 满幅清晰度，不套用桌面图标光学校正或缩放。
+    expect(statMusic, contains('M11.8359,4.4297'));
+    expect(statMusic, contains('M9.4219,12.4688'));
   });
 
-  test('BrandMark 音符比例 0.76，主体最长边 48%–52% 且中心偏差 ≤0.5%', () {
+  test('BrandMark 音符比例 0.76，外接框保留光学校正右偏，圆形变体不重新居中', () {
     expect(brandNoteScale, 0.76);
+    expect(brandNoteOpticalOffsetX, 30.0);
     expect(brandMark, contains('const double brandNoteScale = 0.76;'));
+    expect(brandMark,
+        contains('const double brandNoteOpticalOffsetX = 30.0;'));
     expect(brandMark.contains('0.86'), isFalse,
         reason: 'BrandMark 不得回退旧版 0.86 音符比例');
 
@@ -82,12 +108,68 @@ void main() {
         reason: 'BrandMark 不得回退旧版 56.6% 比例：$longest');
     expect(longest, isNot(closeTo(0.566, 0.01)));
     expect(bounds.width / bounds.height, inInclusiveRange(0.87, 0.96));
+    // 光学校正使外接框右移，不能再要求 bbox 中心在 0.5；着色重心仍由下方栅格测试校验。
+    expect(bounds.center.dx / 1024, greaterThan(0.515));
+    expect(bounds.center.dx / 1024, lessThan(0.54));
+    expect(bounds.center.dx, greaterThan(525));
 
     final circleBounds = brandCircleNotePath(1024).getBounds();
-    expect(circleBounds.width, closeTo(bounds.width, 1e-3));
-    expect(circleBounds.height, closeTo(bounds.height, 1e-3));
-    expect(circleBounds.center.dx / 1024, inInclusiveRange(0.495, 0.505));
-    expect(circleBounds.center.dy / 1024, inInclusiveRange(0.495, 0.505));
+    expect(circleBounds.left, closeTo(bounds.left, 1e-3));
+    expect(circleBounds.top, closeTo(bounds.top, 1e-3));
+    expect(circleBounds.right, closeTo(bounds.right, 1e-3));
+    expect(circleBounds.bottom, closeTo(bounds.bottom, 1e-3));
+    expect(circleBounds.center.dx / 1024, greaterThan(0.515),
+        reason: 'brandCircleNotePath 不得按 bbox 重新居中抵消右移');
+    expect(brandMark.contains('s / 2 - bounds.center.dx'), isFalse,
+        reason: 'brandCircleNotePath 不得再按外接框中心回中');
+    expect(brandMark.contains('Path brandCircleNotePath(double s) => brandNotePath(s);'),
+        isTrue);
+  });
+
+  Future<Map<String, double>> rasterStats(ui.Path path) async {
+    const size = 1024;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawPath(path, ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+    final image = await recorder.endRecording().toImage(size, size);
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    var weightSum = 0.0;
+    var weightedX = 0.0;
+    var outside = 0;
+    const radius = size / 2.0;
+    for (var y = 0; y < size; y++) {
+      for (var x = 0; x < size; x++) {
+        final alpha = data!.getUint8((y * size + x) * 4 + 3);
+        if (alpha == 0) continue;
+        final coverage = alpha / 255.0;
+        weightSum += coverage;
+        weightedX += coverage * x;
+        final dx = x + 0.5 - radius;
+        final dy = y + 0.5 - radius;
+        if (dx * dx + dy * dy > radius * radius) outside++;
+      }
+    }
+    image.dispose();
+    return {
+      'centroidX': weightedX / weightSum / size,
+      'outside': outside.toDouble(),
+    };
+  }
+
+  testWidgets('BrandMark 方形与圆形路径着色面积重心回到中心 ±0.5% 且不超出圆形安全区',
+      (tester) async {
+    await tester.runAsync(() async {
+      for (final entry in {
+        'square': brandNotePath(1024),
+        'circle': brandCircleNotePath(1024),
+      }.entries) {
+        final stats = await rasterStats(entry.value);
+        expect(stats['centroidX'], inInclusiveRange(0.495, 0.505),
+            reason: '${entry.key} BrandMark 着色面积重心应回到水平中心 ±0.5%：${stats['centroidX']}');
+        expect(stats['outside'], 0,
+            reason: '${entry.key} BrandMark 音符不应超出圆形蒙版安全区');
+      }
+    });
   });
 
   test('通知栏小图标是 24dp 透明底纯 alpha 单色，无底色或渐变', () {
@@ -179,22 +261,33 @@ void main() {
     expect(brandMark.contains('p(593, 710)'), isTrue);
   });
 
-  test('Android 矢量关键节点与 BrandMark 修正后的几何一致', () {
-    for (final xml in [foreground, statMusic]) {
-      // 符干与 BrandMark 同为 x=505..593、y=220..710、r=44 的圆角胶囊：
-      // x 映射 11.8359..13.8984，y 映射 5.15625..16.6406，半径 1.03125。
-      expect(xml, contains('M11.8359,6.1875 A1.03125,1.03125 0 0 1 13.8984,6.1875'));
-      expect(xml, contains('L13.8984,15.6094 A1.03125,1.03125 0 0 1 11.8359,15.6094 Z'));
-      expect(xml.contains('10.8047'), isFalse,
-          reason: '旧 Android 符干左缘多出 44 半径偏移，比 BrandMark 宽且偏左');
-      expect(xml.contains('11.8359,3.9609'), isFalse,
-          reason: '仍是旧符干顶部坐标，会露出圆帽');
-      // 旗面、符头关键坐标与 BrandMark 的 1024 基准一致。
-      expect(xml, contains('11.8359,4.4297'));
-      expect(xml, contains('19.2422,11.2266'));
-      expect(xml, contains('android:pivotX="9.4219"'));
-      expect(xml, contains('android:rotation="-22"'));
-    }
+  test('Android 矢量关键节点与 BrandMark 修正后的几何一致，通知栏保持满幅原坐标', () {
+    // 通知栏 / 播控 24dp 小图标保持原 24dp 满幅坐标与清晰度。
+    expect(statMusic,
+        contains('M11.8359,6.1875 A1.03125,1.03125 0 0 1 13.8984,6.1875'));
+    expect(statMusic,
+        contains('L13.8984,15.6094 A1.03125,1.03125 0 0 1 11.8359,15.6094 Z'));
+    expect(statMusic, contains('11.8359,4.4297'));
+    expect(statMusic, contains('19.2422,11.2266'));
+    expect(statMusic, contains('android:pivotX="9.4219"'));
+    expect(statMusic, contains('android:rotation="-22"'));
+
+    // 自适应前景保留同一几何，并按共享常量同步光学校正（可见 1024 基准右移 30px）。
+    const fgShift = brandNoteOpticalOffsetX * 16 / 1024 / 0.53;
+    expect(foreground, contains('M12.7204,6.1875 A1.03125,1.03125 0 0 1 14.7829,6.1875'));
+    expect(foreground, contains('L14.7829,15.6094 A1.03125,1.03125 0 0 1 12.7204,15.6094 Z'));
+    expect(foreground.contains('10.8047'), isFalse,
+        reason: '旧 Android 符干左缘多出 44 半径偏移，比 BrandMark 宽且偏左');
+    expect(foreground.contains('11.8359,3.9609'), isFalse,
+        reason: '仍是旧符干顶部坐标，会露出圆帽');
+    expect(foreground, contains('12.7204,4.4297'));
+    expect(foreground, contains('20.1266,11.2266'));
+    expect(foreground,
+        contains('android:pivotX="${(402 * 24 / 1024 + fgShift).toStringAsFixed(4)}"'));
+    expect(foreground, contains('android:rotation="-22"'));
+    expect(foreground.contains('11.8359,4.4297'), isFalse);
+    expect(foreground.contains('android:pivotX="9.4219"'), isFalse);
+
     final launcher =
         _read('android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml');
     final round = _read(
@@ -267,11 +360,15 @@ void main() {
         reason: 'BrandMark 颜色必须继续走主题 token，不写死 hex');
   });
 
-  test('圆形 BrandMark 音符在 38dp 圆内视觉居中且不溢出', () {
+  test('圆形 BrandMark 复用同一光学校正路径，在 38dp 圆内不溢出', () {
     final rawBounds = brandNotePath(38).getBounds();
     final bounds = brandCircleNotePath(38).getBounds();
-    expect(bounds.center.dx, closeTo(19, 0.01));
-    expect(bounds.center.dy, closeTo(19, 0.01));
+    expect(bounds.center.dx, closeTo(rawBounds.center.dx, 1e-5));
+    expect(bounds.center.dy, closeTo(rawBounds.center.dy, 1e-5));
+    // 旧实现会把移位后的路径重新按 bbox 居中回 19dp；这里必须保留右移后的外接框位置。
+    expect(bounds.center.dx, greaterThan(19.5),
+        reason: '圆形 BrandMark 必须保留光学校正的右移，不得按 bbox 重新居中');
+    expect(bounds.center.dx, lessThan(20.2));
     expect(bounds.width, closeTo(rawBounds.width, 1e-5));
     expect(bounds.height, closeTo(rawBounds.height, 1e-5));
     expect(bounds.width, lessThan(38));
@@ -283,8 +380,8 @@ void main() {
       bounds.bottomRight,
     ];
     for (final c in corners) {
-      expect((c - bounds.center).distance, lessThan(19),
-          reason: '音符外接框四角必须在 38dp 圆内，避免被圆形底座裁切');
+      expect((c - const Offset(19, 19)).distance, lessThan(19),
+          reason: '音符外接框四角必须在以画布中心 (19,19) 为圆心的 38dp 圆形底座内，避免被裁切');
     }
     expect(brandMark, contains('brandCircleNotePath'));
   });

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 由 _setup/make_icon.ps1 从唯一母版 src/assets/app_icon.png 生成，勿手改。
-     Adaptive icon foreground + Android 13 monochrome layer；音符几何与母版一致，0.53 缩放居中安全区。
-     与母版同样为单音符（已去掉旧版双符干路径），通知栏复用同一组三段 pathData。 -->
+     Adaptive icon foreground + Android 13 monochrome layer；音符几何与母版一致，0.53 缩放居中安全区，
+     并同步 brandNoteOpticalOffsetX 光学校正（可见 1024 基准右移 30px）。
+     与母版同样为单音符（已去掉旧版双符干路径），通知栏保持原 24dp 满幅路径不套用桌面留白。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -14,17 +15,17 @@
         android:pivotY="12">
         <path
             android:fillColor="@color/ic_launcher_foreground"
-            android:pathData="M11.8359,4.4297 C15.8203,4.5469 18.8672,6.7734 19.2422,11.2266 C18.3516,8.8828 16.2422,7.3828 11.8359,7.1953 Z" />
+            android:pathData="M12.7204,4.4297 C16.7047,4.5469 19.7516,6.7734 20.1266,11.2266 C19.236,8.8828 17.1266,7.3828 12.7204,7.1953 Z" />
         <path
             android:fillColor="@color/ic_launcher_foreground"
-            android:pathData="M11.8359,6.1875 A1.03125,1.03125 0 0 1 13.8984,6.1875 L13.8984,15.6094 A1.03125,1.03125 0 0 1 11.8359,15.6094 Z" />
+            android:pathData="M12.7204,6.1875 A1.03125,1.03125 0 0 1 14.7829,6.1875 L14.7829,15.6094 A1.03125,1.03125 0 0 1 12.7204,15.6094 Z" />
         <group
-            android:pivotX="9.4219"
+            android:pivotX="10.3063"
             android:pivotY="16.2656"
             android:rotation="-22">
             <path
                 android:fillColor="@color/ic_launcher_foreground"
-                android:pathData="M9.4219,12.4688 A4.6875,3.7969 0 1 0 9.4219,20.0625 A4.6875,3.7969 0 1 0 9.4219,12.4688 Z" />
+                android:pathData="M10.3063,12.4688 A4.6875,3.7969 0 1 0 10.3063,20.0625 A4.6875,3.7969 0 1 0 10.3063,12.4688 Z" />
         </group>
     </group>
 </vector>
