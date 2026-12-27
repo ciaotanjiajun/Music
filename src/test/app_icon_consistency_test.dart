@@ -5,6 +5,7 @@
 // 4. 不再出现旧深紫渐变主色 #7B5DE5。
 
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -62,8 +63,9 @@ Future<Map<int, int>> _opaqueColorCounts(Uint8List pngBytes) async {
   return counts;
 }
 
-/// 校验母版音符几何：单音符外接框、高宽比与中心位置，防止某端换成旧双音符图。
-Future<void> _expectMasterNoteGeometry(Uint8List pngBytes) async {
+/// 校验图标音符主体比例：最长边 48%–52%、外接框中心偏差 ≤0.5%、保持原宽高比，
+/// 并拒绝旧版 56.6% 比例回退。
+Future<void> _expectNoteGeometry(Uint8List pngBytes, String label) async {
   final image = await _decode(pngBytes);
   final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
   var minX = image.width, minY = image.height, maxX = -1, maxY = -1;
@@ -83,17 +85,26 @@ Future<void> _expectMasterNoteGeometry(Uint8List pngBytes) async {
       if (y > maxY) maxY = y;
     }
   }
-  expect(maxX, greaterThanOrEqualTo(0), reason: '母版缺少深藕荷音符图形');
+  expect(maxX, greaterThanOrEqualTo(0), reason: '$label 缺少深藕荷音符图形');
   final w = maxX - minX + 1;
   final h = maxY - minY + 1;
   final aspect = w / h;
-  final cx = (minX + maxX) / 2;
-  final cy = (minY + maxY) / 2;
-  expect(w, inInclusiveRange(500, 560), reason: '母版音符宽度异常：$w');
-  expect(h, inInclusiveRange(550, 610), reason: '母版音符高度异常：$h');
-  expect(aspect, inInclusiveRange(0.87, 0.96), reason: '母版音符高宽比异常：$aspect');
-  expect(cx, inInclusiveRange(500, 524), reason: '母版音符中心 x 异常：$cx');
-  expect(cy, inInclusiveRange(508, 532), reason: '母版音符中心 y 异常：$cy');
+  final longestRatio =
+      math.max(w, h) / math.max(image.width, image.height);
+  final cxRatio = (minX + maxX) / 2 / image.width;
+  final cyRatio = (minY + maxY) / 2 / image.height;
+  expect(longestRatio, inInclusiveRange(0.48, 0.52),
+      reason: '$label 主体最长边应在 48%–52%：bbox=${w}x$h longest=$longestRatio');
+  expect(longestRatio, lessThan(0.55),
+      reason: '$label 不得回退旧版 56.6% 比例：longest=$longestRatio');
+  expect(longestRatio, isNot(closeTo(0.566, 0.01)),
+      reason: '$label 仍是旧版 56.6% 比例：longest=$longestRatio');
+  expect(aspect, inInclusiveRange(0.87, 0.96),
+      reason: '$label 音符宽高比异常：$aspect');
+  expect(cxRatio, inInclusiveRange(0.495, 0.505),
+      reason: '$label 音符中心 x 偏差应≤0.5%：$cxRatio');
+  expect(cyRatio, inInclusiveRange(0.495, 0.505),
+      reason: '$label 音符中心 y 偏差应≤0.5%：$cyRatio');
   image.dispose();
 }
 
@@ -113,7 +124,7 @@ void _expectLightPurpleBrand(Map<int, int> counts, String label) {
 }
 
 void main() {
-  testWidgets('src/assets/app_icon.png 为 1024 浅紫圆角品牌图标，无旧深紫渐变',
+  testWidgets('src/assets/app_icon.png 为 1024 浅紫圆角品牌图标，主体最长边 48%–52% 且居中',
       (tester) async {
     await tester.runAsync(() async {
       final bytes = File('assets/app_icon.png').readAsBytesSync();
@@ -123,29 +134,36 @@ void main() {
       image.dispose();
       final counts = await _opaqueColorCounts(bytes);
       _expectLightPurpleBrand(counts, 'app_icon.png');
-      await _expectMasterNoteGeometry(bytes);
+      await _expectNoteGeometry(bytes, 'app_icon.png');
     });
   });
 
-  testWidgets('Windows app_icon.ico 主色与 app_icon.png 一致', (tester) async {
+  testWidgets('Windows app_icon.ico 主色、比例与中心同 app_icon.png 一致', (tester) async {
     await tester.runAsync(() async {
       for (final path in const [
         'windows/runner/resources/app_icon.ico',
       ]) {
         final ico = File(path).readAsBytesSync();
-        final counts = await _opaqueColorCounts(_largestIcoPng(ico));
+        final largest = _largestIcoPng(ico);
+        final counts = await _opaqueColorCounts(largest);
         _expectLightPurpleBrand(counts, path);
+        await _expectNoteGeometry(largest, path);
       }
     });
   });
 
-  testWidgets('Android legacy 与圆形图标使用浅紫底和深藕荷音符', (tester) async {
+  testWidgets('Android legacy 与圆形图标使用浅紫底和深藕荷音符，最高密度保持统一比例',
+      (tester) async {
     await tester.runAsync(() async {
       for (final d in const ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
         for (final name in const ['ic_launcher.png', 'ic_launcher_round.png']) {
           final path = 'android/app/src/main/res/mipmap-$d/$name';
-          final counts = await _opaqueColorCounts(File(path).readAsBytesSync());
+          final bytes = File(path).readAsBytesSync();
+          final counts = await _opaqueColorCounts(bytes);
           _expectLightPurpleBrand(counts, path);
+          if (d == 'xxxhdpi') {
+            await _expectNoteGeometry(bytes, path);
+          }
         }
       }
     });

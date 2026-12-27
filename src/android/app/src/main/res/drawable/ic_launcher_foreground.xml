@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 由 _setup/make_icon.ps1 从唯一母版 src/assets/app_icon.png 生成，勿手改。
-     Adaptive icon foreground + Android 13 monochrome layer；音符几何与母版一致，0.60 缩放居中安全区。
+     Adaptive icon foreground + Android 13 monochrome layer；音符几何与母版一致，0.53 缩放居中安全区。
      与母版同样为单音符（已去掉旧版双符干路径），通知栏复用同一组三段 pathData。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
@@ -8,8 +8,8 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <group
-        android:scaleX="0.60"
-        android:scaleY="0.60"
+        android:scaleX="0.53"
+        android:scaleY="0.53"
         android:pivotX="12"
         android:pivotY="12">
         <path

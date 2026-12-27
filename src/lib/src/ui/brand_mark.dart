@@ -90,9 +90,9 @@ class BrandMark extends StatelessWidget {
   }
 }
 
-/// 音符相对 1024 画布的缩放：0.86 让图标内主体留出更舒服的呼吸感，
-/// 不再贴满自适应图标圆形安全区（Android 前景矢量同步用 0.60 组缩放）。
-const double brandNoteScale = 0.86;
+/// 音符相对 1024 画布的缩放：0.76 对齐 QQ 图标主体比例（约 50% 最长边），
+/// 不再贴满自适应图标圆形安全区（Android 前景矢量同步用 0.53 组缩放）。
+const double brandNoteScale = 0.76;
 
 /// 1024 基准下的单音符几何。所有端（Flutter / PowerShell / Android）共用同一套坐标。
 ///

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -48,11 +49,53 @@ void main() {
     expect(statMusic.contains('android:pivotY="16.2656"'), isTrue);
   });
 
+  test('Android 自适应前景缩放 0.53 保持三段 pathData，通知栏保持 24dp 原比例', () {
+    final fgScales = RegExp(r'android:scale[XY]="([^"]+)"')
+        .allMatches(foreground)
+        .map((m) => m.group(1)!)
+        .toList();
+    expect(fgScales, ['0.53', '0.53']);
+    expect(foreground, contains('android:pivotX="12"'));
+    expect(foreground, contains('android:pivotY="12"'));
+    expect(foreground.contains('0.60'), isFalse,
+        reason: '自适应前景不得回退旧版 0.60 缩放');
+    expect(statMusic.contains('android:scale'), isFalse,
+        reason: '通知栏图标继续使用 24dp 原比例，不套用桌面图标的大留白缩放');
+    expect(foreground, contains('M11.8359,4.4297'));
+    expect(foreground,
+        contains('M11.8359,6.1875 A1.03125,1.03125 0 0 1 13.8984,6.1875'));
+    expect(foreground,
+        contains('M9.4219,12.4688 A4.6875,3.7969 0 1 0 9.4219,20.0625 A4.6875,3.7969 0 1 0 9.4219,12.4688 Z'));
+  });
+
+  test('BrandMark 音符比例 0.76，主体最长边 48%–52% 且中心偏差 ≤0.5%', () {
+    expect(brandNoteScale, 0.76);
+    expect(brandMark, contains('const double brandNoteScale = 0.76;'));
+    expect(brandMark.contains('0.86'), isFalse,
+        reason: 'BrandMark 不得回退旧版 0.86 音符比例');
+
+    final bounds = brandNotePath(1024).getBounds();
+    final longest = math.max(bounds.width, bounds.height) / 1024;
+    expect(longest, inInclusiveRange(0.48, 0.52),
+        reason: 'BrandMark 音符主体最长边应在 48%–52%：$longest');
+    expect(longest, lessThan(0.55),
+        reason: 'BrandMark 不得回退旧版 56.6% 比例：$longest');
+    expect(longest, isNot(closeTo(0.566, 0.01)));
+    expect(bounds.width / bounds.height, inInclusiveRange(0.87, 0.96));
+
+    final circleBounds = brandCircleNotePath(1024).getBounds();
+    expect(circleBounds.width, closeTo(bounds.width, 1e-3));
+    expect(circleBounds.height, closeTo(bounds.height, 1e-3));
+    expect(circleBounds.center.dx / 1024, inInclusiveRange(0.495, 0.505));
+    expect(circleBounds.center.dy / 1024, inInclusiveRange(0.495, 0.505));
+  });
+
   test('通知栏小图标是 24dp 透明底纯 alpha 单色，无底色或渐变', () {
     expect(statMusic.contains('android:width="24dp"'), isTrue);
     expect(statMusic.contains('android:height="24dp"'), isTrue);
     expect(statMusic.contains('android:viewportWidth="24"'), isTrue);
     expect(statMusic.contains('android:viewportHeight="24"'), isTrue);
+    expect(statMusic.contains('android:scale'), isFalse);
     final fills = RegExp(r'android:fillColor="([^"]+)"')
         .allMatches(statMusic)
         .map((m) => m.group(1)!)
