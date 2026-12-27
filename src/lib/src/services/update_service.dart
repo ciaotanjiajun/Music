@@ -146,6 +146,10 @@ class UpdateInfo {
 /// 版本比较用四段数字逐段比，跨天自然递增，无需额外通道配置。
 class UpdateService {
   UpdateService._();
+
+  /// 仅测试用构造：无状态实例供测试子类覆写网络与安装行为。
+  UpdateService.forTesting();
+
   static final UpdateService instance = UpdateService._();
 
   static const String owner = 'ciaotanjiajun';

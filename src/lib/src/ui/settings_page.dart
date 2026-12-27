@@ -42,13 +42,51 @@ String _dirTail(String path) {
   return '${parts[parts.length - 2]}/${parts.last}';
 }
 
+/// 设置页更新行右侧状态文字。
+///
+/// 有新版时按更新阶段切换状态词并保留包大小；没有新版时固定显示当前版本。
+String? formatUpdateRowValue({
+  required UpdateInfo? latest,
+  required UpdatePlatform platform,
+  required String currentVersion,
+  required bool checking,
+  required bool downloading,
+  required bool verifying,
+  required bool installing,
+}) {
+  if (latest == null) return 'v$currentVersion';
+  final asset = latest.assetFor(platform) ?? latest.currentAsset;
+  final size = asset?.sizeText ?? '';
+  final status = verifying
+      ? '校验中'
+      : installing
+          ? '安装中'
+          : downloading
+              ? '下载中'
+              : checking
+                  ? '检查中'
+                  : '点击更新';
+  return size.isEmpty ? status : '$size | $status';
+}
+
 /// 设置页：主入口采用分组卡片 + 二级菜单，避免选项过长堆在一屏。
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, this.pendingUpdate});
+  const SettingsPage({
+    super.key,
+    this.pendingUpdate,
+    this.updateService,
+    this.updatePlatform,
+  });
 
   /// 启动更新弹窗点「去更新」时带入的新版本：进入设置页直接显示「发现新版本」
   /// 并可点击更新，不用再手动点一次「检查更新」。
   final UpdateInfo? pendingUpdate;
+
+  /// 测试可注入的更新服务；生产默认使用 [UpdateService.instance]。
+  final UpdateService? updateService;
+
+  /// 测试可注入的更新平台；生产默认使用 [UpdateInfo.currentPlatform]。
+  final UpdatePlatform? updatePlatform;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -167,6 +205,12 @@ class _SettingsPageState extends State<SettingsPage> {
   UpdateInfo? _latest;
   String? _updateError;
 
+  UpdateService get _updateService =>
+      widget.updateService ?? UpdateService.instance;
+
+  UpdatePlatform get _updatePlatform =>
+      widget.updatePlatform ?? UpdateInfo.currentPlatform;
+
   @override
   void initState() {
     super.initState();
@@ -206,13 +250,15 @@ class _SettingsPageState extends State<SettingsPage> {
     return '检查更新';
   }
 
-  String? get _updateValue {
-    final info = _latest;
-    if (info == null) return 'v${AppVersion.full}';
-    final asset = info.currentAsset;
-    final size = asset?.sizeText ?? '';
-    return size.isEmpty ? '点击更新' : '$size | 点击更新';
-  }
+  String? get _updateValue => formatUpdateRowValue(
+        latest: _latest,
+        platform: _updatePlatform,
+        currentVersion: AppVersion.full,
+        checking: _checking,
+        downloading: _downloading,
+        verifying: _verifying,
+        installing: _installing,
+      );
 
   String? get _updateNotice {
     final err = _updateError;
@@ -228,7 +274,7 @@ class _SettingsPageState extends State<SettingsPage> {
     });
     try {
       final channel = context.read<AppSettings>().updateChannel;
-      final info = await UpdateService.instance.fetchLatest(channel: channel);
+      final info = await _updateService.fetchLatest(channel: channel);
       if (!mounted) return;
       setState(() {
         _latest = (info != null &&
@@ -255,7 +301,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _startUpdate() async {
     final info = _latest;
     if (info == null || _downloading || _verifying || _installing) return;
-    final platform = UpdateInfo.currentPlatform;
+    final platform = _updatePlatform;
     final asset = info.assetFor(platform);
     if (asset == null) {
       if (platform == UpdatePlatform.android) {
@@ -275,7 +321,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _updateError = null;
     });
     try {
-      final file = await UpdateService.instance.download(
+      final file = await _updateService.download(
         asset,
         info: info,
         onProgress: (received, total) {
@@ -288,7 +334,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _verifying = true;
         _downloading = false;
       });
-      final ok = await UpdateService.instance.verifyChecksum(file, info);
+      final ok = await _updateService.verifyChecksum(file, info);
       if (!mounted) return;
       if (ok == false) {
         setState(() {
@@ -322,7 +368,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _downloading = false;
           _installing = true;
         });
-        final outcome = await UpdateService.instance.installLinuxDeb(file);
+        final outcome = await _updateService.installLinuxDeb(file);
         if (!mounted) return;
         setState(() => _installing = false);
         final msg = switch (outcome) {
@@ -361,7 +407,7 @@ class _SettingsPageState extends State<SettingsPage> {
         });
         return;
       }
-      await UpdateService.instance.launchInstaller(file);
+      await _updateService.launchInstaller(file);
       await Future<void>.delayed(const Duration(milliseconds: 700));
       exit(0);
     } catch (e) {
