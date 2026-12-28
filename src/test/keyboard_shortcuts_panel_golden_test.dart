@@ -6,6 +6,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'font_paths.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +25,7 @@ Future<void> _loadFont(String family, String path) async {
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
   });
 
   testWidgets('golden：键盘快捷键面板', (tester) async {
@@ -49,7 +50,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/keyboard_shortcuts_panel.png'),
+      matchesGoldenFile(testGoldenPath('keyboard_shortcuts_panel.png')),
     );
   });
 }

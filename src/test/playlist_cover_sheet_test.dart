@@ -34,7 +34,7 @@ Widget _host(PlaylistCoverPanel panel) => MaterialApp(
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
@@ -126,7 +126,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/playlist_cover_panel.png'),
+      matchesGoldenFile(testGoldenPath('playlist_cover_panel.png')),
     );
   });
 }

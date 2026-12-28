@@ -84,7 +84,7 @@ const _noSizeEntry = RelinkPreviewItem(
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
@@ -158,7 +158,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/relink_preview.png'),
+      matchesGoldenFile(testGoldenPath('relink_preview.png')),
     );
   });
 }

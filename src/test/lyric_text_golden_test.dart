@@ -16,6 +16,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'font_paths.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,7 +56,7 @@ Widget _harness(List<Widget> children) => MaterialApp(
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
   });
 
   testWidgets('字号/字重/ShaderMask 按激活态区分', (tester) async {
@@ -131,7 +132,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/lyric_text.png'),
+      matchesGoldenFile(testGoldenPath('lyric_text.png')),
     );
   });
 }

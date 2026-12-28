@@ -28,7 +28,7 @@ Future<void> _loadFont(String family, String path) async {
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
@@ -63,7 +63,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/equalizer_panel.png'),
+      matchesGoldenFile(testGoldenPath('equalizer_panel.png')),
     );
   });
 }

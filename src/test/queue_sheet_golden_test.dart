@@ -69,7 +69,7 @@ QueueRow _row(Song s, {required bool current, required bool playing}) =>
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
@@ -120,7 +120,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/queue_rows.png'),
+      matchesGoldenFile(testGoldenPath('queue_rows.png')),
     );
   });
 }

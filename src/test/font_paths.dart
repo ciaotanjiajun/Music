@@ -36,3 +36,25 @@ String? _flutterRootFromExecutable() {
   }
   return null;
 }
+
+/// 返回测试用中文字体。Windows 沿用系统等线字体保持既有 golden 不变；
+/// 其他平台使用仓库自带的 Noto Sans CJK SC 子集，避免依赖系统字体。
+String testChineseFontPath() {
+  if (Platform.isWindows) {
+    const winFont = r'C:\Windows\Fonts\Deng.ttf';
+    if (File(winFont).existsSync()) return winFont;
+  }
+  final sep = Platform.pathSeparator;
+  final path = 'test${sep}fixtures${sep}TestCN-Regular.otf';
+  if (!File(path).existsSync()) {
+    throw StateError('测试中文字体不存在：$path');
+  }
+  return path;
+}
+
+/// 返回当前平台对应的 golden 基准路径：Windows 使用原基准，Linux 使用独立基准。
+String testGoldenPath(String name) {
+  final sep = Platform.pathSeparator;
+  if (Platform.isWindows) return 'goldens$sep$name';
+  return 'goldens${sep}linux$sep$name';
+}

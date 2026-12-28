@@ -78,7 +78,7 @@ void _expectAbove(WidgetTester tester, String a, String b) {
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
@@ -582,7 +582,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/missing_tracks.png'),
+      matchesGoldenFile(testGoldenPath('missing_tracks.png')),
     );
   });
 
@@ -600,7 +600,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/missing_tracks_notice.png'),
+      matchesGoldenFile(testGoldenPath('missing_tracks_notice.png')),
     );
   });
 
@@ -620,7 +620,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/missing_tracks_clean_notice.png'),
+      matchesGoldenFile(testGoldenPath('missing_tracks_clean_notice.png')),
     );
   });
 }

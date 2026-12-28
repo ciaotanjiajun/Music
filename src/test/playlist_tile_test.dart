@@ -57,7 +57,7 @@ Color? _missingColor(WidgetTester tester, String plain) {
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
@@ -109,7 +109,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/playlist_tiles.png'),
+      matchesGoldenFile(testGoldenPath('playlist_tiles.png')),
     );
   });
 }

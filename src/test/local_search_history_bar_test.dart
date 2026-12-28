@@ -33,7 +33,7 @@ Widget _host(Widget child) => MaterialApp(
 
 void main() {
   setUpAll(() async {
-    await _loadFont('TestCN', r'C:\Windows\Fonts\Deng.ttf');
+    await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());
   });
 
@@ -156,7 +156,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/local_search_history_bar.png'),
+      matchesGoldenFile(testGoldenPath('local_search_history_bar.png')),
     );
   });
 }
