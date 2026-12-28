@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -6,7 +7,9 @@ import 'package:music/src/framework/platform/noop_shell.dart';
 import 'package:music/src/framework/platform/platform_shell.dart';
 import 'package:music/src/framework/plugin/plugin_host.dart';
 import 'package:music/src/framework/plugin/plugin_manifest.dart';
+import 'package:music/src/framework/plugin/plugin_process.dart';
 import 'package:music/src/framework/source/music_source.dart';
+import 'package:music/src/framework/source/plugin_music_source.dart';
 import 'package:music/src/services/app_settings.dart';
 import 'package:music/src/state/auth_controller.dart';
 import 'package:music/src/state/liked_controller.dart';
@@ -16,6 +19,7 @@ import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/state/sleep_timer_controller.dart';
 import 'package:music/src/ui/brand_mark.dart';
 import 'package:music/src/ui/home_page.dart';
+import 'package:music/src/ui/page_chrome.dart';
 
 class _HomeFakeSource implements MusicSource {
   @override
@@ -32,7 +36,22 @@ class _HomeFakeSource implements MusicSource {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-PluginEntry _entry(String id, String name) {
+class _DummyPluginProcess implements PluginProcessHandle {
+  @override
+  Future<Object?> call(
+    String method, [
+    Map<String, Object?>? params,
+    Duration timeout = const Duration(seconds: 30),
+  ]) async {
+    if (method == 'auth.account') return <String, Object?>{'loggedIn': false};
+    return <String, Object?>{};
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+PluginEntry _entry(String id, String name, {bool withSource = false}) {
   final entry = PluginEntry(PluginManifest(
     id: id,
     name: name,
@@ -40,7 +59,25 @@ PluginEntry _entry(String id, String name) {
     entry: 'plugin.js',
   ));
   entry.state = PluginState.ready;
+  if (withSource) {
+    entry.source = PluginMusicSource(
+      manifestId: id,
+      displayName: name,
+      version: '1.0.0',
+      capabilities: const {},
+      process: _DummyPluginProcess(),
+    );
+  }
   return entry;
+}
+
+double _pageTitleTop(WidgetTester tester, String title) {
+  final titleFinder = find.descendant(
+    of: find.byType(PageHeader),
+    matching: find.text(title),
+  );
+  expect(titleFinder, findsOneWidget);
+  return tester.getRect(titleFinder).top;
 }
 
 class _HomeHarness {
@@ -112,77 +149,90 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // 本地页不显示音源胶囊，顶栏只保留「音乐」文字标题和右侧定时入口。
+    // 本地页不显示音源胶囊，顶栏左侧留空，只保留右侧定时入口。
     expect(find.byType(HomeSourceMenuButton), findsNothing);
-    expect(find.text('音乐'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-top-title')), findsNothing);
     expect(find.byType(SleepTimerButton), findsOneWidget);
     final topBar = find.byKey(const ValueKey('home-top-bar'));
+    final bottomNav = find.byKey(const ValueKey('home-bottom-nav'));
+    expect(tester.getSize(topBar).height, closeTo(36, 0.01));
+    final topBarRect = tester.getRect(topBar);
+    expect(topBarRect.left, closeTo(16, 0.01));
+    expect(topBarRect.top, closeTo(4, 0.01));
+    expect(390 - topBarRect.right, closeTo(8, 0.01));
+    expect(
+      find.descendant(of: topBar, matching: find.text('音乐')),
+      findsNothing,
+    );
     expect(
       find.descendant(of: topBar, matching: find.byType(BrandMark)),
       findsNothing,
     );
-    expect(
-      find.descendant(
-        of: topBar,
-        matching: find.byKey(const ValueKey('home-top-title')),
-      ),
-      findsOneWidget,
-    );
-    final brandRect = tester.getRect(find.text('音乐'));
-    expect(brandRect.left, closeTo(16, 0.01));
-    expect(brandRect.top, greaterThanOrEqualTo(4));
+    final localTitleTop = _pageTitleTop(tester, '本地曲库');
+    final localTimerRect = tester.getRect(find.byType(SleepTimerButton));
 
-    // 设置页不显示音源胶囊，也不留空白占位。
-    await tester.tap(find.text('设置'));
+    // 设置页不显示音源胶囊，顶栏左侧同样留空，标题与定时按钮位置与本地页一致。
+    await tester.tap(
+      find.descendant(of: bottomNav, matching: find.text('设置')),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(HomeSourceMenuButton), findsNothing);
-    expect(find.text('音乐'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-top-title')), findsNothing);
     expect(find.byType(SleepTimerButton), findsOneWidget);
+    expect(tester.getSize(topBar).height, closeTo(36, 0.01));
+    expect(
+      find.descendant(of: topBar, matching: find.text('音乐')),
+      findsNothing,
+    );
     expect(
       find.descendant(of: topBar, matching: find.byType(BrandMark)),
       findsNothing,
     );
-    expect(
-      find.descendant(
-        of: topBar,
-        matching: find.byKey(const ValueKey('home-top-title')),
-      ),
-      findsOneWidget,
-    );
-    expect(tester.getRect(find.text('音乐')).left, closeTo(16, 0.01));
+    expect(_pageTitleTop(tester, '设置'), closeTo(localTitleTop, 0.01));
+    final settingsTimerRect = tester.getRect(find.byType(SleepTimerButton));
+    expect(settingsTimerRect.left, closeTo(localTimerRect.left, 0.01));
+    expect(settingsTimerRect.top, closeTo(localTimerRect.top, 0.01));
 
     // 回到本地，点击底部「音源」进入第一个音源页，顶部胶囊出现。
-    await tester.tap(find.text('本地'));
+    await tester.tap(
+      find.descendant(of: bottomNav, matching: find.text('本地')),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(HomeSourceMenuButton), findsNothing);
-    await tester.tap(find.text('音源'));
+    await tester.tap(
+      find.descendant(of: bottomNav, matching: find.text('音源')),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(HomeSourceMenuButton), findsOneWidget);
     expect(find.text('网易云音乐'), findsOneWidget);
     expect(find.byType(SleepTimerButton), findsOneWidget);
     // 音源页左上角第一个控件就是音源胶囊，不再有品牌图形或文字占位。
+    expect(tester.getSize(topBar).height, closeTo(36, 0.01));
     expect(
       find.descendant(of: topBar, matching: find.byType(BrandMark)),
       findsNothing,
     );
-    expect(
-      find.descendant(
-        of: topBar,
-        matching: find.byKey(const ValueKey('home-top-title')),
-      ),
-      findsNothing,
-    );
+    expect(find.byKey(const ValueKey('home-top-title')), findsNothing);
     expect(
       tester.getRect(find.byType(HomeSourceMenuButton)).left,
       closeTo(16, 0.01),
     );
+    expect(
+      tester.getSize(find.byType(HomeSourceMenuButton)).height,
+      closeTo(36, 0.01),
+    );
+    final pluginTimerRect = tester.getRect(find.byType(SleepTimerButton));
+    expect(pluginTimerRect.left, closeTo(localTimerRect.left, 0.01));
+    expect(pluginTimerRect.top, closeTo(localTimerRect.top, 0.01));
     expect(tester.takeException(), isNull);
 
     // 已在音源页时再点底部「音源」弹出音源列表，整行选中高亮且只有一个选中项。
-    await tester.tap(find.text('音源'));
+    await tester.tap(
+      find.descendant(of: bottomNav, matching: find.text('音源')),
+    );
     await tester.pumpAndSettle();
     expect(find.text('选择音源'), findsOneWidget);
     final scheme =
@@ -256,7 +306,14 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(HomeSourceMenuButton), findsNothing);
-    expect(find.text('音乐'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-top-title')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-top-bar')),
+        matching: find.text('音乐'),
+      ),
+      findsNothing,
+    );
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('home-top-bar')),
@@ -264,10 +321,137 @@ void main() {
       ),
       findsNothing,
     );
+    expect(
+      tester.getSize(find.byKey(const ValueKey('home-top-bar'))).height,
+      closeTo(36, 0.01),
+    );
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox());
     h.dispose();
+  });
+
+  testWidgets('各布局顶栏统一 36dp，本地/设置/音源页标题顶部与定时按钮位置一致', (tester) async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final cases =
+        <({Size size, TargetPlatform platform, String mode, double left})>[
+      (
+        size: const Size(390, 844),
+        platform: TargetPlatform.android,
+        mode: 'compact',
+        left: 16
+      ),
+      (
+        size: const Size(873, 393),
+        platform: TargetPlatform.android,
+        mode: 'rail',
+        left: 16
+      ),
+      (
+        size: const Size(760, 640),
+        platform: TargetPlatform.windows,
+        mode: 'rail',
+        left: 28
+      ),
+      (
+        size: const Size(1000, 800),
+        platform: TargetPlatform.windows,
+        mode: 'sidebar',
+        left: 28
+      ),
+    ];
+    for (final c in cases) {
+      debugDefaultTargetPlatformOverride = c.platform;
+      _setViewSize(tester, c.size);
+      PluginHost.instance.debugSetReadyEntriesForTest([
+        _entry('bilibili', '哔哩哔哩', withSource: true),
+      ]);
+      final h = _HomeHarness();
+      await tester.pumpWidget(h.build());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      final topBar = find.byKey(const ValueKey('home-top-bar'));
+      final contentLeft = switch (c.mode) {
+        'rail' => tester.getRect(find.byKey(const ValueKey('home-rail'))).right,
+        'sidebar' =>
+          tester.getRect(find.byKey(const ValueKey('home-sidebar'))).right,
+        _ => 0.0,
+      };
+      void expectTopBar() {
+        final rect = tester.getRect(topBar);
+        expect(tester.getSize(topBar).height, closeTo(36, 0.01));
+        expect(rect.top, closeTo(4, 0.01));
+        expect(rect.left, closeTo(contentLeft + c.left, 0.01));
+        expect(c.size.width - rect.right, closeTo(8, 0.01));
+        expect(
+          find.descendant(of: topBar, matching: find.byType(BrandMark)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: topBar, matching: find.text('音乐')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('home-top-title')), findsNothing);
+      }
+
+      Future<void> go(String navKey, String compactLabel) async {
+        if (c.mode == 'compact') {
+          await tester.tap(
+            find.descendant(
+              of: find.byKey(const ValueKey('home-bottom-nav')),
+              matching: find.text(compactLabel),
+            ),
+          );
+        } else {
+          final prefix = c.mode == 'sidebar' ? 'side-nav' : 'rail-nav';
+          await tester.tap(find.byKey(ValueKey('$prefix-$navKey')));
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      // 本地曲库页。
+      expectTopBar();
+      final localTitleTop = _pageTitleTop(tester, '本地曲库');
+      final localTimer = tester.getRect(find.byType(SleepTimerButton));
+      expect(localTimer.top, greaterThanOrEqualTo(4));
+      expect(tester.takeException(), isNull);
+
+      // 设置页。
+      await go('settings', '设置');
+      expectTopBar();
+      expect(_pageTitleTop(tester, '设置'), closeTo(localTitleTop, 0.01));
+      final settingsTimer = tester.getRect(find.byType(SleepTimerButton));
+      expect(settingsTimer.left, closeTo(localTimer.left, 0.01));
+      expect(settingsTimer.top, closeTo(localTimer.top, 0.01));
+      expect(tester.takeException(), isNull);
+
+      // 音源页。
+      await go('plugin:bilibili', '音源');
+      expectTopBar();
+      expect(_pageTitleTop(tester, '哔哩哔哩'), closeTo(localTitleTop, 0.01));
+      final pluginTimer = tester.getRect(find.byType(SleepTimerButton));
+      expect(pluginTimer.left, closeTo(localTimer.left, 0.01));
+      expect(pluginTimer.top, closeTo(localTimer.top, 0.01));
+      if (c.mode == 'compact') {
+        expect(find.byType(HomeSourceMenuButton), findsOneWidget);
+        expect(
+          tester.getRect(find.byType(HomeSourceMenuButton)).left,
+          closeTo(16, 0.01),
+        );
+        expect(
+          tester.getSize(find.byType(HomeSourceMenuButton)).height,
+          closeTo(36, 0.01),
+        );
+      } else {
+        expect(find.byType(HomeSourceMenuButton), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      h.dispose();
+    }
   });
 
   testWidgets('宽屏布局始终不显示紧凑顶部音源胶囊', (tester) async {

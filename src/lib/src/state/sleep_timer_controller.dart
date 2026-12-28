@@ -21,7 +21,8 @@ class SleepTimerController extends ChangeNotifier {
   SleepTimerController(this.player) {
     player.interceptTrackEnd = _onTrackEnd;
     player.willInterceptTrackEnd = () => mode == SleepMode.afterCurrent;
-    _idleChecker = Timer.periodic(const Duration(seconds: 30), (_) => _checkIdle());
+    _idleChecker =
+        Timer.periodic(const Duration(seconds: 30), (_) => _checkIdle());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
@@ -81,7 +82,9 @@ class SleepTimerController extends ChangeNotifier {
   void cancel() {
     mode = SleepMode.off;
     remaining = Duration.zero;
-    lastAction = '已取消定时关闭';
+    // 智能关闭仍在运行时只关闭定时选项，不显示「已取消定时关闭」，
+    // 避免底部状态与仍在工作的睡眠监测相矛盾。
+    lastAction = autoSleepEnabled ? null : '已取消定时关闭';
     notifyListeners();
   }
 
@@ -209,8 +212,7 @@ class SleepTimerController extends ChangeNotifier {
 
     autoSleepEnabled = true;
     _idleTriggered = false;
-    lastAction =
-        '智能关闭已开启：${idleThreshold.inMinutes} 分钟无操作将自动暂停';
+    lastAction = '智能关闭已开启：${idleThreshold.inMinutes} 分钟无操作将自动暂停';
     notifyListeners();
     return true;
   }
@@ -223,8 +225,7 @@ class SleepTimerController extends ChangeNotifier {
       if (_idleTriggered) return; // 空闲期间只触发一次
       _idleTriggered = true;
       player.hardPause();
-      lastAction =
-          '智能关闭：检测到已 ${idle.inMinutes} 分钟无操作，已自动暂停播放';
+      lastAction = '智能关闭：检测到已 ${idle.inMinutes} 分钟无操作，已自动暂停播放';
       notifyListeners();
     } else {
       _idleTriggered = false;

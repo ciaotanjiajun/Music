@@ -280,4 +280,107 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('智能关闭开启时取消定时只关闭定时选项，不显示已取消定时关闭', (tester) async {
+    final mic = _MicShell();
+    PlatformShell.debugOverride(mic);
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final timer = SleepTimerController(player);
+    addTearDown(timer.dispose);
+    addTearDown(player.dispose);
+
+    // 智能关闭关闭时，取消倒计时仍提示已取消定时关闭。
+    timer.startCountdown(const Duration(minutes: 5));
+    timer.cancel();
+    expect(timer.mode, SleepMode.off);
+    expect(timer.remaining, Duration.zero);
+    expect(timer.lastAction, '已取消定时关闭');
+    expect(timer.autoSleepEnabled, isFalse);
+
+    // 开启智能关闭后旧状态被替换，不残留「已取消定时关闭」。
+    expect(await timer.setAutoSleep(true), isTrue);
+    expect(timer.autoSleepEnabled, isTrue);
+    expect(timer.lastAction, '智能关闭已开启，请把手机放在枕边');
+    expect(timer.active, isTrue);
+
+    // 取消倒计时：只关定时选项，智能关闭继续运行，lastAction 清空。
+    timer.startCountdown(const Duration(minutes: 15));
+    expect(timer.lastAction, isNull);
+    timer.cancel();
+    expect(timer.mode, SleepMode.off);
+    expect(timer.remaining, Duration.zero);
+    expect(timer.autoSleepEnabled, isTrue);
+    expect(timer.lastAction, isNull);
+    expect(timer.active, isTrue);
+
+    // 取消播完当前歌曲同样不显示已取消定时关闭。
+    timer.startAfterCurrent();
+    expect(timer.lastAction, isNull);
+    timer.cancel();
+    expect(timer.mode, SleepMode.off);
+    expect(timer.autoSleepEnabled, isTrue);
+    expect(timer.lastAction, isNull);
+
+    // 关闭智能关闭后，取消倒计时恢复「已取消定时关闭」。
+    await timer.setAutoSleep(false);
+    expect(timer.autoSleepEnabled, isFalse);
+    expect(timer.lastAction, '智能关闭已关闭');
+    timer.startCountdown(const Duration(minutes: 5));
+    expect(timer.lastAction, isNull);
+    timer.cancel();
+    expect(timer.lastAction, '已取消定时关闭');
+    expect(timer.autoSleepEnabled, isFalse);
+    expect(timer.active, isFalse);
+  });
+
+  testWidgets('智能关闭开启时面板底部不出现已取消定时关闭', (tester) async {
+    final mic = _MicShell();
+    PlatformShell.debugOverride(mic);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeSource();
+    final player = PlayerController(api);
+    final timer = SleepTimerController(player);
+    addTearDown(timer.dispose);
+    addTearDown(player.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SleepTimerController>.value(
+        value: timer,
+        child: const MaterialApp(home: Scaffold(body: SleepTimerSheet())),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byType(Switch).last);
+    await tester.pumpAndSettle();
+    expect(timer.autoSleepEnabled, isTrue);
+
+    final afterCurrent = find.byKey(const ValueKey('sleep-after-current'));
+    await tester.tap(afterCurrent);
+    await tester.pumpAndSettle();
+    expect(timer.mode, SleepMode.afterCurrent);
+    expect(find.text('已取消定时关闭'), findsNothing);
+
+    await tester.tap(afterCurrent);
+    await tester.pumpAndSettle();
+    expect(timer.mode, SleepMode.off);
+    expect(timer.autoSleepEnabled, isTrue);
+    expect(timer.lastAction, isNull);
+    expect(find.text('已取消定时关闭'), findsNothing);
+    expect(find.text('播放时自动检测睡眠状态'), findsOneWidget);
+
+    // 关闭智能关闭后，通过底部选项取消定时仍显示提示。
+    await timer.setAutoSleep(false);
+    await tester.pumpAndSettle();
+    await tester.tap(afterCurrent);
+    await tester.pumpAndSettle();
+    expect(timer.mode, SleepMode.afterCurrent);
+    await tester.tap(afterCurrent);
+    await tester.pumpAndSettle();
+    expect(timer.mode, SleepMode.off);
+    expect(timer.lastAction, '已取消定时关闭');
+    expect(find.text('已取消定时关闭'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

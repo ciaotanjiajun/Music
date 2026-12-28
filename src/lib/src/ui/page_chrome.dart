@@ -213,22 +213,30 @@ class PageHeader extends StatelessWidget {
             ),
           );
         }
+        // 非紧凑页头统一最小行高，让没有操作按钮的页面（设置、插件）
+        // 与带操作按钮的本地页标题垂直中心保持一致。
+        final minRowHeight =
+            density.isDesktop ? density.iconButtonSize : density.buttonHeight;
         return Padding(
           padding: EdgeInsets.fromLTRB(
               gutter, density.isDesktop ? 12 : 16, gutter, 8),
-          child: Row(
-            children: [
-              if (leading != null)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: leading!,
-                ),
-              Flexible(child: block),
-              if (actions.isNotEmpty) ...[
-                const SizedBox(width: 12),
-                ..._spaced(actions),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minRowHeight),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (leading != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: leading!,
+                  ),
+                Flexible(child: block),
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  ..._spaced(actions),
+                ],
               ],
-            ],
+            ),
           ),
         );
       },

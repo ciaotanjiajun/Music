@@ -1127,41 +1127,44 @@ class _HomePageState extends State<HomePage>
         : AdaptivePageKind.list;
     return Column(
       children: [
-        // 统一的顶栏：无侧栏时左侧只显示「音乐」文字标题，右侧为账号与定时入口。
+        // 统一的顶栏：固定 36dp 高度，本地页与设置页左侧留空，右侧为账号与定时入口。
         // 紧凑布局有多个插件时，音源页左侧直接放当前音源下拉，切源不必回到设置。
         Padding(
           padding: EdgeInsets.fromLTRB(
               density.isDesktop ? density.pageGutter : 16, 4, 8, 0),
-          child: Row(
-            key: const ValueKey('home-top-bar'),
-            children: [
-              if (showSourceMenu) ...[
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: HomeSourceMenuButton(
-                      items: sourceItems,
-                      currentKey: _currentPluginKey(plugins),
-                      onSelected: _select,
+          child: SizedBox(
+            height: 36,
+            child: Row(
+              key: const ValueKey('home-top-bar'),
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (showSourceMenu) ...[
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: HomeSourceMenuButton(
+                        items: sourceItems,
+                        currentKey: _currentPluginKey(plugins),
+                        onSelected: _select,
+                      ),
                     ),
                   ),
-                ),
-              ] else ...[
-                if (!layout.isSidebar) const _TopTitle(),
-                const Spacer(),
+                ] else ...[
+                  const Spacer(),
+                ],
+                // 移动/无侧栏（含 rail 与手机横屏）时顶部补账号入口；宽屏侧边栏
+                // 已有用户卡片。账号属于当前在线插件的 auth 能力；哔哩哔哩这类
+                // 未登录插件不显示网易云的头像与账号入口。
+                if (showTopAccount && !layout.isSidebar) ...[
+                  ChangeNotifierProvider<AuthController>.value(
+                    value: currentAuth,
+                    child: const _TopAccount(),
+                  ),
+                  const SizedBox(width: 2),
+                ],
+                const SleepTimerButton(),
               ],
-              // 移动/无侧栏（含 rail 与手机横屏）时顶部补账号入口；宽屏侧边栏
-              // 已有用户卡片。账号属于当前在线插件的 auth 能力；哔哩哔哩这类
-              // 未登录插件不显示网易云的头像与账号入口。
-              if (showTopAccount && !layout.isSidebar) ...[
-                ChangeNotifierProvider<AuthController>.value(
-                  value: currentAuth,
-                  child: const _TopAccount(),
-                ),
-                const SizedBox(width: 2),
-              ],
-              const SleepTimerButton(),
-            ],
+            ),
           ),
         ),
         Expanded(
@@ -1507,33 +1510,6 @@ class _SideUser extends StatelessWidget {
       case AuthAction.none:
         break;
     }
-  }
-}
-
-/// 顶栏文字标题（无侧栏时才有）：把横栏左端锚住，页面大标题在同一左基线上。
-class _TopTitle extends StatelessWidget {
-  const _TopTitle();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      key: const ValueKey('home-top-title'),
-      height: 44,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        widthFactor: 1,
-        child: Text(
-          '音乐',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.2,
-            color: scheme.onSurface,
-          ),
-        ),
-      ),
-    );
   }
 }
 
