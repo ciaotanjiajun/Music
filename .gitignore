@@ -26,8 +26,14 @@ Flutter/flutter_export_environment.sh
 /程序/
 /assets/*.zip
 
-# 打包 / 发布 / CI 脚本只留本机，不进源码仓库
-/_setup/
+# 本机日志、备份、签名与探针不进仓库；打包脚本单独放行
+/_setup/*
+!/_setup/setup.iss
+!/_setup/package_release.ps1
+!/_setup/audit_windows_icons.ps1
+!/_setup/audit_package_fonts.ps1
+!/_setup/package_deb.sh
+!/_setup/smoke_linux_portable.sh
 /build_win.ps1
 /.github/workflows/build-windows.yml
 
