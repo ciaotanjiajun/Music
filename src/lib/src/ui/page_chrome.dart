@@ -467,9 +467,7 @@ class _PageTabsState extends State<PageTabs>
           unselectedLabelColor: scheme.onSurfaceVariant,
           labelStyle: selectedStyle,
           unselectedLabelStyle: idleStyle,
-          overlayColor: WidgetStatePropertyAll(
-            scheme.primary.withValues(alpha: 0.08),
-          ),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
         ),
         child: TabBar(
           controller: _controller,
@@ -490,9 +488,9 @@ class _PageTabsState extends State<PageTabs>
           unselectedLabelColor: scheme.onSurfaceVariant,
           labelStyle: selectedStyle,
           unselectedLabelStyle: idleStyle,
-          overlayColor: WidgetStatePropertyAll(
-            scheme.primary.withValues(alpha: 0.08),
-          ),
+          // 只保留指示块滑动与文字选中态，不要 InkWell 按压高亮 / 水波纹。
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          splashFactory: NoSplash.splashFactory,
           splashBorderRadius: radius,
           onTap: (i) {
             TouchFeedback.fire(TouchHaptic.selection);
@@ -619,14 +617,13 @@ class _PageSubTabsState extends State<PageSubTabs>
               indicator: indicator,
               indicatorSize: TabBarIndicatorSize.tab,
               dividerColor: Colors.transparent,
-              labelColor: widget.selectedTextColor ?? scheme.onSecondaryContainer,
+              labelColor:
+                  widget.selectedTextColor ?? scheme.onSecondaryContainer,
               unselectedLabelColor:
                   widget.unselectedTextColor ?? scheme.onSurfaceVariant,
               labelStyle: selectedStyle,
               unselectedLabelStyle: idleStyle,
-              overlayColor: WidgetStatePropertyAll(
-                scheme.primary.withValues(alpha: 0.08),
-              ),
+              overlayColor: const WidgetStatePropertyAll(Colors.transparent),
             ),
             child: TabBar(
               controller: _controller,
@@ -642,14 +639,15 @@ class _PageSubTabsState extends State<PageSubTabs>
               indicatorAnimation: TabIndicatorAnimation.linear,
               dividerColor: Colors.transparent,
               dividerHeight: 0,
-              labelColor: widget.selectedTextColor ?? scheme.onSecondaryContainer,
+              labelColor:
+                  widget.selectedTextColor ?? scheme.onSecondaryContainer,
               unselectedLabelColor:
                   widget.unselectedTextColor ?? scheme.onSurfaceVariant,
               labelStyle: selectedStyle,
               unselectedLabelStyle: idleStyle,
-              overlayColor: WidgetStatePropertyAll(
-                scheme.primary.withValues(alpha: 0.08),
-              ),
+              // 与 PageTabs 一致：关闭按压高亮与水波纹，避免和指示块滑动叠成两套动画。
+              overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+              splashFactory: NoSplash.splashFactory,
               splashBorderRadius: radius,
               onTap: (i) {
                 TouchFeedback.fire(TouchHaptic.selection);
@@ -662,8 +660,10 @@ class _PageSubTabsState extends State<PageSubTabs>
                   Tab(
                     height: widget.height,
                     child: KeyedSubtree(
-                      key: widget.labelKeys != null && i < widget.labelKeys!.length
-                          ? (widget.labelKeys![i] ?? ValueKey('page-sub-tab-$i'))
+                      key: widget.labelKeys != null &&
+                              i < widget.labelKeys!.length
+                          ? (widget.labelKeys![i] ??
+                              ValueKey('page-sub-tab-$i'))
                           : ValueKey('page-sub-tab-$i'),
                       child: FittedBox(
                         fit: BoxFit.scaleDown,

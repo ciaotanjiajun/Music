@@ -1,12 +1,15 @@
 // 本轮 UI 修复回归：
 // 1. 音源菜单 MenuAnchor.animated == false，PopupMenuButton 全部关闭弹出动画；
 // 2. PageTabs 自定义胶囊下文字垂直中心回正到指示块中心 ±0.5dp；
-// 3. PageSubTabs 使用固定单行等宽圆角胶囊 TabBar，窄屏 / 1.3 倍字体 / 桌面宽屏无溢出。
+// 3. PageSubTabs 使用固定单行等宽圆角胶囊 TabBar，窄屏 / 1.3 倍字体 / 桌面宽屏无溢出；
+// 4. PageTabs / PageSubTabs 关闭 InkWell overlay 与水波纹，只保留色块滑动与文字选中态。
 
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:music/src/ui/home_page.dart';
@@ -72,6 +75,70 @@ void _setView(WidgetTester tester, Size size) {
 void _resetView(WidgetTester tester) {
   tester.view.resetPhysicalSize();
   tester.view.resetDevicePixelRatio();
+}
+
+const _allOverlayStates = <Set<WidgetState>>[
+  <WidgetState>{},
+  {WidgetState.pressed},
+  {WidgetState.hovered},
+  {WidgetState.focused},
+  {WidgetState.selected},
+  {WidgetState.disabled},
+  {
+    WidgetState.pressed,
+    WidgetState.hovered,
+    WidgetState.focused,
+    WidgetState.selected,
+  },
+];
+
+/// 断言页签的 TabBarTheme、TabBar 与每个标签内部 InkWell 都不再绘制
+/// 按压高亮、悬停覆盖、聚焦亮块或水波纹。
+void _expectTransparentTabInk(
+  WidgetTester tester,
+  Finder scope, {
+  required int tabCount,
+}) {
+  final barFinder = find.descendant(of: scope, matching: find.byType(TabBar));
+  final bar = tester.widget<TabBar>(barFinder);
+  expect(bar.splashFactory, same(NoSplash.splashFactory));
+  expect(bar.overlayColor, isNotNull);
+  for (final states in _allOverlayStates) {
+    expect(
+      bar.overlayColor!.resolve(states),
+      Colors.transparent,
+      reason: 'TabBar.overlayColor 在 $states 下必须全透明',
+    );
+  }
+  final themeFinder =
+      find.descendant(of: scope, matching: find.byType(TabBarTheme));
+  expect(themeFinder, findsOneWidget);
+  final theme = tester.widget<TabBarTheme>(themeFinder);
+  expect(theme.data.overlayColor, isNotNull);
+  for (final states in _allOverlayStates) {
+    expect(
+      theme.data.overlayColor!.resolve(states),
+      Colors.transparent,
+      reason: 'TabBarThemeData.overlayColor 在 $states 下必须全透明',
+    );
+  }
+  final inks = tester
+      .widgetList<InkWell>(
+        find.descendant(of: barFinder, matching: find.byType(InkWell)),
+      )
+      .toList();
+  expect(inks.length, tabCount);
+  for (final ink in inks) {
+    expect(ink.splashFactory, same(NoSplash.splashFactory));
+    expect(ink.overlayColor, isNotNull);
+    for (final states in _allOverlayStates) {
+      expect(
+        ink.overlayColor!.resolve(states),
+        Colors.transparent,
+        reason: '标签 InkWell.overlayColor 在 $states 下必须全透明',
+      );
+    }
+  }
 }
 
 void main() {
@@ -160,6 +227,8 @@ void main() {
             matching: find.byType(TabBar),
           );
           final bar = tester.widget<TabBar>(barFinder);
+          _expectTransparentTabInk(tester, find.byType(PageTabs),
+              tabCount: labels.length);
           expect(bar.indicatorWeight, 0);
           expect(bar.indicatorPadding, EdgeInsets.zero);
           expect(bar.indicatorSize, TabBarIndicatorSize.tab);
@@ -236,6 +305,8 @@ void main() {
             matching: find.byType(TabBar),
           );
           final bar = tester.widget<TabBar>(barFinder);
+          _expectTransparentTabInk(tester, subFinder,
+              tabCount: _fiveLabels.length);
           expect(bar.isScrollable, isFalse);
           expect(bar.tabAlignment, TabAlignment.fill);
           expect(bar.indicatorWeight, 0);
@@ -438,6 +509,179 @@ void main() {
     expect(bar.controller!.length, 3);
     expect(bar.controller!.index, 2);
     expect(find.text('三').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PageTabs / PageSubTabs 点击、快速连点、长按、悬停与键盘聚焦仅切换选中态',
+      (tester) async {
+    _setView(tester, const Size(360, 640));
+    addTearDown(() => _resetView(tester));
+    var top = 0;
+    var sub = 0;
+    await tester.pumpWidget(_wrap(
+      theme: AppTheme.light(),
+      textScale: 1.0,
+      child: StatefulBuilder(
+        builder: (context, setState) => Align(
+          alignment: Alignment.topCenter,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PageTabs(
+                labels: const ['发现', '歌单', '播客', '搜索'],
+                selected: top,
+                onSelected: (i) => setState(() => top = i),
+              ),
+              PageSubTabs(
+                labels: const [
+                  '我喜欢的',
+                  '创建的歌单',
+                  '收藏的歌单',
+                  '收藏的歌手',
+                  '收藏的专辑',
+                ],
+                selected: sub,
+                onSelected: (i) => setState(() => sub = i),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    _expectTransparentTabInk(tester, find.byType(PageTabs), tabCount: 4);
+    _expectTransparentTabInk(tester, find.byType(PageSubTabs), tabCount: 5);
+
+    Finder topText(String label) => find.descendant(
+          of: find.byType(PageTabs),
+          matching: find.text(label),
+        );
+    Finder subText(String label) => find.descendant(
+          of: find.byType(PageSubTabs),
+          matching: find.text(label),
+        );
+
+    // 单击选中
+    await tester.tap(topText('播客'));
+    await tester.tap(subText('收藏的歌单'));
+    await tester.pumpAndSettle();
+    expect(top, 2);
+    expect(sub, 2);
+
+    // 快速连点落到最后目标
+    for (final label in const ['搜索', '发现', '歌单']) {
+      await tester.tap(topText(label));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    for (final label in const ['我喜欢的', '收藏的歌手', '收藏的专辑']) {
+      await tester.tap(subText(label));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(top, 1);
+    expect(sub, 4);
+    expect(
+      tester
+          .widget<TabBar>(find.descendant(
+            of: find.byType(PageTabs),
+            matching: find.byType(TabBar),
+          ))
+          .controller!
+          .index,
+      1,
+    );
+    expect(
+      tester
+          .widget<TabBar>(find.descendant(
+            of: find.byType(PageSubTabs),
+            matching: find.byType(TabBar),
+          ))
+          .controller!
+          .index,
+      4,
+    );
+
+    // 长按不应触发额外高亮或异常
+    await tester.longPress(topText('搜索'));
+    await tester.longPress(subText('收藏的歌单'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 桌面鼠标悬停
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(topText('播客')));
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(topText('发现')));
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(subText('我喜欢的')));
+    await tester.pump();
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+
+    // 键盘聚焦
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    expect(focusContext, isNotNull);
+    expect(
+      find.descendant(
+        of: find.byType(PageTabs),
+        matching: find.byElementPredicate(
+          (element) => identical(element, focusContext),
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 交互全程结束后，内部 InkWell 仍全透明且无水波纹。
+    _expectTransparentTabInk(tester, find.byType(PageTabs), tabCount: 4);
+    _expectTransparentTabInk(tester, find.byType(PageSubTabs), tabCount: 5);
+  });
+
+  testWidgets('PageTabs compact 页签条关闭 Ink 后仍可横滑定位', (tester) async {
+    _setView(tester, const Size(320, 640));
+    addTearDown(() => _resetView(tester));
+    await tester.pumpWidget(_wrap(
+      theme: AppTheme.light(),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 288,
+            child: PageTabs(
+              labels: const ['歌曲', '专辑', '歌手', '播放列表', '文件夹', '排行榜'],
+              selected: 0,
+              compact: true,
+              onSelected: (_) {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    _expectTransparentTabInk(tester, find.byType(PageTabs), tabCount: 6);
+    final scrollFinder = find
+        .descendant(
+          of: find.byType(PageTabs),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final scrollState = tester.state<ScrollableState>(scrollFinder);
+    expect(scrollState.position.maxScrollExtent, greaterThan(0));
+    await tester.drag(
+      find.descendant(
+        of: find.byType(PageTabs),
+        matching: find.byType(TabBar),
+      ),
+      const Offset(-120, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(scrollState.position.pixels, greaterThan(0));
     expect(tester.takeException(), isNull);
   });
 }
