@@ -8,7 +8,6 @@ import 'package:provider/provider.dart';
 import '../app_version.dart';
 import '../framework/plugin/plugin_host.dart';
 import '../framework/source/music_source.dart';
-import 'brand_mark.dart';
 import '../services/profile_store.dart';
 import '../services/saved_cookie_store.dart';
 import '../services/app_settings.dart';
@@ -1128,16 +1127,15 @@ class _HomePageState extends State<HomePage>
         : AdaptivePageKind.list;
     return Column(
       children: [
-        // 统一的顶栏：无侧栏时左侧给品牌标、右侧账号与定时入口。
-        // 紧凑布局有多个插件时，品牌标右侧放当前音源下拉，切源不必回到设置。
+        // 统一的顶栏：无侧栏时左侧只显示「音乐」文字标题，右侧为账号与定时入口。
+        // 紧凑布局有多个插件时，音源页左侧直接放当前音源下拉，切源不必回到设置。
         Padding(
           padding: EdgeInsets.fromLTRB(
               density.isDesktop ? density.pageGutter : 16, 4, 8, 0),
           child: Row(
+            key: const ValueKey('home-top-bar'),
             children: [
               if (showSourceMenu) ...[
-                const _TopBrand(showText: false),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerLeft,
@@ -1149,7 +1147,7 @@ class _HomePageState extends State<HomePage>
                   ),
                 ),
               ] else ...[
-                if (!layout.isSidebar) const _TopBrand(),
+                if (!layout.isSidebar) const _TopTitle(),
                 const Spacer(),
               ],
               // 移动/无侧栏（含 rail 与手机横屏）时顶部补账号入口；宽屏侧边栏
@@ -1245,7 +1243,7 @@ class _HomePageState extends State<HomePage>
           minWidth: _kRailWidth,
           labelType: NavigationRailLabelType.all,
           backgroundColor: scheme.surfaceContainerLow,
-          // 插件数量增加或字体缩放 150% 时，标题（leading）固定、导航项整体可滚动，
+          // 插件数量增加或字体缩放 150% 时，导航项整体可滚动，
           // 设置也始终可以通过滚动到达，绝不出现 RenderFlex overflow 裁切。
           scrollable: true,
           selectedIndex: selected < 0 ? 0 : selected,
@@ -1254,10 +1252,6 @@ class _HomePageState extends State<HomePage>
             _select(navItems[i].key);
           },
           extended: false,
-          leading: const Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: BrandMark(size: 30),
-          ),
           destinations: [
             for (final item in navItems) _railDestination(item, 'rail-nav'),
           ],
@@ -1324,18 +1318,20 @@ class _HomePageState extends State<HomePage>
             width: _kSidebarWidth,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
-              child: Row(
-                children: [
-                  const BrandMark(size: 28),
-                  const SizedBox(width: 10),
-                  Text(
-                    '音乐',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w800),
-                  ),
-                ],
+              child: SizedBox(
+                height: 28,
+                child: Row(
+                  children: [
+                    Text(
+                      '音乐',
+                      key: const ValueKey('home-sidebar-title'),
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1514,34 +1510,28 @@ class _SideUser extends StatelessWidget {
   }
 }
 
-/// 顶栏品牌标（无侧栏时才有）：把横栏左端锚住，页面大标题在同一左基线上。
-class _TopBrand extends StatelessWidget {
-  const _TopBrand({this.showText = true});
-
-  final bool showText;
+/// 顶栏文字标题（无侧栏时才有）：把横栏左端锚住，页面大标题在同一左基线上。
+class _TopTitle extends StatelessWidget {
+  const _TopTitle();
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
+      key: const ValueKey('home-top-title'),
       height: 44,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const BrandMark(size: 24),
-          if (showText) ...[
-            const SizedBox(width: 8),
-            Text(
-              '音乐',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
-                color: scheme.onSurface,
-              ),
-            ),
-          ],
-        ],
+      child: Align(
+        alignment: Alignment.centerLeft,
+        widthFactor: 1,
+        child: Text(
+          '音乐',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.2,
+            color: scheme.onSurface,
+          ),
+        ),
       ),
     );
   }

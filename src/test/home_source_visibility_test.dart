@@ -14,6 +14,7 @@ import 'package:music/src/state/lyric_controller.dart';
 import 'package:music/src/state/monet_controller.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/state/sleep_timer_controller.dart';
+import 'package:music/src/ui/brand_mark.dart';
 import 'package:music/src/ui/home_page.dart';
 
 class _HomeFakeSource implements MusicSource {
@@ -102,8 +103,7 @@ void main() {
     PluginHost.instance.debugSetReadyEntriesForTest([]);
   });
 
-  testWidgets('紧凑布局仅插件音源页显示顶部音源胶囊：本地/设置隐藏，从本地点音源可进入',
-      (tester) async {
+  testWidgets('紧凑布局仅插件音源页显示顶部音源胶囊：本地/设置隐藏，从本地点音源可进入', (tester) async {
     _setViewSize(tester, const Size(390, 844));
     PluginHost.instance
         .debugSetReadyEntriesForTest([_entry('netease', '网易云音乐')]);
@@ -112,12 +112,24 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // 本地页不显示音源胶囊，顶栏品牌标和右侧定时入口仍在原位。
+    // 本地页不显示音源胶囊，顶栏只保留「音乐」文字标题和右侧定时入口。
     expect(find.byType(HomeSourceMenuButton), findsNothing);
     expect(find.text('音乐'), findsOneWidget);
     expect(find.byType(SleepTimerButton), findsOneWidget);
+    final topBar = find.byKey(const ValueKey('home-top-bar'));
+    expect(
+      find.descendant(of: topBar, matching: find.byType(BrandMark)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: topBar,
+        matching: find.byKey(const ValueKey('home-top-title')),
+      ),
+      findsOneWidget,
+    );
     final brandRect = tester.getRect(find.text('音乐'));
-    expect(brandRect.left, closeTo(48, 0.01));
+    expect(brandRect.left, closeTo(16, 0.01));
     expect(brandRect.top, greaterThanOrEqualTo(4));
 
     // 设置页不显示音源胶囊，也不留空白占位。
@@ -127,6 +139,18 @@ void main() {
     expect(find.byType(HomeSourceMenuButton), findsNothing);
     expect(find.text('音乐'), findsOneWidget);
     expect(find.byType(SleepTimerButton), findsOneWidget);
+    expect(
+      find.descendant(of: topBar, matching: find.byType(BrandMark)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: topBar,
+        matching: find.byKey(const ValueKey('home-top-title')),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.getRect(find.text('音乐')).left, closeTo(16, 0.01));
 
     // 回到本地，点击底部「音源」进入第一个音源页，顶部胶囊出现。
     await tester.tap(find.text('本地'));
@@ -139,13 +163,30 @@ void main() {
     expect(find.byType(HomeSourceMenuButton), findsOneWidget);
     expect(find.text('网易云音乐'), findsOneWidget);
     expect(find.byType(SleepTimerButton), findsOneWidget);
+    // 音源页左上角第一个控件就是音源胶囊，不再有品牌图形或文字占位。
+    expect(
+      find.descendant(of: topBar, matching: find.byType(BrandMark)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: topBar,
+        matching: find.byKey(const ValueKey('home-top-title')),
+      ),
+      findsNothing,
+    );
+    expect(
+      tester.getRect(find.byType(HomeSourceMenuButton)).left,
+      closeTo(16, 0.01),
+    );
     expect(tester.takeException(), isNull);
 
     // 已在音源页时再点底部「音源」弹出音源列表，整行选中高亮且只有一个选中项。
     await tester.tap(find.text('音源'));
     await tester.pumpAndSettle();
     expect(find.text('选择音源'), findsOneWidget);
-    final scheme = Theme.of(tester.element(find.byType(Scaffold).first)).colorScheme;
+    final scheme =
+        Theme.of(tester.element(find.byType(Scaffold).first)).colorScheme;
     final row = find.byKey(const ValueKey('source-sheet-item-plugin:netease'));
     expect(row, findsOneWidget);
     final rowMaterial = tester.widget<Material>(row);
@@ -174,8 +215,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    final button = tester.widget<HomeSourceMenuButton>(
-        find.byType(HomeSourceMenuButton));
+    final button =
+        tester.widget<HomeSourceMenuButton>(find.byType(HomeSourceMenuButton));
     expect(button.items.length, 2);
     final current = button.currentKey!;
     final other = button.items.firstWhere((e) => e.$1 != current);
@@ -183,12 +224,13 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('home-source-menu-trigger')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('home-source-menu-panel')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('home-source-menu-panel')), findsOneWidget);
     await tester.tap(find.byKey(ValueKey('home-source-menu-item-${other.$1}')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-source-menu-panel')), findsNothing);
-    final updated = tester.widget<HomeSourceMenuButton>(
-        find.byType(HomeSourceMenuButton));
+    final updated =
+        tester.widget<HomeSourceMenuButton>(find.byType(HomeSourceMenuButton));
     expect(updated.currentKey, other.$1);
     expect(find.text(other.$2), findsOneWidget);
     expect(find.byKey(const ValueKey('home-source-menu-panel')), findsNothing);
@@ -215,6 +257,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(HomeSourceMenuButton), findsNothing);
     expect(find.text('音乐'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-top-bar')),
+        matching: find.byType(BrandMark),
+      ),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox());
@@ -230,6 +279,60 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(HomeSourceMenuButton), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    h.dispose();
+  });
+
+  testWidgets('桌面 sidebar 标题仅保留文字、rail 无品牌标和顶部空白占位', (tester) async {
+    // 窄 rail：NavigationRail.leading 为空，首个导航项直接从顶部开始。
+    _setViewSize(tester, const Size(740, 360));
+    PluginHost.instance.debugSetReadyEntriesForTest([]);
+    var h = _HomeHarness();
+    await tester.pumpWidget(h.build());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final rail = find.byKey(const ValueKey('home-rail'));
+    expect(rail, findsOneWidget);
+    final railWidget = tester.widget<NavigationRail>(
+      find.descendant(of: rail, matching: find.byType(NavigationRail)),
+    );
+    expect(railWidget.leading, isNull);
+    expect(
+      find.descendant(of: rail, matching: find.byType(BrandMark)),
+      findsNothing,
+    );
+    final firstDestination = tester.getRect(
+      find.byKey(const ValueKey('rail-nav-local')),
+    );
+    expect(
+      firstDestination.top,
+      lessThan(56),
+      reason: 'rail 导航项应从顶部开始，不能保留品牌标空白占位',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    h.dispose();
+
+    // 桌面 sidebar：leading 只保留「音乐」标题文字，保留原左内边距与行高。
+    _setViewSize(tester, const Size(1000, 800));
+    h = _HomeHarness();
+    await tester.pumpWidget(h.build());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final sidebar = find.byKey(const ValueKey('home-sidebar'));
+    expect(sidebar, findsOneWidget);
+    expect(
+      find.descendant(of: sidebar, matching: find.byType(BrandMark)),
+      findsNothing,
+    );
+    final title = find.byKey(const ValueKey('home-sidebar-title'));
+    expect(title, findsOneWidget);
+    expect(tester.widget<Text>(title).data, '音乐');
+    expect(
+      tester.getRect(title).left,
+      closeTo(tester.getRect(sidebar).left + 20, 0.5),
+    );
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     h.dispose();
   });
