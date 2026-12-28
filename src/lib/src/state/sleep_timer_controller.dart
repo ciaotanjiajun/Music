@@ -202,7 +202,7 @@ class SleepTimerController extends ChangeNotifier {
       _smartCalmSeconds = 0;
       _noiseBaseline = 0;
       _idleTriggered = false;
-      lastAction = '智能关闭已开启，请将手机放置在枕头旁';
+      lastAction = '智能关闭已开启，请把手机放在枕边';
       notifyListeners();
       return true;
     }

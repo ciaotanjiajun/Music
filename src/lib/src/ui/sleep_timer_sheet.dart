@@ -8,7 +8,7 @@ import 'touch_feedback.dart';
 
 /// 定时关闭面板（参考网易云音乐）：
 /// - 顶部主卡片：「选择时间」总开关 + 6 个圆形时长 + 「自定义」；
-/// - 开启「智能关闭」后，主卡片切换为「将手机放置在枕头旁」引导图；
+/// - 开启「智能关闭」后，主卡片切换为「把手机放在枕边」引导图；
 /// - 中部卡片：「智能关闭」开关，Android 按睡眠声音动态调整定时；
 /// - 底部：「播完整首歌再停止播放」圆形勾选。
 ///
@@ -110,7 +110,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                   ),
                   const SizedBox(height: 12),
 
-                  // —— 卡片 1：选择时间 / 「枕头旁」引导共用固定卡位 ——
+                  // —— 卡片 1：选择时间 / 「枕边」引导共用固定卡位 ——
                   // 用 Visibility(maintainSize) 让两种内容同时参与布局，
                   // 切换智能关闭时只交叉显隐、不改变卡片高度与下方间距。
                   _card(
@@ -458,7 +458,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
         ),
         const SizedBox(height: 14),
         Text(
-          '将手机放置在枕头旁',
+          '把手机放在枕边',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 15,

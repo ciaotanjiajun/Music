@@ -206,7 +206,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('手机端智能关闭开启后显示枕头旁引导且整张面板间距不变', (tester) async {
+  testWidgets('手机端智能关闭开启后显示枕边引导且整张面板间距不变', (tester) async {
     final mic = _MicShell();
     PlatformShell.debugOverride(mic);
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -249,7 +249,8 @@ void main() {
 
     expect(timer.autoSleepEnabled, isTrue);
     expect(mic.started, isTrue);
-    expect(find.text('将手机放置在枕头旁'), findsOneWidget);
+    expect(find.text('把手机放在枕边'), findsOneWidget);
+    expect(timer.lastAction, '智能关闭已开启，请把手机放在枕边');
     expect(
       tester
           .widget<Visibility>(find.byKey(const ValueKey('sleep-time-card')))
