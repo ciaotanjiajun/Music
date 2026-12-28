@@ -136,9 +136,8 @@ class HomeBottomNav extends StatelessWidget {
 
 /// 顶部音源下拉按钮：展示当前插件音源并列出全部就绪插件供切换。
 ///
-/// 用自定义 Overlay 面板而不是 PopupMenuButton：触发胶囊使用 StadiumBorder
-/// 并在 Material 层裁剪水波纹，菜单与胶囊保留 8dp 间隔、左对齐、宽度自适应，
-/// 打开/关闭使用 120ms 淡入与从左上角开始的缩放。
+/// 弹层由官方 [MenuAnchor] + [MenuItemButton] 承载；触发胶囊只保留
+/// StadiumBorder 与按压缩放反馈，位置计算、边界避让和外部点击关闭均交给 SDK。
 class HomeSourceMenuButton extends StatefulWidget {
   const HomeSourceMenuButton({
     super.key,
@@ -156,275 +155,147 @@ class HomeSourceMenuButton extends StatefulWidget {
   State<HomeSourceMenuButton> createState() => _HomeSourceMenuButtonState();
 }
 
-const Duration _kSourceMenuDuration = AppMotion.micro;
-const Curve _kSourceMenuCurve = AppCurve.decelerate;
-
-class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton>
-    with TickerProviderStateMixin {
-  final GlobalKey _triggerKey = GlobalKey();
-  late final AnimationController _menuAnim;
-  late final AnimationController _flashAnim;
-  late final CurvedAnimation _menuCurve;
-  late final Animation<double> _menuFade;
-  late final Animation<double> _menuScale;
-
-  OverlayEntry? _entry;
+/// 顶部音源菜单：官方 [MenuAnchor] + [MenuItemButton]。
+///
+/// 定位、屏幕边界避让、外部点击关闭、淡入缩放与键盘导航均由 Flutter SDK 负责；
+/// 这里只保留触发胶囊的按压反馈与音源切换回调。
+class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton> {
+  final MenuController _menuController = MenuController();
   bool _menuOpen = false;
   bool _pressed = false;
-  double _menuLeft = 0;
-  double _menuTop = 0;
-  double _menuWidth = 200;
-  double _menuMaxHeight = 320;
-
-  @override
-  void initState() {
-    super.initState();
-    _menuAnim = AnimationController(
-      vsync: this,
-      duration: _kSourceMenuDuration,
-      reverseDuration: _kSourceMenuDuration,
-    );
-    _menuCurve = CurvedAnimation(
-      parent: _menuAnim,
-      curve: _kSourceMenuCurve,
-      reverseCurve: AppCurve.accelerate,
-    );
-    _menuFade = _menuCurve;
-    _menuScale = Tween<double>(begin: 0.94, end: 1).animate(_menuCurve);
-    _flashAnim = AnimationController(
-      vsync: this,
-      duration: AppMotion.smallState,
-      reverseDuration: AppMotion.smallState,
-    )..addListener(_onFlashTick);
-  }
-
-  void _onFlashTick() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void didUpdateWidget(covariant HomeSourceMenuButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_entry != null) {
-      // 父级在选中音源后重建时，overlay 树不在当前 build 作用域内，
-      // 不能同步 markNeedsBuild，放到帧末刷新候选面板的选中态。
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _entry != null) _entry!.markNeedsBuild();
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _removeEntry();
-    _flashAnim.removeListener(_onFlashTick);
-    _menuCurve.dispose();
-    _menuAnim.dispose();
-    _flashAnim.dispose();
-    super.dispose();
-  }
-
-  void _removeEntry() {
-    final entry = _entry;
-    _entry = null;
-    if (entry != null && entry.mounted) entry.remove();
-  }
-
-  void _toggleMenu() {
-    if (_menuOpen) {
-      _closeMenu();
-    } else {
-      _openMenu();
-    }
-  }
-
-  void _openMenu() {
-    final triggerContext = _triggerKey.currentContext;
-    final box = triggerContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || !mounted) return;
-    final overlay = Overlay.of(context, rootOverlay: true);
-    final media = MediaQuery.of(context);
-    final origin = box.localToGlobal(Offset.zero);
-    final triggerRect = origin & box.size;
-    final screenW = media.size.width;
-    final screenH = media.size.height;
-
-    final maxWidth = (screenW - 16).clamp(120.0, double.infinity).toDouble();
-    var width = triggerRect.width > 200 ? triggerRect.width : 200.0;
-    if (width > maxWidth) width = maxWidth;
-    var left = triggerRect.left;
-    if (left + width > screenW - 8) left = screenW - 8 - width;
-    if (left < 8) left = 8;
-    final top = triggerRect.bottom + 8;
-    final maxHeight =
-        (screenH - top - 8 - media.padding.bottom).clamp(48.0, double.infinity);
-
-    _menuLeft = left;
-    _menuTop = top;
-    _menuWidth = width;
-    _menuMaxHeight = maxHeight;
-    _removeEntry();
-    _entry = OverlayEntry(builder: (overlayContext) {
-      return Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              key: const ValueKey('home-source-menu-barrier'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _closeMenu(),
-            ),
-          ),
-          Positioned(
-            left: _menuLeft,
-            top: _menuTop,
-            width: _menuWidth,
-            child: FadeTransition(
-              opacity: _menuFade,
-              child: ScaleTransition(
-                scale: _menuScale,
-                alignment: Alignment.topLeft,
-                child: _SourceMenuPanel(
-                  items: widget.items,
-                  currentKey: widget.currentKey,
-                  maxHeight: _menuMaxHeight,
-                  onSelected: _handleSelected,
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    });
-    overlay.insert(_entry!);
-    setState(() {
-      _menuOpen = true;
-      _pressed = false;
-    });
-    _menuAnim.forward(from: 0);
-  }
-
-  void _closeMenu({bool immediate = false}) {
-    if (!_menuOpen && _entry == null) return;
-    _menuOpen = false;
-    if (mounted) setState(() {});
-    if (immediate) {
-      _removeEntry();
-      return;
-    }
-    final run = _menuAnim.reverse();
-    run.whenComplete(() {
-      if (_entry != null && !_menuOpen) {
-        _removeEntry();
-        if (mounted) setState(() {});
-      }
-    });
-  }
-
-  void _handleSelected(String key) {
-    final callback = widget.onSelected;
-    _closeMenu();
-    if (mounted) {
-      _flashAnim.forward(from: 0).whenComplete(() {
-        if (mounted) _flashAnim.reverse();
-      });
-    }
-    callback(key);
-  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     String? currentLabel;
-    for (final e in widget.items) {
-      if (e.$1 == widget.currentKey) {
-        currentLabel = e.$2;
+    for (final item in widget.items) {
+      if (item.$1 == widget.currentKey) {
+        currentLabel = item.$2;
         break;
       }
     }
     final label = currentLabel ?? '选择音源';
-    final highlighted = _menuOpen || _pressed;
-    final targetColor =
-        highlighted ? scheme.primaryContainer : scheme.surfaceContainerHigh;
-    return AnimatedScale(
-      scale: _pressed ? 0.97 : 1.0,
-      duration: AppMotion.press,
-      curve: AppCurve.press,
-      child: TweenAnimationBuilder<Color?>(
-        tween: ColorTween(end: targetColor),
-        duration: _kSourceMenuDuration,
-        curve: _kSourceMenuCurve,
-        builder: (context, color, child) {
-          final bgColor = Color.lerp(
-            color ?? targetColor,
-            scheme.primaryContainer,
-            _flashAnim.value,
-          )!;
-          return Material(
-            key: _triggerKey,
-            color: bgColor,
-            shape: const StadiumBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: child,
-          );
-        },
-        child: InkWell(
-          key: const ValueKey('home-source-menu-trigger'),
-          customBorder: const StadiumBorder(),
-          onHighlightChanged: (v) {
-            if (_pressed != v && mounted) setState(() => _pressed = v);
-          },
-          onTap: TouchFeedback.onTap(_toggleMenu),
-          child: SizedBox(
-            height: 36,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 10, right: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedBuilder(
-                    animation: _flashAnim,
-                    builder: (context, _) => Icon(
-                      _flashAnim.value > 0.05
-                          ? Icons.check_rounded
-                          : Icons.radio_rounded,
-                      size: 16,
-                      color: scheme.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: highlighted
-                            ? scheme.onPrimaryContainer
-                            : scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                  Icon(Icons.arrow_drop_down_rounded,
-                      size: 20,
-                      color: highlighted
-                          ? scheme.onPrimaryContainer
-                          : scheme.onSurfaceVariant),
-                ],
-              ),
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final maxHeight = (screenHeight * 0.62).clamp(140.0, 420.0);
+    return MenuAnchor(
+      controller: _menuController,
+      consumeOutsideTap: true,
+      animated: true,
+      alignmentOffset: const Offset(0, 8),
+      onOpen: () {
+        if (mounted) setState(() => _menuOpen = true);
+      },
+      onClose: () {
+        if (mounted) setState(() => _menuOpen = false);
+      },
+      style: MenuStyle(
+        alignment: AlignmentDirectional.bottomStart,
+        backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        shadowColor: WidgetStatePropertyAll(
+          Colors.black.withValues(alpha: 0.24),
+        ),
+        elevation: const WidgetStatePropertyAll(6),
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        minimumSize: const WidgetStatePropertyAll(Size(212, 0)),
+        maximumSize: WidgetStatePropertyAll(Size(212, maxHeight)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: 0.55),
+              width: 1,
             ),
           ),
         ),
       ),
+      menuChildren: [
+        _SourceMenuList(
+          key: const ValueKey('home-source-menu-panel'),
+          items: widget.items,
+          currentKey: widget.currentKey,
+          maxHeight: maxHeight,
+          onSelected: (key) {
+            TouchFeedback.fire(TouchHaptic.selection);
+            widget.onSelected(key);
+          },
+        ),
+      ],
+      builder: (context, controller, child) {
+        return AnimatedScale(
+          scale: _pressed ? 0.96 : 1,
+          duration: AppMotion.press,
+          curve: AppCurve.press,
+          child: Material(
+            color: _menuOpen
+                ? scheme.surfaceContainerHighest
+                : scheme.surfaceContainerHigh,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const ValueKey('home-source-menu-trigger'),
+              customBorder: const StadiumBorder(),
+              overlayColor: WidgetStatePropertyAll(
+                scheme.primary.withValues(alpha: 0.10),
+              ),
+              onHighlightChanged: (value) {
+                if (mounted && _pressed != value) {
+                  setState(() => _pressed = value);
+                }
+              },
+              onTap: () {
+                TouchFeedback.fire(TouchHaptic.selection);
+                if (controller.isOpen) {
+                  controller.close();
+                } else {
+                  controller.open();
+                }
+              },
+              child: SizedBox(
+                height: 36,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight:
+                                _menuOpen ? FontWeight.w700 : FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        _menuOpen
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-/// 候选项面板：选中项整行 primaryContainer、加粗并显示对勾；可滚动且
-/// 打开时按选中项计算初始滚动位置，避免 initialValue 导致列表跳位。
-class _SourceMenuPanel extends StatefulWidget {
-  const _SourceMenuPanel({
+/// 菜单内容：固定 212 宽的 MenuItemButton 列表（行内圆角 12），长列表可滚动，
+/// 打开时自动定位到当前选中项。面板圆角 16、描边与阴影由 MenuAnchor / MenuStyle 负责。
+class _SourceMenuList extends StatefulWidget {
+  const _SourceMenuList({
+    super.key,
     required this.items,
     required this.currentKey,
     required this.maxHeight,
@@ -437,36 +308,37 @@ class _SourceMenuPanel extends StatefulWidget {
   final ValueChanged<String> onSelected;
 
   @override
-  State<_SourceMenuPanel> createState() => _SourceMenuPanelState();
+  State<_SourceMenuList> createState() => _SourceMenuListState();
 }
 
-class _SourceMenuPanelState extends State<_SourceMenuPanel> {
-  static const double _itemExtent = 48;
+class _SourceMenuListState extends State<_SourceMenuList> {
   static const double _panelPadding = 6;
-  late final ScrollController _scroll;
-
-  double _initialOffset() {
-    final contentHeight =
-        widget.items.length * _itemExtent + _panelPadding * 2;
-    final viewportHeight =
-        contentHeight < widget.maxHeight ? contentHeight : widget.maxHeight;
-    final selected = widget.items.indexWhere((e) => e.$1 == widget.currentKey);
-    if (selected < 0 || contentHeight <= viewportHeight) return 0;
-    final itemTop = _panelPadding + selected * _itemExtent;
-    final itemBottom = itemTop + _itemExtent;
-    if (itemTop < viewportHeight && itemBottom > 0) {
-      // 能完整显示在当前视口内时保持顶部；否则把选中项滚到视口中部。
-      if (itemBottom <= viewportHeight) return 0;
-    }
-    final centered = (itemTop + itemBottom - viewportHeight) / 2;
-    final maxOffset = contentHeight - viewportHeight;
-    return centered.clamp(0.0, maxOffset).toDouble();
-  }
+  static const double _rowHeight = 48;
+  final ScrollController _scroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    _scroll = ScrollController(initialScrollOffset: _initialOffset());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealSelected());
+  }
+
+  void _revealSelected() {
+    if (!mounted || !_scroll.hasClients) return;
+    final index = widget.items.indexWhere((e) => e.$1 == widget.currentKey);
+    if (index < 0) return;
+    final selectedTop = _panelPadding + index * _rowHeight;
+    final selectedBottom = selectedTop + _rowHeight;
+    final viewport = _scroll.position.viewportDimension;
+    double target = _scroll.offset;
+    if (selectedTop < target) {
+      target = selectedTop;
+    } else if (selectedBottom > target + viewport) {
+      target = selectedBottom - viewport;
+    }
+    final max = _scroll.position.maxScrollExtent;
+    if (target > max) target = max;
+    if (target < 0) target = 0;
+    if ((target - _scroll.offset).abs() > 0.5) _scroll.jumpTo(target);
   }
 
   @override
@@ -478,19 +350,8 @@ class _SourceMenuPanelState extends State<_SourceMenuPanel> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      key: const ValueKey('home-source-menu-panel'),
-      color: scheme.surfaceContainerHigh,
-      elevation: 6,
-      shadowColor: Colors.black.withValues(alpha: 0.24),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: scheme.outlineVariant.withValues(alpha: 0.55),
-          width: 1,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return SizedBox(
+      width: 212,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: widget.maxHeight),
         child: SingleChildScrollView(
@@ -499,17 +360,68 @@ class _SourceMenuPanelState extends State<_SourceMenuPanel> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final item in widget.items)
-                _SourceMenuRow(
-                  key: ValueKey('home-source-menu-item-${item.$1}'),
-                  label: item.$2,
-                  selected: item.$1 == widget.currentKey,
-                  onTap: () => widget.onSelected(item.$1),
-                ),
+              for (final item in widget.items) _buildRow(context, scheme, item),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildRow(
+    BuildContext context,
+    ColorScheme scheme,
+    (String, String) item,
+  ) {
+    final selected = item.$1 == widget.currentKey;
+    return MenuItemButton(
+      key: ValueKey('home-source-menu-item-${item.$1}'),
+      onPressed: () => widget.onSelected(item.$1),
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(200, _rowHeight)),
+        maximumSize: const WidgetStatePropertyAll(Size(200, _rowHeight)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 12),
+        ),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => selected
+              ? scheme.primaryContainer
+              : states.contains(WidgetState.hovered) ||
+                      states.contains(WidgetState.pressed) ||
+                      states.contains(WidgetState.focused)
+                  ? scheme.onSurface.withValues(alpha: 0.06)
+                  : Colors.transparent,
+        ),
+        foregroundColor: WidgetStatePropertyAll(
+          selected ? scheme.onPrimaryContainer : scheme.onSurface,
+        ),
+        textStyle: WidgetStatePropertyAll(
+          TextStyle(
+            fontSize: 14,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+        overlayColor: WidgetStatePropertyAll(
+          selected
+              ? scheme.onPrimaryContainer.withValues(alpha: 0.08)
+              : scheme.primary.withValues(alpha: 0.08),
+        ),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        alignment: Alignment.centerLeft,
+      ),
+      trailingIcon: selected
+          ? Icon(
+              Icons.check_rounded,
+              key: ValueKey('home-source-menu-check-${item.$2}'),
+              size: 20,
+              color: scheme.onPrimaryContainer,
+            )
+          : null,
+      child: Text(item.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
     );
   }
 }
@@ -943,7 +855,8 @@ class _HomePageState extends State<HomePage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    _disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     if (_disableAnimations) _pageFade.value = 1.0;
   }
 
@@ -1021,15 +934,18 @@ class _HomePageState extends State<HomePage>
                   style: const TextStyle(fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               Text('当前版本：${AppVersion.full}',
-                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               const SizedBox(height: 10),
               Text('可到「设置 → 关于与更新」下载并安装新版本。',
-                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
             ],
           ),
           actions: [
             TextButton(
-              onPressed: TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop()),
+              onPressed:
+                  TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop()),
               child: const Text('暂不更新'),
             ),
             FilledButton(
@@ -1204,8 +1120,7 @@ class _HomePageState extends State<HomePage>
     final sourceItems = _sourceMenuItems(plugins);
     final onPluginPage = _tabKey.startsWith(_pluginPrefix) &&
         _currentPluginEntry(plugins) != null;
-    final showSourceMenu =
-        compact && onPluginPage && sourceItems.isNotEmpty;
+    final showSourceMenu = compact && onPluginPage && sourceItems.isNotEmpty;
     final pageKind = _tabKey == _settingsKey
         ? AdaptivePageKind.reading
         : AdaptivePageKind.list;
@@ -1301,279 +1216,172 @@ class _HomePageState extends State<HomePage>
   // —— Rail：可滚动的紧凑 NavigationRail（本地 + 每个插件一个入口 + 设置）——
   Widget _rail(BuildContext context, List<_NavItemData> navItems) {
     final selected = navItems.indexWhere((n) => n.key == _tabKey);
+    final scheme = Theme.of(context).colorScheme;
     // 宽度锁定为统一的 _kRailWidth：标签用 FittedBox 缩放适配，不因插件名
     // 或 150% 字体把 rail 撑宽，这样根级迷你播放条的避让计算与实际 rail 宽度
     // 始终一致，也不会在窄窗口压住左侧导航。
     return SizedBox(
       key: const ValueKey('home-rail'),
       width: _kRailWidth,
-      child: NavigationRail(
-        minWidth: _kRailWidth,
-        // 插件数量增加或字体缩放 150% 时，标题（leading）固定、导航项整体可滚动，
-        // 设置也始终可以通过滚动到达，绝不出现 RenderFlex overflow 裁切。
-        scrollable: true,
-        selectedIndex: selected < 0 ? 0 : selected,
-        onDestinationSelected: (i) {
-          TouchFeedback.fire(TouchHaptic.selection);
-          _select(navItems[i].key);
-        },
-        extended: false,
-        leading: const Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: BrandMark(size: 30),
+      child: NavigationRailTheme(
+        data: NavigationRailThemeData(
+          backgroundColor: scheme.surfaceContainerLow,
+          indicatorColor: scheme.secondaryContainer,
+          selectedLabelTextStyle: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: scheme.onSecondaryContainer,
+          ),
+          unselectedLabelTextStyle: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: scheme.onSurfaceVariant,
+          ),
+          labelType: NavigationRailLabelType.all,
         ),
-        destinations: [
-          for (final item in navItems)
-            NavigationRailDestination(
-              icon: Icon(item.icon),
-              selectedIcon: Icon(item.activeIcon),
-              label: KeyedSubtree(
-                key: ValueKey('rail-nav-${item.key}'),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
-                ),
-              ),
-            ),
-        ],
+        child: NavigationRail(
+          minWidth: _kRailWidth,
+          labelType: NavigationRailLabelType.all,
+          backgroundColor: scheme.surfaceContainerLow,
+          // 插件数量增加或字体缩放 150% 时，标题（leading）固定、导航项整体可滚动，
+          // 设置也始终可以通过滚动到达，绝不出现 RenderFlex overflow 裁切。
+          scrollable: true,
+          selectedIndex: selected < 0 ? 0 : selected,
+          onDestinationSelected: (i) {
+            TouchFeedback.fire(TouchHaptic.selection);
+            _select(navItems[i].key);
+          },
+          extended: false,
+          leading: const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: BrandMark(size: 30),
+          ),
+          destinations: [
+            for (final item in navItems) _railDestination(item, 'rail-nav'),
+          ],
+        ),
       ),
     );
   }
 
-  // —— Sidebar：常驻侧边栏（本地曲库 / 流媒体分组）——
+  // —— Sidebar：常驻侧边栏（本地曲库 / 流媒体分组），官方 NavigationRail extended ——
   Widget _sidebar(BuildContext context, List<_NavItemData> navItems,
       List<PluginEntry> plugins) {
     final scheme = Theme.of(context).colorScheme;
-    final local = navItems.first;
-    final settings = navItems.last;
-    final pluginItems = [
-      for (final item in navItems)
-        if (item.key.startsWith(_pluginPrefix)) item,
-    ];
+    final selected = navItems.indexWhere((n) => n.key == _tabKey);
     final sideAuth = _currentPluginAuth(plugins);
     final showSideAccount = sideAuth != null && sideAuth.api.supports('auth');
-    return Container(
+    final density = AppDensity.of(context);
+    return SizedBox(
       key: const ValueKey('home-sidebar'),
       width: _kSidebarWidth,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 标题固定顶部，不随导航项滚动。
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
-            child: Row(
-              children: [
-                const BrandMark(size: 28),
-                const SizedBox(width: 10),
-                Text('音乐',
+      child: NavigationRailTheme(
+        data: NavigationRailThemeData(
+          backgroundColor: scheme.surfaceContainerLow,
+          indicatorColor: scheme.secondaryContainer,
+          indicatorShape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          selectedIconTheme: IconThemeData(
+            color: scheme.onSecondaryContainer,
+            size: 22,
+          ),
+          unselectedIconTheme: IconThemeData(
+            color: scheme.onSurfaceVariant,
+            size: 22,
+          ),
+          selectedLabelTextStyle: TextStyle(
+            fontSize: density.isDesktop ? 13.5 : 14,
+            fontWeight: FontWeight.w700,
+            color: scheme.onSecondaryContainer,
+          ),
+          unselectedLabelTextStyle: TextStyle(
+            fontSize: density.isDesktop ? 13.5 : 14,
+            fontWeight: FontWeight.w500,
+            color: scheme.onSurfaceVariant,
+          ),
+          labelType: NavigationRailLabelType.none,
+        ),
+        child: NavigationRail(
+          extended: true,
+          labelType: NavigationRailLabelType.none,
+          minWidth: 72,
+          minExtendedWidth: _kSidebarWidth,
+          backgroundColor: scheme.surfaceContainerLow,
+          // 标题固定顶部；导航项、账号卡与设置整体在各自区域滚动：
+          // 插件增多或 150% 字体缩放时不会用 Spacer 硬撑溢出。
+          scrollable: true,
+          leadingAtTop: true,
+          trailingAtBottom: true,
+          selectedIndex: selected < 0 ? 0 : selected,
+          onDestinationSelected: (i) {
+            TouchFeedback.fire(TouchHaptic.selection);
+            _select(navItems[i].key);
+          },
+          leading: SizedBox(
+            width: _kSidebarWidth,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
+              child: Row(
+                children: [
+                  const BrandMark(size: 28),
+                  const SizedBox(width: 10),
+                  Text(
+                    '音乐',
                     style: Theme.of(context)
                         .textTheme
                         .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w800)),
-              ],
-            ),
-          ),
-          // 导航项、账号卡与设置整体可滚动：插件增多或 150% 字体缩放时，
-          // 空间足够则账号/设置贴底，空间不足则整列滚动，不再用 Spacer 硬撑溢出。
-          Expanded(
-            child: CustomScrollView(
-              key: const ValueKey('home-sidebar-scroll'),
-              slivers: [
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // —— 本地 ——
-                          _navItem(local),
-                          // —— 在线：每个就绪插件独占一个入口，插件缺席时整组不渲染 ——
-                          for (final item in pluginItems) _navItem(item),
-                        ],
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // —— 账号卡：只属于支持账号能力的当前插件，位于设置上方 ——
-                          if (showSideAccount) ...[
-                            const SizedBox(height: 8),
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 16),
-                              child: ChangeNotifierProvider<AuthController>.value(
-                                value: sideAuth,
-                                child: const _SideUser(
-                                  key: ValueKey('side-user-card'),
-                                ),
-                              ),
-                            ),
-                          ],
-                          // —— 设置：空间足够时常驻最底部，空间不足时随列滚动 ——
-                          _navItem(settings),
-                          const SizedBox(height: 16),
-                        ],
-                      ),
-                    ],
+                        ?.copyWith(fontWeight: FontWeight.w800),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ],
+          trailing: SizedBox(
+            width: _kSidebarWidth,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, showSideAccount ? 16 : 8),
+              child: showSideAccount
+                  ? ChangeNotifierProvider<AuthController>.value(
+                      value: sideAuth,
+                      child: const _SideUser(
+                        key: ValueKey('side-user-card'),
+                      ),
+                    )
+                  : const SizedBox(height: 8),
+            ),
+          ),
+          destinations: [
+            for (final item in navItems) _railDestination(item, 'side-nav'),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _navItem(_NavItemData item) => _SideNavItem(
-        key: ValueKey('side-nav-${item.key}'),
-        item: item,
-        selected: _tabKey == item.key,
-        onTap: () => _select(item.key),
-      );
-}
-
-/// 桌面侧边栏导航项：背景、图标与文字共用同一个 180ms decelerate 进度，
-/// 选中切换不再让背景先动、图标和文字瞬切；hover 由自绘背景承担，InkWell
-/// 只保留点击/键盘焦点与 TouchFeedback.selection 触感，不叠加默认按压/
-/// splash/highlight 覆盖层（键盘焦点用描边环表示）。
-class _SideNavItem extends StatefulWidget {
-  const _SideNavItem({
-    super.key,
-    required this.item,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final _NavItemData item;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_SideNavItem> createState() => _SideNavItemState();
-}
-
-class _SideNavItemState extends State<_SideNavItem> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final density = AppDensity.of(context);
-    final radius = BorderRadius.circular(density.isDesktop ? 12 : 16);
-    final target = widget.selected ? 1.0 : 0.0;
-    final itemHeight = density.isDesktop ? 44.0 : 50.0;
-    final item = widget.item;
-    return AdaptiveHoverRegion(
-      builder: (context, hovered) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: target, end: target),
-            duration: AppMotion.smallState,
-            curve: AppCurve.decelerate,
-            builder: (context, t, _) {
-              final hoverBg = scheme.surfaceContainerHighest
-                  .withValues(alpha: hovered ? 0.62 : 0.0);
-              final bg = Color.lerp(hoverBg, scheme.secondaryContainer, t)!;
-              final iconColor = Color.lerp(
-                  scheme.onSurfaceVariant, scheme.onSecondaryContainer, t)!;
-              final textColor = Color.lerp(
-                  scheme.onSurfaceVariant, scheme.onSecondaryContainer, t)!;
-              final textStyle = TextStyle.lerp(
-                TextStyle(
-                    fontSize: density.isDesktop ? 13.5 : 14,
-                    fontWeight: FontWeight.w500,
-                    color: scheme.onSurfaceVariant),
-                TextStyle(
-                    fontSize: density.isDesktop ? 13.5 : 14,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSecondaryContainer),
-                t,
-              )!;
-              return Material(
-                color: Colors.transparent,
-                borderRadius: radius,
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  borderRadius: radius,
-                  overlayColor: kSelfDrawnSelectionOverlay,
-                  splashFactory: NoSplash.splashFactory,
-                  splashColor: Colors.transparent,
-                  highlightColor: Colors.transparent,
-                  hoverColor: Colors.transparent,
-                  focusColor: Colors.transparent,
-                  onFocusChange: (value) {
-                    if (mounted && _focused != value) {
-                      setState(() => _focused = value);
-                    }
-                  },
-                  onTap: TouchFeedback.onTap(widget.onTap),
-                  child: Container(
-                    key: ValueKey('side-nav-surface-${item.key}'),
-                    height: itemHeight,
-                    foregroundDecoration: _focused
-                        ? BoxDecoration(
-                            borderRadius: radius,
-                            border: Border.all(
-                              color: scheme.primary.withValues(alpha: 0.78),
-                              width: 1.5,
-                            ),
-                          )
-                        : null,
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: radius,
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              Opacity(
-                                opacity: (1 - t).clamp(0.0, 1.0),
-                                child: Icon(item.icon,
-                                    size: 22, color: iconColor),
-                              ),
-                              Opacity(
-                                opacity: t.clamp(0.0, 1.0),
-                                child: Icon(item.activeIcon,
-                                    size: 22, color: iconColor),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            item.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textStyle.copyWith(color: textColor),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        );
-      },
+  NavigationRailDestination _railDestination(
+    _NavItemData item,
+    String keyPrefix,
+  ) {
+    final extended = keyPrefix == 'side-nav';
+    final label = Text(
+      item.label,
+      maxLines: 1,
+      overflow: extended ? TextOverflow.ellipsis : TextOverflow.visible,
+      softWrap: false,
+    );
+    return NavigationRailDestination(
+      icon: Icon(item.icon),
+      selectedIcon: Icon(item.activeIcon),
+      label: KeyedSubtree(
+        key: ValueKey('$keyPrefix-${item.key}'),
+        child: extended
+            ? label
+            : FittedBox(
+                fit: BoxFit.scaleDown,
+                child: label,
+              ),
+      ),
     );
   }
 }
@@ -1878,8 +1686,7 @@ class UserMenu extends StatelessWidget {
               openLoginForAuth(context, auth);
             }
             if (v == 'logout') {
-              final hasSavedCookie =
-                  SavedCookieStore.load(auth.api.id) != null;
+              final hasSavedCookie = SavedCookieStore.load(auth.api.id) != null;
               showDialog<void>(
                 context: context,
                 builder: (ctx) => AlertDialog(

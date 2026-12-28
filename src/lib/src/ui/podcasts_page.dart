@@ -88,7 +88,6 @@ class _PodcastsPageState extends State<PodcastsPage>
               labels: const ['播客', '听书', '我的播客', '我的听书'],
               selected: _tab.index,
               onSelected: _selectTab,
-              animation: _tab.animation,
             ),
           ),
         ),

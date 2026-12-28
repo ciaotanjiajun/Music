@@ -2399,7 +2399,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                 ],
                 if (trailingChevron) ...[
                   const SizedBox(width: 3),
-                  _TinyChevronDown(color: fg.withValues(alpha: 0.78)),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 12,
+                    color: fg.withValues(alpha: 0.78),
+                  ),
                 ],
               ],
             ),
@@ -3025,6 +3029,7 @@ class _CoverBackdropState extends State<_CoverBackdrop>
 }
 
 /// 圆形封面外的同色系柔和光晕（只保留远离封面边缘的淡光，不再画硬描边细环）。
+/// 属于播放页装饰画布，Material 3 无等价官方组件，保留 CustomPainter 自绘。
 ///
 /// 旧实现用 4 圈 `drawCircle` 硬描边叠在封面外，深色封面下会显示为一圈紧贴
 /// 边缘的亮白/浅紫描边（网易云官方没有）。这里改为纯径向柔光：封面边缘
@@ -3882,48 +3887,6 @@ class _LyricsPageState extends State<_LyricsPage> {
 
 /// 音质标签右侧的小下箭头：自定义紧凑画布，笔迹宽度即布局宽度，
 /// 不会像字体图标那样带对称空白导致文字+箭头整体光学偏左。
-class _TinyChevronDown extends StatelessWidget {
-  const _TinyChevronDown({required this.color});
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 9,
-      height: 5,
-      child: CustomPaint(painter: _TinyChevronPainter(color)),
-    );
-  }
-}
-
-class _TinyChevronPainter extends CustomPainter {
-  const _TinyChevronPainter(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final path = Path()
-      ..moveTo(0.75, 1.0)
-      ..lineTo(size.width / 2, size.height - 0.75)
-      ..lineTo(size.width - 0.75, 1.0);
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _TinyChevronPainter oldDelegate) =>
-      oldDelegate.color != color;
-}
-
-/// 未同步歌词：没有时间轴就**不做假高亮**，整段静态排下来，只标一个「未同步」。
-///
-/// 为什么不做「按总时长均摊时间戳」：均摊出来的时间轴与演唱完全对不上，逐句
-/// 填充会一直跑偏，比老老实实静态展示更像坏了。
 class _UnsyncedLyrics extends StatelessWidget {
   const _UnsyncedLyrics(
       {required this.lines, required this.scheme, this.fontSize = 17});

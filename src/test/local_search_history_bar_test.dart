@@ -51,6 +51,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
     expect(find.text('最近搜索'), findsOneWidget);
+    expect(find.byType(ActionChip), findsNWidgets(items.length));
     for (final q in items) {
       expect(find.text(q), findsOneWidget);
     }

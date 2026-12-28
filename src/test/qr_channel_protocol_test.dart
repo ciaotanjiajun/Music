@@ -271,6 +271,10 @@ void main() {
       expect(_qrData(tester), 'https://example.com/qq-qr');
       expect(find.text('请使用 QQ 扫码登录'), findsOneWidget);
       expect(find.text('请使用微信扫码登录'), findsNothing);
+      expect(
+        find.byWidgetPredicate((w) => w is SegmentedButton<String>),
+        findsOneWidget,
+      );
 
       await tester.tap(find.text('刷新二维码'));
       await tester.pump();

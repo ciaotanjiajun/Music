@@ -64,7 +64,8 @@ class _PlayerHarness {
         theme: AppTheme.light(),
         builder: disableAnimations
             ? (context, child) => MediaQuery(
-                  data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                  data:
+                      MediaQuery.of(context).copyWith(disableAnimations: true),
                   child: child!,
                 )
             : null,
@@ -85,8 +86,7 @@ class _PlayerHarness {
 Future<File> _writePng(Directory dir, String name, ui.Color color) async {
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
-  canvas.drawRect(
-      const Rect.fromLTWH(0, 0, 8, 8), Paint()..color = color);
+  canvas.drawRect(const Rect.fromLTWH(0, 0, 8, 8), Paint()..color = color);
   final image = await recorder.endRecording().toImage(8, 8);
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
@@ -108,8 +108,8 @@ class _CoverHost extends StatelessWidget {
             valueListenable: path,
             builder: (context, value, _) => KeyedSubtree(
               key: const ValueKey('cover-host'),
-              child: sourceImage(value,
-                  width: 80, height: 80, fit: BoxFit.cover),
+              child:
+                  sourceImage(value, width: 80, height: 80, fit: BoxFit.cover),
             ),
           ),
         ),
@@ -176,30 +176,24 @@ void main() {
   setUp(() => PlatformShell.debugOverride(NoopShell()));
   tearDown(() => PlatformShell.debugOverride(null));
 
-  testWidgets('音源菜单关闭使用 AppCurve.accelerate 反向曲线', (tester) async {
+  testWidgets('音源菜单使用官方 MenuAnchor 完成打开与点击外部关闭', (tester) async {
     await tester.pumpWidget(_menuHost());
     await tester.tap(find.byKey(const ValueKey('home-source-menu-trigger')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
-    final openFade = tester
-        .widgetList<FadeTransition>(find.byType(FadeTransition))
-        .last;
-    expect(openFade.opacity.value, closeTo(AppCurve.decelerate.transform(0.5), 0.03));
-    await tester.pump(const Duration(milliseconds: 80));
-    expect(find.byKey(const ValueKey('home-source-menu-panel')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('home-source-menu-panel')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(
+        find.byKey(const ValueKey('home-source-menu-panel')), findsOneWidget);
 
-    // 点遮罩关闭：60ms（反向进度 0.5）处应走 accelerate，而不是 decelerate。
+    // 点外部关闭：由 MenuAnchor 接管关闭流程，最终无残留面板。
     await tester.tapAt(const Offset(390, 580));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
-    final fade = tester
-        .widgetList<FadeTransition>(find.byType(FadeTransition))
-        .where((f) => f.opacity.value < 1.0 && f.opacity.value > 0.0)
-        .first;
-    expect(fade.opacity.value, closeTo(AppCurve.accelerate.transform(0.5), 0.03));
-    expect(fade.opacity.value, lessThan(0.5));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-source-menu-panel')), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('切歌封面：旧图保持到新图解码完成再 240ms 交叉淡化，无闪空', (tester) async {
@@ -215,9 +209,11 @@ void main() {
     addTearDown(coverPath.dispose);
     await tester.pumpWidget(_CoverHost(path: coverPath));
     for (var i = 0; i < 20; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump();
-      if (find.descendant(
+      if (find
+          .descendant(
               of: find.byKey(const ValueKey('cover-host')),
               matching: find.byType(Image))
           .evaluate()
@@ -379,7 +375,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('系统减弱动态效果：页签直接落位、唱片停止旋转', (tester) async {
+  testWidgets('系统减弱动态效果：官方分段页签直接落位、唱片停止旋转', (tester) async {
     int selected = 0;
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.light(),
@@ -401,12 +397,15 @@ void main() {
         );
       }),
     ));
-    final targetCenter = tester.getCenter(find.byKey(const ValueKey('page-sub-tab-2')));
     await tester.tap(find.byKey(const ValueKey('page-sub-tab-2')));
     await tester.pump();
-    final indicator = tester.getRect(
-        find.byKey(const ValueKey('page-sub-tabs-indicator')));
-    expect(indicator.center.dx, closeTo(targetCenter.dx, 2));
+    expect(
+      tester
+          .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>))
+          .selected,
+      {2},
+    );
+    expect(tester.takeException(), isNull);
 
     final h = _PlayerHarness();
     addTearDown(h.dispose);

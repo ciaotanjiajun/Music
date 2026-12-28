@@ -236,14 +236,12 @@ class _CommentsSheetState extends State<CommentsSheet> {
         content: const Text('删除后这条评论会从歌曲下移除\n且无法恢复。'),
         actions: [
           TextButton(
-            onPressed: TouchFeedback.onTap(
-                () => Navigator.of(ctx).pop(false)),
+            onPressed: TouchFeedback.onTap(() => Navigator.of(ctx).pop(false)),
             child: const Text('取消'),
           ),
           FilledButton(
             key: const ValueKey('comment-withdraw-confirm'),
-            onPressed: TouchFeedback.onTap(
-                () => Navigator.of(ctx).pop(true),
+            onPressed: TouchFeedback.onTap(() => Navigator.of(ctx).pop(true),
                 haptic: TouchHaptic.heavy),
             child: const Text('删除'),
           ),
@@ -919,161 +917,85 @@ class _UserInfoSheetState extends State<_UserInfoSheet> {
   }
 }
 
-class _CommentModeToggle extends StatefulWidget {
+class _CommentModeToggle extends StatelessWidget {
   const _CommentModeToggle({required this.mode, required this.onSelected});
 
   final _CommentMode mode;
   final ValueChanged<_CommentMode> onSelected;
 
   @override
-  State<_CommentModeToggle> createState() => _CommentModeToggleState();
-}
-
-class _CommentModeToggleState extends State<_CommentModeToggle>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _anim;
-  double _from = 0;
-  double _to = 0;
-  bool _disableAnimations = false;
-
-  double _targetOf(_CommentMode mode) => mode == _CommentMode.hot ? 1.0 : 0.0;
-
-  double get _current {
-    final base = _from + (_to - _from) * AppCurve.decelerate.transform(_anim.value);
-    return base.clamp(0.0, 1.0);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _anim = AnimationController(
-      vsync: this,
-      duration: AppMotion.smallState,
-      value: 1.0,
-    );
-    _from = _to = _targetOf(widget.mode);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (_disableAnimations) {
-      _anim.stop();
-      _anim.value = 1.0;
-      _from = _to = _targetOf(widget.mode);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _CommentModeToggle oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.mode == oldWidget.mode) return;
-    final target = _targetOf(widget.mode);
-    if (_disableAnimations) {
-      _anim.stop();
-      _anim.value = 1.0;
-      _from = _to = target;
-      return;
-    }
-    final current = _current;
-    _from = current;
-    _to = target;
-    _anim.forward(from: 0.0);
-  }
-
-  @override
-  void dispose() {
-    _anim.dispose();
-    super.dispose();
-  }
-
-  Widget _pill(BuildContext context, ColorScheme scheme, String label,
-      _CommentMode mode, String keyName, double highlight) {
-    final style = TextStyle.lerp(
-      TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w500,
-        color: scheme.onSurfaceVariant,
-      ),
-      TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w700,
-        color: scheme.onSurface,
-      ),
-      highlight.clamp(0.0, 1.0),
-    )!;
-    return Expanded(
-      child: InkWell(
-        key: ValueKey(keyName),
-        borderRadius: BorderRadius.circular(999),
-        // 白色滑块与文字高亮由同一进度驱动，禁用默认按压/splash 覆盖。
-        overlayColor: selfDrawnSelectionOverlayWithFocus(
-          scheme.primary.withValues(alpha: 0.14),
-        ),
-        splashFactory: NoSplash.splashFactory,
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        hoverColor: Colors.transparent,
-        focusColor: scheme.primary.withValues(alpha: 0.14),
-        onTap: () => widget.onSelected(mode),
-        child: SizedBox(
-          height: 34,
-          child: Center(child: Text(label, style: style)),
-        ),
-      ),
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final slot = constraints.maxWidth / 2;
-        return SizedBox(
-          height: 34,
-          child: AnimatedBuilder(
-            animation: _anim,
-            builder: (context, _) {
-              final t = _disableAnimations ? _to : _current;
-              final bgColor =
-                  Color.lerp(Colors.transparent, scheme.surface, t)!;
-              return Stack(
-                children: [
-                  Positioned(
-                    left: slot * t,
-                    top: 0,
-                    bottom: 0,
-                    width: slot,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: bgColor,
-                        borderRadius: BorderRadius.circular(999),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.08 * t),
-                            blurRadius: 6,
-                            offset: const Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      _pill(context, scheme, '最新', _CommentMode.latest,
-                          'comments-mode-latest', 1 - t),
-                      _pill(context, scheme, '热门', _CommentMode.hot,
-                          'comments-mode-hot', t),
-                    ],
-                  ),
-                ],
-              );
-            },
+    final baseStyle = DefaultTextStyle.of(context).style;
+    return SegmentedButtonTheme(
+      data: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? scheme.surface
+                : Colors.transparent,
           ),
-        );
-      },
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? scheme.onSurface
+                : scheme.onSurfaceVariant,
+          ),
+          textStyle: WidgetStateProperty.resolveWith(
+            (states) => baseStyle.copyWith(
+              fontSize: 13,
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w700
+                  : FontWeight.w500,
+              color: states.contains(WidgetState.selected)
+                  ? scheme.onSurface
+                  : scheme.onSurfaceVariant,
+            ),
+          ),
+          elevation: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected) ? 1 : 0,
+          ),
+          shadowColor: WidgetStatePropertyAll(scheme.shadow),
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+          overlayColor: WidgetStatePropertyAll(
+            scheme.primary.withValues(alpha: 0.08),
+          ),
+        ),
+      ),
+      child: SegmentedButton<_CommentMode>(
+        key: const ValueKey('comments-mode-toggle'),
+        segments: [
+          ButtonSegment<_CommentMode>(
+            value: _CommentMode.latest,
+            label: KeyedSubtree(
+              key: const ValueKey('comments-mode-latest'),
+              child: const Text('最新'),
+            ),
+          ),
+          ButtonSegment<_CommentMode>(
+            value: _CommentMode.hot,
+            label: KeyedSubtree(
+              key: const ValueKey('comments-mode-hot'),
+              child: const Text('热门'),
+            ),
+          ),
+        ],
+        selected: {mode},
+        onSelectionChanged: (selection) {
+          if (selection.isEmpty) return;
+          final next = selection.first;
+          if (next == mode) return;
+          TouchFeedback.fire(TouchHaptic.selection);
+          onSelected(next);
+        },
+        showSelectedIcon: false,
+        expandedInsets: EdgeInsets.zero,
+        emptySelectionAllowed: false,
+      ),
     );
   }
 }

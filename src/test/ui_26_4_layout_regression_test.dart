@@ -240,7 +240,8 @@ void main() {
 
     for (final size in const [Size(873, 393), Size(740, 360)]) {
       final phoneLandscape = at(size, TargetPlatform.android);
-      expect(phoneLandscape.mode, AppLayoutMode.rail, reason: '$size 手机横屏走 rail');
+      expect(phoneLandscape.mode, AppLayoutMode.rail,
+          reason: '$size 手机横屏走 rail');
       expect(phoneLandscape.isSidebar, isFalse, reason: '$size 不得出现桌面 sidebar');
       expect(phoneLandscape.desktopDensity, isFalse, reason: '$size 保持移动密度');
     }
@@ -363,7 +364,12 @@ void main() {
       } else {
         expect(sidebar, findsOneWidget);
         expect(rail, findsNothing);
-        expect(find.byType(NavigationRail), findsNothing);
+        // 桌面侧栏由官方 NavigationRail extended 承载，不再自绘 _SideNavItem。
+        expect(find.byType(NavigationRail), findsOneWidget);
+        expect(
+          tester.widget<NavigationRail>(find.byType(NavigationRail)).extended,
+          isTrue,
+        );
 
         final authSide = find.byKey(const ValueKey('side-nav-plugin:auth'));
         await tester.ensureVisible(authSide);
@@ -421,7 +427,8 @@ void main() {
       expect(find.byKey(const ValueKey('home-sidebar')), findsOneWidget);
       expect(find.byKey(const ValueKey('mini-player-shell')), findsOneWidget);
 
-      final sidebarRect = tester.getRect(find.byKey(const ValueKey('home-sidebar')));
+      final sidebarRect =
+          tester.getRect(find.byKey(const ValueKey('home-sidebar')));
       final homeMiniRect =
           tester.getRect(find.byKey(const ValueKey('mini-player-shell')));
       final expectedMax = math.min(

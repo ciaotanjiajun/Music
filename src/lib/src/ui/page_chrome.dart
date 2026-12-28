@@ -15,63 +15,13 @@
 /// 新增页面直接复用这些组件，别再自己拼一套 TextStyle 和按钮。
 library;
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'adaptive.dart';
-import 'theme.dart' show AppCurve, AppMotion;
 import 'touch_feedback.dart';
 
 /// 页面左右统一内边距。
 const double kPageGutter = 16;
-
-/// 一级 / 二级页签切换时长与曲线：与登录方式分段滑块保持同一动效口径。
-const Duration kPageTabSwitchDuration = AppMotion.tab;
-
-/// 把连续页位置（如 `PageController.page`）适配成 [Animation<double>]，
-/// 供 [PageTabs]/[PageSubTabs] 的滑块与文字高亮逐帧跟手。
-class PageIndexAnimation extends ChangeNotifier implements Animation<double> {
-  PageIndexAnimation([double initial = 0]) : _value = initial;
-
-  double _value;
-
-  @override
-  double get value => _value;
-
-  @override
-  AnimationStatus get status => AnimationStatus.completed;
-
-  @override
-  bool get isAnimating => false;
-
-  @override
-  bool get isCompleted => true;
-
-  @override
-  bool get isDismissed => false;
-
-  @override
-  bool get isForwardOrCompleted => true;
-
-  @override
-  void addStatusListener(AnimationStatusListener listener) {}
-
-  @override
-  void removeStatusListener(AnimationStatusListener listener) {}
-
-  @override
-  Animation<U> drive<U>(Animatable<U> child) => child.animate(this);
-
-  @override
-  String toStringDetails() => 'PageIndexAnimation(${_value.toStringAsFixed(3)})';
-
-  void setValue(double next) {
-    if (next.isNaN || next.isInfinite) return;
-    if ((next - _value).abs() < 0.0005) return;
-    _value = next;
-    notifyListeners();
-  }
-}
 
 /// 插件页内部的二级横滑页签与该页一级横滑手势之间的桥。
 ///
@@ -303,10 +253,10 @@ class PagePrimaryAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final density = AppDensity.of(context);
-    final compact = !density.isDesktop && MediaQuery.sizeOf(context).width < 520;
-    final actionHeight = density.isDesktop
-        ? density.buttonHeight
-        : (compact ? 46.0 : 48.0);
+    final compact =
+        !density.isDesktop && MediaQuery.sizeOf(context).width < 520;
+    final actionHeight =
+        density.isDesktop ? density.buttonHeight : (compact ? 46.0 : 48.0);
     return FilledButton.icon(
       onPressed: onPressed,
       style: FilledButton.styleFrom(
@@ -317,7 +267,8 @@ class PagePrimaryAction extends StatelessWidget {
         minimumSize: Size(0, actionHeight),
         padding: EdgeInsets.symmetric(horizontal: density.isDesktop ? 14 : 18),
         textStyle: TextStyle(
-            fontSize: density.isDesktop ? 13.5 : 14, fontWeight: FontWeight.w700),
+            fontSize: density.isDesktop ? 13.5 : 14,
+            fontWeight: FontWeight.w700),
         shape: const StadiumBorder(),
       ),
       icon: Icon(icon, size: density.isDesktop ? 20 : 22),
@@ -386,1237 +337,267 @@ class _KeepAlivePageState extends State<KeepAlivePage>
   }
 }
 
-/// 页面级分段导航（本地曲库的六个页签、插件页的发现/歌单/播客/搜索）。
+/// 页面级滚动页签：官方 [TabBar] + [TabController]。
 ///
-/// 2026-12-19：去掉 SegmentedButton 的外框与竖分割线，改成无边框胶囊页签，
-/// 选中只铺一层柔和底色，避免把页面「切开」。窄屏横向滚动，不做省略号。
-class PageTabs extends StatelessWidget {
+/// 横向滚动、指示块动画、快速连点与无障碍语义全部交给 Flutter SDK；
+/// 外观只通过 TabBarTheme / TabBar 官方参数还原成柔和胶囊样式。
+class PageTabs extends StatefulWidget {
   const PageTabs({
     super.key,
     required this.labels,
     required this.selected,
     required this.onSelected,
     this.compact = false,
-    this.animation,
+    this.controller,
   });
 
   final List<String> labels;
   final int selected;
   final ValueChanged<int> onSelected;
 
-  /// 可选的外部连续位置动画（如 `TabController.animation` 或
-  /// `PageController.page` 适配器），值域为 `0..labels.length-1`。
-  /// 传入后滑块与文字高亮都由同一进度驱动，横滑时连续跟手。
-  final Animation<double>? animation;
-
-  /// 紧凑样式：六项以上的移动端页签（如本地曲库）用更小的左右留白一字排开，
-  /// 避免最后一项被屏幕右缘切成半个字。仍可横向滚动兜底窄屏。
+  /// 紧凑样式：六项以上的移动端页签用更小的左右留白一字排开。
   final bool compact;
 
+  /// 可选外部 [TabController]（如插件页同时驱动 TabBarView 时传入）。
+  final TabController? controller;
+
   @override
-  Widget build(BuildContext context) => _SlidingSoftTabs(
-        labels: labels,
-        selected: selected,
-        onSelected: onSelected,
-        compact: compact,
-        animation: animation,
-        gap: 4,
-        indicatorKey: const ValueKey('page-tabs-indicator'),
-      );
+  State<PageTabs> createState() => _PageTabsState();
 }
 
-/// 页面内二级分段（歌单页的收藏歌手/收藏专辑、播客页的播客/听书）与设置页
-/// 小切换共用。固定单行、固定顺序、固定左对齐，不横向滚动也不自动居中；
-/// 选中时只移动高亮指示块，标签位置和宽度不变。
+class _PageTabsState extends State<PageTabs>
+    with SingleTickerProviderStateMixin {
+  TabController? _ownController;
+
+  TabController get _controller => widget.controller ?? _ownController!;
+
+  int _clamped(int index) {
+    final max = widget.labels.length - 1;
+    if (max < 0) return 0;
+    return index.clamp(0, max);
+  }
+
+  void _ensureOwnController() {
+    if (widget.controller != null) {
+      _ownController?.dispose();
+      _ownController = null;
+      return;
+    }
+    final length = widget.labels.isEmpty ? 1 : widget.labels.length;
+    final current = _ownController;
+    if (current == null || current.length != length) {
+      current?.dispose();
+      _ownController = TabController(
+        length: length,
+        vsync: this,
+        initialIndex: _clamped(widget.selected),
+      );
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureOwnController();
+  }
+
+  @override
+  void didUpdateWidget(covariant PageTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final structureChanged = oldWidget.labels.length != widget.labels.length ||
+        !_sameLabels(oldWidget.labels, widget.labels);
+    final externalChanged = oldWidget.controller != widget.controller;
+    if (externalChanged || (widget.controller == null && structureChanged)) {
+      _ensureOwnController();
+      return;
+    }
+    if (widget.controller == null &&
+        oldWidget.selected != widget.selected &&
+        widget.labels.isNotEmpty) {
+      final target = _clamped(widget.selected);
+      if (_controller.index != target) _controller.animateTo(target);
+    }
+  }
+
+  static bool _sameLabels(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  void dispose() {
+    _ownController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = widget.labels;
+    if (labels.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final height = widget.compact ? 32.0 : 38.0;
+    final radius = BorderRadius.circular(widget.compact ? 14 : 18);
+    final baseStyle = DefaultTextStyle.of(context).style;
+    final fontSize = widget.compact ? 12.5 : 13.5;
+    final selectedStyle = baseStyle.copyWith(
+      fontSize: fontSize,
+      fontWeight: FontWeight.w700,
+      color: scheme.onSecondaryContainer,
+    );
+    final idleStyle = baseStyle.copyWith(
+      fontSize: fontSize,
+      fontWeight: FontWeight.w500,
+      color: scheme.onSurfaceVariant,
+    );
+    final indicator = BoxDecoration(
+      color: scheme.secondaryContainer,
+      borderRadius: radius,
+    );
+    return SizedBox(
+      height: height,
+      child: TabBarTheme(
+        data: TabBarThemeData(
+          indicator: indicator,
+          indicatorSize: TabBarIndicatorSize.tab,
+          dividerColor: Colors.transparent,
+          labelColor: scheme.onSecondaryContainer,
+          unselectedLabelColor: scheme.onSurfaceVariant,
+          labelStyle: selectedStyle,
+          unselectedLabelStyle: idleStyle,
+          overlayColor: WidgetStatePropertyAll(
+            scheme.primary.withValues(alpha: 0.08),
+          ),
+        ),
+        child: TabBar(
+          controller: _controller,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelPadding:
+              EdgeInsets.symmetric(horizontal: widget.compact ? 12 : 15),
+          padding: EdgeInsets.zero,
+          indicator: indicator,
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicatorPadding: EdgeInsets.zero,
+          indicatorAnimation: TabIndicatorAnimation.linear,
+          dividerColor: Colors.transparent,
+          dividerHeight: 0,
+          labelColor: scheme.onSecondaryContainer,
+          unselectedLabelColor: scheme.onSurfaceVariant,
+          labelStyle: selectedStyle,
+          unselectedLabelStyle: idleStyle,
+          overlayColor: WidgetStatePropertyAll(
+            scheme.primary.withValues(alpha: 0.08),
+          ),
+          splashBorderRadius: radius,
+          onTap: (i) {
+            TouchFeedback.fire(TouchHaptic.selection);
+            widget.onSelected(i);
+          },
+          tabs: [
+            for (final label in labels) Tab(height: height, text: label),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 页面内固定二级切换与设置小切换：官方 [SegmentedButton]。
+///
+/// 选中块滑动、按压反馈和禁用动画行为均由 Material 3 组件负责；
+/// 等宽分段通过 `expandedInsets: EdgeInsets.zero` 与 SegmentedButtonTheme 还原。
 class PageSubTabs extends StatelessWidget {
   const PageSubTabs({
     super.key,
     required this.labels,
     required this.selected,
     required this.onSelected,
-    this.animation,
   });
 
   final List<String> labels;
   final int selected;
   final ValueChanged<int> onSelected;
-
-  /// 可选的外部连续位置动画（如 `TabController.animation`）。
-  final Animation<double>? animation;
-
-  @override
-  Widget build(BuildContext context) => _FixedSoftTabs(
-        labels: labels,
-        selected: selected,
-        onSelected: onSelected,
-        animation: animation,
-        indicatorKey: const ValueKey('page-sub-tabs-indicator'),
-      );
-}
-
-/// 无边框胶囊页签 + 独立定位指示滑块。
-///
-/// 选中态先在本地同步提交，再通知父级；即使父级要等接口加载完才重建，
-/// 文字高亮也会在点击当帧立即切换，滑块从当前位置以 240ms 平滑过渡到
-/// 目标页签。首次布局和标签数量变化直接定位，不播放位移动画。
-/// 横向滚动只把当前项直接定位到视口中间，不参与高亮和滑块定位。
-class _SlidingSoftTabs extends StatefulWidget {
-  const _SlidingSoftTabs({
-    required this.labels,
-    required this.selected,
-    required this.onSelected,
-    required this.compact,
-    required this.gap,
-    required this.indicatorKey,
-    this.animation,
-  });
-
-  final List<String> labels;
-  final int selected;
-  final ValueChanged<int> onSelected;
-  final bool compact;
-  final double gap;
-  final Key indicatorKey;
-  final Animation<double>? animation;
-
-  @override
-  State<_SlidingSoftTabs> createState() => _SlidingSoftTabsState();
-}
-
-class _SlidingSoftTabsState extends State<_SlidingSoftTabs>
-    with SingleTickerProviderStateMixin {
-  final ScrollController _scroll = ScrollController();
-  final GlobalKey _viewportKey = GlobalKey();
-  final GlobalKey _stackKey = GlobalKey();
-  List<GlobalKey> _keys = const [];
-  List<GlobalKey> _tabKeys = const [];
-  late final AnimationController _anim;
-  int _visualIndex = 0;
-  Rect? _fromRect;
-  Rect? _toRect;
-  List<double> _fromWeights = const [];
-  List<double> _toWeights = const [];
-  List<Rect?> _cachedRects = const [];
-  bool _disableAnimations = false;
-
-  int _clamp(int i) {
-    final max = widget.labels.length - 1;
-    if (max < 0) return 0;
-    return i.clamp(0, max);
-  }
-
-  double get _eased => AppCurve.decelerate.transform(_anim.value);
-
-  List<double> _targetWeights(int index) => List<double>.generate(
-      widget.labels.length, (i) => i == index ? 1.0 : 0.0);
-
-  double _internalWeightAt(int i) {
-    if (i < 0) return 0.0;
-    if (i >= _fromWeights.length || i >= _toWeights.length) {
-      return i == _visualIndex ? 1.0 : 0.0;
-    }
-    final t = _eased;
-    return _fromWeights[i] + (_toWeights[i] - _fromWeights[i]) * t;
-  }
-
-  double _externalPosition() {
-    final max = (widget.labels.length - 1).toDouble();
-    if (max <= 0) return 0;
-    final raw = widget.animation?.value ?? widget.selected.toDouble();
-    if (raw.isNaN || raw.isInfinite) return _clamp(widget.selected).toDouble();
-    return raw.clamp(0.0, max).toDouble();
-  }
-
-  /// 滑块与文字高亮共用同一个进度值；外部动画（TabController / PageController）
-  /// 直接按连续位置取值，内部模式按单控制器插值。
-  double _weightAt(int i) {
-    if (_disableAnimations) return _clamp(widget.selected) == i ? 1.0 : 0.0;
-    if (widget.animation != null) {
-      final p = _externalPosition();
-      return (1.0 - (p - i).abs()).clamp(0.0, 1.0);
-    }
-    return _internalWeightAt(i);
-  }
-
-  Rect? _rectAtPosition(double p) {
-    final rects = _cachedRects;
-    if (rects.isEmpty || rects.length != widget.labels.length) return null;
-    if (rects.any((r) => r == null)) return null;
-    if (p <= 0) return rects.first;
-    final maxIndex = rects.length - 1;
-    if (p >= maxIndex) return rects.last;
-    final i = p.floor().clamp(0, maxIndex - 1);
-    final t = p - i;
-    return Rect.lerp(rects[i], rects[i + 1], t);
-  }
-
-  Rect? get _internalIndicatorRect {
-    final from = _fromRect;
-    final to = _toRect;
-    if (from == null) return to;
-    if (to == null) return from;
-    return Rect.lerp(from, to, _eased);
-  }
-
-  Rect? get _indicatorRect {
-    if (_disableAnimations) {
-      return _measureTab(_clamp(widget.selected)) ??
-          _rectAtPosition(_clamp(widget.selected).toDouble());
-    }
-    if (widget.animation != null) return _rectAtPosition(_externalPosition());
-    return _internalIndicatorRect;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _anim = AnimationController(
-      vsync: this,
-      duration: AppMotion.tab,
-      value: 1.0,
-    );
-    _visualIndex = _clamp(widget.selected);
-    _syncKeys();
-    _fromWeights = _toWeights = _targetWeights(_visualIndex);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _syncIndicator(snap: true);
-      _reveal(animate: false);
-    });
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final disable = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (disable != _disableAnimations) {
-      _disableAnimations = disable;
-      if (disable) {
-        _anim.stop();
-        _anim.value = 1.0;
-        _fromRect = null;
-        _toRect = null;
-        _fromWeights = _toWeights = _targetWeights(_clamp(widget.selected));
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _syncIndicator(snap: true);
-        });
-      }
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _SlidingSoftTabs oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final structureChanged = oldWidget.labels.length != widget.labels.length ||
-        !listEquals(oldWidget.labels, widget.labels);
-    _syncKeys();
-    if (structureChanged) {
-      _snapToSelection();
-      return;
-    }
-    if (!identical(widget.animation, oldWidget.animation)) {
-      _visualIndex = _clamp(widget.selected);
-      _anim.stop();
-      _anim.value = 1.0;
-      _fromRect = null;
-      _toRect = null;
-      _fromWeights = _toWeights = _targetWeights(_visualIndex);
-      _cachedRects = const [];
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncIndicator(snap: true);
-      });
-      _reveal(animate: false);
-      return;
-    }
-    // 只有父级明确改变了 selected 才同步外部选择。父级为了显示 loading
-    // 重建但 selected 还没更新时，不能把已经点亮的页签和滑块拽回旧位置。
-    if (widget.selected != oldWidget.selected) {
-      final target = _clamp(widget.selected);
-      if (widget.animation != null) {
-        _visualIndex = target;
-        _reveal(animate: true);
-      } else if (target != _visualIndex) {
-        _startTransition(target);
-        _reveal(animate: true);
-      }
-    }
-  }
-
-  void _syncKeys() {
-    if (_keys.length == widget.labels.length) return;
-    _keys = List.generate(widget.labels.length, (_) => GlobalKey());
-    _tabKeys = List.generate(widget.labels.length, (_) => GlobalKey());
-  }
-
-  Rect? _measureTab(int i) {
-    if (i < 0 || i >= _tabKeys.length) return null;
-    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
-    final tabBox = _tabKeys[i].currentContext?.findRenderObject() as RenderBox?;
-    if (stackBox == null || tabBox == null || !tabBox.hasSize) return null;
-    final offset = tabBox.localToGlobal(Offset.zero, ancestor: stackBox);
-    return offset & tabBox.size;
-  }
-
-  List<Rect?> _measureAllTabs() => [
-        for (var i = 0; i < widget.labels.length; i++) _measureTab(i),
-      ];
-
-  bool _rectsDiffer(List<Rect?> a, List<Rect?> b) {
-    if (a.length != b.length) return true;
-    for (var i = 0; i < a.length; i++) {
-      final x = a[i];
-      final y = b[i];
-      if (x == null || y == null) {
-        if (x != y) return true;
-      } else if ((x.left - y.left).abs() > 0.01 ||
-          (x.top - y.top).abs() > 0.01 ||
-          (x.width - y.width).abs() > 0.01 ||
-          (x.height - y.height).abs() > 0.01) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  void _snapToSelection() {
-    _visualIndex = _clamp(widget.selected);
-    _anim.stop();
-    _anim.value = 1.0;
-    _fromRect = null;
-    _toRect = null;
-    _fromWeights = _toWeights = _targetWeights(_visualIndex);
-    _cachedRects = const [];
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _syncIndicator(snap: true);
-      _reveal(animate: false);
-    });
-  }
-
-  void _startTransition(int target) {
-    if (target < 0 || target >= widget.labels.length) return;
-    final targetRect = _measureTab(target);
-    if (_disableAnimations || targetRect == null) {
-      _snapToSelection();
-      return;
-    }
-    final currentRect = _internalIndicatorRect ?? targetRect;
-    final fromWeights = [
-      for (var i = 0; i < widget.labels.length; i++) _internalWeightAt(i),
-    ];
-    setState(() {
-      _visualIndex = target;
-      _fromRect = currentRect;
-      _toRect = targetRect;
-      _fromWeights = fromWeights;
-      _toWeights = _targetWeights(target);
-    });
-    _anim.forward(from: 0.0);
-  }
-
-  /// 校准指示块矩形。[snap] 为真时直接落位，首次布局/标签结构变化不播动画。
-  void _syncIndicator({bool snap = false}) {
-    if (widget.animation != null || _disableAnimations) {
-      final rects = _measureAllTabs();
-      if (!_rectsDiffer(_cachedRects, rects)) return;
-      setState(() => _cachedRects = rects);
-      return;
-    }
-    final rect = _measureTab(_visualIndex);
-    if (rect == null) return;
-    if (snap) {
-      _anim.stop();
-      _anim.value = 1.0;
-      final weights = _targetWeights(_visualIndex);
-      final same = _fromRect == rect &&
-          _toRect == rect &&
-          listEquals(_fromWeights, weights) &&
-          listEquals(_toWeights, weights);
-      if (!same) {
-        setState(() {
-          _fromRect = rect;
-          _toRect = rect;
-          _fromWeights = weights;
-          _toWeights = weights;
-        });
-      }
-      return;
-    }
-    if (_anim.isAnimating) {
-      if (_toRect != rect) setState(() => _toRect = rect);
-      return;
-    }
-    final weights = _targetWeights(_visualIndex);
-    if (_fromRect != rect ||
-        _toRect != rect ||
-        !listEquals(_fromWeights, weights) ||
-        !listEquals(_toWeights, weights)) {
-      setState(() {
-        _fromRect = rect;
-        _toRect = rect;
-        _fromWeights = weights;
-        _toWeights = weights;
-      });
-    }
-  }
-
-  void _handleTap(int i) {
-    if (i < 0 || i >= widget.labels.length) return;
-    if (widget.animation != null) {
-      _visualIndex = i;
-      widget.onSelected(i);
-      _reveal(animate: true, target: i);
-      return;
-    }
-    if (i != _visualIndex) {
-      _startTransition(i);
-    } else if (_internalIndicatorRect == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncIndicator(snap: true);
-      });
-    }
-    // 先同步启动本地滑块与文字过渡，再通知父级切换页面/Tab；
-    // 数据加载只影响内容区，不阻塞或不同步动画。
-    widget.onSelected(i);
-    _reveal(animate: true, target: i);
-  }
-
-  /// 只滚动页签条自己的 ScrollController，把选中项平滑滚入视口中间。
-  /// 首次布局直接定位；后续使用与滑块一致的 240ms decelerate 动画，不再整行瞬移。
-  /// 不能使用 Scrollable.ensureVisible，避免带动外层首页 PageView。
-  void _reveal({bool animate = true, int? target}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.labels.isEmpty || !_scroll.hasClients) return;
-      final index = (target ?? _visualIndex).clamp(0, _keys.length - 1);
-      final tabBox =
-          _keys[index].currentContext?.findRenderObject() as RenderBox?;
-      final viewportBox =
-          _viewportKey.currentContext?.findRenderObject() as RenderBox?;
-      if (tabBox == null || viewportBox == null) return;
-      final viewportLeft = viewportBox.localToGlobal(Offset.zero).dx;
-      final tabLeft = tabBox.localToGlobal(Offset.zero).dx;
-      final position = _scroll.position;
-      final destination = (_scroll.offset +
-              (tabLeft - viewportLeft) +
-              tabBox.size.width / 2 -
-              viewportBox.size.width / 2)
-          .clamp(0.0, position.maxScrollExtent)
-          .toDouble();
-      if ((destination - position.pixels).abs() < 0.5) return;
-      if (!animate || _disableAnimations) {
-        _scroll.jumpTo(destination);
-      } else {
-        _scroll.animateTo(
-          destination,
-          duration: AppMotion.tab,
-          curve: AppCurve.decelerate,
-        );
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _anim.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    final labels = widget.labels;
     if (labels.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
-    final radius = BorderRadius.circular(widget.compact ? 14 : 18);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _syncIndicator();
-    });
-    return SingleChildScrollView(
-      key: _viewportKey,
-      controller: _scroll,
-      scrollDirection: Axis.horizontal,
-      child: AnimatedBuilder(
-        animation: Listenable.merge([
-          _anim,
-          if (widget.animation != null) widget.animation!,
-        ]),
-        builder: (context, _) {
-          final indicator = _indicatorRect;
-          return Stack(
-            key: _stackKey,
-            children: [
-              if (indicator != null)
-                Positioned(
-                  left: indicator.left,
-                  top: indicator.top,
-                  width: indicator.width,
-                  height: indicator.height,
-                  child: IgnorePointer(
-                    key: widget.indicatorKey,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: scheme.secondaryContainer,
-                        borderRadius: radius,
-                      ),
+    final index = selected.clamp(0, labels.length - 1);
+    final radius = BorderRadius.circular(14);
+    final baseStyle = DefaultTextStyle.of(context).style;
+    return SegmentedButtonTheme(
+      data: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? scheme.secondaryContainer
+                : Colors.transparent,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant,
+          ),
+          textStyle: WidgetStateProperty.resolveWith(
+            (states) => baseStyle.copyWith(
+              fontSize: 12.5,
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w700
+                  : FontWeight.w500,
+              color: states.contains(WidgetState.selected)
+                  ? scheme.onSecondaryContainer
+                  : scheme.onSurfaceVariant,
+            ),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: radius),
+          ),
+          minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 8),
+          ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: const VisualDensity(horizontal: -2, vertical: -2),
+          overlayColor: WidgetStatePropertyAll(
+            scheme.primary.withValues(alpha: 0.08),
+          ),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) => SegmentedButton<int>(
+          segments: [
+            for (var i = 0; i < labels.length; i++)
+              ButtonSegment<int>(
+                value: i,
+                label: KeyedSubtree(
+                  key: ValueKey('page-sub-tab-$i'),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      labels[i],
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
                     ),
                   ),
                 ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < labels.length; i++)
-                    Padding(
-                      key: _keys[i],
-                      padding: EdgeInsets.only(
-                          right: i == labels.length - 1 ? 0 : widget.gap),
-                      child: _SoftTab(
-                        key: _tabKeys[i],
-                        label: labels[i],
-                        highlight: _weightAt(i),
-                        compact: widget.compact,
-                        onTap: () => _handleTap(i),
-                        foreground: scheme.onSecondaryContainer,
-                        idleForeground: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                ],
               ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _FixedSoftTabs extends StatefulWidget {
-  const _FixedSoftTabs({
-    required this.labels,
-    required this.selected,
-    required this.onSelected,
-    required this.indicatorKey,
-    this.animation,
-  });
-
-  final List<String> labels;
-  final int selected;
-  final ValueChanged<int> onSelected;
-  final Key indicatorKey;
-  final Animation<double>? animation;
-
-  @override
-  State<_FixedSoftTabs> createState() => _FixedSoftTabsState();
-}
-
-class _FixedSoftTabsState extends State<_FixedSoftTabs>
-    with SingleTickerProviderStateMixin {
-  final GlobalKey _stackKey = GlobalKey();
-  List<GlobalKey> _tabKeys = const [];
-  late final AnimationController _anim;
-  int _visualIndex = 0;
-  Rect? _fromRect;
-  Rect? _toRect;
-  List<double> _fromWeights = const [];
-  List<double> _toWeights = const [];
-  List<Rect?> _cachedRects = const [];
-  bool _disableAnimations = false;
-
-  int _clamp(int i) {
-    final max = widget.labels.length - 1;
-    if (max < 0) return 0;
-    return i.clamp(0, max);
-  }
-
-  double get _eased => AppCurve.decelerate.transform(_anim.value);
-
-  List<double> _targetWeights(int index) => List<double>.generate(
-      widget.labels.length, (i) => i == index ? 1.0 : 0.0);
-
-  double _externalPosition() {
-    final max = (widget.labels.length - 1).toDouble();
-    if (max <= 0) return 0;
-    final raw = widget.animation?.value ?? widget.selected.toDouble();
-    if (raw.isNaN || raw.isInfinite) return _clamp(widget.selected).toDouble();
-    return raw.clamp(0.0, max).toDouble();
-  }
-
-  double _weightAt(int i) {
-    if (i < 0) return 0.0;
-    if (_disableAnimations) return _clamp(widget.selected) == i ? 1.0 : 0.0;
-    if (widget.animation != null) {
-      final p = _externalPosition();
-      return (1.0 - (p - i).abs()).clamp(0.0, 1.0);
-    }
-    if (i >= _fromWeights.length || i >= _toWeights.length) {
-      return i == _visualIndex ? 1.0 : 0.0;
-    }
-    final t = _eased;
-    return _fromWeights[i] + (_toWeights[i] - _fromWeights[i]) * t;
-  }
-
-  Rect? _rectAtPosition(double p) {
-    final rects = _cachedRects;
-    if (rects.isEmpty || rects.length != widget.labels.length) return null;
-    if (rects.any((r) => r == null)) return null;
-    if (p <= 0) return rects.first;
-    final maxIndex = rects.length - 1;
-    if (p >= maxIndex) return rects.last;
-    final i = p.floor().clamp(0, maxIndex - 1);
-    final t = p - i;
-    return Rect.lerp(rects[i], rects[i + 1], t);
-  }
-
-  /// 滑块当前位置与文字高亮共用同一个动画进度：始终从当前插值状态出发，
-  /// 避免连续点击时回跳，也避免文字先于滑块完成切换。
-  Rect? get _indicatorRect {
-    if (_disableAnimations) {
-      return _measureTab(_clamp(widget.selected)) ??
-          _rectAtPosition(_clamp(widget.selected).toDouble());
-    }
-    if (widget.animation != null) return _rectAtPosition(_externalPosition());
-    final from = _fromRect;
-    final to = _toRect;
-    if (from == null) return to;
-    if (to == null) return from;
-    return Rect.lerp(from, to, _eased);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _anim = AnimationController(
-      vsync: this,
-      duration: AppMotion.tab,
-      value: 1.0,
-    );
-    _visualIndex = _clamp(widget.selected);
-    _syncKeys();
-    _fromWeights = _toWeights = _targetWeights(_visualIndex);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _syncIndicator(snap: true);
-    });
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final disable = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (disable != _disableAnimations) {
-      _disableAnimations = disable;
-      if (disable) {
-        _anim.stop();
-        _anim.value = 1.0;
-        _fromRect = null;
-        _toRect = null;
-        _fromWeights = _toWeights = _targetWeights(_clamp(widget.selected));
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _syncIndicator(snap: true);
-        });
-      }
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _FixedSoftTabs oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final structureChanged = oldWidget.labels.length != widget.labels.length ||
-        !listEquals(oldWidget.labels, widget.labels);
-    _syncKeys();
-    if (structureChanged) {
-      _visualIndex = _clamp(widget.selected);
-      _anim.stop();
-      _anim.value = 1.0;
-      _fromRect = null;
-      _toRect = null;
-      _fromWeights = _toWeights = _targetWeights(_visualIndex);
-      _cachedRects = const [];
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _syncIndicator(snap: true);
-      });
-      return;
-    }
-    if (!identical(widget.animation, oldWidget.animation)) {
-      _visualIndex = _clamp(widget.selected);
-      _anim.stop();
-      _anim.value = 1.0;
-      _fromRect = null;
-      _toRect = null;
-      _fromWeights = _toWeights = _targetWeights(_visualIndex);
-      _cachedRects = const [];
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncIndicator(snap: true);
-      });
-      return;
-    }
-    // 父级为了显示 loading 重建但 selected 还没更新时，保留本地已提交的
-    // 选择与滑块/文字动画，避免把正在进行的过渡拽回旧位置。
-    if (widget.selected != oldWidget.selected) {
-      final target = _clamp(widget.selected);
-      if (widget.animation != null) {
-        _visualIndex = target;
-      } else if (target != _visualIndex) {
-        _startTransition(target, notify: false);
-      }
-    }
-  }
-
-  void _syncKeys() {
-    if (_tabKeys.length == widget.labels.length) return;
-    _tabKeys = List.generate(widget.labels.length, (_) => GlobalKey());
-  }
-
-  Rect? _measureTab(int i) {
-    if (i < 0 || i >= _tabKeys.length) return null;
-    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
-    final tabBox = _tabKeys[i].currentContext?.findRenderObject() as RenderBox?;
-    if (stackBox == null || tabBox == null || !tabBox.hasSize) return null;
-    final offset = tabBox.localToGlobal(Offset.zero, ancestor: stackBox);
-    return offset & tabBox.size;
-  }
-
-  List<Rect?> _measureAllTabs() => [
-        for (var i = 0; i < widget.labels.length; i++) _measureTab(i),
-      ];
-
-  bool _rectsDiffer(List<Rect?> a, List<Rect?> b) {
-    if (a.length != b.length) return true;
-    for (var i = 0; i < a.length; i++) {
-      final x = a[i];
-      final y = b[i];
-      if (x == null || y == null) {
-        if (x != y) return true;
-      } else if ((x.left - y.left).abs() > 0.01 ||
-          (x.top - y.top).abs() > 0.01 ||
-          (x.width - y.width).abs() > 0.01 ||
-          (x.height - y.height).abs() > 0.01) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /// 从当前滑块位置与文字高亮权重出发，平滑转向 [target]。
-  /// 点击、外部 selected 变化与快速连点都复用同一入口。
-  void _startTransition(int target, {bool notify = true}) {
-    if (target < 0 || target >= widget.labels.length) return;
-    if (_disableAnimations) {
-      _visualIndex = target;
-      _anim.stop();
-      _anim.value = 1.0;
-      _fromRect = null;
-      _toRect = null;
-      _fromWeights = _toWeights = _targetWeights(target);
-      if (notify) setState(() {});
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncIndicator(snap: true);
-      });
-      return;
-    }
-    final targetRect = _measureTab(target);
-    final currentRect = _indicatorRect;
-    final fromWeights = [
-      for (var i = 0; i < widget.labels.length; i++) _weightAt(i),
-    ];
-    void apply() {
-      _visualIndex = target;
-      _fromRect = currentRect;
-      _toRect = targetRect;
-      _fromWeights = fromWeights;
-      _toWeights = _targetWeights(target);
-    }
-
-    if (notify) {
-      setState(apply);
-    } else {
-      apply();
-    }
-    if (currentRect != null && targetRect != null) {
-      _anim.forward(from: 0.0);
-    } else {
-      // 极少数布局尚未完成的场景：下一帧直接落位到目标。
-      _anim.stop();
-      _anim.value = 1.0;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncIndicator(snap: true);
-      });
-    }
-  }
-
-  /// 校准指示块目标矩形。[snap] 为真时直接落位，不播放过渡动画；
-  /// 首次布局与标签结构变化走 snap，普通布局变化只在空闲时校准。
-  void _syncIndicator({bool snap = false}) {
-    if (widget.animation != null || _disableAnimations) {
-      final rects = _measureAllTabs();
-      if (!_rectsDiffer(_cachedRects, rects)) return;
-      setState(() => _cachedRects = rects);
-      return;
-    }
-    final rect = _measureTab(_visualIndex);
-    if (rect == null) return;
-    final targetWeights = _targetWeights(_visualIndex);
-    if (snap) {
-      _anim.stop();
-      _anim.value = 1.0;
-      final same = _fromRect == rect &&
-          _toRect == rect &&
-          listEquals(_fromWeights, targetWeights) &&
-          listEquals(_toWeights, targetWeights);
-      if (same) return;
-      setState(() {
-        _fromRect = rect;
-        _toRect = rect;
-        _fromWeights = targetWeights;
-        _toWeights = targetWeights;
-      });
-      return;
-    }
-    if (_anim.isAnimating) {
-      if (_toRect != rect) {
-        setState(() {
-          _toRect = rect;
-        });
-      }
-      return;
-    }
-    final weights = _targetWeights(_visualIndex);
-    if (_fromRect != rect ||
-        _toRect != rect ||
-        !listEquals(_fromWeights, weights) ||
-        !listEquals(_toWeights, weights)) {
-      setState(() {
-        _fromRect = rect;
-        _toRect = rect;
-        _fromWeights = weights;
-        _toWeights = weights;
-      });
-    }
-  }
-
-  void _handleTap(int i) {
-    if (i < 0 || i >= widget.labels.length) return;
-    if (widget.animation != null) {
-      _visualIndex = i;
-      widget.onSelected(i);
-      return;
-    }
-    if (i != _visualIndex) {
-      _startTransition(i);
-    } else if (_indicatorRect == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncIndicator(snap: true);
-      });
-    }
-    // 先同步启动本地滑块与文字过渡，再通知父级切换页面/Tab；
-    // 数据加载只影响内容区，不阻塞或不同步动画。
-    widget.onSelected(i);
-  }
-
-  _SubTabsMetrics _resolveMetrics(
-      BuildContext context, List<String> labels, double maxWidth) {
-    final baseStyle = DefaultTextStyle.of(context).style;
-    final scaler = MediaQuery.textScalerOf(context);
-    double measure(String label, double fontSize) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: label,
-          style: baseStyle.copyWith(
-            fontSize: fontSize,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        maxLines: 1,
-        textDirection: TextDirection.ltr,
-        textScaler: scaler,
-      )..layout();
-      return painter.width;
-    }
-
-    const baseFont = 12.5;
-    const basePadding = 12.0;
-    const baseGap = 6.0;
-    final baseTextWidths = [
-      for (final label in labels) measure(label, baseFont)
-    ];
-    var naturalWidth = 0.0;
-    for (final width in baseTextWidths) {
-      naturalWidth += width + basePadding * 2;
-    }
-    naturalWidth += baseGap * (labels.length - 1);
-    if (!maxWidth.isFinite || naturalWidth <= maxWidth + 0.01) {
-      return _SubTabsMetrics(
-        fontSize: baseFont,
-        horizontalPadding: basePadding,
-        gap: baseGap,
-        fillWidth: false,
-        totalWidth: naturalWidth,
-        textWidths: baseTextWidths,
-      );
-    }
-
-    // 常见 360dp 下 4~5 个中文页签放不进自然宽度：整行等宽排布，并统一
-    // 缩小字号与水平内边距，保证每个标签完整显示、不裁字也不省略。
-    final gap = labels.length <= 1 ? 0.0 : 2.0;
-    final slotWidth = (maxWidth - gap * (labels.length - 1)) / labels.length;
-    const candidates = <double>[
-      12.5,
-      12.0,
-      11.5,
-      11.0,
-      10.5,
-      10.0,
-      9.5,
-      9.0,
-    ];
-    for (var c = 0; c < candidates.length; c++) {
-      final fontSize = candidates[c];
-      var maxText = 0.0;
-      for (final label in labels) {
-        final width = measure(label, fontSize);
-        if (width > maxText) maxText = width;
-      }
-      final minPadding = c == candidates.length - 1 ? 1.0 : 3.0;
-      if (maxText + minPadding * 2 <= slotWidth + 0.01) {
-        final padding =
-            ((slotWidth - maxText) / 2).clamp(minPadding, basePadding);
-        return _SubTabsMetrics(
-          fontSize: fontSize,
-          horizontalPadding: padding,
-          gap: gap,
-          fillWidth: true,
-          totalWidth: maxWidth,
-          textWidths: const [],
-        );
-      }
-    }
-    return _SubTabsMetrics(
-      fontSize: 9.0,
-      horizontalPadding: 1.0,
-      gap: gap,
-      fillWidth: true,
-      totalWidth: maxWidth,
-      textWidths: const [],
-    );
-  }
-
-  @override
-  void dispose() {
-    _anim.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final labels = widget.labels;
-    if (labels.isEmpty) return const SizedBox.shrink();
-    final scheme = Theme.of(context).colorScheme;
-    final radius = BorderRadius.circular(14);
-    // 宽度变化会改变等宽页签的槽位，布局完成后校准一次滑块矩形。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _syncIndicator();
-    });
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final metrics = _resolveMetrics(context, labels, constraints.maxWidth);
-        final progress = Listenable.merge([
-          _anim,
-          if (widget.animation != null) widget.animation!,
-        ]);
-        return SizedBox(
-          width: metrics.fillWidth ? constraints.maxWidth : metrics.totalWidth,
-          child: Stack(
-            key: _stackKey,
-            children: [
-              // 滑块与文字共用同一进度与曲线重建。
-              AnimatedBuilder(
-                animation: progress,
-                builder: (context, _) {
-                  final indicator = _indicatorRect;
-                  if (indicator == null) return const SizedBox.shrink();
-                  return Positioned(
-                    left: indicator.left,
-                    top: indicator.top,
-                    width: indicator.width,
-                    height: indicator.height,
-                    child: IgnorePointer(
-                      key: widget.indicatorKey,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: scheme.secondaryContainer,
-                          borderRadius: radius,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-              AnimatedBuilder(
-                animation: progress,
-                builder: (context, _) {
-                  final row = Row(
-                    mainAxisSize:
-                        metrics.fillWidth ? MainAxisSize.max : MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < labels.length; i++) ...[
-                        if (i > 0) SizedBox(width: metrics.gap),
-                        if (metrics.fillWidth)
-                          Expanded(
-                            child: KeyedSubtree(
-                              key: ValueKey('page-sub-tab-$i'),
-                              child: _FixedSoftTab(
-                                key: _tabKeys[i],
-                                label: labels[i],
-                                highlight: _weightAt(i),
-                                fontSize: metrics.fontSize,
-                                horizontalPadding: metrics.horizontalPadding,
-                                onTap: () => _handleTap(i),
-                                foreground: scheme.onSecondaryContainer,
-                                idleForeground: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          )
-                        else
-                          SizedBox(
-                            key: ValueKey('page-sub-tab-$i'),
-                            width: metrics.textWidths[i] +
-                                metrics.horizontalPadding * 2,
-                            child: _FixedSoftTab(
-                              key: _tabKeys[i],
-                              label: labels[i],
-                              highlight: _weightAt(i),
-                              fontSize: metrics.fontSize,
-                              horizontalPadding: metrics.horizontalPadding,
-                              onTap: () => _handleTap(i),
-                              foreground: scheme.onSecondaryContainer,
-                              idleForeground: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                      ],
-                    ],
-                  );
-                  return row;
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _SubTabsMetrics {
-  const _SubTabsMetrics({
-    required this.fontSize,
-    required this.horizontalPadding,
-    required this.gap,
-    required this.fillWidth,
-    required this.totalWidth,
-    required this.textWidths,
-  });
-
-  final double fontSize;
-  final double horizontalPadding;
-  final double gap;
-  final bool fillWidth;
-  final double totalWidth;
-  final List<double> textWidths;
-}
-
-class _FixedSoftTab extends StatefulWidget {
-  const _FixedSoftTab({
-    super.key,
-    required this.label,
-    required this.highlight,
-    required this.fontSize,
-    required this.horizontalPadding,
-    required this.onTap,
-    required this.foreground,
-    required this.idleForeground,
-  });
-
-  final String label;
-
-  /// 0 = 未选中，1 = 选中；切换动画期间由滑块同一进度插值得到中间值。
-  final double highlight;
-  final double fontSize;
-  final double horizontalPadding;
-  final VoidCallback onTap;
-  final Color foreground;
-  final Color idleForeground;
-
-  @override
-  State<_FixedSoftTab> createState() => _FixedSoftTabState();
-}
-
-class _FixedSoftTabState extends State<_FixedSoftTab> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final radius = BorderRadius.circular(14);
-    final style = TextStyle.lerp(
-      TextStyle(
-        fontSize: widget.fontSize,
-        fontWeight: FontWeight.w500,
-        color: widget.idleForeground,
-      ),
-      TextStyle(
-        fontSize: widget.fontSize,
-        fontWeight: FontWeight.w700,
-        color: widget.foreground,
-      ),
-      widget.highlight.clamp(0.0, 1.0),
-    )!;
-    return Material(
-      color: Colors.transparent,
-      borderRadius: radius,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: TouchFeedback.onTap(widget.onTap),
-        borderRadius: radius,
-        // 自绘选中块与文字高亮共用同一个动画进度；禁用 InkWell 默认按压灰块、
-        // splash、highlight 与 hover 覆盖，避免点击时出现「先灰块、后色块」。
-        overlayColor: kSelfDrawnSelectionOverlay,
-        splashFactory: NoSplash.splashFactory,
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        hoverColor: Colors.transparent,
-        focusColor: Colors.transparent,
-        onFocusChange: (value) {
-          if (mounted && _focused != value) setState(() => _focused = value);
-        },
-        child: Container(
-          foregroundDecoration: _focused
-              ? BoxDecoration(
-                  borderRadius: radius,
-                  border: Border.all(
-                    color: scheme.primary.withValues(alpha: 0.75),
-                    width: 1.5,
-                  ),
-                )
-              : null,
-          padding: EdgeInsets.symmetric(
-            horizontal: widget.horizontalPadding,
-            vertical: 7,
-          ),
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                widget.label,
-                maxLines: 1,
-                softWrap: false,
-                style: style,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SoftTab extends StatefulWidget {
-  const _SoftTab({
-    super.key,
-    required this.label,
-    required this.highlight,
-    required this.onTap,
-    required this.foreground,
-    required this.idleForeground,
-    this.compact = false,
-  });
-
-  final String label;
-
-  /// 0 = 未选中，1 = 选中；与滑块共用同一进度，中途为连续插值。
-  final double highlight;
-  final VoidCallback onTap;
-  final Color foreground;
-  final Color idleForeground;
-  final bool compact;
-
-  @override
-  State<_SoftTab> createState() => _SoftTabState();
-}
-
-class _SoftTabState extends State<_SoftTab> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final radius = BorderRadius.circular(widget.compact ? 14 : 18);
-    final baseStyle = DefaultTextStyle.of(context).style;
-    final fontSize = widget.compact ? 12.5 : 13.5;
-    final idleStyle = baseStyle.copyWith(
-      fontSize: fontSize,
-      fontWeight: FontWeight.w500,
-      color: widget.idleForeground,
-    );
-    final activeStyle = baseStyle.copyWith(
-      fontSize: fontSize,
-      fontWeight: FontWeight.w700,
-      color: widget.foreground,
-    );
-    final style = TextStyle.lerp(
-      idleStyle,
-      activeStyle,
-      widget.highlight.clamp(0.0, 1.0),
-    )!;
-    // 用选中态字重预先量出固定文本宽度，动画期间字重/颜色插值不会让
-    // 标签自身及相邻标签产生横向抖动。
-    final painter = TextPainter(
-      text: TextSpan(text: widget.label, style: activeStyle),
-      maxLines: 1,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
-    return Material(
-      color: Colors.transparent,
-      borderRadius: radius,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: TouchFeedback.onTap(widget.onTap),
-        borderRadius: radius,
-        // 与 _FixedSoftTab 相同：页签只由滑块与文字共享的进度做视觉反馈，
-        // 不叠加即时出现的 Material 默认按压覆盖层。
-        overlayColor: kSelfDrawnSelectionOverlay,
-        splashFactory: NoSplash.splashFactory,
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        hoverColor: Colors.transparent,
-        focusColor: Colors.transparent,
-        onFocusChange: (value) {
-          if (mounted && _focused != value) setState(() => _focused = value);
-        },
-        child: Container(
-          foregroundDecoration: _focused
-              ? BoxDecoration(
-                  borderRadius: radius,
-                  border: Border.all(
-                    color: scheme.primary.withValues(alpha: 0.75),
-                    width: 1.5,
-                  ),
-                )
-              : null,
-          padding: EdgeInsets.symmetric(
-            horizontal: widget.compact ? 12 : 15,
-            vertical: widget.compact ? 7 : 10,
-          ),
-          child: SizedBox(
-            width: painter.width,
-            child: Text(
-              widget.label,
-              maxLines: 1,
-              softWrap: false,
-              textAlign: TextAlign.center,
-              style: style,
-            ),
-          ),
+          ],
+          selected: {index},
+          onSelectionChanged: (selection) {
+            if (selection.isEmpty) return;
+            final next = selection.first;
+            TouchFeedback.fire(TouchHaptic.selection);
+            onSelected(next);
+          },
+          showSelectedIcon: false,
+          // 有界宽度（页面二级切换、设置列）等宽铺满；放在 Row 内无界宽度时
+          // 退回官方组件按内容测量宽度，避免 expandedInsets 强制无限宽度。
+          expandedInsets: constraints.hasBoundedWidth ? EdgeInsets.zero : null,
         ),
       ),
     );

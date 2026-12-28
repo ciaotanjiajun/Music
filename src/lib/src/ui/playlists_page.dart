@@ -255,7 +255,6 @@ class _PlaylistsPageState extends State<PlaylistsPage>
                 labels: [for (final section in _sections) section.label],
                 selected: tab.index,
                 onSelected: _selectTab,
-                animation: tab.animation,
               ),
             ),
           ),

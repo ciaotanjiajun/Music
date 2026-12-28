@@ -167,12 +167,15 @@ void main() {
       }
     }
 
-    TextStyle tabStyle(String label) => tester
-        .widget<Text>(find.descendant(
-          of: find.byType(PageTabs),
-          matching: find.text(label),
-        ))
-        .style!;
+    TextStyle tabStyle(String label) {
+      final finder = find.descendant(
+        of: find.byType(PageTabs),
+        matching: find.text(label),
+      );
+      return DefaultTextStyle.of(tester.element(finder))
+          .style
+          .merge(tester.widget<Text>(finder).style);
+    }
 
     // 先切到歌单，再切播客：必须立即显示播客页的二级页签，绝不显示歌单内容。
     await tapTab('歌单');
@@ -215,12 +218,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    TextStyle tabStyle(String label) => tester
-        .widget<Text>(find.descendant(
-          of: find.byType(PageTabs),
-          matching: find.text(label),
-        ))
-        .style!;
+    TextStyle tabStyle(String label) {
+      final finder = find.descendant(
+        of: find.byType(PageTabs),
+        matching: find.text(label),
+      );
+      return DefaultTextStyle.of(tester.element(finder))
+          .style
+          .merge(tester.widget<Text>(finder).style);
+    }
 
     Future<void> swipeHorizontal(
         {required double fromX, required double dx}) async {

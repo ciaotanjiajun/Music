@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -159,8 +158,8 @@ class _LoginPageState extends State<LoginPage>
                                     ?.copyWith(color: scheme.onSurfaceVariant)),
                             const SizedBox(height: 24),
 
-                            // 胶囊切换：按当前插件能力展示登录方式；滑块与文字高亮由同一个
-                            // 240ms decelerate 进度驱动，等宽槽位不因字重切换抖动。
+                            // 胶囊切换：按当前插件能力展示登录方式；等宽分段与选中态
+                            // 交给官方 SegmentedButton 处理。
                             if (methods.isNotEmpty)
                               Container(
                                 padding: const EdgeInsets.all(4),
@@ -250,9 +249,11 @@ class _LoginPageState extends State<LoginPage>
       };
 }
 
-/// 登录方式分段：选中胶囊位置、文字颜色与字重全部由同一个 AnimationController
-/// 进度驱动；槽位等宽固定，切换/快速连点都不会让标签发生位移。
-class _LoginMethodSwitch extends StatefulWidget {
+/// 登录方式分段：官方 [SegmentedButton] + [SegmentedButtonTheme]。
+///
+/// 等宽分段由 `expandedInsets: EdgeInsets.zero` 保证，选中块滑动、按压反馈、
+/// 禁用动画与快速连点状态全部由 Material 3 组件处理。
+class _LoginMethodSwitch extends StatelessWidget {
   const _LoginMethodSwitch({
     required this.methods,
     required this.selectedIndex,
@@ -268,174 +269,80 @@ class _LoginMethodSwitch extends StatefulWidget {
   final ValueChanged<LoginMethod> onSelected;
 
   @override
-  State<_LoginMethodSwitch> createState() => _LoginMethodSwitchState();
-}
-
-class _LoginMethodSwitchState extends State<_LoginMethodSwitch>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _anim;
-  double _from = 0;
-  double _to = 0;
-  bool _disableAnimations = false;
-
-  double get _current {
-    final eased = AppCurve.decelerate.transform(_anim.value);
-    return (_from + (_to - _from) * eased).clamp(0.0, 1.0);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _anim = AnimationController(
-      vsync: this,
-      duration: AppMotion.tab,
-      value: 1.0,
-    );
-    _to = _normalized(widget.selectedIndex);
-    _from = _to;
-  }
-
-  double _normalized(int index) {
-    final max = widget.methods.length - 1;
-    if (max <= 0) return 0;
-    return index.clamp(0, max) / max;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _disableAnimations =
-        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (_disableAnimations) {
-      _anim.stop();
-      _anim.value = 1.0;
-      _to = _normalized(widget.selectedIndex);
-      _from = _to;
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _LoginMethodSwitch oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final structureChanged =
-        oldWidget.methods.length != widget.methods.length ||
-            !listEquals(oldWidget.methods, widget.methods);
-    final target = _normalized(widget.selectedIndex);
-    if (structureChanged) {
-      _anim.stop();
-      _anim.value = 1.0;
-      _to = target;
-      _from = target;
-      return;
-    }
-    if (oldWidget.selectedIndex != widget.selectedIndex) {
-      if (_disableAnimations) {
-        _anim.stop();
-        _anim.value = 1.0;
-        _to = target;
-        _from = target;
-        return;
-      }
-      _from = _current;
-      _to = target;
-      _anim.forward(from: 0.0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _anim.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final scheme = widget.scheme;
-    final count = widget.methods.length;
+    if (methods.isEmpty) return const SizedBox.shrink();
+    final index = selectedIndex.clamp(0, methods.length - 1);
+    final selectedMethod = methods[index];
     final radius = BorderRadius.circular(999);
+    final baseStyle = DefaultTextStyle.of(context).style;
     return SizedBox(
       height: 44,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final slot = constraints.maxWidth / count;
-          return AnimatedBuilder(
-            key: const ValueKey('login-tab-indicator'),
-            animation: _anim,
-            builder: (context, _) {
-              final p = _disableAnimations ? _to : _current;
-              final position = p * (count - 1);
-              return Stack(
-                children: [
-                  Positioned(
-                    left: slot * position,
-                    top: 0,
-                    bottom: 0,
-                    width: slot,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        key: const ValueKey('login-tab-indicator-block'),
-                        decoration: BoxDecoration(
-                          color: scheme.primaryContainer,
-                          borderRadius: radius,
-                        ),
-                      ),
-                    ),
+      child: SegmentedButtonTheme(
+        data: SegmentedButtonThemeData(
+          style: ButtonStyle(
+            side: const WidgetStatePropertyAll(BorderSide.none),
+            backgroundColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.selected)
+                  ? scheme.primaryContainer
+                  : Colors.transparent,
+            ),
+            foregroundColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.selected)
+                  ? scheme.onPrimaryContainer
+                  : scheme.onSurfaceVariant,
+            ),
+            textStyle: WidgetStateProperty.resolveWith(
+              (states) => baseStyle.copyWith(
+                fontSize: 13,
+                fontWeight: states.contains(WidgetState.selected)
+                    ? FontWeight.w700
+                    : FontWeight.w500,
+                color: states.contains(WidgetState.selected)
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
+              ),
+            ),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(borderRadius: radius),
+            ),
+            minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+            padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+            overlayColor: WidgetStatePropertyAll(
+              scheme.primary.withValues(alpha: 0.14),
+            ),
+          ),
+        ),
+        child: SegmentedButton<LoginMethod>(
+          key: const ValueKey('login-tab-indicator'),
+          segments: [
+            for (final method in methods)
+              ButtonSegment<LoginMethod>(
+                value: method,
+                label: KeyedSubtree(
+                  key: ValueKey('login-tab-${method.name}'),
+                  child: Text(
+                    labelOf(method),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    softWrap: false,
                   ),
-                  Row(
-                    children: [
-                      for (var i = 0; i < count; i++)
-                        Expanded(
-                          child: Semantics(
-                            key:
-                                ValueKey('login-tab-${widget.methods[i].name}'),
-                            button: true,
-                            selected: widget.selectedIndex == i,
-                            child: InkWell(
-                              borderRadius: radius,
-                              // 选中胶囊与文字高亮由同一进度驱动，禁用默认按压/splash 覆盖。
-                              overlayColor: selfDrawnSelectionOverlayWithFocus(
-                                scheme.primary.withValues(alpha: 0.14),
-                              ),
-                              splashFactory: NoSplash.splashFactory,
-                              splashColor: Colors.transparent,
-                              highlightColor: Colors.transparent,
-                              hoverColor: Colors.transparent,
-                              focusColor:
-                                  scheme.primary.withValues(alpha: 0.14),
-                              onTap: () => widget.onSelected(widget.methods[i]),
-                              child: SizedBox(
-                                height: 44,
-                                child: Center(
-                                  child: Text(
-                                    widget.labelOf(widget.methods[i]),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle.lerp(
-                                      TextStyle(
-                                        fontWeight: FontWeight.w500,
-                                        fontSize: 13,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                      TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 13,
-                                        color: scheme.onPrimaryContainer,
-                                      ),
-                                      (1.0 - (position - i).abs())
-                                          .clamp(0.0, 1.0),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              );
-            },
-          );
-        },
+                ),
+              ),
+          ],
+          selected: {selectedMethod},
+          onSelectionChanged: (selection) {
+            if (selection.isEmpty) return;
+            final next = selection.first;
+            if (next == selectedMethod) return;
+            TouchFeedback.fire(TouchHaptic.selection);
+            onSelected(next);
+          },
+          showSelectedIcon: false,
+          expandedInsets: EdgeInsets.zero,
+          emptySelectionAllowed: false,
+        ),
       ),
     );
   }
@@ -479,55 +386,85 @@ class _QrChannelSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(999);
+    final activeId = channels.any((c) => c.id == selectedId)
+        ? selectedId
+        : channels.first.id;
+    final baseStyle = DefaultTextStyle.of(context).style;
     return Container(
-      key: const ValueKey('qr-channel-switch'),
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
         borderRadius: radius,
       ),
-      child: Row(
-        children: [
-          for (final channel in channels)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: channel.id == selectedId,
-                child: InkWell(
-                  key: ValueKey('qr-channel-${channel.id}'),
-                  borderRadius: radius,
-                  onTap: () => onSelected(channel.id),
-                  child: AnimatedContainer(
-                    duration: AppMotion.tab,
-                    curve: AppCurve.decelerate,
-                    height: 36,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: channel.id == selectedId
-                          ? scheme.primaryContainer
-                          : Colors.transparent,
-                      borderRadius: radius,
-                    ),
+      child: SizedBox(
+        height: 36,
+        child: SegmentedButtonTheme(
+          data: SegmentedButtonThemeData(
+            style: ButtonStyle(
+              side: const WidgetStatePropertyAll(BorderSide.none),
+              backgroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? scheme.primaryContainer
+                    : Colors.transparent,
+              ),
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
+              ),
+              textStyle: WidgetStateProperty.resolveWith(
+                (states) => baseStyle.copyWith(
+                  fontSize: 13,
+                  fontWeight: states.contains(WidgetState.selected)
+                      ? FontWeight.w700
+                      : FontWeight.w500,
+                  color: states.contains(WidgetState.selected)
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurfaceVariant,
+                ),
+              ),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: radius),
+              ),
+              minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+              padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.standard,
+              overlayColor: WidgetStatePropertyAll(
+                scheme.primary.withValues(alpha: 0.10),
+              ),
+            ),
+          ),
+          child: SegmentedButton<String>(
+            key: const ValueKey('qr-channel-switch'),
+            segments: [
+              for (final channel in channels)
+                ButtonSegment<String>(
+                  value: channel.id,
+                  label: KeyedSubtree(
+                    key: ValueKey('qr-channel-${channel.id}'),
                     child: Text(
                       channel.label,
                       textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: channel.id == selectedId
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: channel.id == selectedId
-                            ? scheme.onPrimaryContainer
-                            : scheme.onSurfaceVariant,
-                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-        ],
+            ],
+            selected: {activeId},
+            onSelectionChanged: (selection) {
+              if (selection.isEmpty) return;
+              final next = selection.first;
+              if (next == activeId) return;
+              TouchFeedback.fire(TouchHaptic.selection);
+              onSelected(next);
+            },
+            showSelectedIcon: false,
+            expandedInsets: EdgeInsets.zero,
+            emptySelectionAllowed: false,
+          ),
+        ),
       ),
     );
   }

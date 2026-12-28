@@ -11,7 +11,6 @@ import 'package:music/src/state/auth_controller.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/ui/discovery_page.dart';
 import 'package:music/src/ui/login_page.dart';
-import 'package:music/src/ui/motion.dart';
 
 class _FakeSource implements MusicSource, CookieAuthSource {
   _FakeSource({
@@ -499,7 +498,7 @@ void main() {
       return api;
     }
 
-    testWidgets('点击切换后滑块动画存在、目标页签选中且扫码组件状态保留', (tester) async {
+    testWidgets('官方 SegmentedButton 点击切换登录方式并保留扫码组件状态', (tester) async {
       final api = await pumpLogin(tester, const {
         'auth',
         'auth.qr',
@@ -511,57 +510,32 @@ void main() {
       final qrStateBefore =
           tester.state<State>(find.byType(QrLoginTab, skipOffstage: false));
 
-      final indicator = tester.widget<AnimatedBuilder>(
-          find.byKey(const ValueKey('login-tab-indicator')));
-      final controller = indicator.animation as AnimationController;
-      expect(controller.duration, AppMotion.tab);
-      expect(AppMotion.tab, const Duration(milliseconds: 240));
+      final segmentedFinder = find.byKey(const ValueKey('login-tab-indicator'));
+      expect(segmentedFinder, findsOneWidget);
+      expect(find.byType(SegmentedButton<LoginMethod>), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('login-tab-indicator')),
-          matching: find.byType(Text),
-        ),
+        find.descendant(of: segmentedFinder, matching: find.byType(Text)),
         findsNWidgets(4),
       );
-      final startCenter = tester
-          .getRect(find.byKey(const ValueKey('login-tab-indicator-block')))
-          .center
-          .dx;
+      SegmentedButton<LoginMethod> segmented() =>
+          tester.widget<SegmentedButton<LoginMethod>>(segmentedFinder);
+      expect(segmented().selected, {LoginMethod.qr});
+      expect(segmented().showSelectedIcon, isFalse);
+      expect(segmented().expandedInsets, EdgeInsets.zero);
 
-      // 点击第 3 个「密码」页签：立即构建新目标，但滑块在 240ms 内移动。
+      // 点击「密码」：官方分段立即更新选中态并切到密码页。
       await tester.tap(find.byKey(const ValueKey('login-tab-password')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
-      final midCenter = tester
-          .getRect(find.byKey(const ValueKey('login-tab-indicator-block')))
-          .center
-          .dx;
-      expect(midCenter, greaterThan(startCenter + 1));
-
       await tester.pumpAndSettle();
-      final finalCenter = tester
-          .getRect(find.byKey(const ValueKey('login-tab-indicator-block')))
-          .center
-          .dx;
-      final passwordCenter = tester
-          .getRect(find.byKey(const ValueKey('login-tab-password')))
-          .center
-          .dx;
-      expect(midCenter, lessThan(finalCenter));
-      expect(finalCenter, closeTo(passwordCenter, 0.5));
-      final passwordTab = tester
-          .widget<Semantics>(find.byKey(const ValueKey('login-tab-password')));
-      expect(passwordTab.properties.selected, isTrue);
-      final qrTab =
-          tester.widget<Semantics>(find.byKey(const ValueKey('login-tab-qr')));
-      expect(qrTab.properties.selected, isFalse);
+      expect(segmented().selected, {LoginMethod.password});
+      expect(tester.takeException(), isNull);
 
       // 切到 Cookie 再切回扫码：IndexedStack 中扫码组件未被销毁/重建。
       await tester.tap(find.byKey(const ValueKey('login-tab-cookie')));
       await tester.pumpAndSettle();
+      expect(segmented().selected, {LoginMethod.cookie});
       await tester.tap(find.byKey(const ValueKey('login-tab-qr')));
       await tester.pumpAndSettle();
+      expect(segmented().selected, {LoginMethod.qr});
       expect(find.byType(IndexedStack), findsOneWidget);
       expect(
         tester.state<State>(find.byType(QrLoginTab, skipOffstage: false)),
@@ -572,7 +546,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('2 / 3 / 4 个登录方式时滑块与文字中心对齐且无缝不溢出', (tester) async {
+    testWidgets('2 / 3 / 4 个登录方式时段落等宽居中且 320 宽不溢出', (tester) async {
       const cases = <Set<String>>[
         {'auth', 'auth.qr', 'auth.cookie'},
         {'auth', 'auth.qr', 'auth.sms', 'auth.cookie'},
@@ -582,18 +556,31 @@ void main() {
         await pumpLogin(tester, caps, size: const Size(320, 760));
         final methods = loginMethodsForCapabilities(caps.contains);
         final total = methods.length;
+        final overall =
+            tester.getRect(find.byType(SegmentedButton<LoginMethod>));
+        expect(overall.left, greaterThanOrEqualTo(0));
+        expect(overall.right, lessThanOrEqualTo(320));
+        final sectionWidth = overall.width / total;
         for (var i = 0; i < total; i++) {
           final m = methods[i];
           await tester.tap(find.byKey(ValueKey('login-tab-${m.name}')));
           await tester.pumpAndSettle();
+          expect(
+            tester
+                .widget<SegmentedButton<LoginMethod>>(
+                    find.byType(SegmentedButton<LoginMethod>))
+                .selected,
+            {m},
+          );
           final tabRect =
               tester.getRect(find.byKey(ValueKey('login-tab-${m.name}')));
-          final blockRect = tester
-              .getRect(find.byKey(const ValueKey('login-tab-indicator-block')));
-          expect(blockRect.width, closeTo(tabRect.width, 0.5));
-          expect(blockRect.center.dx, closeTo(tabRect.center.dx, 0.5));
-          expect(blockRect.left, greaterThanOrEqualTo(tabRect.left - 0.5));
-          expect(blockRect.right, lessThanOrEqualTo(tabRect.right + 0.5));
+          expect(tabRect.width, greaterThan(0));
+          expect(tabRect.left, greaterThanOrEqualTo(overall.left - 0.5));
+          expect(tabRect.right, lessThanOrEqualTo(overall.right + 0.5));
+          expect(
+            tabRect.center.dx,
+            closeTo(overall.left + sectionWidth * (i + 0.5), 0.5),
+          );
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());

@@ -57,29 +57,11 @@ class SongTags extends StatelessWidget {
           if (_labels[key] != null)
             Padding(
               padding: const EdgeInsets.only(left: 6),
-              child: Container(
-                height: 16,
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: _bg(scheme, key),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  _labels[key]!,
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  textHeightBehavior: const TextHeightBehavior(
-                    leadingDistribution: TextLeadingDistribution.even,
-                  ),
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    height: 1.0,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.2,
-                    color: _fg(scheme, key),
-                  ),
-                ),
+              child: _CompactTagChip(
+                label: _labels[key]!,
+                backgroundColor: _bg(scheme, key),
+                foregroundColor: _fg(scheme, key),
+                fontWeight: FontWeight.w700,
               ),
             ),
       ],
@@ -152,37 +134,112 @@ class _MvBadgeState extends State<MvBadge> {
           padding: const EdgeInsets.only(left: 6),
           child: Tooltip(
             message: '观看 MV',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => playSongMv(context, widget.song),
-              child: Container(
-                height: 16,
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: scheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  'MV',
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  textHeightBehavior: const TextHeightBehavior(
-                    leadingDistribution: TextLeadingDistribution.even,
-                  ),
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    height: 1.0,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.2,
-                    color: scheme.onPrimaryContainer,
-                  ),
-                ),
-              ),
+            child: _CompactTagChip(
+              label: 'MV',
+              backgroundColor: scheme.primaryContainer,
+              foregroundColor: scheme.onPrimaryContainer,
+              fontWeight: FontWeight.w800,
+              onPressed: () => playSongMv(context, widget.song),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+/// 行内 16dp 薄标签：官方 [Chip] / [ActionChip] + [ChipTheme]。
+///
+/// RawChip 的内部内容高度按 32dp 常量计算，即使把 visualDensity 压到 -4、
+/// padding / labelPadding 归零，最小外高也只能到 28dp，无法直接塞进 16dp 行内
+/// 高度。这里保留官方 Chip 的绘制、水波纹与 Semantics，只给标签内容加固定
+/// 16dp 高的容器并用 [Transform.translate] 抵消 RawChip 的 6dp 垂直偏移，
+/// 从而同时得到官方组件行为与原有行内尺寸。
+class _CompactTagChip extends StatelessWidget {
+  const _CompactTagChip({
+    required this.label,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.fontWeight,
+    this.onPressed,
+  });
+
+  final String label;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final FontWeight fontWeight;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final labelWidget = Transform.translate(
+      offset: const Offset(0, -6),
+      child: SizedBox(
+        height: 16,
+        child: Center(
+          widthFactor: 1,
+          child: Text(
+            label,
+            maxLines: 1,
+            textAlign: TextAlign.center,
+            textHeightBehavior: const TextHeightBehavior(
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+          ),
+        ),
+      ),
+    );
+    final theme = ChipTheme.of(context).copyWith(
+      backgroundColor: backgroundColor,
+      selectedColor: backgroundColor,
+      disabledColor: backgroundColor,
+      surfaceTintColor: Colors.transparent,
+      side: BorderSide.none,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      padding: EdgeInsets.zero,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 5),
+      labelStyle: TextStyle(
+        fontSize: 9.5,
+        height: 1.0,
+        fontWeight: fontWeight,
+        letterSpacing: 0.2,
+        color: foregroundColor,
+      ),
+    );
+    return ChipTheme(
+      data: theme,
+      child: SizedBox(
+        height: 16,
+        child: onPressed == null
+            ? Chip(
+                label: labelWidget,
+                backgroundColor: backgroundColor,
+                side: BorderSide.none,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                padding: EdgeInsets.zero,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 5),
+                visualDensity:
+                    const VisualDensity(horizontal: -4, vertical: -4),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              )
+            : ActionChip(
+                label: labelWidget,
+                onPressed: onPressed,
+                backgroundColor: backgroundColor,
+                side: BorderSide.none,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                padding: EdgeInsets.zero,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 5),
+                visualDensity:
+                    const VisualDensity(horizontal: -4, vertical: -4),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                clipBehavior: Clip.antiAlias,
+              ),
+      ),
     );
   }
 }

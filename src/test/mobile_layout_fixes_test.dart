@@ -94,11 +94,9 @@ void main() {
       final sizes = <Size>[];
       final centers = <Offset>[];
       for (final m in const [10, 20, 30, 45, 60, 90]) {
-        final box = find.ancestor(
-          of: find.text('$m'),
-          matching: find.byType(AnimatedContainer),
-        );
+        final box = find.byKey(ValueKey('sleep-minute-$m'));
         expect(box, findsOneWidget);
+        expect(tester.widget(box), isA<ChoiceChip>());
         sizes.add(tester.getSize(box));
         centers.add(tester.getCenter(box));
       }
@@ -202,8 +200,8 @@ void main() {
     expect(find.textContaining('MUSIC_U'), findsNothing);
     expect(find.text('请粘贴完整 Cookie，必须包含登录凭证字段'), findsOneWidget);
     expect(find.textContaining('网络 / Network'), findsOneWidget);
-    final field = tester.widget<TextField>(
-        find.byKey(const ValueKey('cookie-input')));
+    final field =
+        tester.widget<TextField>(find.byKey(const ValueKey('cookie-input')));
     expect(field.decoration?.hintText, '粘贴完整 Cookie');
     expect(tester.takeException(), isNull);
   });

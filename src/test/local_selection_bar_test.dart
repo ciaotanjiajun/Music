@@ -77,6 +77,9 @@ void main() {
       ),
     )));
     await tester.pumpAndSettle();
+    expect(find.byType(BottomAppBar), findsOneWidget);
+    expect(find.byType(FilledButton), findsOneWidget);
+    expect(find.byType(OutlinedButton), findsOneWidget);
     expect(find.text('已选 3 首'), findsOneWidget);
     expect(find.text('加入队列'), findsOneWidget);
     expect(find.text('全选'), findsOneWidget);
@@ -136,12 +139,12 @@ void main() {
     )));
     await tester.pumpAndSettle();
     expect(find.text('已选 0 首'), findsOneWidget);
-    final play = tester
-        .widget<OutlinedButton>(find.byKey(const ValueKey('local-selection-play-next')));
-    final queueBtn = tester
-        .widget<TextButton>(find.byKey(const ValueKey('local-selection-add-queue')));
-    final addBtn =
-        tester.widget<FilledButton>(find.byKey(const ValueKey('local-selection-add')));
+    final play = tester.widget<OutlinedButton>(
+        find.byKey(const ValueKey('local-selection-play-next')));
+    final queueBtn = tester.widget<TextButton>(
+        find.byKey(const ValueKey('local-selection-add-queue')));
+    final addBtn = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('local-selection-add')));
     expect(play.onPressed, isNull);
     expect(queueBtn.onPressed, isNull);
     expect(addBtn.onPressed, isNull);
@@ -176,7 +179,8 @@ void main() {
     expect(find.text('退出多选'), findsOneWidget);
     expect(find.text('下一首播放'), findsOneWidget);
     expect(find.text('加入歌单…'), findsOneWidget);
-    expect(tester.getSize(find.byKey(const ValueKey('local-selection-bar'))).width,
+    expect(
+        tester.getSize(find.byKey(const ValueKey('local-selection-bar'))).width,
         320);
     expect(tester.takeException(), isNull);
   });

@@ -233,14 +233,18 @@ class _PluginPageState extends State<PluginPage>
   /// 动画位置继续转向最后一次点击。
   void _select(int i) {
     final tab = _tab;
-    if (tab == null || i < 0 || i >= _tabs.length || i == tab.index) return;
+    if (tab == null || i < 0 || i >= _tabs.length) return;
     final added = _built.add(i);
     if (added) _builtRevision.value++;
-    tab.animateTo(
-      i,
-      duration: AppMotion.tab,
-      curve: AppCurve.decelerate,
-    );
+    // 点击 TabBar 时官方组件已先调用 TabController.animateTo，此时 index 已是 i；
+    // 仍要补记懒加载槽位并刷新，避免目标页保持空白。
+    if (tab.index != i) {
+      tab.animateTo(
+        i,
+        duration: AppMotion.tab,
+        curve: AppCurve.decelerate,
+      );
+    }
     // 进入歌单页时确保当前来源的喜欢集合已发起加载（已就绪/在途会自动去重）。
     _syncLikedForAuth();
     if (added && mounted) setState(() {});
@@ -316,14 +320,11 @@ class _PluginPageState extends State<PluginPage>
         if (_tabs.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(kPageGutter, 2, kPageGutter, 10),
-            child: AnimatedBuilder(
-              animation: tab,
-              builder: (context, _) => PageTabs(
-                labels: labels,
-                selected: tab.index,
-                onSelected: _select,
-                animation: tab.animation,
-              ),
+            child: PageTabs(
+              labels: labels,
+              selected: tab.index,
+              onSelected: _select,
+              controller: tab,
             ),
           ),
         Expanded(

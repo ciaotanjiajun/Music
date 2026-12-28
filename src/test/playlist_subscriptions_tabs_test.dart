@@ -294,29 +294,35 @@ void main() {
         findsNothing,
       );
 
+      final segmented = tester
+          .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>));
+      final overallRect = tester.getRect(find.byType(SegmentedButton<int>));
+      expect(segmented.expandedInsets, EdgeInsets.zero);
+      expect(segmented.segments.length, labels.length);
+      // 整行左边界与 kPageGutter / 标题左边界对齐，不超出右侧边距。
+      expect(overallRect.left, closeTo(kPageGutter, 0.5));
+      expect(overallRect.right, lessThanOrEqualTo(360 - kPageGutter + 0.5));
+      final sectionWidth = overallRect.width / labels.length;
       Rect chipRect(int i) =>
           tester.getRect(find.byKey(ValueKey('page-sub-tab-$i')));
       final initialRects = [
         for (var i = 0; i < labels.length; i++) chipRect(i),
       ];
-      // 整行左边界与 kPageGutter / 标题左边界对齐，不超出右侧边距。
-      expect(initialRects.first.left, closeTo(kPageGutter, 0.5));
-      expect(
-          initialRects.last.right, lessThanOrEqualTo(360 - kPageGutter + 0.5));
       for (var i = 0; i < initialRects.length; i++) {
         final rect = initialRects[i];
+        final sectionLeft = overallRect.left + sectionWidth * i;
+        final sectionRight = sectionLeft + sectionWidth;
         expect(rect.width, greaterThan(0));
-        expect(rect.left, greaterThanOrEqualTo(kPageGutter - 0.5));
-        expect(rect.right, lessThanOrEqualTo(360 - kPageGutter + 0.5));
+        expect(rect.left, greaterThanOrEqualTo(sectionLeft - 0.5));
+        expect(rect.right, lessThanOrEqualTo(sectionRight + 0.5));
+        // 官方 SegmentedButton 等宽分段：每个标签中心落在均分段中心。
+        expect(rect.center.dx, closeTo(sectionLeft + sectionWidth / 2, 0.5),
+            reason: '页签「${labels[i]}」未落在等宽分段中心');
         if (i > 0) {
           expect(
               rect.left, greaterThanOrEqualTo(initialRects[i - 1].right - 0.01),
               reason: '页签「${labels[i]}」与上一项重叠');
         }
-      }
-      // 4~5 个中文页签在 360dp 下等宽排布，统一字号。
-      for (final rect in initialRects) {
-        expect(rect.width, closeTo(initialRects.first.width, 0.05));
       }
       final fontSizes = <String, double?>{};
       for (var i = 0; i < labels.length; i++) {
@@ -329,13 +335,15 @@ void main() {
         expect(textWidget.maxLines, 1);
         expect(textWidget.softWrap, isFalse);
         expect(textWidget.overflow == TextOverflow.ellipsis, isFalse);
-        fontSizes[label] = textWidget.style?.fontSize;
+        fontSizes[label] =
+            DefaultTextStyle.of(tester.element(textFinder)).style.fontSize;
         final paragraph = tester.renderObject<RenderParagraph>(textFinder);
         expect(paragraph.didExceedMaxLines, isFalse);
         final textRect = tester.getRect(textFinder);
-        final chip = initialRects[i];
-        expect(textRect.left, greaterThanOrEqualTo(chip.left - 0.5));
-        expect(textRect.right, lessThanOrEqualTo(chip.right + 0.5));
+        final sectionLeft = overallRect.left + sectionWidth * i;
+        expect(textRect.left, greaterThanOrEqualTo(sectionLeft - 0.5));
+        expect(textRect.right,
+            lessThanOrEqualTo(sectionLeft + sectionWidth + 0.5));
         expect(textRect.width, greaterThan(0));
       }
       final firstFont = fontSizes.values.first!;
@@ -346,16 +354,21 @@ void main() {
       expect(firstFont, lessThanOrEqualTo(12.5));
 
       // 依次选中每个页签（含后面的收藏页签），所有标签矩形始终不变。
-      for (final label in labels) {
+      for (var index = 0; index < labels.length; index++) {
+        final label = labels[index];
         await _tapSubTab(tester, label);
+        expect(
+          tester
+              .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>))
+              .selected,
+          {index},
+        );
         for (var i = 0; i < labels.length; i++) {
           expect(chipRect(i), initialRects[i],
               reason: '选中「$label」后页签「${labels[i]}」位置或宽度发生变化');
         }
-        expect(
-          tester.widget<Text>(_subTabText(label)).style?.fontWeight,
-          FontWeight.w700,
-        );
+        expect(tester.getSize(find.byType(SegmentedButton<int>)),
+            overallRect.size);
       }
       expect(tester.takeException(), isNull);
       await _disposePlaylists(tester);
@@ -519,7 +532,7 @@ void main() {
     await _disposePlaylists(tester);
   });
 
-  testWidgets('一级 PageTabs 保持横向滚动与滑块动画不变', (tester) async {
+  testWidgets('一级 PageTabs 使用官方可滚动 TabBar 并保留官方指示器动画', (tester) async {
     _setView(tester, size: const Size(390, 800));
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -555,28 +568,26 @@ void main() {
       ),
       findsOneWidget,
     );
-    final indicator = find.byKey(const ValueKey('page-tabs-indicator'));
-    expect(indicator, findsOneWidget);
-    final start = tester.getCenter(indicator).dx;
-    final target = tester
-        .getCenter(find.descendant(
-          of: find.byType(PageTabs),
-          matching: find.text('歌单'),
-        ))
-        .dx;
-    expect(target, greaterThan(start + 10));
+    final bar = tester.widget<TabBar>(
+      find.descendant(of: find.byType(PageTabs), matching: find.byType(TabBar)),
+    );
+    expect(bar.isScrollable, isTrue);
+    final controller = bar.controller!;
+    expect(controller.index, 0);
     await tester.tap(find.descendant(
       of: find.byType(PageTabs),
       matching: find.text('歌单'),
     ));
     await tester.pump();
+    expect(controller.index, 1);
     expect(tester.binding.transientCallbackCount, greaterThan(0));
     await tester.pump(const Duration(milliseconds: 60));
-    final mid = tester.getCenter(indicator).dx;
-    expect(mid, greaterThan(start + 1));
-    expect(mid, lessThan(target - 1));
-    await tester.pump(const Duration(milliseconds: 180));
-    expect(tester.getCenter(indicator).dx, closeTo(target, 0.5));
+    final mid = controller.animation!.value;
+    expect(mid, greaterThan(0));
+    expect(mid, lessThan(1));
+    await tester.pumpAndSettle();
+    expect(controller.animation!.value, closeTo(1, 0.001));
+    expect(selected, 1);
     expect(tester.takeException(), isNull);
   });
 }

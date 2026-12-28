@@ -129,24 +129,28 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    TextStyle styleOf(String label) =>
-        tester.widget<Text>(find.text(label)).style!;
+    TextStyle styleOf(String label) {
+      final finder = find.text(label);
+      final element = tester.element(finder);
+      return DefaultTextStyle.of(element)
+          .style
+          .merge(tester.widget<Text>(finder).style);
+    }
+
     expect(styleOf('方形').fontWeight, FontWeight.w700);
     expect(styleOf('圆形').fontWeight, FontWeight.w500);
 
     await tester.tap(find.text('圆形'));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    // 设置值当帧立即切换；二级页签的滑块与文字高亮共用 240ms 过渡。
+    // 设置值当帧立即切换；官方 SegmentedButton 同步更新选中态与文案。
     expect(settings.coverStyle, 'round');
-    expect(styleOf('方形').fontWeight, FontWeight.w700);
-    expect(styleOf('圆形').fontWeight, FontWeight.w500);
-    await tester.pump(const Duration(milliseconds: 120));
-    final midWeight = styleOf('圆形').fontWeight!.value;
-    expect(midWeight, greaterThan(500));
-    expect(midWeight, lessThan(700));
-    await tester.pump(const Duration(milliseconds: 120));
-    await tester.pump();
+    expect(
+      tester
+          .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>))
+          .selected,
+      {1},
+    );
     expect(styleOf('圆形').fontWeight, FontWeight.w700);
     expect(styleOf('方形').fontWeight, FontWeight.w500);
 
@@ -196,8 +200,7 @@ void main() {
     expect(a.$1, isNot(b.$1));
   });
 
-  testWidgets('BrandMark 圆形变体使用设置图标灰圆底与主题色音符，默认方形保持原品牌配色',
-      (tester) async {
+  testWidgets('BrandMark 圆形变体使用设置图标灰圆底与主题色音符，默认方形保持原品牌配色', (tester) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(120, 120);
     addTearDown(tester.view.resetPhysicalSize);
@@ -372,12 +375,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('每日推荐'), findsOneWidget);
 
-    TextStyle tabStyle(String label) => tester
-        .widget<Text>(find.descendant(
-          of: find.byType(PageTabs),
-          matching: find.text(label),
-        ))
-        .style!;
+    TextStyle tabStyle(String label) {
+      final finder = find.descendant(
+        of: find.byType(PageTabs),
+        matching: find.text(label),
+      );
+      final element = tester.element(finder);
+      return DefaultTextStyle.of(element)
+          .style
+          .merge(tester.widget<Text>(finder).style);
+    }
+
     expect(tabStyle('发现').fontWeight, FontWeight.w700);
     expect(tabStyle('搜索').fontWeight, FontWeight.w500);
 

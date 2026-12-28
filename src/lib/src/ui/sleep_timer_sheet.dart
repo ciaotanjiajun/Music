@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 
 import '../framework/platform/platform_shell.dart';
 import '../state/sleep_timer_controller.dart';
-import 'motion.dart';
 import 'touch_feedback.dart';
 
 /// 定时关闭面板（参考网易云音乐）：
@@ -122,7 +121,13 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                     // Stack 取两套内容的最大高度，字体/系统字号或隐显切换都不会
                     // 让卡 1 / 卡 2 / 底部选项整体上下移动。
                     child: SizedBox(
-                      height: 223,
+                      // 固定卡高避免智能关闭切换时整体跳动；1.3 倍字体时按
+                      // 文字缩放额外留出高度，保证固定卡内的状态行不被裁切。
+                      height: 223 +
+                          ((MediaQuery.textScalerOf(context).scale(1.0) - 1)
+                                      .clamp(0.0, 1.0) *
+                                  40)
+                              .toDouble(),
                       child: Stack(
                         alignment: Alignment.topCenter,
                         children: [
@@ -170,8 +175,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                     builder: (context, box) {
                                       // 六等分轨道，圆心严格等距；圆径统一，选中只换填充色。
                                       final cell = box.maxWidth / 6;
-                                      final size =
-                                          (cell - 6).clamp(36.0, 46.0);
+                                      final size = (cell - 6).clamp(36.0, 46.0);
                                       return Row(
                                         children: [
                                           for (final m in _presets)
@@ -380,80 +384,41 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                   ),
                   const SizedBox(height: 6),
 
-                  // —— 底部：播完整首歌再停止 ——
-                  InkWell(
-                    key: const ValueKey('sleep-after-current'),
-                    borderRadius: BorderRadius.circular(14),
-                    // 圆形勾选与文字由同一进度动画驱动，禁用默认按压/splash 覆盖。
-                    overlayColor: selfDrawnSelectionOverlayWithFocus(
-                      scheme.primary.withValues(alpha: 0.14),
-                    ),
-                    splashFactory: NoSplash.splashFactory,
-                    splashColor: Colors.transparent,
-                    highlightColor: Colors.transparent,
-                    hoverColor: Colors.transparent,
-                    focusColor: scheme.primary.withValues(alpha: 0.14),
-                    onTap: () {
-                      final t = context.read<SleepTimerController>();
-                      if (afterCurrent) {
-                        t.cancel();
-                      } else {
-                        t.startAfterCurrent();
-                      }
-                      setState(() {});
-                    },
-                    child: _SelectProgress(
+                  // —— 底部：播完整首歌再停止（官方 ChoiceChip）——
+                  Center(
+                    child: ChoiceChip(
+                      key: const ValueKey('sleep-after-current'),
+                      label: const Text('播完整首歌再停止播放'),
                       selected: afterCurrent,
-                      builder: (context, t) {
-                        final circleColor = Color.lerp(
-                            Colors.transparent, scheme.primary, t)!;
-                        final borderColor =
-                            Color.lerp(scheme.outline, scheme.primary, t)!;
-                        final textStyle = TextStyle.lerp(
-                          TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w500,
-                            color: scheme.onSurface,
-                          ),
-                          TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.primary,
-                          ),
-                          t,
-                        )!;
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 12),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 22,
-                                height: 22,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: circleColor,
-                                  border: Border.all(
-                                    color: borderColor,
-                                    width: 1.6,
-                                  ),
-                                ),
-                                child: Opacity(
-                                  opacity: t.clamp(0.0, 1.0),
-                                  child: Transform.scale(
-                                    scale: 0.75 + 0.25 * t,
-                                    child: Icon(Icons.check_rounded,
-                                        size: 15, color: scheme.onPrimary),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Text('播完整首歌再停止播放', style: textStyle),
-                            ],
-                          ),
-                        );
+                      onSelected: (_) {
+                        TouchFeedback.fire(TouchHaptic.selection);
+                        final t = context.read<SleepTimerController>();
+                        if (afterCurrent) {
+                          t.cancel();
+                        } else {
+                          t.startAfterCurrent();
+                        }
+                        setState(() {});
                       },
+                      showCheckmark: true,
+                      shape: const StadiumBorder(),
+                      selectedColor: scheme.primaryContainer,
+                      backgroundColor: scheme.surfaceContainerHigh,
+                      side: BorderSide.none,
+                      checkmarkColor: scheme.onPrimaryContainer,
+                      labelStyle: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight:
+                            afterCurrent ? FontWeight.w700 : FontWeight.w500,
+                        color: afterCurrent
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurface,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -529,56 +494,33 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
     required VoidCallback onTap,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    return Semantics(
-      selected: selected,
-      button: true,
-      label: '$minutes 分钟',
-      child: InkResponse(
-        onTap: onTap,
-        radius: size * 0.62,
-        containedInkWell: true,
-        borderRadius: BorderRadius.circular(size),
-        // 选中圆块与数字高亮由同一进度动画驱动，禁用默认按压/splash 覆盖。
-        overlayColor: selfDrawnSelectionOverlayWithFocus(
-                      scheme.primary.withValues(alpha: 0.14),
-                    ),
-        splashFactory: NoSplash.splashFactory,
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        hoverColor: Colors.transparent,
-        focusColor: scheme.primary.withValues(alpha: 0.14),
-        child: _SelectProgress(
-          selected: selected,
-          builder: (context, t) {
-            final bg = Color.lerp(
-                scheme.surfaceContainerHighest, scheme.primaryContainer, t)!;
-            final textStyle = TextStyle.lerp(
-              TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurfaceVariant,
-              ),
-              TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: scheme.onPrimaryContainer,
-              ),
-              t,
-            )!;
-            return AnimatedContainer(
-              duration: Duration.zero,
-              width: size,
-              height: size,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: bg,
-              ),
-              child: Text('$minutes', style: textStyle),
-            );
-          },
-        ),
+    return ChoiceChip(
+      key: ValueKey('sleep-minute-$minutes'),
+      label: SizedBox(
+        width: size,
+        height: size,
+        child: Center(child: Text('$minutes')),
       ),
+      selected: selected,
+      onSelected: (_) {
+        TouchFeedback.fire(TouchHaptic.selection);
+        onTap();
+      },
+      showCheckmark: false,
+      shape: const CircleBorder(),
+      selectedColor: scheme.primaryContainer,
+      backgroundColor: scheme.surfaceContainerHighest,
+      side: BorderSide.none,
+      clipBehavior: Clip.antiAlias,
+      labelPadding: EdgeInsets.zero,
+      padding: EdgeInsets.zero,
+      labelStyle: TextStyle(
+        fontSize: 14,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+        color: selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+      ),
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
     );
   }
 
@@ -660,6 +602,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
 }
 
 /// 智能关闭引导图：横放的手机 + 枕头，使用当前莫奈主题色描边。
+/// 属于装饰插画，Material 3 没有等价官方组件，保留 CustomPainter 自绘。
 class _SmartSleepPainter extends CustomPainter {
   const _SmartSleepPainter({required this.color});
 
@@ -732,22 +675,3 @@ class _SmartSleepPainter extends CustomPainter {
 
 /// 选中进度构建器：背景、边框、勾选图标与文字共用同一个 0→1 进度，
 /// 统一 180ms decelerate，首次构建直接落位。
-class _SelectProgress extends StatelessWidget {
-  const _SelectProgress({required this.selected, required this.builder});
-
-  final bool selected;
-  final Widget Function(BuildContext context, double t) builder;
-
-  @override
-  Widget build(BuildContext context) {
-    final disable = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (disable) return builder(context, selected ? 1.0 : 0.0);
-    final value = selected ? 1.0 : 0.0;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: value, end: value),
-      duration: AppMotion.smallState,
-      curve: AppCurve.decelerate,
-      builder: (context, t, _) => builder(context, t.clamp(0.0, 1.0)),
-    );
-  }
-}

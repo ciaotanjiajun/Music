@@ -96,9 +96,13 @@ void main() {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
 
-    // 默认最新模式：只显示最新列表。
+    // 默认最新模式：只显示最新列表；模式切换是官方 SegmentedButton。
     expect(find.byKey(const ValueKey('comments-mode-latest')), findsOneWidget);
     expect(find.byKey(const ValueKey('comments-mode-hot')), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is SegmentedButton<dynamic>),
+      findsOneWidget,
+    );
     expect(find.text('这是最新评论'), findsOneWidget);
     expect(find.text('这是热门评论'), findsNothing);
 

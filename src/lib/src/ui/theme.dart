@@ -201,6 +201,14 @@ class AppTheme {
         margin: EdgeInsets.zero,
       ),
 
+      listTileTheme: ListTileThemeData(
+        minTileHeight: 56,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        iconColor: s.onSurfaceVariant,
+        textColor: s.onSurface,
+      ),
+
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: surfaceHigh,

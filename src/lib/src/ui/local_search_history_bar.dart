@@ -1,7 +1,8 @@
 // 本地搜索历史条（续85，MD3 纯色，无渐变、无新图标）。
 //
-// 曲库页搜索框为空且有历史时显示：左侧「最近搜索」，中间可横向滚动的历史词条，
-// 右侧「清空」。组件本身不读 Provider / ProfileStore，点击只回调，方便 widget 测试。
+// 曲库页搜索框为空且有历史时显示：左侧「最近搜索」，中间可横向滚动的官方
+// ActionChip 历史词条，右侧官方 TextButton「清空」。组件本身不读 Provider /
+// ProfileStore，点击只回调，方便 widget 测试。
 
 import 'package:flutter/material.dart';
 
@@ -49,25 +50,26 @@ class LocalSearchHistoryBar extends StatelessWidget {
                 return ConstrainedBox(
                   constraints: const BoxConstraints(
                       maxWidth: kLocalSearchHistoryChipMaxWidth),
-                  child: Material(
+                  child: ActionChip(
                     key: ValueKey('local-search-history-chip-$index'),
-                    color: scheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(14),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => onPick(query),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        child: Text(
-                          query,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurface),
-                        ),
-                      ),
+                    label: Text(
+                      query,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: scheme.onSurface),
                     ),
+                    onPressed: () => onPick(query),
+                    backgroundColor: scheme.surfaceContainerHigh,
+                    side: BorderSide.none,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    labelPadding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                    padding: EdgeInsets.zero,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity:
+                        const VisualDensity(horizontal: -2, vertical: -4),
                   ),
                 );
               },

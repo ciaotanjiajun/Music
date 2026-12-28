@@ -331,8 +331,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('播放页桌面 960×640 最小窗口与 1024×768 保持宽屏双栏无溢出',
-      (tester) async {
+  testWidgets('播放页桌面 960×640 最小窗口与 1024×768 保持宽屏双栏无溢出', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1.0;
@@ -384,6 +383,10 @@ void main() {
       expect(find.byKey(const ValueKey('player-phone-landscape-body')),
           findsNothing);
       expect(find.byTooltip('音量'), findsNothing);
+      // 音质入口右侧的小箭头使用官方 Icon，不再是自绘画布。
+      final chevron = find.byIcon(Icons.keyboard_arrow_down_rounded);
+      expect(chevron, findsOneWidget);
+      expect(tester.widget<Icon>(chevron).size, 12);
       expect(tester.takeException(), isNull, reason: '$size 无溢出');
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(milliseconds: 50));
