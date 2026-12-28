@@ -207,18 +207,11 @@ class _ArtistPageState extends State<ArtistPage> {
                               style: text.titleSmall,
                             ),
                           ),
-                          SegmentedButton<bool>(
-                            style: const ButtonStyle(
-                              visualDensity: VisualDensity.compact,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            segments: const [
-                              ButtonSegment(value: false, label: Text('热门')),
-                              ButtonSegment(value: true, label: Text('全部')),
-                            ],
-                            selected: {_showAll},
-                            onSelectionChanged: (s) =>
-                                setState(() => _showAll = s.first),
+                          PageSubTabs(
+                            labels: const ['热门', '全部'],
+                            selected: _showAll ? 1 : 0,
+                            onSelected: (i) =>
+                                setState(() => _showAll = i == 1),
                           ),
                         ],
                       ),

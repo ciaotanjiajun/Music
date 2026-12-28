@@ -14,7 +14,6 @@ import 'brand_mark.dart';
 import 'copy_layout.dart';
 import 'page_chrome.dart';
 import 'theme.dart' show AppCurve, AppMotion;
-import 'touch_feedback.dart';
 
 /// 登录方式页签。
 enum LoginMethod { qr, sms, password, cookie }
@@ -159,7 +158,7 @@ class _LoginPageState extends State<LoginPage>
                             const SizedBox(height: 24),
 
                             // 胶囊切换：按当前插件能力展示登录方式；等宽分段与选中态
-                            // 交给官方 SegmentedButton 处理。
+                            // 交给官方 TabBar 胶囊处理，不再使用 SegmentedButton。
                             if (methods.isNotEmpty)
                               Container(
                                 padding: const EdgeInsets.all(4),
@@ -249,10 +248,9 @@ class _LoginPageState extends State<LoginPage>
       };
 }
 
-/// 登录方式分段：官方 [SegmentedButton] + [SegmentedButtonTheme]。
+/// 登录方式分段：官方 [PageSubTabs] 的固定单行等宽胶囊。
 ///
-/// 等宽分段由 `expandedInsets: EdgeInsets.zero` 保证，选中块滑动、按压反馈、
-/// 禁用动画与快速连点状态全部由 Material 3 组件处理。
+/// 等宽分段、圆角胶囊指示块、按压反馈与快速连点状态全部由官方 TabBar 处理。
 class _LoginMethodSwitch extends StatelessWidget {
   const _LoginMethodSwitch({
     required this.methods,
@@ -272,78 +270,23 @@ class _LoginMethodSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     if (methods.isEmpty) return const SizedBox.shrink();
     final index = selectedIndex.clamp(0, methods.length - 1);
-    final selectedMethod = methods[index];
-    final radius = BorderRadius.circular(999);
-    final baseStyle = DefaultTextStyle.of(context).style;
-    return SizedBox(
+    return PageSubTabs(
+      key: const ValueKey('login-tab-indicator'),
+      labels: [for (final method in methods) labelOf(method)],
+      selected: index,
       height: 44,
-      child: SegmentedButtonTheme(
-        data: SegmentedButtonThemeData(
-          style: ButtonStyle(
-            side: const WidgetStatePropertyAll(BorderSide.none),
-            backgroundColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.selected)
-                  ? scheme.primaryContainer
-                  : Colors.transparent,
-            ),
-            foregroundColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.selected)
-                  ? scheme.onPrimaryContainer
-                  : scheme.onSurfaceVariant,
-            ),
-            textStyle: WidgetStateProperty.resolveWith(
-              (states) => baseStyle.copyWith(
-                fontSize: 13,
-                fontWeight: states.contains(WidgetState.selected)
-                    ? FontWeight.w700
-                    : FontWeight.w500,
-                color: states.contains(WidgetState.selected)
-                    ? scheme.onPrimaryContainer
-                    : scheme.onSurfaceVariant,
-              ),
-            ),
-            shape: WidgetStatePropertyAll(
-              RoundedRectangleBorder(borderRadius: radius),
-            ),
-            minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
-            padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.standard,
-            overlayColor: WidgetStatePropertyAll(
-              scheme.primary.withValues(alpha: 0.14),
-            ),
-          ),
-        ),
-        child: SegmentedButton<LoginMethod>(
-          key: const ValueKey('login-tab-indicator'),
-          segments: [
-            for (final method in methods)
-              ButtonSegment<LoginMethod>(
-                value: method,
-                label: KeyedSubtree(
-                  key: ValueKey('login-tab-${method.name}'),
-                  child: Text(
-                    labelOf(method),
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
-                ),
-              ),
-          ],
-          selected: {selectedMethod},
-          onSelectionChanged: (selection) {
-            if (selection.isEmpty) return;
-            final next = selection.first;
-            if (next == selectedMethod) return;
-            TouchFeedback.fire(TouchHaptic.selection);
-            onSelected(next);
-          },
-          showSelectedIcon: false,
-          expandedInsets: EdgeInsets.zero,
-          emptySelectionAllowed: false,
-        ),
-      ),
+      radius: 999,
+      indicatorColor: scheme.primaryContainer,
+      selectedTextColor: scheme.onPrimaryContainer,
+      unselectedTextColor: scheme.onSurfaceVariant,
+      fontSize: 13,
+      labelKeys: [
+        for (final method in methods) ValueKey('login-tab-${method.name}'),
+      ],
+      onSelected: (i) {
+        if (i == index) return;
+        onSelected(methods[i]);
+      },
     );
   }
 }
@@ -389,82 +332,30 @@ class _QrChannelSwitch extends StatelessWidget {
     final activeId = channels.any((c) => c.id == selectedId)
         ? selectedId
         : channels.first.id;
-    final baseStyle = DefaultTextStyle.of(context).style;
+    final activeIndex = channels.indexWhere((c) => c.id == activeId);
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
         borderRadius: radius,
       ),
-      child: SizedBox(
+      child: PageSubTabs(
+        key: const ValueKey('qr-channel-switch'),
+        labels: [for (final channel in channels) channel.label],
+        selected: activeIndex,
         height: 36,
-        child: SegmentedButtonTheme(
-          data: SegmentedButtonThemeData(
-            style: ButtonStyle(
-              side: const WidgetStatePropertyAll(BorderSide.none),
-              backgroundColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? scheme.primaryContainer
-                    : Colors.transparent,
-              ),
-              foregroundColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? scheme.onPrimaryContainer
-                    : scheme.onSurfaceVariant,
-              ),
-              textStyle: WidgetStateProperty.resolveWith(
-                (states) => baseStyle.copyWith(
-                  fontSize: 13,
-                  fontWeight: states.contains(WidgetState.selected)
-                      ? FontWeight.w700
-                      : FontWeight.w500,
-                  color: states.contains(WidgetState.selected)
-                      ? scheme.onPrimaryContainer
-                      : scheme.onSurfaceVariant,
-                ),
-              ),
-              shape: WidgetStatePropertyAll(
-                RoundedRectangleBorder(borderRadius: radius),
-              ),
-              minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
-              padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.standard,
-              overlayColor: WidgetStatePropertyAll(
-                scheme.primary.withValues(alpha: 0.10),
-              ),
-            ),
-          ),
-          child: SegmentedButton<String>(
-            key: const ValueKey('qr-channel-switch'),
-            segments: [
-              for (final channel in channels)
-                ButtonSegment<String>(
-                  value: channel.id,
-                  label: KeyedSubtree(
-                    key: ValueKey('qr-channel-${channel.id}'),
-                    child: Text(
-                      channel.label,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-            ],
-            selected: {activeId},
-            onSelectionChanged: (selection) {
-              if (selection.isEmpty) return;
-              final next = selection.first;
-              if (next == activeId) return;
-              TouchFeedback.fire(TouchHaptic.selection);
-              onSelected(next);
-            },
-            showSelectedIcon: false,
-            expandedInsets: EdgeInsets.zero,
-            emptySelectionAllowed: false,
-          ),
-        ),
+        radius: 999,
+        indicatorColor: scheme.primaryContainer,
+        selectedTextColor: scheme.onPrimaryContainer,
+        unselectedTextColor: scheme.onSurfaceVariant,
+        fontSize: 13,
+        labelKeys: [
+          for (final channel in channels) ValueKey('qr-channel-${channel.id}'),
+        ],
+        onSelected: (i) {
+          if (i == activeIndex) return;
+          onSelected(channels[i].id);
+        },
       ),
     );
   }

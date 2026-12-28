@@ -519,11 +519,25 @@ class PageSubTabs extends StatefulWidget {
     required this.labels,
     required this.selected,
     required this.onSelected,
+    this.height = 32,
+    this.radius = 14,
+    this.indicatorColor,
+    this.selectedTextColor,
+    this.unselectedTextColor,
+    this.fontSize = 12.5,
+    this.labelKeys,
   });
 
   final List<String> labels;
   final int selected;
   final ValueChanged<int> onSelected;
+  final double height;
+  final double radius;
+  final Color? indicatorColor;
+  final Color? selectedTextColor;
+  final Color? unselectedTextColor;
+  final double fontSize;
+  final List<Key?>? labelKeys;
 
   @override
   State<PageSubTabs> createState() => _PageSubTabsState();
@@ -578,18 +592,18 @@ class _PageSubTabsState extends State<PageSubTabs>
     final scheme = Theme.of(context).colorScheme;
     final baseStyle = DefaultTextStyle.of(context).style;
     final selectedStyle = baseStyle.copyWith(
-      fontSize: 12.5,
+      fontSize: widget.fontSize,
       fontWeight: FontWeight.w700,
-      color: scheme.onSecondaryContainer,
+      color: widget.selectedTextColor ?? scheme.onSecondaryContainer,
     );
     final idleStyle = baseStyle.copyWith(
-      fontSize: 12.5,
+      fontSize: widget.fontSize,
       fontWeight: FontWeight.w500,
-      color: scheme.onSurfaceVariant,
+      color: widget.unselectedTextColor ?? scheme.onSurfaceVariant,
     );
-    final radius = BorderRadius.circular(14);
+    final radius = BorderRadius.circular(widget.radius);
     final indicator = BoxDecoration(
-      color: scheme.secondaryContainer,
+      color: widget.indicatorColor ?? scheme.secondaryContainer,
       borderRadius: radius,
     );
     return LayoutBuilder(
@@ -599,14 +613,15 @@ class _PageSubTabsState extends State<PageSubTabs>
         final labelPadding =
             EdgeInsets.symmetric(horizontal: narrow ? 2.0 : 4.0);
         final bar = SizedBox(
-          height: 32,
+          height: widget.height,
           child: TabBarTheme(
             data: TabBarThemeData(
               indicator: indicator,
               indicatorSize: TabBarIndicatorSize.tab,
               dividerColor: Colors.transparent,
-              labelColor: scheme.onSecondaryContainer,
-              unselectedLabelColor: scheme.onSurfaceVariant,
+              labelColor: widget.selectedTextColor ?? scheme.onSecondaryContainer,
+              unselectedLabelColor:
+                  widget.unselectedTextColor ?? scheme.onSurfaceVariant,
               labelStyle: selectedStyle,
               unselectedLabelStyle: idleStyle,
               overlayColor: WidgetStatePropertyAll(
@@ -627,8 +642,9 @@ class _PageSubTabsState extends State<PageSubTabs>
               indicatorAnimation: TabIndicatorAnimation.linear,
               dividerColor: Colors.transparent,
               dividerHeight: 0,
-              labelColor: scheme.onSecondaryContainer,
-              unselectedLabelColor: scheme.onSurfaceVariant,
+              labelColor: widget.selectedTextColor ?? scheme.onSecondaryContainer,
+              unselectedLabelColor:
+                  widget.unselectedTextColor ?? scheme.onSurfaceVariant,
               labelStyle: selectedStyle,
               unselectedLabelStyle: idleStyle,
               overlayColor: WidgetStatePropertyAll(
@@ -644,9 +660,11 @@ class _PageSubTabsState extends State<PageSubTabs>
               tabs: [
                 for (var i = 0; i < labels.length; i++)
                   Tab(
-                    height: 32,
+                    height: widget.height,
                     child: KeyedSubtree(
-                      key: ValueKey('page-sub-tab-$i'),
+                      key: widget.labelKeys != null && i < widget.labelKeys!.length
+                          ? (widget.labelKeys![i] ?? ValueKey('page-sub-tab-$i'))
+                          : ValueKey('page-sub-tab-$i'),
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(

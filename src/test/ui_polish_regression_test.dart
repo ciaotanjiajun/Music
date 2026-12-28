@@ -106,20 +106,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('仓库内 PopupMenuButton 全部显式关闭弹出动画', () {
+  test('仓库内 PopupMenuButton / showMenu 全部显式关闭弹出动画', () {
     var total = 0;
+    var showMenuTotal = 0;
     var noAnimation = 0;
     final dir = Directory('lib/src/ui');
     for (final entity in dir.listSync()) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
       final source = entity.readAsStringSync();
       total += RegExp(r'PopupMenuButton<[^>]+>\(').allMatches(source).length;
+      showMenuTotal += RegExp(r'\bshowMenu<[^>]+>\(').allMatches(source).length;
       noAnimation += RegExp(
         r'popUpAnimationStyle:\s*AnimationStyle\.noAnimation\b',
       ).allMatches(source).length;
     }
     expect(total, 7);
-    expect(noAnimation, total);
+    expect(showMenuTotal, 1);
+    expect(noAnimation, total + showMenuTotal);
   });
 
   testWidgets('PageTabs 在 320/360/412dp 与桌面宽屏、浅深色、莫奈开关、1.3 倍字体下文字垂直居中',

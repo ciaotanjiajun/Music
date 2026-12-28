@@ -498,7 +498,7 @@ void main() {
       return api;
     }
 
-    testWidgets('官方 SegmentedButton 点击切换登录方式并保留扫码组件状态', (tester) async {
+    testWidgets('官方 TabBar 胶囊点击切换登录方式并保留扫码组件状态', (tester) async {
       final api = await pumpLogin(tester, const {
         'auth',
         'auth.qr',
@@ -512,30 +512,36 @@ void main() {
 
       final segmentedFinder = find.byKey(const ValueKey('login-tab-indicator'));
       expect(segmentedFinder, findsOneWidget);
-      expect(find.byType(SegmentedButton<LoginMethod>), findsOneWidget);
+      expect(find.byType(SegmentedButton<LoginMethod>), findsNothing);
       expect(
         find.descendant(of: segmentedFinder, matching: find.byType(Text)),
         findsNWidgets(4),
       );
-      SegmentedButton<LoginMethod> segmented() =>
-          tester.widget<SegmentedButton<LoginMethod>>(segmentedFinder);
-      expect(segmented().selected, {LoginMethod.qr});
-      expect(segmented().showSelectedIcon, isFalse);
-      expect(segmented().expandedInsets, EdgeInsets.zero);
+      TabBar tabBar() => tester.widget<TabBar>(
+            find.descendant(of: segmentedFinder, matching: find.byType(TabBar)),
+          );
+      expect(tabBar().isScrollable, isFalse);
+      expect(tabBar().indicatorWeight, 0);
+      expect(tabBar().indicatorPadding, EdgeInsets.zero);
+      expect(tabBar().controller!.index, 0);
+      final indicator = tabBar().indicator;
+      expect(indicator, isA<BoxDecoration>());
+      expect((indicator! as BoxDecoration).borderRadius,
+          BorderRadius.circular(999));
 
-      // 点击「密码」：官方分段立即更新选中态并切到密码页。
+      // 点击「密码」：官方胶囊立即更新选中态并切到密码页。
       await tester.tap(find.byKey(const ValueKey('login-tab-password')));
       await tester.pumpAndSettle();
-      expect(segmented().selected, {LoginMethod.password});
+      expect(tabBar().controller!.index, 2);
       expect(tester.takeException(), isNull);
 
       // 切到 Cookie 再切回扫码：IndexedStack 中扫码组件未被销毁/重建。
       await tester.tap(find.byKey(const ValueKey('login-tab-cookie')));
       await tester.pumpAndSettle();
-      expect(segmented().selected, {LoginMethod.cookie});
+      expect(tabBar().controller!.index, 3);
       await tester.tap(find.byKey(const ValueKey('login-tab-qr')));
       await tester.pumpAndSettle();
-      expect(segmented().selected, {LoginMethod.qr});
+      expect(tabBar().controller!.index, 0);
       expect(find.byType(IndexedStack), findsOneWidget);
       expect(
         tester.state<State>(find.byType(QrLoginTab, skipOffstage: false)),
@@ -556,8 +562,10 @@ void main() {
         await pumpLogin(tester, caps, size: const Size(320, 760));
         final methods = loginMethodsForCapabilities(caps.contains);
         final total = methods.length;
-        final overall =
-            tester.getRect(find.byType(SegmentedButton<LoginMethod>));
+        final segmentedFinder = find.byKey(const ValueKey('login-tab-indicator'));
+        final overall = tester.getRect(
+          find.descendant(of: segmentedFinder, matching: find.byType(TabBar)),
+        );
         expect(overall.left, greaterThanOrEqualTo(0));
         expect(overall.right, lessThanOrEqualTo(320));
         final sectionWidth = overall.width / total;
@@ -567,10 +575,11 @@ void main() {
           await tester.pumpAndSettle();
           expect(
             tester
-                .widget<SegmentedButton<LoginMethod>>(
-                    find.byType(SegmentedButton<LoginMethod>))
-                .selected,
-            {m},
+                .widget<TabBar>(find.descendant(
+                    of: segmentedFinder, matching: find.byType(TabBar)))
+                .controller!
+                .index,
+            i,
           );
           final tabRect =
               tester.getRect(find.byKey(ValueKey('login-tab-${m.name}')));

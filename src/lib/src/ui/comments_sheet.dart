@@ -12,6 +12,7 @@ import '../framework/source/music_source.dart';
 import '../state/auth_controller.dart';
 import 'auth_route.dart';
 import 'motion.dart';
+import 'page_chrome.dart';
 import 'song_source_route.dart';
 import 'adaptive.dart';
 import 'touch_feedback.dart';
@@ -926,76 +927,25 @@ class _CommentModeToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final baseStyle = DefaultTextStyle.of(context).style;
-    return SegmentedButtonTheme(
-      data: SegmentedButtonThemeData(
-        style: ButtonStyle(
-          side: const WidgetStatePropertyAll(BorderSide.none),
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? scheme.surface
-                : Colors.transparent,
-          ),
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? scheme.onSurface
-                : scheme.onSurfaceVariant,
-          ),
-          textStyle: WidgetStateProperty.resolveWith(
-            (states) => baseStyle.copyWith(
-              fontSize: 13,
-              fontWeight: states.contains(WidgetState.selected)
-                  ? FontWeight.w700
-                  : FontWeight.w500,
-              color: states.contains(WidgetState.selected)
-                  ? scheme.onSurface
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-          elevation: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected) ? 1 : 0,
-          ),
-          shadowColor: WidgetStatePropertyAll(scheme.shadow),
-          shape: const WidgetStatePropertyAll(StadiumBorder()),
-          minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
-          padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
-          overlayColor: WidgetStatePropertyAll(
-            scheme.primary.withValues(alpha: 0.08),
-          ),
-        ),
-      ),
-      child: SegmentedButton<_CommentMode>(
-        key: const ValueKey('comments-mode-toggle'),
-        segments: [
-          ButtonSegment<_CommentMode>(
-            value: _CommentMode.latest,
-            label: KeyedSubtree(
-              key: const ValueKey('comments-mode-latest'),
-              child: const Text('最新'),
-            ),
-          ),
-          ButtonSegment<_CommentMode>(
-            value: _CommentMode.hot,
-            label: KeyedSubtree(
-              key: const ValueKey('comments-mode-hot'),
-              child: const Text('热门'),
-            ),
-          ),
-        ],
-        selected: {mode},
-        onSelectionChanged: (selection) {
-          if (selection.isEmpty) return;
-          final next = selection.first;
-          if (next == mode) return;
-          TouchFeedback.fire(TouchHaptic.selection);
-          onSelected(next);
-        },
-        showSelectedIcon: false,
-        expandedInsets: EdgeInsets.zero,
-        emptySelectionAllowed: false,
-      ),
+    return PageSubTabs(
+      key: const ValueKey('comments-mode-toggle'),
+      labels: const ['最新', '热门'],
+      selected: mode.index,
+      height: 34,
+      radius: 999,
+      indicatorColor: scheme.surface,
+      selectedTextColor: scheme.onSurface,
+      unselectedTextColor: scheme.onSurfaceVariant,
+      fontSize: 13,
+      labelKeys: const [
+        ValueKey('comments-mode-latest'),
+        ValueKey('comments-mode-hot'),
+      ],
+      onSelected: (index) {
+        final next = _CommentMode.values[index];
+        if (next == mode) return;
+        onSelected(next);
+      },
     );
   }
 }

@@ -494,6 +494,7 @@ Future<T?> showAdaptiveContextMenu<T>(
   return showMenu<T>(
     context: context,
     position: position,
+    popUpAnimationStyle: AnimationStyle.noAnimation,
     items: items,
     elevation: 8,
   );
