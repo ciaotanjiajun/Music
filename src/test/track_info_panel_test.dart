@@ -20,7 +20,7 @@ Future<void> _loadFont(String family, String path) async {
   await loader.load();
 }
 
-const _track = LocalTrack(
+final _track = LocalTrack(
   path: r'D:\Music\夜航\02 - 夜航.flac',
   title: '夜航',
   artists: ['林火'],
@@ -35,7 +35,7 @@ const _track = LocalTrack(
   sampleRate: 44100,
   channels: 2,
   sizeBytes: 4823040,
-  modifiedMs: 1797414000000,
+  modifiedMs: DateTime(2026, 12, 16, 17, 40).millisecondsSinceEpoch,
   hasLyrics: true,
 );
 
