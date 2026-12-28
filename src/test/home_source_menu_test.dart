@@ -78,6 +78,8 @@ void main() {
       onSelected: (_) {},
     ));
     expect(find.byType(MenuAnchor), findsOneWidget);
+    expect(
+        tester.widget<MenuAnchor>(find.byType(MenuAnchor)).animated, isFalse);
     expect(find.byType(PopupMenuButton), findsNothing);
     final material = _triggerMaterial(tester);
     expect(material.shape, isA<StadiumBorder>());

@@ -481,6 +481,8 @@ class _PageTabsState extends State<PageTabs>
           indicator: indicator,
           indicatorSize: TabBarIndicatorSize.tab,
           indicatorPadding: EdgeInsets.zero,
+          // 自定义胶囊不需要默认 2dp 下划线预留，否则文字会整体上移 1dp。
+          indicatorWeight: 0,
           indicatorAnimation: TabIndicatorAnimation.linear,
           dividerColor: Colors.transparent,
           dividerHeight: 0,
@@ -505,11 +507,13 @@ class _PageTabsState extends State<PageTabs>
   }
 }
 
-/// 页面内固定二级切换与设置小切换：官方 [SegmentedButton]。
+/// 页面内固定二级切换与设置小切换：官方 [TabBar] + 本地 [TabController]。
 ///
-/// 选中块滑动、按压反馈和禁用动画行为均由 Material 3 组件负责；
-/// 等宽分段通过 `expandedInsets: EdgeInsets.zero` 与 SegmentedButtonTheme 还原。
-class PageSubTabs extends StatelessWidget {
+/// 为什么不用 [SegmentedButton]：它的内部实现会把每段 shape 强制替换成无圆角的
+/// RoundedRectangleBorder，SegmentedButtonTheme 的圆角对中间选中段不生效，二级
+/// 页签选中块会变成方块。这里改用固定单行、等宽铺满且不横向滚动的官方 [TabBar]，
+/// 通过胶囊 [BoxDecoration]、`indicatorWeight: 0` 与 [FittedBox] 还原圆角与窄屏适配。
+class PageSubTabs extends StatefulWidget {
   const PageSubTabs({
     super.key,
     required this.labels,
@@ -522,84 +526,148 @@ class PageSubTabs extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   @override
+  State<PageSubTabs> createState() => _PageSubTabsState();
+}
+
+class _PageSubTabsState extends State<PageSubTabs>
+    with TickerProviderStateMixin {
+  TabController? _controller;
+
+  int get _length => widget.labels.isEmpty ? 1 : widget.labels.length;
+
+  int _clamped(int index) => index.clamp(0, _length - 1);
+
+  void _createController() {
+    _controller?.dispose();
+    _controller = TabController(
+      length: _length,
+      vsync: this,
+      initialIndex: _clamped(widget.selected),
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _createController();
+  }
+
+  @override
+  void didUpdateWidget(covariant PageSubTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.labels.length != widget.labels.length) {
+      _createController();
+      return;
+    }
+    if (oldWidget.selected != widget.selected && widget.labels.isNotEmpty) {
+      final target = _clamped(widget.selected);
+      if (_controller!.index != target) _controller!.animateTo(target);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final labels = widget.labels;
     if (labels.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
-    final index = selected.clamp(0, labels.length - 1);
-    final radius = BorderRadius.circular(14);
     final baseStyle = DefaultTextStyle.of(context).style;
-    return SegmentedButtonTheme(
-      data: SegmentedButtonThemeData(
-        style: ButtonStyle(
-          side: const WidgetStatePropertyAll(BorderSide.none),
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? scheme.secondaryContainer
-                : Colors.transparent,
-          ),
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? scheme.onSecondaryContainer
-                : scheme.onSurfaceVariant,
-          ),
-          textStyle: WidgetStateProperty.resolveWith(
-            (states) => baseStyle.copyWith(
-              fontSize: 12.5,
-              fontWeight: states.contains(WidgetState.selected)
-                  ? FontWeight.w700
-                  : FontWeight.w500,
-              color: states.contains(WidgetState.selected)
-                  ? scheme.onSecondaryContainer
-                  : scheme.onSurfaceVariant,
+    final selectedStyle = baseStyle.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w700,
+      color: scheme.onSecondaryContainer,
+    );
+    final idleStyle = baseStyle.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w500,
+      color: scheme.onSurfaceVariant,
+    );
+    final radius = BorderRadius.circular(14);
+    final indicator = BoxDecoration(
+      color: scheme.secondaryContainer,
+      borderRadius: radius,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow =
+            constraints.hasBoundedWidth && constraints.maxWidth < 400;
+        final labelPadding =
+            EdgeInsets.symmetric(horizontal: narrow ? 2.0 : 4.0);
+        final bar = SizedBox(
+          height: 32,
+          child: TabBarTheme(
+            data: TabBarThemeData(
+              indicator: indicator,
+              indicatorSize: TabBarIndicatorSize.tab,
+              dividerColor: Colors.transparent,
+              labelColor: scheme.onSecondaryContainer,
+              unselectedLabelColor: scheme.onSurfaceVariant,
+              labelStyle: selectedStyle,
+              unselectedLabelStyle: idleStyle,
+              overlayColor: WidgetStatePropertyAll(
+                scheme.primary.withValues(alpha: 0.08),
+              ),
             ),
-          ),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: radius),
-          ),
-          minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 8),
-          ),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: const VisualDensity(horizontal: -2, vertical: -2),
-          overlayColor: WidgetStatePropertyAll(
-            scheme.primary.withValues(alpha: 0.08),
-          ),
-        ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) => SegmentedButton<int>(
-          segments: [
-            for (var i = 0; i < labels.length; i++)
-              ButtonSegment<int>(
-                value: i,
-                label: KeyedSubtree(
-                  key: ValueKey('page-sub-tab-$i'),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      labels[i],
-                      maxLines: 1,
-                      softWrap: false,
-                      textAlign: TextAlign.center,
+            child: TabBar(
+              controller: _controller,
+              isScrollable: false,
+              tabAlignment: TabAlignment.fill,
+              labelPadding: labelPadding,
+              padding: EdgeInsets.zero,
+              indicator: indicator,
+              indicatorSize: TabBarIndicatorSize.tab,
+              indicatorPadding: EdgeInsets.zero,
+              // 与 PageTabs 同理：自定义胶囊不需要默认下划线留白。
+              indicatorWeight: 0,
+              indicatorAnimation: TabIndicatorAnimation.linear,
+              dividerColor: Colors.transparent,
+              dividerHeight: 0,
+              labelColor: scheme.onSecondaryContainer,
+              unselectedLabelColor: scheme.onSurfaceVariant,
+              labelStyle: selectedStyle,
+              unselectedLabelStyle: idleStyle,
+              overlayColor: WidgetStatePropertyAll(
+                scheme.primary.withValues(alpha: 0.08),
+              ),
+              splashBorderRadius: radius,
+              onTap: (i) {
+                TouchFeedback.fire(TouchHaptic.selection);
+                if (i != _clamped(widget.selected)) {
+                  widget.onSelected(i);
+                }
+              },
+              tabs: [
+                for (var i = 0; i < labels.length; i++)
+                  Tab(
+                    height: 32,
+                    child: KeyedSubtree(
+                      key: ValueKey('page-sub-tab-$i'),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          labels[i],
+                          maxLines: 1,
+                          softWrap: false,
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-          ],
-          selected: {index},
-          onSelectionChanged: (selection) {
-            if (selection.isEmpty) return;
-            final next = selection.first;
-            TouchFeedback.fire(TouchHaptic.selection);
-            onSelected(next);
-          },
-          showSelectedIcon: false,
-          // 有界宽度（页面二级切换、设置列）等宽铺满；放在 Row 内无界宽度时
-          // 退回官方组件按内容测量宽度，避免 expandedInsets 强制无限宽度。
-          expandedInsets: constraints.hasBoundedWidth ? EdgeInsets.zero : null,
-        ),
-      ),
+              ],
+            ),
+          ),
+        );
+        // Row 等无界宽度场景（设置页「方形 / 圆形」小切换）给一个稳定的
+        // 等宽宽度，避免非滚动 TabBar 的 Expanded 在无界约束下报错。
+        if (constraints.hasBoundedWidth) return bar;
+        final fallbackWidth = labels.length <= 2 ? 120.0 : labels.length * 60.0;
+        return SizedBox(width: fallbackWidth, child: bar);
+      },
     );
   }
 }

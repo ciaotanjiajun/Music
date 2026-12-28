@@ -137,6 +137,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
             if (canManagePlaylist && (_canEditInfo || _canUnsubscribe))
               PopupMenuButton<String>(
                 tooltip: '歌单操作',
+                popUpAnimationStyle: AnimationStyle.noAnimation,
                 onSelected: _menuAction,
                 itemBuilder: (_) {
                   if (_canUnsubscribe) {

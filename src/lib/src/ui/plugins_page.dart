@@ -531,6 +531,7 @@ class _PluginsPageState extends State<PluginsPage> {
             enabled: !_busy,
             icon: const Icon(Icons.add_rounded),
             tooltip: '添加插件',
+            popUpAnimationStyle: AnimationStyle.noAnimation,
             onSelected: (v) {
               switch (v) {
                 case _InstallOrigin.local:

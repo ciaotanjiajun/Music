@@ -157,7 +157,8 @@ class HomeSourceMenuButton extends StatefulWidget {
 
 /// 顶部音源菜单：官方 [MenuAnchor] + [MenuItemButton]。
 ///
-/// 定位、屏幕边界避让、外部点击关闭、淡入缩放与键盘导航均由 Flutter SDK 负责；
+/// 定位、屏幕边界避让、外部点击关闭与键盘导航均由 Flutter SDK 负责；
+/// 菜单 `animated: false` 直接出现和收起，不做渐显、缩放或位移动画；
 /// 这里只保留触发胶囊的按压反馈与音源切换回调。
 class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton> {
   final MenuController _menuController = MenuController();
@@ -180,7 +181,8 @@ class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton> {
     return MenuAnchor(
       controller: _menuController,
       consumeOutsideTap: true,
-      animated: true,
+      // 音源菜单要求直接弹开，关闭官方渐显 / 缩放动画。
+      animated: false,
       alignmentOffset: const Offset(0, 8),
       onOpen: () {
         if (mounted) setState(() => _menuOpen = true);
@@ -1681,6 +1683,7 @@ class UserMenu extends StatelessWidget {
         final signInLabel = onlineName.isEmpty ? '登录账号' : '登录$onlineName账号';
         return PopupMenuButton<String>(
           tooltip: profile?.nickname ?? '登录',
+          popUpAnimationStyle: AnimationStyle.noAnimation,
           onSelected: (v) {
             if (v == 'login') {
               openLoginForAuth(context, auth);

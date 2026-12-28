@@ -246,31 +246,36 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.byType(SegmentedButton<int>), findsOneWidget);
+    expect(find.byType(SegmentedButton<int>), findsNothing);
     expect(find.byType(AnimatedContainer), findsNothing);
+    final barFinder = find.descendant(
+      of: find.byType(PageSubTabs),
+      matching: find.byType(TabBar),
+    );
+    final bar = tester.widget<TabBar>(barFinder);
+    expect(bar.isScrollable, isFalse);
+    expect(bar.tabAlignment, TabAlignment.fill);
+    expect(bar.indicatorWeight, 0);
+    expect(bar.indicatorPadding, EdgeInsets.zero);
+    expect((bar.indicator! as BoxDecoration).borderRadius,
+        BorderRadius.circular(14));
+    final controller = bar.controller!;
     Rect rectOf(int i) =>
         tester.getRect(find.byKey(ValueKey('page-sub-tab-$i')));
     final initial = [for (var i = 0; i < 4; i++) rectOf(i)];
+    final overallRect = tester.getRect(barFinder);
     for (var i = 0; i < 4; i++) {
-      expect(
-          tester
-              .getRect(find.byType(SegmentedButton<int>))
-              .contains(initial[i].center),
-          isTrue);
+      expect(overallRect.contains(initial[i].center), isTrue);
     }
 
     await tester.tap(find.byKey(const ValueKey('page-sub-tab-3')));
     await tester.pump();
     expect(selected, 3);
-    expect(
-      tester
-          .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>))
-          .selected,
-      {3},
-    );
+    expect(controller.index, 3);
     await tester.tap(find.byKey(const ValueKey('page-sub-tab-1')));
     await tester.pumpAndSettle();
     expect(selected, 1);
+    expect(controller.index, 1);
     for (var i = 0; i < 4; i++) {
       expect(rectOf(i), initial[i]);
     }

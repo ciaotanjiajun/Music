@@ -319,10 +319,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(TabBar), findsOneWidget);
+        expect(find.byType(TabBar), findsNWidgets(2));
         expect(
           find.byWidgetPredicate((w) => w is SegmentedButton<int>),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(const ValueKey('page-sub-tab-2')),
@@ -332,14 +332,17 @@ void main() {
         await tester.ensureVisible(subTab);
         await tester.tap(subTab);
         await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<SegmentedButton<int>>(
-                find.byWidgetPredicate((w) => w is SegmentedButton<int>),
-              )
-              .selected,
-          {2},
+        final subBar = tester.widget<TabBar>(
+          find.descendant(
+            of: find.byType(PageSubTabs),
+            matching: find.byType(TabBar),
+          ),
         );
+        expect(subBar.isScrollable, isFalse);
+        expect(subBar.tabAlignment, TabAlignment.fill);
+        expect((subBar.indicator! as BoxDecoration).borderRadius,
+            BorderRadius.circular(14));
+        expect(subBar.controller!.index, 2);
         expect(
           tester.takeException(),
           isNull,

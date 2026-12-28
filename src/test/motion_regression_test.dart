@@ -399,12 +399,13 @@ void main() {
     ));
     await tester.tap(find.byKey(const ValueKey('page-sub-tab-2')));
     await tester.pump();
-    expect(
-      tester
-          .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>))
-          .selected,
-      {2},
+    final subBar = tester.widget<TabBar>(
+      find.descendant(
+        of: find.byType(PageSubTabs),
+        matching: find.byType(TabBar),
+      ),
     );
+    expect(subBar.controller!.index, 2);
     expect(tester.takeException(), isNull);
 
     final h = _PlayerHarness();

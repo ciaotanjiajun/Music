@@ -145,6 +145,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                   actions: [
                     PopupMenuButton<String>(
                       tooltip: '歌单操作',
+                      popUpAnimationStyle: AnimationStyle.noAnimation,
                       onSelected: (v) async {
                         if (v == 'cover') {
                           await editPlaylistCover(context, p, onToast: _toast);

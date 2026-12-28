@@ -580,8 +580,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                           key: ValueKey('local-tab-$i'),
                           child: emptyLibrary
                               ? _refreshable(_empty())
-                              : _refreshable(_tabContent(
-                                  context, scheme, currentPath, i)),
+                              : _refreshable(
+                                  _tabContent(context, scheme, currentPath, i)),
                         ),
                       ),
                     ),
@@ -741,6 +741,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
           clipBehavior: Clip.antiAlias,
           child: PopupMenuButton<String>(
             tooltip: '歌单操作',
+            popUpAnimationStyle: AnimationStyle.noAnimation,
             padding: EdgeInsets.zero,
             iconSize: 22,
             icon: const Icon(Icons.playlist_add_rounded),
@@ -965,6 +966,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     ];
     return PopupMenuButton<int>(
       tooltip: '排序',
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       initialValue: _sort,
       onSelected: (v) => setState(() => _sort = v),
       itemBuilder: (context) => [

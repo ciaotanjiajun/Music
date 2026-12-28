@@ -143,14 +143,19 @@ void main() {
     await tester.tap(find.text('圆形'));
     await tester.pumpAndSettle();
 
-    // 设置值当帧立即切换；官方 SegmentedButton 同步更新选中态与文案。
+    // 设置值当帧立即切换；官方 TabBar 同步更新选中态与文案。
     expect(settings.coverStyle, 'round');
-    expect(
-      tester
-          .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>))
-          .selected,
-      {1},
+    final subBar = tester.widget<TabBar>(
+      find.descendant(
+        of: find.byType(PageSubTabs),
+        matching: find.byType(TabBar),
+      ),
     );
+    expect(subBar.isScrollable, isFalse);
+    expect(subBar.tabAlignment, TabAlignment.fill);
+    expect((subBar.indicator! as BoxDecoration).borderRadius,
+        BorderRadius.circular(14));
+    expect(subBar.controller!.index, 1);
     expect(styleOf('圆形').fontWeight, FontWeight.w700);
     expect(styleOf('方形').fontWeight, FontWeight.w500);
 

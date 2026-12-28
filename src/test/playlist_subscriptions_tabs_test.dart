@@ -265,7 +265,8 @@ void main() {
       _allTabLabels,
     ),
   ]) {
-    testWidgets('360dp 下${entry.$1}固定单行左对齐，切换时标签位置宽度不变且文字完整', (tester) async {
+    testWidgets('360dp 下${entry.$1}使用官方固定单行 TabBar，五页签等宽居中且切换后标签矩形不变',
+        (tester) async {
       _setView(tester);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -278,7 +279,7 @@ void main() {
       final labels = _subTabLabels(tester);
       expect(labels, entry.$3);
 
-      // 二级页签不横向滚动，不存在滚动偏移。
+      // 二级页签是固定单行、不横向滚动的官方 TabBar，不再使用 SegmentedButton。
       expect(
         find.descendant(
           of: find.byType(PageSubTabs),
@@ -293,12 +294,42 @@ void main() {
         ),
         findsNothing,
       );
+      expect(
+        find.descendant(
+          of: find.byType(PageSubTabs),
+          matching: find.byWidgetPredicate((w) => w is SegmentedButton<int>),
+        ),
+        findsNothing,
+      );
 
-      final segmented = tester
-          .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>));
-      final overallRect = tester.getRect(find.byType(SegmentedButton<int>));
-      expect(segmented.expandedInsets, EdgeInsets.zero);
-      expect(segmented.segments.length, labels.length);
+      final barFinder = find.descendant(
+        of: find.byType(PageSubTabs),
+        matching: find.byType(TabBar),
+      );
+      final bar = tester.widget<TabBar>(barFinder);
+      expect(bar.isScrollable, isFalse);
+      expect(bar.tabAlignment, TabAlignment.fill);
+      expect(bar.indicatorWeight, 0);
+      expect(bar.indicatorPadding, EdgeInsets.zero);
+      expect(bar.indicatorSize, TabBarIndicatorSize.tab);
+      expect(bar.dividerColor, Colors.transparent);
+      expect(bar.dividerHeight, 0);
+      expect(bar.indicatorAnimation, TabIndicatorAnimation.linear);
+      final indicator = bar.indicator;
+      expect(indicator, isA<BoxDecoration>());
+      final decoration = indicator! as BoxDecoration;
+      expect(decoration.borderRadius, BorderRadius.circular(14));
+      expect(decoration.color,
+          Theme.of(tester.element(barFinder)).colorScheme.secondaryContainer);
+      expect(bar.labelStyle?.fontWeight, FontWeight.w700);
+      expect(bar.labelStyle?.fontSize, 12.5);
+      expect(bar.unselectedLabelStyle?.fontWeight, FontWeight.w500);
+      expect(bar.unselectedLabelStyle?.fontSize, 12.5);
+      expect(bar.tabs.length, labels.length);
+      final controller = bar.controller!;
+
+      final overallRect = tester.getRect(barFinder);
+      expect(overallRect.height, 32);
       // 整行左边界与 kPageGutter / 标题左边界对齐，不超出右侧边距。
       expect(overallRect.left, closeTo(kPageGutter, 0.5));
       expect(overallRect.right, lessThanOrEqualTo(360 - kPageGutter + 0.5));
@@ -315,7 +346,8 @@ void main() {
         expect(rect.width, greaterThan(0));
         expect(rect.left, greaterThanOrEqualTo(sectionLeft - 0.5));
         expect(rect.right, lessThanOrEqualTo(sectionRight + 0.5));
-        // 官方 SegmentedButton 等宽分段：每个标签中心落在均分段中心。
+        expect(rect.center.dy, closeTo(overallRect.center.dy, 0.5));
+        // 官方 TabBar 等宽铺满：每个标签中心落在均分段中心。
         expect(rect.center.dx, closeTo(sectionLeft + sectionWidth / 2, 0.5),
             reason: '页签「${labels[i]}」未落在等宽分段中心');
         if (i > 0) {
@@ -350,25 +382,18 @@ void main() {
       for (final size in fontSizes.values) {
         expect(size, closeTo(firstFont, 0.001));
       }
-      expect(firstFont, greaterThanOrEqualTo(9.0));
-      expect(firstFont, lessThanOrEqualTo(12.5));
+      expect(firstFont, closeTo(12.5, 0.001));
 
       // 依次选中每个页签（含后面的收藏页签），所有标签矩形始终不变。
       for (var index = 0; index < labels.length; index++) {
         final label = labels[index];
         await _tapSubTab(tester, label);
-        expect(
-          tester
-              .widget<SegmentedButton<int>>(find.byType(SegmentedButton<int>))
-              .selected,
-          {index},
-        );
+        expect(controller.index, index);
         for (var i = 0; i < labels.length; i++) {
           expect(chipRect(i), initialRects[i],
               reason: '选中「$label」后页签「${labels[i]}」位置或宽度发生变化');
         }
-        expect(tester.getSize(find.byType(SegmentedButton<int>)),
-            overallRect.size);
+        expect(tester.getSize(barFinder), overallRect.size);
       }
       expect(tester.takeException(), isNull);
       await _disposePlaylists(tester);

@@ -475,6 +475,8 @@ class _PlaylistTabState extends State<_PlaylistTab>
                   trailing: canWrite && canManage
                       ? PopupMenuButton<String>(
                           tooltip: '歌单操作',
+                          popUpAnimationStyle:
+                              AnimationStyle.noAnimation,
                           onSelected: (v) {
                             if (v == 'rename') _renamePlaylist(p);
                             if (v == 'delete') _deletePlaylist(p);
