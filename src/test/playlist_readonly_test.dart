@@ -238,6 +238,51 @@ void main() {
     expect(find.byType(LikeButton), findsWidgets);
   });
 
+  test('喜欢能力组合：旧插件兼容、可写、只读无 like、只读且声明 like', () {
+    final legacy = _CapabilitySource(capabilities: const {'auth'});
+    final writable =
+        _CapabilitySource(capabilities: const {'auth', 'playlist'});
+    final readonly = _CapabilitySource(
+        capabilities: const {'auth', 'playlist', 'playlist.readOnly'});
+    final readonlyLike = _CapabilitySource(
+      capabilities: const {'auth', 'playlist', 'playlist.readOnly', 'like'},
+    );
+    expect(legacy.canLikeSongs, isFalse);
+    expect(writable.canLikeSongs, isTrue);
+    expect(readonly.canLikeSongs, isFalse);
+    expect(readonlyLike.canLikeSongs, isTrue);
+    // 声明 like 只放开喜欢，不放宽歌单写入。
+    expect(readonlyLike.canWritePlaylists, isFalse);
+    expect(readonlyLike.isPlaylistReadOnly, isTrue);
+  });
+
+  testWidgets('只读插件声明 like 后仍显示浏览提示但红心可用且无歌单写入口', (tester) async {
+    final api = _CapabilitySource(
+      capabilities: const {'auth', 'playlist', 'playlist.readOnly', 'like'},
+      playlists: const [_createdPlaylist, _likedPlaylist],
+      tracks: _songs,
+      likedIds: const [101],
+    );
+    await _pumpPlaylists(tester, api);
+
+    expect(find.text('当前音源仅支持浏览歌单'), findsOneWidget);
+    await tester.tap(find.text('创建的歌单'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('create-playlist-row')), findsNothing);
+    expect(find.byType(PopupMenuButton<String>), findsNothing);
+
+    await tester.tap(find.text('我喜欢的'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LikeButton), findsOneWidget);
+
+    await _pumpDetail(tester, api, _createdPlaylist);
+    expect(find.byType(LikeButton), findsWidgets);
+    expect(find.byIcon(Icons.swap_vert_rounded), findsNothing);
+    expect(find.byIcon(Icons.checklist_rounded), findsNothing);
+    expect(find.byType(PopupMenuButton<String>), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test('只读判断仅对显式声明 playlist.readOnly 生效', () {
     final readonly = _CapabilitySource(
       capabilities: const {'auth', 'playlist', 'playlist.readOnly'},

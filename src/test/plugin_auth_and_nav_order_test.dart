@@ -99,13 +99,12 @@ class _FakeSource implements MusicSource, CookieAuthSource {
   }
 
   @override
-  Future<SourceUserInfo> userDetail(int uid) async =>
-      const SourceUserInfo();
+  Future<SourceUserInfo> userDetail(int uid) async => const SourceUserInfo();
   @override
   Future<SourceUserLevel> userLevel() async => const SourceUserLevel();
 
   @override
-  Future<QrSession> createQr() async {
+  Future<QrSession> createQr({String? channel}) async {
     createQrCalls++;
     return const QrSession(key: 'test-key', url: 'https://example.com/qr');
   }
@@ -225,7 +224,8 @@ void main() {
         'mode': 'single',
         'fields': ['MUSIC_U'],
         'summary': '填写 MUSIC_U 值即可 | 也可以粘贴整串 Cookie',
-        'steps': '登录 music.163.com → F12 → 应用 / Application → Cookies → 复制 / Copy MUSIC_U 的值',
+        'steps':
+            '登录 music.163.com → F12 → 应用 / Application → Cookies → 复制 / Copy MUSIC_U 的值',
         'placeholder': 'MUSIC_U 值 | 整串 Cookie',
       });
       expect(single!.isMulti, isFalse);
@@ -265,7 +265,8 @@ void main() {
         mode: 'single',
         fields: ['SESSDATA'],
         summary: '填写 SESSDATA 值即可 | 也可以粘贴整串 Cookie',
-        steps: '登录 bilibili.com → F12 → 应用 / Application → Cookies → 复制 / Copy SESSDATA 的值',
+        steps:
+            '登录 bilibili.com → F12 → 应用 / Application → Cookies → 复制 / Copy SESSDATA 的值',
         placeholder: 'SESSDATA 值 | 整串 Cookie',
       ),
     );
@@ -294,8 +295,8 @@ void main() {
     expect(find.text('获取方法：'), findsOneWidget);
     expect(find.textContaining('→'), findsNothing);
     expect(find.textContaining('MUSIC_U'), findsNothing);
-    final field = tester.widget<TextField>(
-        find.byKey(const ValueKey('cookie-input')));
+    final field =
+        tester.widget<TextField>(find.byKey(const ValueKey('cookie-input')));
     expect(field.decoration?.hintText, 'SESSDATA 值 | 整串 Cookie');
     await tester.pumpWidget(const SizedBox());
   });
@@ -334,8 +335,8 @@ void main() {
     expect(find.text('获取方法：'), findsOneWidget);
     expect(find.textContaining('MUSIC_U'), findsNothing);
     expect(find.textContaining('SESSDATA'), findsNothing);
-    final field = tester.widget<TextField>(
-        find.byKey(const ValueKey('cookie-input')));
+    final field =
+        tester.widget<TextField>(find.byKey(const ValueKey('cookie-input')));
     expect(field.decoration?.hintText, '整串 Cookie | 含 uid 与 token');
 
     const multiline = '\n uid=42; token=abc=def;\n extra=line2 \n ';
@@ -375,13 +376,13 @@ void main() {
     expect(find.text(kCookieHelpFallbackSummary), findsOneWidget);
     expect(find.textContaining('网络 / Network'), findsOneWidget);
 
-    const multiline =
-        '\n  uin=10001; qm_keyst=abcdef\nsecond-line=保留内部换行  \n ';
+    const multiline = '\n  uin=10001; qm_keyst=abcdef\nsecond-line=保留内部换行  \n ';
     await tester.enterText(
         find.byKey(const ValueKey('cookie-input')), multiline);
     await tester.tap(find.byKey(const ValueKey('cookie-submit')));
     await tester.pumpAndSettle();
-    expect(api.cookieLogins, ['uin=10001; qm_keyst=abcdef\nsecond-line=保留内部换行']);
+    expect(
+        api.cookieLogins, ['uin=10001; qm_keyst=abcdef\nsecond-line=保留内部换行']);
     expect(auth.isLoggedIn, isTrue);
     final saved = SavedCookieStore.load('qqmusic');
     expect(saved, isNotNull);
@@ -686,8 +687,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('未声明 recommend.daily 时不请求、不渲染每日推荐卡、不显示每日推荐错误',
-      (tester) async {
+  testWidgets('未声明 recommend.daily 时不请求、不渲染每日推荐卡、不显示每日推荐错误', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final api = _FakeSource(
@@ -761,7 +761,8 @@ void main() {
           reason: 'capabilities=${c.$1}');
       expect(find.text('FM推荐'), c.$3 ? findsOneWidget : findsNothing,
           reason: 'capabilities=${c.$1}');
-      expect(find.text('排行榜'), c.$1.contains('chart') ? findsOneWidget : findsNothing);
+      expect(find.text('排行榜'),
+          c.$1.contains('chart') ? findsOneWidget : findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }

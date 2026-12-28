@@ -29,6 +29,9 @@ import 'lyric_file_sheet.dart';
 import 'lyric_offset_sheet.dart';
 import 'mv_player.dart';
 import 'track_info_sheet.dart';
+import 'cross_source_sheet.dart';
+import 'local_match_sheet.dart';
+import 'local_tag_editor_sheet.dart';
 
 /// 歌曲「更多操作」面板：添加到歌单 / 歌曲百科 / 从歌单移除。
 ///
@@ -183,6 +186,46 @@ void showSongActions(BuildContext context, Song song,
                 onTap: TouchFeedback.onTap(() {
                   Navigator.of(sheetCtx).pop();
                   showLyricFileSheet(context, song);
+                }),
+              ),
+            if (song.filePath != null && song.filePath!.trim().isNotEmpty) ...[
+              ListTile(
+                key: const ValueKey('song-action-match-local'),
+                leading: const Icon(Icons.travel_explore_rounded),
+                title: const Text('匹配歌词与封面'),
+                onTap: TouchFeedback.onTap(() async {
+                  Navigator.of(sheetCtx).pop();
+                  final path = song.filePath!.trim();
+                  final track = LibraryService.instance.trackOf(path) ??
+                      await LibraryService.instance.readOne(path);
+                  if (context.mounted && track != null) {
+                    showLocalMatchSheet(context, track);
+                  }
+                }),
+              ),
+              ListTile(
+                key: const ValueKey('song-action-edit-tags'),
+                leading: const Icon(Icons.edit_note_rounded),
+                title: const Text('编辑标签'),
+                onTap: TouchFeedback.onTap(() async {
+                  Navigator.of(sheetCtx).pop();
+                  final path = song.filePath!.trim();
+                  final track = LibraryService.instance.trackOf(path) ??
+                      await LibraryService.instance.readOne(path);
+                  if (context.mounted && track != null) {
+                    showLocalTagEditorSheet(context, track);
+                  }
+                }),
+              ),
+            ],
+            if (song.filePath == null)
+              ListTile(
+                key: const ValueKey('song-action-find-other-source'),
+                leading: const Icon(Icons.travel_explore_rounded),
+                title: const Text('在其他音源查找'),
+                onTap: TouchFeedback.onTap(() {
+                  Navigator.of(sheetCtx).pop();
+                  showCrossSourceSheet(context, song);
                 }),
               ),
             ListTile(
@@ -584,9 +627,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
           add: true);
       if (mounted) nav.pop();
       messenger?.showSnackBar(SnackBar(
-        content: Text(count == 1
-            ? '已添加到「${p.name}」'
-            : '已添加 $count 首到「${p.name}」'),
+        content:
+            Text(count == 1 ? '已添加到「${p.name}」' : '已添加 $count 首到「${p.name}」'),
       ));
     } catch (e) {
       messenger?.showSnackBar(

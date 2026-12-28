@@ -112,8 +112,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final source = context.read<MusicSource>();
-    final canLike = source.supports('auth') && source.canWritePlaylists;
-    final canManagePlaylist = canLike;
+    final canLike = source.canLikeSongs;
+    final canManagePlaylist =
+        source.supports('auth') && source.canWritePlaylists;
     return Scaffold(
       appBar: AppBar(
         title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),

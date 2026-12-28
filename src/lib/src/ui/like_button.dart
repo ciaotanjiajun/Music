@@ -73,7 +73,9 @@ class _LikeButtonState extends State<LikeButton> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final auth = context.watch<AuthController>();
-    if (auth.api.supports('playlist.readOnly')) {
+    // 显式声明 like 的插件即使在只读歌单模式下也允许红心；未声明 like 的
+    // 旧只读插件保持原有隐藏行为。
+    if (auth.api.supports('playlist.readOnly') && !auth.api.supports('like')) {
       return const SizedBox.shrink();
     }
     final loggedIn = auth.isLoggedIn;

@@ -27,7 +27,7 @@ class _QrFakeSource implements MusicSource {
   QrPollResult result = const QrPollResult(QrStatus.waiting);
 
   @override
-  Future<QrSession> createQr() async {
+  Future<QrSession> createQr({String? channel}) async {
     createQrCalls++;
     if (createError != null) throw createError!;
     return const QrSession(key: 'qr-key', url: 'https://example.com/qr');
@@ -94,8 +94,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('安全风险/风控/行为验证/8821/8822/版本限制均显示网易风控拦截而非网络异常',
-      (tester) async {
+  testWidgets('安全风险/风控/行为验证/8821/8822/版本限制均显示网易风控拦截而非网络异常', (tester) async {
     final cases = <String, String>{
       '安全风险': '登录请求存在安全风险，请稍后再试',
       '风控': '扫码登录触发风控',
@@ -124,8 +123,7 @@ void main() {
     }
   });
 
-  testWidgets('createQr 抛出 SourceException 时优先展示源错误，空原因回退默认提示',
-      (tester) async {
+  testWidgets('createQr 抛出 SourceException 时优先展示源错误，空原因回退默认提示', (tester) async {
     final api = _QrFakeSource()
       ..createError = const SourceException('该账号暂不支持扫码，请改用 Cookie 登录');
     await _pumpQrTab(tester, api);
@@ -158,8 +156,8 @@ void main() {
     await tester.pumpWidget(const SizedBox());
 
     final unsupportedApi = _QrFakeSource()
-      ..checkError = const SourceException('当前音源不支持扫码登录',
-          code: RpcErrorCode.notSupported);
+      ..checkError =
+          const SourceException('当前音源不支持扫码登录', code: RpcErrorCode.notSupported);
     await _pumpQrTab(tester, unsupportedApi);
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
@@ -187,9 +185,7 @@ void main() {
       child: const MaterialApp(home: Scaffold(body: SmsLoginTab())),
     ));
     await tester.pump();
-    expect(
-        find.text('若提示安全风险，请稍后再试或改用扫码、Cookie 等方式登录'),
-        findsOneWidget);
+    expect(find.text('若提示安全风险，请稍后再试或改用扫码、Cookie 等方式登录'), findsOneWidget);
     expect(find.textContaining('8821'), findsNothing);
     expect(find.textContaining('用短信验证码登录最稳'), findsNothing);
     expect(tester.takeException(), isNull);

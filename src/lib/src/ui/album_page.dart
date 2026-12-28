@@ -69,7 +69,7 @@ class _AlbumPageState extends State<AlbumPage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final canLike = !context.read<MusicSource>().isPlaylistReadOnly;
+    final canLike = context.read<MusicSource>().canLikeSongs;
     final name =
         (_album?.name.isNotEmpty ?? false) ? _album!.name : widget.albumName;
     final cover = _album?.coverUrl ?? '';

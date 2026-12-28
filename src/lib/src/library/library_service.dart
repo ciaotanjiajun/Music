@@ -20,6 +20,7 @@ import '../services/profile_store.dart';
 import 'encrypted_audio.dart';
 import 'library_index.dart';
 import 'local_search.dart';
+import 'local_tag_writer.dart';
 import 'local_track.dart';
 import 'play_stats_service.dart';
 import 'resume_service.dart';
@@ -40,6 +41,173 @@ class LibraryService extends ChangeNotifier {
   static final LibraryService instance = LibraryService._();
 
   static const _rootsPrefKey = 'local_scan_paths';
+  static const _coverBindingsPrefKey = 'app_local_cover_files';
+
+  /// 在线匹配下载的封面缓存目录：与扫描自动清理的 `covers` 分开，扫描不会误删。
+  String get matchedCoverDir => '$dir${Platform.pathSeparator}covers_matched';
+
+  /// 在线匹配歌词保存目录（应用数据，不写原音频目录）。
+  String get lyricsDir => '$dir${Platform.pathSeparator}lyrics';
+
+  /// 标签编辑前完整备份目录。
+  String get backupDir => '$dir${Platform.pathSeparator}backups';
+
+  final Map<String, String> _coverBindings = <String, String>{};
+
+  /// 是否已有本地封面绑定（手动匹配或之前匹配流程写入），用于覆盖前确认。
+  bool hasCoverBinding(String audioPath) =>
+      _coverBindings.containsKey(audioPath.trim().toLowerCase());
+
+  String coverBindingFor(String audioPath) =>
+      _coverBindings[audioPath.trim().toLowerCase()] ?? '';
+
+  void _loadCoverBindings() {
+    try {
+      final raw = ProfileStore.instance.getString(_coverBindingsPrefKey);
+      final decoded = decodeCoverBindings(raw);
+      _coverBindings
+        ..clear()
+        ..addAll(decoded);
+    } catch (_) {}
+  }
+
+  Future<void> _saveCoverBindings() async {
+    try {
+      await ProfileStore.instance.setString(
+        _coverBindingsPrefKey,
+        encodeCoverBindings(_coverBindings),
+      );
+    } catch (_) {}
+  }
+
+  static String encodeCoverBindings(Map<String, String> bindings) {
+    final normalized = <String, String>{};
+    bindings.forEach((key, value) {
+      final k = key.trim().toLowerCase();
+      final v = value.trim();
+      if (k.isNotEmpty && v.isNotEmpty) normalized[k] = v;
+    });
+    final keys = normalized.keys.toList()..sort();
+    return jsonEncode({for (final k in keys) k: normalized[k]});
+  }
+
+  static Map<String, String> decodeCoverBindings(String? raw) {
+    final out = <String, String>{};
+    if (raw == null || raw.trim().isEmpty) return out;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return out;
+      decoded.forEach((k, v) {
+        if (k is String &&
+            v is String &&
+            k.trim().isNotEmpty &&
+            v.trim().isNotEmpty) {
+          out[k.trim().toLowerCase()] = v.trim();
+        }
+      });
+    } catch (_) {}
+    return out;
+  }
+
+  LocalTrack _applyCoverBinding(LocalTrack t) {
+    final bound = _coverBindings[t.key];
+    if (bound == null || bound.trim().isEmpty) return t;
+    try {
+      if (!File(bound).existsSync()) return t;
+    } catch (_) {
+      return t;
+    }
+    return t.copyWith(coverPath: bound);
+  }
+
+  /// 把匹配封面写入宿主封面缓存并持久化本地曲目绑定，不修改原音频文件。
+  Future<String> setMatchedCover(
+    String audioPath,
+    List<int> bytes,
+    String mimeOrPath,
+  ) async {
+    final key = audioPath.trim().toLowerCase();
+    if (key.isEmpty || bytes.isEmpty) return '';
+    final lower = mimeOrPath.toLowerCase();
+    final ext = lower.contains('png')
+        ? '.png'
+        : (lower.contains('webp') ? '.webp' : '.jpg');
+    final dir = Directory(matchedCoverDir);
+    await dir.create(recursive: true);
+    final out = File(
+      '${dir.path}${Platform.pathSeparator}${fnv1a(key).toRadixString(16)}$ext',
+    );
+    await out.writeAsBytes(bytes, flush: true);
+    final old = _coverBindings[key];
+    if (old != null && old != out.path) {
+      try {
+        final f = File(old);
+        if (f.parent.path.toLowerCase() == dir.path.toLowerCase() &&
+            await f.exists()) {
+          await f.delete();
+        }
+      } catch (_) {}
+    }
+    _coverBindings[key] = out.path;
+    await _saveCoverBindings();
+    final cur = _tracks[key];
+    if (cur != null) {
+      _tracks[key] = cur.copyWith(coverPath: out.path);
+      _rev++;
+      await _saveIndex();
+      notifyListeners();
+    }
+    return out.path;
+  }
+
+  /// 写入标签后刷新索引，保留曲目路径身份与在线来源标记，并应用封面绑定。
+  Future<LocalTrack?> updateTrackTags(
+    LocalTrack track,
+    LocalTagEdit edit, {
+    required String backupDir,
+  }) async {
+    final result = await AudioTagWriter.write(
+      track.path,
+      edit,
+      backupDir: backupDir,
+    );
+    final json = await _buildTrack(
+      track.path,
+      result.sizeBytes,
+      result.modifiedMs,
+      coverDir,
+      <String>{},
+      decodeDir: decodeCacheDir,
+      kgmMaskPath: kgmMaskPath,
+    );
+    final refreshed = LocalTrack.fromJson(json);
+    if (refreshed == null) return null;
+    final bound = _coverBindings[track.key] ?? '';
+    final next = mergeRefreshedTrack(
+      previous: track,
+      refreshed: refreshed,
+      coverBinding: bound,
+    );
+    _tracks[next.key] = next;
+    _rev++;
+    await _saveIndex();
+    notifyListeners();
+    return next;
+  }
+
+  /// 标签写回后合并索引记录：曲目主键仍由路径决定，保留来源标记与有效封面绑定。
+  static LocalTrack mergeRefreshedTrack({
+    required LocalTrack previous,
+    required LocalTrack refreshed,
+    String coverBinding = '',
+  }) {
+    final hasBound = coverBinding.trim().isNotEmpty &&
+        File(coverBinding.trim()).existsSync();
+    return refreshed.copyWith(
+      sourceId: previous.sourceId,
+      coverPath: hasBound ? coverBinding.trim() : refreshed.coverPath,
+    );
+  }
 
   /// 加密格式解码缓存目录（扫描读标签与播放共用，同一文件只解一次）。
   String get decodeCacheDir =>
@@ -107,13 +275,18 @@ class LibraryService extends ChangeNotifier {
     _loaded = true;
     final idx = LibraryIndex(dir);
     final data = await idx.load();
-    _tracks
-      ..clear()
-      ..addAll(data.tracks);
+    _tracks.clear();
+    data.tracks.forEach((k, v) {
+      _tracks[k] = _applyCoverBinding(v);
+    });
     // 旧索引可能含已从白名单移除的扩展名（如 .mp4），加载时先剪掉。
     _tracks.removeWhere(
         (_, t) => !AudioTagReader.extensions.contains(t.extension));
     _loadCustomRoots();
+    _loadCoverBindings();
+    data.tracks.forEach((k, v) {
+      if (_tracks.containsKey(k)) _tracks[k] = _applyCoverBinding(v);
+    });
     // 统计文件与曲库同目录；这里绑一次，播放统计服务才知道往哪写。
     PlayStatsService.instance.bindDir(dir);
     ResumeService.instance.bindDir(dir);
@@ -423,7 +596,7 @@ class LibraryService extends ChangeNotifier {
       if (list is List) {
         for (final e in list) {
           final t = LocalTrack.fromJson(e);
-          if (t != null) next[t.key] = t;
+          if (t != null) next[t.key] = _applyCoverBinding(t);
         }
       }
       _tracks
@@ -750,7 +923,7 @@ class LibraryService extends ChangeNotifier {
         final st = f.statSync();
         if (st.size == hit.sizeBytes &&
             st.modified.millisecondsSinceEpoch == hit.modifiedMs) {
-          return hit;
+          return _applyCoverBinding(hit);
         }
       } catch (_) {}
     }
@@ -759,7 +932,8 @@ class LibraryService extends ChangeNotifier {
     final json = await _buildTrack(canonical, st.size,
         st.modified.millisecondsSinceEpoch, openCoverDir, <String>{},
         decodeDir: decodeCacheDir, kgmMaskPath: kgmMaskPath);
-    return LocalTrack.fromJson(json);
+    final built = LocalTrack.fromJson(json);
+    return built == null ? null : _applyCoverBinding(built);
   }
 
   /// 把一批本地曲目转成播放器认识的 `Song`。

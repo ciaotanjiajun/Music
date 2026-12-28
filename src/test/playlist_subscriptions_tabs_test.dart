@@ -12,7 +12,6 @@ import 'package:music/src/state/liked_controller.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/ui/page_chrome.dart';
 import 'package:music/src/ui/playlists_page.dart';
-import 'package:music/src/ui/theme.dart' show AppCurve;
 
 class _SubSource implements MusicSource {
   _SubSource({

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
-import 'package:music/src/framework/ipc/json_rpc.dart';
 import 'package:music/src/framework/source/music_source.dart';
 import 'package:music/src/state/auth_controller.dart';
 import 'package:music/src/ui/brand_mark.dart';
@@ -25,7 +24,7 @@ class _LoginFakeSource implements MusicSource {
   bool supports(String capability) => true;
 
   @override
-  Future<QrSession> createQr() async =>
+  Future<QrSession> createQr({String? channel}) async =>
       const QrSession(key: 'qr-key', url: 'https://example.com/qr');
 
   @override
@@ -37,8 +36,7 @@ class _LoginFakeSource implements MusicSource {
 }
 
 void main() {
-  testWidgets('登录页尊重顶部 44dp 安全区，BrandMark 不进入挖孔区，底部按钮不被手势条遮挡',
-      (tester) async {
+  testWidgets('登录页尊重顶部 44dp 安全区，BrandMark 不进入挖孔区，底部按钮不被手势条遮挡', (tester) async {
     const size = Size(360, 800);
     const topInset = 44.0;
     const bottomInset = 24.0;

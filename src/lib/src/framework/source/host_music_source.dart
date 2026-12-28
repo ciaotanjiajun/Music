@@ -201,7 +201,8 @@ class HostMusicSource implements MusicSource, CookieAuthSource {
   Future<SourceAccount> account() => _require().account();
 
   @override
-  Future<QrSession> createQr() => _require().createQr();
+  Future<QrSession> createQr({String? channel}) =>
+      _require().createQr(channel: channel);
 
   @override
   Future<QrPollResult> qrCheck(String key) => _require().qrCheck(key);

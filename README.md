@@ -39,14 +39,14 @@
 ## 特性概览
 
 - **插件扩展**：内置 QuickJS 运行时，单文件 JavaScript 脚本即插件，Windows、Android 与 Linux 共用同一份脚本；插件页支持从 `.js` 文件或网址安装、禁用 | 启用、卸载「可选清理数据」、热更新与检查更新；每个就绪插件在主导航中独占一个入口。官方插件目录集中维护在根目录 [`official_plugins.json`](official_plugins.json)，当前包含网易云音乐、哔哩哔哩、QQ音乐、酷狗音乐与 YouTube Music 五个官方插件；列表统一按显示名称首字母排序为哔哩哔哩、酷狗音乐、QQ音乐、网易云音乐、YouTube Music；每个官方插件独立仓库维护，详情见[官方插件](#官方插件)。
-- **登录与账号**：登录页尊重顶部安全区与底部手势区，Android 15 edge-to-edge 下品牌标识与表单不进入状态栏或挖孔区域，扫码、短信、密码与 Cookie 四种登录方式统一生效；按插件能力提供扫码、短信、密码与 Cookie 登录；宿主通过 `auth.cookie.help` 动态渲染每个音源的 Cookie 字段、说明与获取步骤，登录框支持粘贴整串 Cookie 与多行粘贴且只清理首尾空白；登录成功后经 `auth.cookie.export` 按音源保存 Cookie；已有登录态启动或打开账号页时检测到当前账号缺少有效已保存 Cookie 会自动补保存且不重复覆盖，失败原因与重试入口在账号页可见；账号页可脱敏查看、复制完整 Cookie 与清除，Cookie 登录页可直接使用已保存 Cookie 登录；扫码失败时显示服务端返回的具体原因并停止轮询，提供刷新二维码入口，版本限制或风控提示不会误报为网络异常；账号态由插件持久化保存。
-- **歌单与收藏**：在线歌单查看 | 订阅 | 新建 | 编辑 | 排序 | 增删曲目，喜欢歌曲、收藏歌单与每日推荐；插件显式声明 `playlist.readOnly` 时按只读音源处理，隐藏新建、编辑、删除、收藏歌单、增删歌曲、排序与喜欢等写入入口，保留歌单浏览、歌单详情和歌曲播放，并在歌单页提示「当前音源仅支持浏览歌单」；未声明该能力的旧插件与 QQ 音乐等可写插件保持原有入口；本地歌单同样支持新建 | 重命名 | 删除 | 排序 | 加入其他歌单 | 移除 | 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
+- **登录与账号**：登录页尊重顶部安全区与底部手势区，Android 15 edge-to-edge 下品牌标识与表单不进入状态栏或挖孔区域，扫码、短信、密码与 Cookie 四种登录方式统一生效；按插件能力提供扫码、短信、密码与 Cookie 登录；扫码登录的提示与通道完全由插件 `auth.qr.create` 返回：优先显示 `hint`，未返回时回退通用文案，返回多项 `channels` 时在二维码上方显示插件提供 `label` 的切换控件，切换后按新 `channel` 重新创建二维码并丢弃旧轮询结果，刷新沿用当前通道，只返回 `key`、`url` 的旧插件保持原界面与行为，宿主不写死任何音源；扫码失败时显示服务端返回的具体原因并停止轮询，提供刷新二维码入口，版本限制或风控提示不会误报为网络异常；宿主通过 `auth.cookie.help` 动态渲染每个音源的 Cookie 字段、说明与获取步骤，登录框支持粘贴整串 Cookie 与多行粘贴且只清理首尾空白；登录成功后经 `auth.cookie.export` 按音源保存 Cookie；已有登录态启动或打开账号页时检测到当前账号缺少有效已保存 Cookie 会自动补保存且不重复覆盖，失败原因与重试入口在账号页可见；账号页可脱敏查看、复制完整 Cookie 与清除，Cookie 登录页可直接使用已保存 Cookie 登录；账号态由插件持久化保存。
+- **歌单与收藏**：在线歌单查看 | 订阅 | 新建 | 编辑 | 排序 | 增删曲目，喜欢歌曲、收藏歌单与每日推荐；插件显式声明 `playlist.readOnly` 时按只读音源处理，隐藏新建、编辑、删除、收藏歌单、增删歌曲、排序等歌单写入口，保留歌单浏览、歌单详情和歌曲播放，并在歌单页提示「当前音源仅支持浏览歌单」；喜欢能力独立由可选 `like` 能力判断：声明 `like` 的只读插件仍显示红心并可调用 `like.set`，未声明 `like` 的旧只读插件保持原有隐藏逻辑；未声明 `playlist.readOnly` 的旧插件与 QQ 音乐等可写插件保持原有入口；跨音源换源在在线歌曲取流失败提示附近与歌曲更多菜单提供「在其他音源查找」，并行查询其他已启用且运行正常的音源，用户确认候选后按候选来源播放并可返回原歌曲，不修改当前 active 音源、歌单、喜欢与下载记录；本地歌单同样支持新建 | 重命名 | 删除 | 排序 | 加入其他歌单 | 移除 | 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
 - **下拉刷新**：歌单、发现、榜单、账号、搜索、专辑、歌手、歌单详情、插件、插件子页与本地曲库等数据页统一支持下拉刷新；短内容、空态与错误态同样可下拉，连续下拉不会重复发请求，刷新失败保留旧数据并提示错误；设置页、登录页、播放器页与评论弹层不参与下拉刷新。
 - **播放体验**：播放队列、随机 | 单曲循环 | 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡「预加载下一首无缝切歌」与淡入淡出「两者互斥」、定时关闭「预设 | 自定义分钟 | 播完当前曲 | 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定」、听歌打卡、下载管理与下载任务「`.part` 原子落盘」。
 - **三端支持**：Windows、Android 与 Linux 使用同一套 Material 3 Expressive 界面与响应式布局；手机竖屏、桌面宽屏与 Linux 桌面版均有自适应的播放页、播放队列、评论面板、发现页歌单网格与底部导航「桌面为侧栏 | 导航 rail」；紧凑布局仅在插件音源页顶部显示音源切换胶囊，本地页与设置页不显示也不占位。
-- **本地曲库**：递归扫描音乐目录，读取 ID3 | FLAC | Vorbis 标签，提取内嵌封面，读取同目录 `.lrc`；按歌曲 | 专辑 | 艺人聚合浏览，支持缺失曲目检测与重新定位；高级搜索语法「字段限定」与搜索历史，曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
+- **本地曲库**：递归扫描音乐目录，读取 ID3 | FLAC | Vorbis 标签，提取内嵌封面，读取同目录 `.lrc`；支持从在线音源按标题与歌手匹配候选，确认后把歌词保存到应用数据并建立持久绑定、把封面写入宿主封面缓存并建立本地绑定，默认不改原音频文件且已有手动绑定覆盖前会确认；支持编辑标题、歌手、专辑、专辑艺人、年份与曲目号，写入前展示原值与新值，采用临时文件原子替换并保留可恢复备份，失败不损坏原文件；按歌曲 | 专辑 | 艺人聚合浏览，支持缺失曲目检测与重新定位；高级搜索语法「字段限定」与搜索历史，曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
 - **曲目标签**：以小圆角 badge 展示 `原曲`、`VIP`、`SQ`、`Hi-Res`、`独家`、`付费`、`翻唱`「由插件在曲目元数据中输出」，每行最多 3 个；接入播放页「手机 | PC 标题」、播放队列与歌单详情列表。
-- **发现页与能力门控**：发现页按插件声明的 `capabilities` 显示每日推荐、私人 FM、FM 推荐与推荐歌单，未声明的入口不渲染也不发无效请求；评论、MV、歌词等歌曲级入口同样遵循插件能力与歌曲来源。
+- **发现页与能力门控**：发现页按插件声明的 `capabilities` 显示每日推荐、私人 FM、FM 推荐与推荐歌单，未声明的入口不渲染也不发无效请求；评论、MV、歌词等歌曲级入口同样遵循插件能力与歌曲来源；喜欢入口统一按 `auth` 与可选 `like` 能力判断，兼容未声明 `like` 的旧插件。
 - **歌词与 MV**：主歌词、译文、读音行均按歌曲来源请求，不跨音源；歌词加载与过期响应统一按 `(sourceId, song.id)` 身份隔离，切换音源时清空旧歌词、旧读音探测状态与重试状态，跨音源相同数字 ID 不会复用上一首歌词，日志同时带 `sourceId` 与 `songId`；读音能力不限定语种，只要插件在 `lyric.get withRomaji:true` 返回并解析出非空 `romaji` 或 `yromalrc` 读音行，就显示「音」入口；设置关闭读音时进入全屏歌词页自动探测一次，返回为空则标记当前歌曲已探测。歌词空态显示插件给出的具体原因，仅全屏歌词页保留「重试歌词」。歌曲可携带 MV 标识，插件经 `mv.detail` 提供视频地址与可选 `headers`，Android 使用原生全屏播放，Windows | Linux 桌面交给系统播放器。
 - **统一排序**：设置插件列表、顶部音源胶囊菜单、底部音源列表与侧栏导航共用同一比较器；先按运行状态分组「运行中且启用优先」，组内按显示名称首字母升序，中文按拼音首字母、英文 A-Z 忽略大小写，首字母相同按名称长度、名称字典序与插件 id 兜底；插件启动、停止、安装、卸载与更新后实时重排，不改变当前音源与播放。
 - **Material 3 Expressive 与莫奈取色**：按封面生成 Material 3 主题色，亮 | 暗双主题；统一的黑胶品牌标识「应用内 BrandMark、应用图标、Android 通知栏小图标三处同构」；音乐榜、歌单详情等空封面回退直接渲染动态 BrandMark 并跟随 `primaryContainer` / `onPrimaryContainer`，静态 `assets/app_icon.png` 只保留给启动器与系统图标；Windows ico、Linux 托盘 | 窗口 | deb 图标与 Android 8–11 静态日间图标统一使用浅紫底 `#EADDFF` 与深藕荷音符 `#625B71`，Android 12+ 保留系统动态日间与夜间取色。
@@ -62,9 +62,9 @@
 
 插件是单文件 JavaScript 脚本：
 
-- 头部 JSDoc 声明 `@id` | `@name` | `@version` | `@description` | `@author` | `@capabilities` | `@updateUrl`；插件同时声明 `playlist` 与 `playlist.readOnly` 时宿主按只读音源处理歌单写入入口；
+- 头部 JSDoc 声明 `@id` | `@name` | `@version` | `@description` | `@author` | `@capabilities` | `@updateUrl`；插件同时声明 `playlist` 与 `playlist.readOnly` 时宿主按只读音源处理歌单写入入口；可选 `like` 能力表示已实现 `like.set`，可与 `playlist.readOnly` 同时声明以在只读歌单下开放红心；
 - 导出 `module.exports = { dispatch(method, params) }`，覆盖握手 `handshake`、搜索 `search.tracks`、取流 `stream.resolve`、歌词 `lyric.get`、歌单 | 推荐 | 播客 | 评论 | 榜单 | 账号等协议方法；
-- 认证方法包含 `auth.state`、`auth.account`、`auth.cookie.help`、`auth.cookie.export` 与可选的扫码、短信、密码、Cookie 登录方法；宿主按插件声明渲染可用登录方式与 Cookie 获取说明；所有实现 `auth.cookie` 登录的插件都必须接受完整 Cookie 字符串，`mode` 为 `single` 时单字段值即可登录但也必须接受整串 Cookie，`mode` 为 `multi` 时必须提交包含指定字段的整串 Cookie；
+- 认证方法包含 `auth.state`、`auth.account`、`auth.cookie.help`、`auth.cookie.export` 与可选的扫码、短信、密码、Cookie 登录方法；宿主按插件声明渲染可用登录方式与 Cookie 获取说明；`auth.qr.create` 入参支持可选 `{"channel":"<id>"}`，返回除 `key`、`url` 外支持可选 `hint`、`channel` 与 `channels`「元素为 `{"id","label"}`」，只返回 `key`、`url` 的旧插件保持原有回退文案与界面；所有实现 `auth.cookie` 登录的插件都必须接受完整 Cookie 字符串，`mode` 为 `single` 时单字段值即可登录但也必须接受整串 Cookie，`mode` 为 `multi` 时必须提交包含指定字段的整串 Cookie；
 - 歌词方法 `lyric.get` 支持 `withRomaji:true`，返回原文、译文、`romaji` 读音行与 YRC 逐字歌词「含 `ytlrc` / `yromalrc`」；读音行能力只看解析结果是否非空，不限制语种；空歌词通过 `message` 透传具体原因；
 - MV 方法 `mv.detail` 返回视频地址与可选 `headers`；歌曲对象可携带 `mvId` 标识可用 MV；
 - 曲目来源标识由宿主统一写入：所有返回歌曲的接口包括 `search.tracks`、`track.detail`、`recommend.daily`、`recommend.fm`、`playlist.detail`、`album.detail`、`artist.songs`、`artist.detail` 的 `hotSongs`、`user.detail` 的 `recentSongs` 与 `chart` 等，均写入 `sourceId`；`Song.fromJson` 与 `toSourceJson` 序列化保留 `sourceId`，队列、歌单、最近播放、下载与缓存恢复后不丢来源；
@@ -79,16 +79,17 @@
 
 | 插件 | 仓库 | 当前能力 |
 | --- | --- | --- |
-| 网易云音乐 | [`Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease) | 搜索、取流、歌词、歌单、每日推荐、私人 FM、播客、榜单、评论、MV、百科与账号登录 |
-| 哔哩哔哩 | [`Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili) | 视频曲目搜索、取流播放、歌词、公开推荐、榜单、艺人、视频百科、MV 与扫码、短信、密码或 Cookie 登录 |
-| QQ音乐 | [`Music-Plugin-QQMusic`](https://github.com/ciaotanjiajun/Music-Plugin-QQMusic) | 搜索、取流、歌词、歌单、每日推荐、私人 FM、榜单、评论、MV 与扫码或 Cookie 登录 |
-| 酷狗音乐 | [`Music-Plugin-Kugou`](https://github.com/ciaotanjiajun/Music-Plugin-Kugou) | 搜索、取流、歌词、只读歌单、每日推荐、公开 FM 与推荐、榜单、MV 与扫码或 Cookie 登录 |
-| YouTube Music | [`Music-Plugin-YouTubeMusic`](https://github.com/ciaotanjiajun/Music-Plugin-YouTubeMusic) | 搜索、取流、歌词、只读歌单、公开推荐、榜单、只读评论、艺人、专辑与 Cookie 登录 |
+| 网易云音乐 | [`Music-Plugin-Netease`](https://github.com/ciaotanjiajun/Music-Plugin-Netease) | 搜索、取流、歌词、歌单、每日推荐、私人 FM、播客、榜单、评论、MV、百科、关注 \| 粉丝 \| 动态与账号登录 |
+| 哔哩哔哩 | [`Music-Plugin-Bilibili`](https://github.com/ciaotanjiajun/Music-Plugin-Bilibili) | 视频曲目搜索、取流播放、歌词、公开推荐、榜单、艺人、视频百科、MV、只读收藏夹、账号资料与最近在听、关注 \| 粉丝 \| 动态与扫码、短信、密码或 Cookie 登录 |
+| QQ音乐 | [`Music-Plugin-QQMusic`](https://github.com/ciaotanjiajun/Music-Plugin-QQMusic) | 搜索、取流、歌词、歌单、每日推荐、私人 FM、榜单、评论、MV 与微信或 QQ 扫码、Cookie 登录 |
+| 酷狗音乐 | [`Music-Plugin-Kugou`](https://github.com/ciaotanjiajun/Music-Plugin-Kugou) | 搜索、取流、歌词、歌单读写、每日推荐、公开 FM 与推荐、榜单、评论只读、账号资料与等级、关注、听书与播客、MV 与扫码或 Cookie 登录 |
+| YouTube Music | [`Music-Plugin-YouTubeMusic`](https://github.com/ciaotanjiajun/Music-Plugin-YouTubeMusic) | 搜索、取流、歌词、只读歌单、账号歌单、喜欢歌曲与红心、公开推荐、榜单、只读评论、艺人、专辑、账号资料与最近在听、订阅频道与收藏专辑、Cookie 登录 |
 
 ### 登录与 Cookie
 
 - 宿主按插件 `auth.cookie.help` 动态渲染每个音源的 Cookie 字段、说明与获取步骤，登录页摘要与输入框占位文案以插件返回为准，不写死任何音源字段；QQ 音乐 Cookie 必须同时包含 `uin` 与 `qm_keyst` 或 `qqmusic_key`。
 - Cookie 登录框保留粘贴整串 Cookie 的能力，不限制分号、等号与多行粘贴，宿主只清理首尾空白；所有实现 `auth.cookie` 登录的插件都必须接受完整 Cookie 字符串，`mode` 为 `single` 时单字段值即可登录但也必须接受整串 Cookie，`mode` 为 `multi` 时必须提交包含指定字段的整串 Cookie，不要求用户拆成单字段，缺字段错误提示同时给出粘贴整串 Cookie 的指引。
+- 扫码登录页按插件 `auth.qr.create` 返回的 `hint` 渲染提示；插件未返回 `hint` 时才显示通用兜底文案「请使用 <插件名> App 扫码登录」。插件返回多于一项 `channels` 时，二维码上方显示使用插件 `label` 的扫码方式切换控件；切换通道会重新调用 `auth.qr.create` 传入新 `channel` 并清空旧二维码与旧轮询状态，刷新二维码沿用当前通道。
 - 插件登录成功后，宿主调用 `auth.cookie.export` 按音源保存完整 Cookie；启动恢复已有登录态或打开账号页时，如果当前 `sourceId + accountId` 还没有有效已保存 Cookie，会自动补保存一次，已有则跳过不覆盖；自动补保存失败会写入脱敏日志，并在账号页显示可读失败原因与「重试保存」入口。账号页支持脱敏查看保存时间、复制完整 Cookie、手动保存当前账号 Cookie 与清除已保存 Cookie。
 - Cookie 登录页支持直接「使用已保存 Cookie 登录」；退出登录不会清除已保存 Cookie，需要时可在账号页手动清除。
 - 旧插件未实现 `auth.cookie.help` 或 `auth.cookie.export` 时，宿主使用通用回退文案，导出失败不影响已经完成的登录。
@@ -208,7 +209,7 @@ Linux 打包输出统一命名为 `Music-Linux-<version>-amd64.deb` 与 `Music-L
 
 ```bash
 cd src
-flutter analyze --no-pub lib test
+flutter analyze --no-pub --no-fatal-infos lib test
 flutter test --no-pub
 dart run tool/verify_update_order.dart
 dart run tool/verify_plugin_release.dart

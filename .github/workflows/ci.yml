@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Analyze, test and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter 3.50.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.2
+          channel: stable
+          cache: true
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Validate official plugin directory
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path('official_plugins.json')
+          data = json.loads(path.read_text(encoding='utf-8'))
+          assert data.get('schema') == 1, 'schema must be 1'
+          plugins = data.get('plugins')
+          assert isinstance(plugins, list) and len(plugins) == 5, 'need 5 official plugins'
+          expected = ['netease', 'bilibili', 'qqmusic', 'kugou', 'ytmusic']
+          ids = [p.get('id') for p in plugins]
+          assert ids == expected, f'unexpected plugin ids: {ids}'
+          for p in plugins:
+              for key in ('id', 'name', 'repo', 'asset'):
+                  assert isinstance(p.get(key), str) and p[key].strip(), f'missing {key}: {p}'
+              assert p['repo'].startswith('ciaotanjiajun/'), f'unexpected repo: {p["repo"]}'
+              assert p['asset'].endswith('.js'), f'unexpected asset: {p["asset"]}'
+          print('official_plugins.json OK:', ', '.join(ids))
+          PY
+
+      - name: Flutter pub get
+        working-directory: src
+        run: flutter pub get
+
+      - name: Flutter analyze
+        working-directory: src
+        run: flutter analyze --no-pub --no-fatal-infos lib test
+
+      - name: Flutter test
+        working-directory: src
+        run: flutter test --no-pub
+
+      - name: Verify update ordering
+        working-directory: src
+        run: dart run tool/verify_update_order.dart
+
+      - name: Verify plugin release rules
+        working-directory: src
+        run: dart run tool/verify_plugin_release.dart
+
+      - name: Rust tests
+        working-directory: src/rust
+        run: cargo test --locked

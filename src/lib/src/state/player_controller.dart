@@ -73,6 +73,21 @@ class _ResolvedOnlineStream {
   final SourceStream stream;
 }
 
+/// 跨音源换源播放时保留的原队列与播放位置，用于返回原歌曲。
+class CrossSourceReturnInfo {
+  const CrossSourceReturnInfo({
+    required this.queue,
+    required this.index,
+    required this.position,
+    required this.originalSong,
+  });
+
+  final List<Song> queue;
+  final int index;
+  final Duration position;
+  final Song originalSong;
+}
+
 class PlayerController extends ChangeNotifier {
   final MusicSource api;
 
@@ -1020,6 +1035,14 @@ class PlayerController extends ChangeNotifier {
   PlayMode playMode = PlayMode.sequence;
   String? error;
 
+  CrossSourceReturnInfo? _crossSourceReturn;
+  bool _crossSourceTransition = false;
+
+  /// 当前是否处于跨音源候选播放中；非空时界面提供「返回原歌曲」入口。
+  CrossSourceReturnInfo? get crossSourceReturn => _crossSourceReturn;
+  Song? get crossSourceOriginalSong => _crossSourceReturn?.originalSong;
+  bool get canReturnToOriginalSong => _crossSourceReturn != null;
+
   AudioPlayer get player => _player;
   Song? get current => (queue.isEmpty || index < 0 || index >= queue.length)
       ? null
@@ -1053,6 +1076,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> playQueue(List<Song> songs, int start) async {
     if (songs.isEmpty) return;
+    if (!_crossSourceTransition) _crossSourceReturn = null;
     queue = List.of(songs);
     index = start.clamp(0, songs.length - 1);
     error = null;
@@ -1061,6 +1085,51 @@ class PlayerController extends ChangeNotifier {
     _history.reset(index);
     notifyListeners();
     await _playCurrent();
+  }
+
+  /// 跨音源候选播放：用候选自己的 sourceId 走正常取流流程，同时把原队列
+  /// 完整快照保留下来（不改写原队列顺序、歌单、喜欢与下载记录）。
+  /// 调用前必须由用户明确选择候选，本方法不会在搜索后自动触发。
+  Future<void> playCrossSourceCandidate(Song candidate) async {
+    if (candidate.sourceId.trim().isEmpty) return;
+    if (_crossSourceReturn == null && queue.isNotEmpty && current != null) {
+      var pos = Duration.zero;
+      try {
+        pos = _player.position;
+      } catch (_) {}
+      _crossSourceReturn = CrossSourceReturnInfo(
+        queue: List<Song>.of(queue),
+        index: index,
+        position: pos,
+        originalSong: current!,
+      );
+    }
+    _crossSourceTransition = true;
+    try {
+      await playQueue([candidate], 0);
+    } finally {
+      _crossSourceTransition = false;
+    }
+  }
+
+  /// 返回跨音源换源前的原歌曲与原队列顺序。
+  Future<void> returnFromCrossSource() async {
+    final ret = _crossSourceReturn;
+    if (ret == null || ret.queue.isEmpty) return;
+    _crossSourceReturn = null;
+    queue = List<Song>.of(ret.queue);
+    index = ret.index.clamp(0, queue.length - 1);
+    error = null;
+    _skipCount = 0;
+    _forcedNextKey = null;
+    _history.reset(index);
+    notifyListeners();
+    await playAt(index);
+    if (ret.position > Duration.zero && !ret.position.isNegative) {
+      try {
+        await _player.seek(ret.position);
+      } catch (_) {}
+    }
   }
 
   /// 切到第 [i] 首。[record] = false 用于「历史前进/后退」：

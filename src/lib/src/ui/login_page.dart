@@ -80,7 +80,8 @@ class _LoginPageState extends State<LoginPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    _disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
   }
 
   @override
@@ -247,8 +248,7 @@ class _LoginPageState extends State<LoginPage>
         LoginMethod.cookie =>
           CookieLoginTab(key: ValueKey('ck'), active: active),
       };
-
-  }
+}
 
 /// 登录方式分段：选中胶囊位置、文字颜色与字重全部由同一个 AnimationController
 /// 进度驱动；槽位等宽固定，切换/快速连点都不会让标签发生位移。
@@ -304,7 +304,8 @@ class _LoginMethodSwitchState extends State<_LoginMethodSwitch>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    _disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     if (_disableAnimations) {
       _anim.stop();
       _anim.value = 1.0;
@@ -316,8 +317,9 @@ class _LoginMethodSwitchState extends State<_LoginMethodSwitch>
   @override
   void didUpdateWidget(covariant _LoginMethodSwitch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final structureChanged = oldWidget.methods.length != widget.methods.length ||
-        !listEquals(oldWidget.methods, widget.methods);
+    final structureChanged =
+        oldWidget.methods.length != widget.methods.length ||
+            !listEquals(oldWidget.methods, widget.methods);
     final target = _normalized(widget.selectedIndex);
     if (structureChanged) {
       _anim.stop();
@@ -384,8 +386,8 @@ class _LoginMethodSwitchState extends State<_LoginMethodSwitch>
                       for (var i = 0; i < count; i++)
                         Expanded(
                           child: Semantics(
-                            key: ValueKey(
-                                'login-tab-${widget.methods[i].name}'),
+                            key:
+                                ValueKey('login-tab-${widget.methods[i].name}'),
                             button: true,
                             selected: widget.selectedIndex == i,
                             child: InkWell(
@@ -398,7 +400,8 @@ class _LoginMethodSwitchState extends State<_LoginMethodSwitch>
                               splashColor: Colors.transparent,
                               highlightColor: Colors.transparent,
                               hoverColor: Colors.transparent,
-                              focusColor: scheme.primary.withValues(alpha: 0.14),
+                              focusColor:
+                                  scheme.primary.withValues(alpha: 0.14),
                               onTap: () => widget.onSelected(widget.methods[i]),
                               child: SizedBox(
                                 height: 44,
@@ -461,6 +464,75 @@ Future<void> _openExternal(String url) async {
 
 // ------------------------------------------------------------- 扫码登录
 
+class _QrChannelSwitch extends StatelessWidget {
+  const _QrChannelSwitch({
+    required this.channels,
+    required this.selectedId,
+    required this.onSelected,
+  });
+
+  final List<QrChannel> channels;
+  final String selectedId;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(999);
+    return Container(
+      key: const ValueKey('qr-channel-switch'),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: radius,
+      ),
+      child: Row(
+        children: [
+          for (final channel in channels)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: channel.id == selectedId,
+                child: InkWell(
+                  key: ValueKey('qr-channel-${channel.id}'),
+                  borderRadius: radius,
+                  onTap: () => onSelected(channel.id),
+                  child: AnimatedContainer(
+                    duration: AppMotion.tab,
+                    curve: AppCurve.decelerate,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: channel.id == selectedId
+                          ? scheme.primaryContainer
+                          : Colors.transparent,
+                      borderRadius: radius,
+                    ),
+                    child: Text(
+                      channel.label,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: channel.id == selectedId
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: channel.id == selectedId
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class QrLoginTab extends StatefulWidget {
   const QrLoginTab({super.key});
 
@@ -497,12 +569,15 @@ String _qrFailureHint(String message) =>
 class _QrLoginTabState extends State<QrLoginTab> {
   String? _key;
   String? _qrData;
+  String? _channel;
+  List<QrChannel> _channels = const [];
   String _status = '正在获取二维码…';
   String? _error;
   String? _captchaUrl;
   bool _refreshing = true;
   int _failCount = 0;
   bool _busy = false;
+  int _generation = 0;
   Timer? _poll;
 
   @override
@@ -513,14 +588,31 @@ class _QrLoginTabState extends State<QrLoginTab> {
 
   @override
   void dispose() {
+    _generation++;
     _poll?.cancel();
     super.dispose();
   }
 
+  String? get _selectedChannelId {
+    if (_channels.isEmpty) return _channel;
+    for (final channel in _channels) {
+      if (channel.id == _channel) return channel.id;
+    }
+    return _channels.first.id;
+  }
+
+  void _selectChannel(String id) {
+    if (id == _channel) return;
+    _channel = id;
+    unawaited(_refresh());
+  }
+
   Future<void> _refresh() async {
-    if (_refreshing && _key != null) return;
+    final generation = ++_generation;
     _poll?.cancel();
     _poll = null;
+    _busy = false;
+    _failCount = 0;
     setState(() {
       _key = null;
       _qrData = null;
@@ -531,19 +623,29 @@ class _QrLoginTabState extends State<QrLoginTab> {
     });
     try {
       final auth = context.read<AuthController>();
-      final session = await auth.api.createQr();
-      if (!mounted) return;
+      final session = await auth.api.createQr(channel: _channel);
+      if (!mounted || generation != _generation) return;
+      final hint = session.hint?.trim();
+      final channel = session.channel?.trim();
       setState(() {
         _key = session.key;
         _qrData = session.url;
+        if (channel != null && channel.isNotEmpty) {
+          _channel = channel;
+        }
+        if (session.channels.isNotEmpty) {
+          _channels = List.unmodifiable(session.channels);
+        }
         _refreshing = false;
         _failCount = 0;
-        _status = '请使用${auth.api.displayName} App 扫码登录';
+        _status = hint != null && hint.isNotEmpty
+            ? hint
+            : '请使用${auth.api.displayName} App 扫码登录';
       });
       _poll =
           Timer.periodic(const Duration(milliseconds: 3000), (_) => _check());
     } on SourceException catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       final message = e.message.trim();
       final detail = message.isEmpty ? '获取二维码失败，请检查网络后重试' : message;
       setState(() {
@@ -553,7 +655,7 @@ class _QrLoginTabState extends State<QrLoginTab> {
             _isQrRiskMessage(detail) ? _qrFailureHint(detail) : '请点击「刷新二维码」重试';
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _refreshing = false;
         _error = '获取二维码失败，请检查网络后重试';
@@ -578,12 +680,13 @@ class _QrLoginTabState extends State<QrLoginTab> {
 
   Future<void> _check() async {
     final key = _key;
+    final generation = _generation;
     if (key == null || _busy) return;
     _busy = true;
     try {
       final auth = context.read<AuthController>();
       final json = await auth.api.qrCheck(key);
-      if (!mounted) return;
+      if (!mounted || generation != _generation || key != _key) return;
       _failCount = 0;
       switch (json.status) {
         case QrStatus.waiting:
@@ -596,13 +699,14 @@ class _QrLoginTabState extends State<QrLoginTab> {
           });
         case QrStatus.authorized:
           _poll?.cancel();
+          _poll = null;
           setState(() {
             _error = null;
             _status = '登录成功，正在同步账号…';
           });
           // 会话 cookie 由源侧落盘，这里只负责同步账号资料。
           final ok = await auth.onQrLoginSuccess();
-          if (!mounted) return;
+          if (!mounted || generation != _generation || key != _key) return;
           if (!ok) {
             setState(() {
               _error = '登录成功但同步账号失败，请重新扫码';
@@ -623,28 +727,29 @@ class _QrLoginTabState extends State<QrLoginTab> {
               fallback: '二维码登录失败，请刷新二维码重试');
       }
     } on SourceException catch (e) {
+      if (!mounted || generation != _generation || key != _key) return;
       final message = e.message.trim();
-      if (mounted &&
-          e.verificationUrl == null &&
+      if (e.verificationUrl == null &&
           (_isQrRiskMessage(message) ||
               e.code == RpcErrorCode.notSupported ||
               e.code == RpcErrorCode.notLoggedIn)) {
         _stopPollingWithFailure(message, fallback: '二维码登录失败，请刷新二维码重试');
       } else {
         _failCount++;
-        if (mounted && e.verificationUrl != null) {
+        if (e.verificationUrl != null) {
           // 源侧风控：触发人机验证，打开验证页面完成后继续轮询即可。
           setState(() {
             _captchaUrl = e.verificationUrl;
             _error = '触发人机验证，请在浏览器完成验证后回来\n或改用「Cookie」登录';
             _status = e.message;
           });
-        } else if (mounted && _failCount >= 3) {
+        } else if (_failCount >= 3) {
           if (_failCount == 3) {
             // 连续失败：清掉可能已损坏的会话 cookie 后自动重试。
             try {
               await context.read<AuthController>().api.logout();
             } catch (_) {}
+            if (!mounted || generation != _generation || key != _key) return;
           }
           setState(() {
             _error = '网络异常，正在自动重试…';
@@ -658,26 +763,38 @@ class _QrLoginTabState extends State<QrLoginTab> {
         }
       }
     } catch (e) {
+      if (!mounted || generation != _generation || key != _key) return;
       _failCount++;
-      if (mounted && _failCount >= 3) {
+      if (_failCount >= 3) {
         setState(() {
           _error = '网络异常，正在自动重试…';
           _status = '网络异常：$e';
         });
       }
     } finally {
-      _busy = false;
+      if (generation == _generation) {
+        _busy = false;
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final key = _key;
+    final selectedChannelId = _selectedChannelId;
     return Padding(
       padding: EdgeInsets.fromLTRB(24, 28, 24, pageBottomInset(context, 28)),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
+          if (_channels.length > 1) ...[
+            _QrChannelSwitch(
+              channels: _channels,
+              selectedId: selectedChannelId ?? _channels.first.id,
+              onSelected: _selectChannel,
+            ),
+            const SizedBox(height: 12),
+          ],
           // 白底圆角二维码卡片（不再使用无变化属性的 AnimatedContainer）
           Container(
             padding: const EdgeInsets.all(16),

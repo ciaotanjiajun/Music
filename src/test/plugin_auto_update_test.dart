@@ -9,7 +9,6 @@ import 'package:music/src/framework/platform/noop_shell.dart';
 import 'package:music/src/framework/platform/platform_shell.dart';
 import 'package:music/src/framework/plugin/plugin_host.dart';
 import 'package:music/src/framework/plugin/plugin_manifest.dart';
-import 'package:music/src/framework/plugin/plugin_release.dart';
 import 'package:music/src/framework/plugin/plugin_update_center.dart';
 import 'package:music/src/framework/source/music_source.dart';
 import 'package:music/src/services/app_settings.dart';

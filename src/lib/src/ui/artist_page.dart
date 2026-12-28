@@ -112,7 +112,7 @@ class _ArtistPageState extends State<ArtistPage> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final source = context.read<MusicSource>();
-    final canLike = source.supports('auth') && source.canWritePlaylists;
+    final canLike = source.canLikeSongs;
     final name =
         (_artist?.name.isNotEmpty ?? false) ? _artist!.name : widget.artistName;
     final cover = _artist?.avatarUrl ?? '';

@@ -517,9 +517,9 @@ class _PlaylistTabState extends State<_PlaylistTab>
   }
 
   /// 桌面端歌单卡片网格：列数随可用宽度在 2–4 列间自适应，保留同一套
-/// 新建 / 重命名 / 删除 / 取消收藏逻辑与右键菜单。
-  Widget _buildDesktopGrid(
-      BuildContext context, AppDensity density, bool showCreate, bool canWrite) {
+  /// 新建 / 重命名 / 删除 / 取消收藏逻辑与右键菜单。
+  Widget _buildDesktopGrid(BuildContext context, AppDensity density,
+      bool showCreate, bool canWrite) {
     final scheme = Theme.of(context).colorScheme;
     return RefreshIndicator(
       key: const ValueKey('playlists-tab-refresh'),
@@ -667,11 +667,12 @@ class _PlaylistTabState extends State<_PlaylistTab>
               ),
               const SizedBox(height: 10),
               const Text('新建歌单',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                  style:
+                      TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
               const SizedBox(height: 2),
               Text('创建空白歌单',
-                  style:
-                      TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+                  style: TextStyle(
+                      fontSize: 11.5, color: scheme.onSurfaceVariant)),
             ],
           ),
         ),
@@ -1037,7 +1038,7 @@ class _LikedTabState extends State<_LikedTab>
     final auth = context.read<AuthController>();
     final sourceId = api.id;
     final uid = auth.profile?.userId ?? 0;
-    final canWrite = api.canWritePlaylists;
+    final canLike = api.canLikeSongs;
     final collectionLoaded =
         likedCtl?.loadedFor(sourceId: sourceId, uid: uid) ?? false;
     final collectionError = likedCtl?.errorFor(sourceId: sourceId, uid: uid);
@@ -1152,14 +1153,14 @@ class _LikedTabState extends State<_LikedTab>
                   title: Text(s.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: density.isDesktop ? 13.5 : null)),
+                      style:
+                          TextStyle(fontSize: density.isDesktop ? 13.5 : null)),
                   subtitle: Text(s.artistText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: density.isDesktop ? 11.5 : null)),
-                  trailing: canWrite
+                      style:
+                          TextStyle(fontSize: density.isDesktop ? 11.5 : null)),
+                  trailing: canLike
                       ? LikeButton(
                           songId: s.id,
                           sourceId: s.sourceId,
@@ -1172,9 +1173,8 @@ class _LikedTabState extends State<_LikedTab>
                   itemsBuilder: (_) => [
                     PopupMenuItem<Object?>(
                       value: 'play',
-                      onTap: () => context
-                          .read<PlayerController>()
-                          .playQueue(songs, i),
+                      onTap: () =>
+                          context.read<PlayerController>().playQueue(songs, i),
                       child: const Text('播放'),
                     ),
                     PopupMenuItem<Object?>(
@@ -1328,8 +1328,8 @@ class _SubscribedArtistsTabState extends State<_SubscribedArtistsTab>
       onRefresh: _onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(density.pageGutter, 12,
-            density.pageGutter, homeScrollBottom(context, 24)),
+        padding: EdgeInsets.fromLTRB(density.pageGutter, 12, density.pageGutter,
+            homeScrollBottom(context, 24)),
         children: [
           Text('收藏的歌手 | ${_artists.length}',
               style: TextStyle(
@@ -1492,8 +1492,8 @@ class _SubscribedAlbumsTabState extends State<_SubscribedAlbumsTab>
       onRefresh: _onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(density.pageGutter, 12,
-            density.pageGutter, homeScrollBottom(context, 24)),
+        padding: EdgeInsets.fromLTRB(density.pageGutter, 12, density.pageGutter,
+            homeScrollBottom(context, 24)),
         children: [
           Text('收藏的专辑 | ${_albums.length}',
               style: TextStyle(
@@ -1541,8 +1541,9 @@ String? _artistCountsSubtitle(SourceArtist artist) {
 }
 
 /// 收藏歌手/专辑的桌面网格卡片：方形封面 + 标题 + 副标题，悬停高亮与手型光标。
-Widget _subscriptionGridCard(String pic, String title, String? sub,
-    IconData icon, {Key? key, required VoidCallback onTap}) {
+Widget _subscriptionGridCard(
+    String pic, String title, String? sub, IconData icon,
+    {Key? key, required VoidCallback onTap}) {
   return Builder(builder: (context) {
     final scheme = Theme.of(context).colorScheme;
     final density = AppDensity.of(context);
@@ -1569,8 +1570,7 @@ Widget _subscriptionGridCard(String pic, String title, String? sub,
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => ColoredBox(
                             color: scheme.surfaceContainerHighest,
-                            child:
-                                Center(child: Icon(icon, size: 34)),
+                            child: Center(child: Icon(icon, size: 34)),
                           )),
                 ),
               ),

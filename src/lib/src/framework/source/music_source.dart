@@ -158,11 +158,28 @@ abstract class CookieAuthSource {
   Future<String> exportCookie();
 }
 
+/// 扫码通道：id 用于传给插件，label 用于界面展示。
+class QrChannel {
+  const QrChannel({required this.id, required this.label});
+  final String id;
+  final String label;
+}
+
 /// 二维码登录会话：key 用于轮询，url 生成二维码内容。
+/// hint / channel / channels 为可选扩展字段，旧插件不返回时保持原有行为。
 class QrSession {
-  const QrSession({required this.key, required this.url});
+  const QrSession({
+    required this.key,
+    required this.url,
+    this.hint,
+    this.channel,
+    this.channels = const [],
+  });
   final String key;
   final String url;
+  final String? hint;
+  final String? channel;
+  final List<QrChannel> channels;
 }
 
 /// 歌单元数据 + 曲目。
@@ -808,8 +825,8 @@ abstract interface class MusicSource {
 
   Future<SourceAccount> account();
 
-  /// 创建登录二维码。
-  Future<QrSession> createQr();
+  /// 创建登录二维码；[channel] 为可选通道 id，不传时按旧调用方式由插件选择默认通道。
+  Future<QrSession> createQr({String? channel});
 
   /// 轮询扫码状态。
   Future<QrPollResult> qrCheck(String key);
@@ -854,9 +871,19 @@ extension MusicSourcePlaylistAccess on MusicSource {
   /// 当前音源是否显式声明歌单只读。
   bool get isPlaylistReadOnly => supports('playlist.readOnly');
 
-  /// 当前音源是否允许新建、编辑、删除、收藏歌单以及增删歌曲、排序、喜欢歌曲。
+  /// 当前音源是否允许新建、编辑、删除、收藏歌单以及增删歌曲、排序。
   bool get canWritePlaylists =>
       supports('playlist') && !supports('playlist.readOnly');
+
+  /// 当前音源是否允许点击红心喜欢歌曲。
+  ///
+  /// 新插件可显式声明可选能力 `like`（对应 `like.set`），即使歌单只读也允许
+  /// 喜欢；未声明 `like` 的旧插件保持原有「账号 + 可写歌单」判断。
+  bool get canLikeSongs {
+    if (!supports('auth')) return false;
+    if (supports('like')) return true;
+    return canWritePlaylists;
+  }
 
   /// 插件是否按新歌单分区契约显式声明可用分区。
   bool get hasExplicitPlaylistSections => supports('playlist.sections');

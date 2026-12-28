@@ -19,6 +19,8 @@ import '../library/relink_flow.dart';
 import '../library/resume_service.dart';
 import '../state/player_controller.dart';
 import 'lyric_file_sheet.dart';
+import 'local_match_sheet.dart';
+import 'local_tag_editor_sheet.dart';
 import 'playlist_undo_snackbar.dart';
 import 'track_info_sheet.dart';
 import 'adaptive.dart';
@@ -70,7 +72,8 @@ Future<void> showLocalTrackMenu(
                     ? '排到当前曲之后，不打断正在播的'
                     : '${tracks.length} 首按顺序排到当前曲之后',
               ),
-              onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('next')),
+              onTap:
+                  TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('next')),
             ),
             ListTile(
               key: const ValueKey('local-menu-add-queue'),
@@ -81,39 +84,61 @@ Future<void> showLocalTrackMenu(
                     ? '加到队列末尾，不打断正在播的'
                     : '${tracks.length} 首按顺序加到队列末尾',
               ),
-              onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('queue')),
+              onTap: TouchFeedback.onTap(
+                  () => Navigator.of(sheetCtx).pop('queue')),
             ),
             ListTile(
               leading: const Icon(Icons.playlist_add_rounded),
               title: const Text('添加到歌单…'),
               subtitle: const Text('已存在会自动跳过'),
-              onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('add')),
+              onTap:
+                  TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('add')),
             ),
             if (tracks.length == 1)
               ListTile(
                 leading: const Icon(Icons.lyrics_outlined),
                 title: const Text('歌词文件…'),
                 subtitle: const Text('为这首歌指定外部 .lrc / .txt 歌词'),
-                onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('lyric')),
+                onTap: TouchFeedback.onTap(
+                    () => Navigator.of(sheetCtx).pop('lyric')),
+              ),
+            if (tracks.length == 1)
+              ListTile(
+                key: const ValueKey('local-menu-match'),
+                leading: const Icon(Icons.travel_explore_rounded),
+                title: const Text('匹配歌词与封面'),
+                subtitle: const Text('选择在线音源搜索候选，确认后再应用'),
+                onTap: TouchFeedback.onTap(
+                    () => Navigator.of(sheetCtx).pop('match')),
+              ),
+            if (tracks.length == 1)
+              ListTile(
+                key: const ValueKey('local-menu-edit-tags'),
+                leading: const Icon(Icons.edit_note_rounded),
+                title: const Text('编辑标签'),
+                subtitle: const Text('标题、歌手、专辑、专辑艺人、年份、曲目号'),
+                onTap: TouchFeedback.onTap(
+                    () => Navigator.of(sheetCtx).pop('tags')),
               ),
             if (tracks.length == 1)
               ListTile(
                 leading: const Icon(Icons.info_outline_rounded),
                 title: const Text('歌曲百科'),
                 subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
-                onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('info')),
+                onTap: TouchFeedback.onTap(
+                    () => Navigator.of(sheetCtx).pop('info')),
               ),
             ListTile(
               key: const ValueKey('local-menu-delete'),
               leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
-              title: Text('删除本地歌曲…',
-                  style: TextStyle(color: scheme.error)),
+              title: Text('删除本地歌曲…', style: TextStyle(color: scheme.error)),
               subtitle: Text(
                 tracks.length == 1
                     ? '删除磁盘上的音频、同名歌词与封面'
                     : '删除这 ${tracks.length} 首的音频、同名歌词与封面',
               ),
-              onTap: TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('delete')),
+              onTap: TouchFeedback.onTap(
+                  () => Navigator.of(sheetCtx).pop('delete')),
             ),
             const SizedBox(height: 8),
           ],
@@ -133,6 +158,20 @@ Future<void> showLocalTrackMenu(
   if (action == 'info') {
     if (tracks.length == 1) {
       await showLocalTrackInfoSheet(context, tracks.first);
+    }
+    return;
+  }
+
+  if (action == 'match') {
+    if (tracks.length == 1) {
+      await showLocalMatchSheet(context, tracks.first);
+    }
+    return;
+  }
+
+  if (action == 'tags') {
+    if (tracks.length == 1) {
+      await showLocalTagEditorSheet(context, tracks.first);
     }
     return;
   }
@@ -197,9 +236,8 @@ Future<bool> confirmDeleteLocalTracks(
   List<LocalTrack> tracks,
 ) async {
   if (tracks.isEmpty) return false;
-  final label = tracks.length == 1
-      ? '「${tracks.first.title}」'
-      : '这 ${tracks.length} 首歌曲';
+  final label =
+      tracks.length == 1 ? '「${tracks.first.title}」' : '这 ${tracks.length} 首歌曲';
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) {
@@ -209,8 +247,7 @@ Future<bool> confirmDeleteLocalTracks(
         content: const Text('将删除磁盘上的音频、歌词与封面\n且无法恢复。'),
         actions: [
           TextButton(
-            onPressed: TouchFeedback.onTap(
-                () => Navigator.of(ctx).pop(false)),
+            onPressed: TouchFeedback.onTap(() => Navigator.of(ctx).pop(false)),
             child: const Text('取消'),
           ),
           FilledButton(
@@ -218,8 +255,7 @@ Future<bool> confirmDeleteLocalTracks(
               backgroundColor: scheme.error,
               foregroundColor: scheme.onError,
             ),
-            onPressed: TouchFeedback.onTap(
-                () => Navigator.of(ctx).pop(true),
+            onPressed: TouchFeedback.onTap(() => Navigator.of(ctx).pop(true),
                 haptic: TouchHaptic.heavy),
             child: const Text('删除'),
           ),
@@ -236,8 +272,7 @@ Future<LocalDeleteOutcome> deleteLocalTracksWithCleanup(
 ) async {
   final outcome = await LibraryService.instance.deleteTracks(tracks);
   if (outcome.deleted.isNotEmpty) {
-    await LocalPlaylistService.instance
-        .removeTracksEverywhere(outcome.deleted);
+    await LocalPlaylistService.instance.removeTracksEverywhere(outcome.deleted);
     await PlayStatsService.instance.forgetPaths(outcome.deleted);
     await ResumeService.instance.forgetPaths(outcome.deleted);
   }
@@ -364,12 +399,11 @@ Future<String?> _askName(BuildContext context) async {
       ),
       actions: [
         TextButton(
-            onPressed: TouchFeedback.onTap(
-                () => Navigator.of(dialogCtx).pop()),
+            onPressed: TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop()),
             child: const Text('取消')),
         FilledButton(
-          onPressed: TouchFeedback.onTap(
-              () => Navigator.of(dialogCtx).pop(ctrl.text)),
+          onPressed:
+              TouchFeedback.onTap(() => Navigator.of(dialogCtx).pop(ctrl.text)),
           child: const Text('创建'),
         ),
       ],

@@ -483,12 +483,35 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   }
 
   @override
-  Future<QrSession> createQr() async {
-    final r = _asMap(await _call('auth.qr.create'));
+  Future<QrSession> createQr({String? channel}) async {
+    final selectedChannel = channel?.trim();
+    // 旧插件不认识 channel 参数：未指定通道时保持原调用方式，不额外发送空参数。
+    final r = _asMap(await _call(
+      'auth.qr.create',
+      selectedChannel == null || selectedChannel.isEmpty
+          ? null
+          : {'channel': selectedChannel},
+    ));
     final key = (r['key'] ?? '').toString();
     final url = (r['url'] ?? '').toString();
+    final hintRaw = (r['hint'] ?? '').toString().trim();
+    final channelRaw = (r['channel'] ?? '').toString().trim();
+    final channels = <QrChannel>[];
+    final seenChannelIds = <String>{};
+    for (final m in _asMapList(r['channels'])) {
+      final id = (m['id'] ?? '').toString().trim();
+      final label = (m['label'] ?? '').toString().trim();
+      if (id.isEmpty || label.isEmpty || !seenChannelIds.add(id)) continue;
+      channels.add(QrChannel(id: id, label: label));
+    }
     if (key.isNotEmpty) _qrUrls[key] = url;
-    return QrSession(key: key, url: url);
+    return QrSession(
+      key: key,
+      url: url,
+      hint: hintRaw.isEmpty ? null : hintRaw,
+      channel: channelRaw.isEmpty ? null : channelRaw,
+      channels: channels,
+    );
   }
 
   @override
