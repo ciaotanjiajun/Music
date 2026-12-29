@@ -150,11 +150,13 @@ class _MvBadgeState extends State<MvBadge> {
 
 /// 行内 16dp 薄标签：官方 [Chip] / [ActionChip] + [ChipTheme]。
 ///
-/// RawChip 的内部内容高度按 32dp 常量计算，即使把 visualDensity 压到 -4、
-/// padding / labelPadding 归零，最小外高也只能到 28dp，无法直接塞进 16dp 行内
-/// 高度。这里保留官方 Chip 的绘制、水波纹与 Semantics，只给标签内容加固定
-/// 16dp 高的容器并用 [Transform.translate] 抵消 RawChip 的 6dp 垂直偏移，
-/// 从而同时得到官方组件行为与原有行内尺寸。
+/// RawChip 始终按基准高度 32dp 计算内容区，`VisualDensity(vertical: -4)` 只把
+/// 内容再上移 8dp，因此 16dp 高的标签内容在 32dp 内容区里会落在中心偏下 4dp
+/// 的位置。这里保留官方 Chip 的绘制、水波纹与 Semantics，把 label 容器底部
+/// 预留 8dp：同一次 layout 中 RawChip 会把 24dp 高的 label 容器顶端对齐到内容区
+/// 顶部，底部 8dp 只负责抵消上述排版偏移，真正的 16dp 行内文字仍在胶囊正中。类
+/// 似补偿跟随 RawChip 的 density 公式计算，不使用固定视觉偏移的
+/// [Transform.translate]，也不裁剪或放大文字。
 class _CompactTagChip extends StatelessWidget {
   const _CompactTagChip({
     required this.label,
@@ -172,8 +174,8 @@ class _CompactTagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final labelWidget = Transform.translate(
-      offset: const Offset(0, -6),
+    final labelWidget = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
       child: SizedBox(
         height: 16,
         child: Center(
@@ -246,7 +248,7 @@ class _CompactTagChip extends StatelessWidget {
 
 /// 歌名 + 标签的一行式标题：列表、播放页共用，避免每处再拼一遍。
 ///
-/// 标签排在歌名**后面**并跟随基线；歌名过长时先省略歌名，标签始终可读。
+/// 标签排在歌名**后面**并与歌名垂直居中对齐；歌名过长时先省略歌名，标签始终可读。
 class SongTitle extends StatelessWidget {
   const SongTitle({
     super.key,
