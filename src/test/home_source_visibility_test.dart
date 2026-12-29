@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,7 +53,12 @@ class _DummyPluginProcess implements PluginProcessHandle {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-PluginEntry _entry(String id, String name, {bool withSource = false}) {
+PluginEntry _entry(
+  String id,
+  String name, {
+  bool withSource = false,
+  bool withAuth = false,
+}) {
   final entry = PluginEntry(PluginManifest(
     id: id,
     name: name,
@@ -64,7 +71,7 @@ PluginEntry _entry(String id, String name, {bool withSource = false}) {
       manifestId: id,
       displayName: name,
       version: '1.0.0',
-      capabilities: const {},
+      capabilities: withAuth ? const {'auth'} : const {},
       process: _DummyPluginProcess(),
     );
   }
@@ -98,7 +105,7 @@ class _HomeHarness {
   late final LyricController lyric;
   late final MonetController monet;
 
-  Widget build() {
+  Widget build({double textScale = 1.0}) {
     return MultiProvider(
       providers: [
         Provider<MusicSource>.value(value: source),
@@ -110,7 +117,15 @@ class _HomeHarness {
         ChangeNotifierProvider<MonetController>.value(value: monet),
         ChangeNotifierProvider<LikedController>.value(value: liked),
       ],
-      child: const MaterialApp(home: HomePage()),
+      child: MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+          ),
+          child: child!,
+        ),
+        home: const HomePage(),
+      ),
     );
   }
 
@@ -160,6 +175,7 @@ void main() {
     expect(topBarRect.left, closeTo(16, 0.01));
     expect(topBarRect.top, closeTo(4, 0.01));
     expect(390 - topBarRect.right, closeTo(8, 0.01));
+    expect(tester.widget<Row>(topBar).children.first, isA<Spacer>());
     expect(
       find.descendant(of: topBar, matching: find.text('音乐')),
       findsNothing,
@@ -181,6 +197,7 @@ void main() {
     expect(find.byKey(const ValueKey('home-top-title')), findsNothing);
     expect(find.byType(SleepTimerButton), findsOneWidget);
     expect(tester.getSize(topBar).height, closeTo(36, 0.01));
+    expect(tester.widget<Row>(topBar).children.first, isA<Spacer>());
     expect(
       find.descendant(of: topBar, matching: find.text('音乐')),
       findsNothing,
@@ -209,22 +226,20 @@ void main() {
     expect(find.byType(HomeSourceMenuButton), findsOneWidget);
     expect(find.text('网易云音乐'), findsOneWidget);
     expect(find.byType(SleepTimerButton), findsOneWidget);
-    // 音源页左上角第一个控件就是音源胶囊，不再有品牌图形或文字占位。
+    // 音源页顶栏左侧仍留空，音源胶囊移到右侧并紧邻定时按钮左侧。
     expect(tester.getSize(topBar).height, closeTo(36, 0.01));
+    expect(tester.widget<Row>(topBar).children.first, isA<Spacer>());
     expect(
       find.descendant(of: topBar, matching: find.byType(BrandMark)),
       findsNothing,
     );
     expect(find.byKey(const ValueKey('home-top-title')), findsNothing);
-    expect(
-      tester.getRect(find.byType(HomeSourceMenuButton)).left,
-      closeTo(16, 0.01),
-    );
-    expect(
-      tester.getSize(find.byType(HomeSourceMenuButton)).height,
-      closeTo(36, 0.01),
-    );
+    final sourceRect = tester.getRect(find.byType(HomeSourceMenuButton));
     final pluginTimerRect = tester.getRect(find.byType(SleepTimerButton));
+    expect(sourceRect.left, greaterThan(topBarRect.left + 16));
+    expect(sourceRect.right, closeTo(pluginTimerRect.left - 8, 0.01));
+    expect(sourceRect.right, lessThanOrEqualTo(topBarRect.right));
+    expect(sourceRect.height, closeTo(36, 0.01));
     expect(pluginTimerRect.left, closeTo(localTimerRect.left, 0.01));
     expect(pluginTimerRect.top, closeTo(localTimerRect.top, 0.01));
     expect(tester.takeException(), isNull);
@@ -436,14 +451,13 @@ void main() {
       expect(pluginTimer.top, closeTo(localTimer.top, 0.01));
       if (c.mode == 'compact') {
         expect(find.byType(HomeSourceMenuButton), findsOneWidget);
+        expect(tester.widget<Row>(topBar).children.first, isA<Spacer>());
+        final sourceRect = tester.getRect(find.byType(HomeSourceMenuButton));
+        expect(sourceRect.left, greaterThan(tester.getRect(topBar).left + 16));
+        expect(sourceRect.height, closeTo(36, 0.01));
         expect(
-          tester.getRect(find.byType(HomeSourceMenuButton)).left,
-          closeTo(16, 0.01),
-        );
-        expect(
-          tester.getSize(find.byType(HomeSourceMenuButton)).height,
-          closeTo(36, 0.01),
-        );
+            sourceRect.right, lessThanOrEqualTo(tester.getRect(topBar).right));
+        expect(sourceRect.right, closeTo(pluginTimer.left - 8, 0.01));
       } else {
         expect(find.byType(HomeSourceMenuButton), findsNothing);
       }
@@ -451,6 +465,116 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
       h.dispose();
+    }
+  });
+
+  testWidgets('紧凑布局窄屏 1.3 倍字体下音源胶囊在右侧限宽省略，账号与定时入口排列稳定', (tester) async {
+    for (final width in [320.0, 360.0, 390.0]) {
+      _setViewSize(tester, Size(width, 844));
+      for (final variant in const [
+        (id: 'bilibili', name: '哔哩哔哩', auth: false),
+        (id: 'netease', name: '网易云音乐超长名称测试音源', auth: true),
+      ]) {
+        PluginHost.instance.debugSetReadyEntriesForTest([
+          _entry(
+            variant.id,
+            variant.name,
+            withSource: true,
+            withAuth: variant.auth,
+          ),
+        ]);
+        final h = _HomeHarness();
+        await tester.pumpWidget(h.build(textScale: 1.3));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        final topBar = find.byKey(const ValueKey('home-top-bar'));
+        final bottomNav = find.byKey(const ValueKey('home-bottom-nav'));
+        final localTitleTop = _pageTitleTop(tester, '本地曲库');
+        final localTimer = tester.getRect(find.byType(SleepTimerButton));
+        expect(tester.widget<Row>(topBar).children.first, isA<Spacer>());
+        expect(find.byKey(const ValueKey('home-top-account')), findsNothing);
+
+        await tester.tap(
+          find.descendant(of: bottomNav, matching: find.text('设置')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(_pageTitleTop(tester, '设置'), closeTo(localTitleTop, 0.01));
+        final settingsTimer = tester.getRect(find.byType(SleepTimerButton));
+        expect(settingsTimer.left, closeTo(localTimer.left, 0.01));
+        expect(settingsTimer.top, closeTo(localTimer.top, 0.01));
+        expect(tester.widget<Row>(topBar).children.first, isA<Spacer>());
+
+        await tester.tap(
+          find.descendant(of: bottomNav, matching: find.text('音源')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byType(HomeSourceMenuButton), findsOneWidget);
+        expect(tester.getSize(topBar).height, closeTo(36, 0.01));
+        expect(tester.widget<Row>(topBar).children.first, isA<Spacer>());
+        final topBarRect = tester.getRect(topBar);
+        final sourceRect = tester.getRect(find.byType(HomeSourceMenuButton));
+        final timerRect = tester.getRect(find.byType(SleepTimerButton));
+        expect(
+            _pageTitleTop(tester, variant.name), closeTo(localTitleTop, 0.01));
+        expect(timerRect.left, closeTo(localTimer.left, 0.01));
+        expect(timerRect.top, closeTo(localTimer.top, 0.01));
+        expect(sourceRect.height, closeTo(36, 0.01));
+        expect(sourceRect.left, greaterThan(topBarRect.left + 16));
+        expect(
+          sourceRect.width,
+          lessThanOrEqualTo(math.min(150.0, width * 0.40) + 0.01),
+        );
+        expect(sourceRect.right, lessThanOrEqualTo(width - 8));
+        expect(timerRect.right, lessThanOrEqualTo(width - 8));
+        final sourceText = tester.widget<Text>(
+          find.descendant(
+            of: find.byType(HomeSourceMenuButton),
+            matching: find.text(variant.name),
+          ),
+        );
+        expect(sourceText.maxLines, 1);
+        expect(sourceText.overflow, TextOverflow.ellipsis);
+
+        if (variant.auth) {
+          final account = find.byKey(const ValueKey('home-top-account'));
+          expect(account, findsOneWidget);
+          final accountRect = tester.getRect(account);
+          expect(accountRect.width, closeTo(36, 0.01));
+          expect(accountRect.height, closeTo(36, 0.01));
+          expect(sourceRect.right, closeTo(accountRect.left - 8, 0.01));
+          expect(accountRect.right, closeTo(timerRect.left - 2, 0.01));
+        } else {
+          expect(find.byKey(const ValueKey('home-top-account')), findsNothing);
+          expect(sourceRect.right, closeTo(timerRect.left - 8, 0.01));
+        }
+
+        // 展开菜单不超出屏幕：空间足够时右对齐胶囊，320 窄屏由官方自动避让。
+        await tester
+            .tap(find.byKey(const ValueKey('home-source-menu-trigger')));
+        await tester.pumpAndSettle();
+        final triggerRect = tester.getRect(
+          find.byKey(const ValueKey('home-source-menu-trigger')),
+        );
+        final panelRect = tester.getRect(
+          find.byKey(const ValueKey('home-source-menu-panel')),
+        );
+        expect(panelRect.top - triggerRect.bottom, closeTo(8, 0.01));
+        expect(panelRect.left, greaterThanOrEqualTo(0));
+        expect(panelRect.right, lessThanOrEqualTo(width));
+        expect(panelRect.bottom, lessThanOrEqualTo(844));
+        if (triggerRect.right - 212 >= 0) {
+          expect(panelRect.right, closeTo(triggerRect.right, 0.01));
+        }
+        await tester.tapAt(const Offset(4, 840));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox());
+        h.dispose();
+      }
     }
   });
 

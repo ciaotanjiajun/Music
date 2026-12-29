@@ -164,7 +164,8 @@ void main() {
     expect(panel, findsOneWidget);
     final panelRect = tester.getRect(panel);
     expect(panelRect.top - triggerRect.bottom, closeTo(8, 0.01));
-    expect(panelRect.left, closeTo(triggerRect.left, 0.01));
+    expect(panelRect.right, closeTo(triggerRect.right, 0.01));
+    expect(panelRect.left, greaterThanOrEqualTo(0));
 
     await tester.tap(find.byKey(const ValueKey('home-source-menu-item-b')));
     await tester.pump();

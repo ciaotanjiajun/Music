@@ -161,11 +161,30 @@ class HomeSourceMenuButton extends StatefulWidget {
 /// 这里只保留触发胶囊的按压反馈与音源切换回调。
 class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton> {
   final MenuController _menuController = MenuController();
+  final GlobalKey _triggerKey = GlobalKey();
   bool _menuOpen = false;
   bool _pressed = false;
+  double _triggerWidth = 0;
+  double _triggerRight = 0;
+
+  void _syncTriggerGeometry() {
+    if (!mounted) return;
+    final box = _triggerKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final width = box.size.width;
+    final right = box.localToGlobal(Offset.zero).dx + width;
+    if ((width - _triggerWidth).abs() > 0.01 ||
+        (right - _triggerRight).abs() > 0.5) {
+      setState(() {
+        _triggerWidth = width;
+        _triggerRight = right;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncTriggerGeometry());
     final scheme = Theme.of(context).colorScheme;
     String? currentLabel;
     for (final item in widget.items) {
@@ -177,12 +196,18 @@ class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton> {
     final label = currentLabel ?? '选择音源';
     final screenHeight = MediaQuery.sizeOf(context).height;
     final maxHeight = (screenHeight * 0.62).clamp(140.0, 420.0);
+    const menuWidth = 212.0;
+    // SDK 的 bottomEnd 在 LTR 下以锚点右缘为左起点向右展开，不会贴齐胶囊右缘；
+    // 这里以胶囊左缘为起点再按胶囊实际宽度左移，空间足够时让菜单右缘贴齐胶囊，
+    // 不足时退回左对齐由 MenuAnchor 做屏幕边界避让。
+    final canRightAlign = _triggerWidth > 0 && _triggerRight >= menuWidth;
+    final alignX = canRightAlign ? _triggerWidth - menuWidth : 0.0;
     return MenuAnchor(
       controller: _menuController,
       consumeOutsideTap: true,
       // 音源菜单要求直接弹开，关闭官方渐显 / 缩放动画。
       animated: false,
-      alignmentOffset: const Offset(0, 8),
+      alignmentOffset: Offset(alignX, 8),
       onOpen: () {
         if (mounted) setState(() => _menuOpen = true);
       },
@@ -198,8 +223,8 @@ class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton> {
         ),
         elevation: const WidgetStatePropertyAll(6),
         padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-        minimumSize: const WidgetStatePropertyAll(Size(212, 0)),
-        maximumSize: WidgetStatePropertyAll(Size(212, maxHeight)),
+        minimumSize: const WidgetStatePropertyAll(Size(menuWidth, 0)),
+        maximumSize: WidgetStatePropertyAll(Size(menuWidth, maxHeight)),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -228,6 +253,7 @@ class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton> {
           duration: AppMotion.press,
           curve: AppCurve.press,
           child: Material(
+            key: _triggerKey,
             color: _menuOpen
                 ? scheme.surfaceContainerHighest
                 : scheme.surfaceContainerHigh,
@@ -246,6 +272,24 @@ class _HomeSourceMenuButtonState extends State<HomeSourceMenuButton> {
               },
               onTap: () {
                 TouchFeedback.fire(TouchHaptic.selection);
+                final box = _triggerKey.currentContext?.findRenderObject();
+                if (box is RenderBox && box.hasSize) {
+                  final width = box.size.width;
+                  final right = box.localToGlobal(Offset.zero).dx + width;
+                  if ((width - _triggerWidth).abs() > 0.01 ||
+                      (right - _triggerRight).abs() > 0.5) {
+                    // 首次点击时先记录胶囊实际位置，下一帧用右对齐偏移打开菜单。
+                    setState(() {
+                      _triggerWidth = width;
+                      _triggerRight = right;
+                    });
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted) return;
+                      controller.open();
+                    });
+                    return;
+                  }
+                }
                 if (controller.isOpen) {
                   controller.close();
                 } else {
@@ -1125,10 +1169,14 @@ class _HomePageState extends State<HomePage>
     final pageKind = _tabKey == _settingsKey
         ? AdaptivePageKind.reading
         : AdaptivePageKind.list;
+    final maxSourceWidth = math.min(
+      150.0,
+      MediaQuery.sizeOf(context).width * 0.40,
+    );
     return Column(
       children: [
-        // 统一的顶栏：固定 36dp 高度，本地页与设置页左侧留空，右侧为账号与定时入口。
-        // 紧凑布局有多个插件时，音源页左侧直接放当前音源下拉，切源不必回到设置。
+        // 统一的顶栏：固定 36dp 高度，左侧留空，右侧依次为音源胶囊、账号与定时入口。
+        // 紧凑布局有多个插件时，音源页右上角直接放当前音源下拉，与本地/设置页右侧对齐。
         Padding(
           padding: EdgeInsets.fromLTRB(
               density.isDesktop ? density.pageGutter : 16, 4, 8, 0),
@@ -1138,19 +1186,18 @@ class _HomePageState extends State<HomePage>
               key: const ValueKey('home-top-bar'),
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                const Spacer(),
                 if (showSourceMenu) ...[
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: HomeSourceMenuButton(
-                        items: sourceItems,
-                        currentKey: _currentPluginKey(plugins),
-                        onSelected: _select,
-                      ),
+                  // 长音源名在胶囊内省略，绝不挤掉右侧账号头像与定时按钮。
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxSourceWidth),
+                    child: HomeSourceMenuButton(
+                      items: sourceItems,
+                      currentKey: _currentPluginKey(plugins),
+                      onSelected: _select,
                     ),
                   ),
-                ] else ...[
-                  const Spacer(),
+                  const SizedBox(width: 8),
                 ],
                 // 移动/无侧栏（含 rail 与手机横屏）时顶部补账号入口；宽屏侧边栏
                 // 已有用户卡片。账号属于当前在线插件的 auth 能力；哔哩哔哩这类

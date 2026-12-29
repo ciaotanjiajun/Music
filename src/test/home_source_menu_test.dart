@@ -20,7 +20,7 @@ Widget _host({
     theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
     home: Scaffold(
       body: Align(
-        alignment: Alignment.topLeft,
+        alignment: Alignment.topRight,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: HomeSourceMenuButton(
@@ -105,7 +105,7 @@ void main() {
     expect(panelRect.width, 212);
   });
 
-  testWidgets('菜单定位在胶囊下方 8dp、左对齐，内部 6dp 内边距与 48dp 行高保持对齐', (tester) async {
+  testWidgets('菜单定位在胶囊下方 8dp、右对齐，内部 6dp 内边距与 48dp 行高保持对齐', (tester) async {
     await tester.pumpWidget(_host(
       items: _items,
       currentKey: 'plugin:netease',
@@ -119,8 +119,9 @@ void main() {
     expect(panelFinder, findsOneWidget);
     final panelRect = tester.getRect(panelFinder);
     expect(panelRect.top - triggerRect.bottom, closeTo(8, 0.01));
-    expect(panelRect.left, closeTo(triggerRect.left, 0.01));
-    expect(panelRect.right, lessThanOrEqualTo(400));
+    expect(panelRect.right, closeTo(triggerRect.right, 0.01));
+    expect(panelRect.left, greaterThanOrEqualTo(0));
+    expect(panelRect.right, lessThanOrEqualTo(800));
     expect(panelRect.bottom, lessThanOrEqualTo(600));
 
     final scroll = tester.widget<SingleChildScrollView>(find.descendant(
@@ -235,15 +236,15 @@ void main() {
     expect(scroll.controller!.offset, greaterThan(0));
   });
 
-  testWidgets('屏幕空间不足时官方菜单自动向左收进屏幕且不溢出', (tester) async {
+  testWidgets('靠右触发时菜单右对齐胶囊且屏幕边缘不被裁切', (tester) async {
     _setViewSize(tester, const Size(320, 360));
     await tester.pumpWidget(MaterialApp(
       theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
       home: Scaffold(
         body: Align(
-          alignment: Alignment.topLeft,
+          alignment: Alignment.topRight,
           child: Padding(
-            padding: const EdgeInsets.only(left: 150, top: 20),
+            padding: const EdgeInsets.only(right: 8, top: 20),
             child: SizedBox(
               width: 150,
               child: HomeSourceMenuButton(
@@ -256,12 +257,15 @@ void main() {
         ),
       ),
     ));
+    final triggerRect =
+        tester.getRect(find.byKey(const ValueKey('home-source-menu-trigger')));
     await tester.tap(find.byKey(const ValueKey('home-source-menu-trigger')));
     await tester.pumpAndSettle();
     final panelRect =
         tester.getRect(find.byKey(const ValueKey('home-source-menu-panel')));
     expect(panelRect.left, greaterThanOrEqualTo(0));
     expect(panelRect.right, lessThanOrEqualTo(320));
+    expect(panelRect.right, closeTo(triggerRect.right, 0.01));
     expect(panelRect.width, 212);
     expect(panelRect.bottom, lessThanOrEqualTo(360));
     expect(tester.takeException(), isNull);
