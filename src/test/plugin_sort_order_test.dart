@@ -7,8 +7,10 @@ import 'package:music/src/framework/platform/platform_shell.dart';
 import 'package:music/src/framework/plugin/plugin_host.dart';
 import 'package:music/src/framework/plugin/plugin_manifest.dart';
 import 'package:music/src/framework/plugin/plugin_nav_order.dart';
+import 'package:music/src/framework/plugin/plugin_process.dart';
 import 'package:music/src/framework/plugin/plugin_sort.dart';
 import 'package:music/src/framework/source/music_source.dart';
+import 'package:music/src/framework/source/plugin_music_source.dart';
 import 'package:music/src/services/app_settings.dart';
 import 'package:music/src/state/auth_controller.dart';
 import 'package:music/src/state/liked_controller.dart';
@@ -19,6 +21,19 @@ import 'package:music/src/state/sleep_timer_controller.dart';
 import 'package:music/src/ui/home_page.dart';
 import 'package:music/src/ui/plugins_page.dart';
 
+class _DummyPluginProcess implements PluginProcessHandle {
+  @override
+  Future<Object?> call(
+    String method, [
+    Map<String, Object?>? params,
+    Duration timeout = const Duration(seconds: 30),
+  ]) async =>
+      <String, Object?>{};
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 PluginEntry _entry(String id, String name) {
   final entry = PluginEntry(PluginManifest(
     id: id,
@@ -27,6 +42,13 @@ PluginEntry _entry(String id, String name) {
     entry: 'plugin.js',
   ));
   entry.state = PluginState.ready;
+  entry.source = PluginMusicSource(
+    manifestId: id,
+    displayName: name,
+    version: '1.0.0',
+    capabilities: const {},
+    process: _DummyPluginProcess(),
+  );
   return entry;
 }
 
@@ -412,7 +434,7 @@ void main() {
       button = tester.widget<HomeSourceMenuButton>(
           find.byType(HomeSourceMenuButton));
       expect(button.currentKey, 'plugin:netease');
-      expect(find.text('网易云音乐'), findsOneWidget);
+      expect(find.text('网易云音乐'), findsWidgets);
 
       // 底部音源列表顺序一致。
       await tester.tap(find.text('音源'));
@@ -436,6 +458,7 @@ void main() {
           .debugSetEntryStateForTest('bilibili', PluginState.stopped);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
       button = tester.widget<HomeSourceMenuButton>(
           find.byType(HomeSourceMenuButton));
       expect(button.currentKey, 'plugin:netease');
@@ -445,7 +468,7 @@ void main() {
         'plugin:netease',
         'plugin:ytmusic',
       ]);
-      expect(find.text('网易云音乐'), findsOneWidget);
+      expect(find.text('网易云音乐'), findsWidgets);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox());

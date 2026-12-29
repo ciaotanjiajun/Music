@@ -831,7 +831,11 @@ class _HomePageState extends State<HomePage>
     if (picked != null && mounted) _select(picked);
   }
 
-  Widget _pageFor(_NavItemData item, List<PluginEntry> plugins) {
+  Widget _pageFor(
+    _NavItemData item,
+    List<PluginEntry> plugins, {
+    Widget? pluginHeaderTrailing,
+  }) {
     if (item.key == _localKey) {
       return LocalLibraryPage(swipeHandle: _localTabs);
     }
@@ -847,6 +851,7 @@ class _HomePageState extends State<HomePage>
             'page:${e.id}:${e.manifest.version}:${identityHashCode(source)}'),
         source: source,
         auth: _authForEntry(e),
+        headerTrailing: pluginHeaderTrailing,
         onSwipePrevious: () => _selectRelative(-1),
         onSwipeNext: () => _selectRelative(1),
       );
@@ -1173,10 +1178,21 @@ class _HomePageState extends State<HomePage>
       150.0,
       MediaQuery.sizeOf(context).width * 0.40,
     );
+    // 长音源名在胶囊内省略；页签栏在剩余宽度内横滑，不挤压顶栏右侧入口。
+    final sourceMenuButton = showSourceMenu
+        ? ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxSourceWidth),
+            child: HomeSourceMenuButton(
+              items: sourceItems,
+              currentKey: _currentPluginKey(plugins),
+              onSelected: _select,
+            ),
+          )
+        : null;
     return Column(
       children: [
-        // 统一的顶栏：固定 36dp 高度，左侧留空，右侧依次为音源胶囊、账号与定时入口。
-        // 紧凑布局有多个插件时，音源页右上角直接放当前音源下拉，与本地/设置页右侧对齐。
+        // 统一的顶栏：固定 36dp 高度，左侧留空，右侧只放账号头像与定时入口。
+        // 音源切换胶囊属于当前插件页，放到页面页签栏右侧，避免顶栏右侧堆叠三枚控件。
         Padding(
           padding: EdgeInsets.fromLTRB(
               density.isDesktop ? density.pageGutter : 16, 4, 8, 0),
@@ -1187,18 +1203,6 @@ class _HomePageState extends State<HomePage>
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 const Spacer(),
-                if (showSourceMenu) ...[
-                  // 长音源名在胶囊内省略，绝不挤掉右侧账号头像与定时按钮。
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: maxSourceWidth),
-                    child: HomeSourceMenuButton(
-                      items: sourceItems,
-                      currentKey: _currentPluginKey(plugins),
-                      onSelected: _select,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
                 // 移动/无侧栏（含 rail 与手机横屏）时顶部补账号入口；宽屏侧边栏
                 // 已有用户卡片。账号属于当前在线插件的 auth 能力；哔哩哔哩这类
                 // 未登录插件不显示网易云的头像与账号入口。
@@ -1238,7 +1242,14 @@ class _HomePageState extends State<HomePage>
                         for (final item in navItems)
                           KeepAlivePage(
                             key: ValueKey('slot:${item.key}'),
-                            child: _pageFor(item, plugins),
+                            child: _pageFor(
+                              item,
+                              plugins,
+                              pluginHeaderTrailing:
+                                  item.key == _tabKey && showSourceMenu
+                                      ? sourceMenuButton
+                                      : null,
+                            ),
                           ),
                       ],
                     ),

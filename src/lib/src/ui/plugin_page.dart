@@ -21,12 +21,13 @@ import 'theme.dart' show AppCurve, AppMotion;
 /// 覆盖成该插件自己的实例，避免多插件并存时串源。
 ///
 /// 页面骨骼与本地曲库、设置页一致：`PageHeader`（插件名 + 能力说明）
-/// → `PageTabs`（能力分段）→ 内容。切页签时标题、字号、边距都不跳。
+/// → `PageTabs`（能力分段，右侧可挂音源切换胶囊）→ 内容。切页签时标题、字号、边距都不跳。
 class PluginPage extends StatefulWidget {
   const PluginPage({
     super.key,
     required this.source,
     this.auth,
+    this.headerTrailing,
     this.onSwipePrevious,
     this.onSwipeNext,
   });
@@ -35,6 +36,10 @@ class PluginPage extends StatefulWidget {
 
   /// 当前插件专属的账号控制器；由 HomePage 创建并持有，页面内与账号入口共享。
   final AuthController? auth;
+
+  /// 插件页页签栏右侧的页面级操作（紧凑布局下为音源切换胶囊）。
+  /// 与页面标题分开，顶栏只保留账号与定时入口，避免右上角堆叠。
+  final Widget? headerTrailing;
 
   /// 一级页签已滑到最左/最右且继续同向滑动时，交给外层切上一个/下一个大页签。
   final VoidCallback? onSwipePrevious;
@@ -317,14 +322,32 @@ class _PluginPageState extends State<PluginPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         PageHeader(title: widget.source.displayName),
-        if (_tabs.isNotEmpty)
+        if (_tabs.isNotEmpty || widget.headerTrailing != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(kPageGutter, 2, kPageGutter, 10),
-            child: PageTabs(
-              labels: labels,
-              selected: tab.index,
-              onSelected: _select,
-              controller: tab,
+            padding: EdgeInsets.fromLTRB(
+              kPageGutter,
+              2,
+              widget.headerTrailing != null ? 8 : kPageGutter,
+              10,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: _tabs.isEmpty
+                      ? const SizedBox.shrink()
+                      : PageTabs(
+                          labels: labels,
+                          selected: tab.index,
+                          onSelected: _select,
+                          controller: tab,
+                        ),
+                ),
+                if (widget.headerTrailing != null) ...[
+                  const SizedBox(width: 8),
+                  widget.headerTrailing!,
+                ],
+              ],
             ),
           ),
         Expanded(
