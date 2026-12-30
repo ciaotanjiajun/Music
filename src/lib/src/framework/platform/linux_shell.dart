@@ -53,6 +53,7 @@ class LinuxShell extends NoopShell {
   String _floatMain = '';
   String _floatSub = '';
   double _floatProgress = 0;
+  bool _floatWordTiming = true;
   Timer? _floatThrottle;
   int _lastFloatSendMs = 0;
   int _floatX = 0;
@@ -269,11 +270,13 @@ class LinuxShell extends NoopShell {
   void floatUpdate(String main, String sub) => floatUpdateEx(main, sub, 0);
 
   @override
-  void floatUpdateEx(String main, String sub, double progress) {
+  void floatUpdateEx(String main, String sub, double progress,
+      {bool wordTiming = true}) {
     if (!_floatAlive) return;
     _floatMain = main;
     _floatSub = sub;
-    _floatProgress = progress.clamp(0.0, 1.0);
+    _floatWordTiming = wordTiming;
+    _floatProgress = wordTiming ? progress.clamp(0.0, 1.0) : 1.0;
     final now = DateTime.now().millisecondsSinceEpoch;
     const minInterval = 32; // ~30Hz，避免 60fps 歌词 tick 刷爆平台通道
     final wait = minInterval - (now - _lastFloatSendMs);
@@ -295,6 +298,7 @@ class LinuxShell extends NoopShell {
         'main': _floatMain,
         'sub': _floatSub,
         'progress': _floatProgress,
+        'wordTiming': _floatWordTiming,
       }),
     );
   }

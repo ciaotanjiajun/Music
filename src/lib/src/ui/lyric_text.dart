@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import '../library/lyric_font_size.dart';
 import 'theme.dart';
 
-/// 单行歌词：未唱暗、已唱亮，当前行用 `ShaderMask` 做卡拉OK进度填充。
+/// 单行歌词：未唱暗、已唱亮；只有当前行带逐词/逐字时间时用 `ShaderMask`
+/// 做卡拉OK进度填充，没有逐词时间时整句直接高亮，不做从左到右的匀速扫过。
 ///
-/// `progress` 由调用方按当前播放位置查询：有 YRC 逐字/逐词时间戳时按词推进，
-/// 无逐字数据时回退到整行时长线性估算。
+/// `progress` 由调用方按当前播放位置查询：有 YRC 逐字/逐词时间戳时按词推进；
+/// 无逐字数据时 `LrcParser.lineProgress` 返回 1.0，且调用方应传
+/// `hasWordTiming: false` 跳过渐变。
 ///
 /// 公开是为了让 widget test 直接渲染生产实现（续44）。历史上这块用「底色行 +
 /// 裁剪填充行」双层 Stack，缩放时会错位重影；现在是单层 + 硬停渐变，
@@ -16,6 +18,7 @@ class LyricText extends StatelessWidget {
     required this.text,
     required this.active,
     required this.progress,
+    required this.hasWordTiming,
     this.activeSize,
     this.baseSize = kLyricFontSizeDefault,
     this.brightColor,
@@ -27,6 +30,11 @@ class LyricText extends StatelessWidget {
   final String text;
   final bool active;
   final double progress;
+
+  /// 当前行是否有逐词/逐字时间；为 false 时即使 [progress] 小于 1 也整句高亮，
+  /// 不进入局部渐变填充模式。
+  final bool hasWordTiming;
+
   final double? activeSize;
 
   /// 可选的亮/暗歌词色。完整歌词页叠在压暗模糊封面上时固定传白色系，
@@ -62,15 +70,16 @@ class LyricText extends StatelessWidget {
     // 颜色放进被 AnimatedDefaultTextStyle 驱动的样式里，激活/失活时随同一
     // 320ms decelerate 进度过渡；内层 Text 不再写死颜色造成瞬切。
     final animatedBase = base.copyWith(color: active ? bright : dim);
-    // 单层歌词：用 ShaderMask 渐变做「逐句填充」，取代旧的「底色行 + 裁剪填充行」
+    // 单层歌词：用 ShaderMask 渐变做「逐词/逐字填充」，取代旧的「底色行 + 裁剪填充行」
     // 双层 Stack——双层文字在某些缩放下会错位重影，导致歌词乱码错位。
+    // 没有逐词时间时只使用 animatedBase 的亮色整句高亮，不创建 ShaderMask。
     Widget line = Text(
       text,
       textAlign: TextAlign.center,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
-    if (active) {
+    if (active && hasWordTiming) {
       final p = progress.clamp(0.0, 1.0);
       line = ShaderMask(
         blendMode: BlendMode.srcIn,

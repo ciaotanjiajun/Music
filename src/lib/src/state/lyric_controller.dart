@@ -292,9 +292,12 @@ class LyricController extends ChangeNotifier {
     return resolved;
   }
 
-  /// 当前行的演唱进度 0~1（逐字/逐词进度填充用；无 YRC 时回退整行线性，已叠加歌词偏移）。
+  /// 当前行的演唱进度 0~1（有逐词时间时按词推进；无逐词时间返回 1 整句高亮）。
   double lineProgress(Duration pos) =>
       LrcParser.lineProgress(lines, index, shiftedLyricPosition(pos, offsetMs));
+
+  bool get _currentLineHasWordTiming =>
+      index >= 0 && index < lines.length && lines[index].hasWordTiming;
 
   void _onSettingsChanged() {
     // 译文/读音互斥开关在设置页或歌词页胶囊触发；开启读音时立即补拉当前在线歌曲。
@@ -535,9 +538,11 @@ class LyricController extends ChangeNotifier {
       _lastPush = DateTime.now();
       return;
     }
-    // 逐字/逐词进度：高频推送（约每 16ms，对齐播放页）驱动悬浮窗卡拉OK平滑填充。
+    // 逐字/逐词进度：仅当前行有逐词时间时高频推送（约每 16ms，对齐播放页）
+    // 驱动悬浮窗卡拉OK填充；无逐词时间的行只需在切行时推送一次整句高亮。
     final now = DateTime.now();
-    if (now.difference(_lastPush).inMilliseconds >= 16) {
+    if (_currentLineHasWordTiming &&
+        now.difference(_lastPush).inMilliseconds >= 16) {
       _lastPush = now;
       _pushFloat(pos);
     }
@@ -569,31 +574,40 @@ class LyricController extends ChangeNotifier {
     }
     final est = _tickAnchorPos + elapsed;
     final idx = LrcParser.indexAt(lines, shiftedLyricPosition(est, offsetMs));
+    var lineChanged = false;
     if (idx != index && idx >= 0 && idx < lines.length) {
       index = idx;
+      lineChanged = true;
       // 同上：UI 自行按播放位置计算当前行，不必为换行通知整页重建。
     }
-    _pushFloat(est);
+    // 无逐词时间的行整句高亮不随时间变化，只在新行切换时推送一次，
+    // 不再按 60Hz 推送假的逐字进度。
+    if (lineChanged || _currentLineHasWordTiming) _pushFloat(est);
   }
 
-  /// 把当前歌词行推送到悬浮窗（含逐字/逐词进度；无 YRC 时由 lineProgress 线性回退）。
+  /// 把当前歌词行推送到悬浮窗：有逐词时间时带逐字进度，无逐词时间时整句高亮。
   void _pushFloat([Duration? pos]) {
     if (!AppSettings.instance.floatLyric) return;
     final song = current;
     String main;
     String sub;
     double progress = 0;
+    var wordTiming = true;
     if (song == null) {
       main = '音乐';
       sub = '未在播放';
     } else if (index >= 0 && index < lines.length) {
-      main = lines[index].text;
-      sub = lines[index].translation.isNotEmpty
-          ? lines[index].translation
-          : (lines[index].romaji.isNotEmpty
-              ? lines[index].romaji
-              : song.artistText);
-      if (pos != null) {
+      final line = lines[index];
+      main = line.text;
+      sub = line.translation.isNotEmpty
+          ? line.translation
+          : (line.romaji.isNotEmpty ? line.romaji : song.artistText);
+      wordTiming = line.hasWordTiming;
+      if (!wordTiming) {
+        // 无逐词时间：整句亮色，不进入局部渐变；progress=1 同时兼容只认
+        // 0..1 进度的旧原生实现。
+        progress = 1;
+      } else if (pos != null) {
         progress = LrcParser.lineProgress(
             lines, index, shiftedLyricPosition(pos, offsetMs));
       }
@@ -601,7 +615,12 @@ class LyricController extends ChangeNotifier {
       main = song.name;
       sub = song.artistText;
     }
-    FloatLyricService.instance.updateLyric(main, sub, progress);
+    FloatLyricService.instance.updateLyric(
+      main,
+      sub,
+      progress: progress,
+      wordTiming: wordTiming,
+    );
   }
 
   /// 开关桌面悬浮歌词。

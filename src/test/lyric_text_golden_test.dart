@@ -1,13 +1,14 @@
 // 歌词单行 UI 自检（Flutter widget test）。
 //
-// 这块是播放页视觉风险最高的地方：当前行用 `ShaderMask` + 硬停渐变做
-// 「已唱亮 / 未唱暗」的逐句填充。历史上用双层 Stack 时在某些缩放下重影错位，
-// 所以现在只允许单层实现；任何「加一层描边/阴影」的改动都该在这里被看出来。
+// 这块是播放页视觉风险最高的地方：有逐词时间的当前行用 `ShaderMask` + 硬停
+// 渐变做逐词填充；没有逐词时间的当前行必须整句亮色，不能出现半截渐变或匀速
+// 扫过的假逐字动画。历史上用双层 Stack 时在某些缩放下重影错位，所以现在只
+// 允许单层实现；任何「加一层描边/阴影」的改动都该在这里被看出来。
 //
 // 验三件事：
 // 1. 未激活行 17px / w400，激活行 20px / w600；
-// 2. 只有激活行带 ShaderMask（未激活行是纯 Text）；
-// 3. golden：暗色主题下「未唱 / 唱到 35% / 唱完」三态同屏。
+// 2. 只有「激活且有逐词时间」带 ShaderMask；无逐词当前行整句高亮、无 ShaderMask；
+// 3. golden：暗色主题下「未唱 / 无逐词整句高亮 / 逐词 35% / 逐词唱完」四态同屏。
 //
 // 跑法：
 //   cd src && flutter test --update-goldens test\lyric_text_golden_test.dart
@@ -59,11 +60,32 @@ void main() {
     await _loadFont('TestCN', testChineseFontPath());
   });
 
-  testWidgets('字号/字重/ShaderMask 按激活态区分', (tester) async {
+  testWidgets('无逐词当前行整句高亮，有逐词当前行仍按词推进', (tester) async {
     await tester.pumpWidget(_harness([
-      const LyricText(text: '还没唱到的一句', active: false, progress: 0),
-      const LyricText(text: '唱到一半的一句', active: true, progress: 0.35),
-      const LyricText(text: '已经唱完的一句', active: true, progress: 1),
+      const LyricText(
+        text: '还没唱到的一句',
+        active: false,
+        progress: 0,
+        hasWordTiming: false,
+      ),
+      const LyricText(
+        text: '无逐词当前行',
+        active: true,
+        progress: 0.35,
+        hasWordTiming: false,
+      ),
+      const LyricText(
+        text: '逐词唱到一半',
+        active: true,
+        progress: 0.35,
+        hasWordTiming: true,
+      ),
+      const LyricText(
+        text: '逐词已经唱完',
+        active: true,
+        progress: 1,
+        hasWordTiming: true,
+      ),
     ]));
     await tester.pumpAndSettle();
 
@@ -73,14 +95,36 @@ void main() {
           matching: find.byType(AnimatedDefaultTextStyle),
         ))
         .toList();
-    expect(styles.length, 3);
+    expect(styles.length, 4);
     expect(styles[0].style.fontSize, 17);
     expect(styles[0].style.fontWeight, FontWeight.w400);
     expect(styles[1].style.fontSize, 20);
     expect(styles[1].style.fontWeight, FontWeight.w600);
     expect(styles[2].style.fontSize, 20);
+    expect(styles[3].style.fontSize, 20);
 
-    // 只有两行激活歌词走 ShaderMask。
+    // 无逐词当前行：整句亮色，即使 progress 仍是 0.35 也不出现 ShaderMask。
+    final noWord = find.widgetWithText(LyricText, '无逐词当前行');
+    expect(noWord, findsOneWidget);
+    expect(
+      find.descendant(of: noWord, matching: find.byType(ShaderMask)),
+      findsNothing,
+    );
+    final noWordStyle = tester
+        .widget<AnimatedDefaultTextStyle>(find.descendant(
+          of: noWord,
+          matching: find.byType(AnimatedDefaultTextStyle),
+        ))
+        .style;
+    final scheme = Theme.of(tester.element(noWord)).colorScheme;
+    expect(noWordStyle.color, scheme.onSurface);
+
+    // 有逐词当前行：仍按词推进的 ShaderMask；未激活行和无逐词行不进入渐变。
+    final wordHalf = find.widgetWithText(LyricText, '逐词唱到一半');
+    expect(
+      find.descendant(of: wordHalf, matching: find.byType(ShaderMask)),
+      findsOneWidget,
+    );
     expect(find.byType(ShaderMask), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
@@ -91,6 +135,7 @@ void main() {
         text: '单行歌词条',
         active: true,
         progress: 0.5,
+        hasWordTiming: true,
         baseSize: 15,
         activeSize: 16,
         activeWeight: FontWeight.w500,
@@ -111,23 +156,55 @@ void main() {
 
   testWidgets('进度越界不抛异常（会被 clamp）', (tester) async {
     await tester.pumpWidget(_harness([
-      const LyricText(text: '进度为负', active: true, progress: -0.4),
-      const LyricText(text: '进度超过一', active: true, progress: 1.8),
+      const LyricText(
+        text: '进度为负',
+        active: true,
+        progress: -0.4,
+        hasWordTiming: true,
+      ),
+      const LyricText(
+        text: '进度超过一',
+        active: true,
+        progress: 1.8,
+        hasWordTiming: true,
+      ),
     ]));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(ShaderMask), findsNWidgets(2));
   });
 
-  testWidgets('golden：未唱 / 唱到 35% / 唱完', (tester) async {
+  testWidgets('golden：未唱 / 无逐词整句高亮 / 逐词 35% / 逐词唱完', (tester) async {
     await tester.binding.setSurfaceSize(const Size(720, 300));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(_harness([
-      const LyricText(text: '还没唱到的一句', active: false, progress: 0),
+      const LyricText(
+        text: '还没唱到的一句',
+        active: false,
+        progress: 0,
+        hasWordTiming: false,
+      ),
       const SizedBox(height: 18),
-      const LyricText(text: '唱到一半的一句', active: true, progress: 0.35),
+      const LyricText(
+        text: '无逐词当前行',
+        active: true,
+        progress: 0.35,
+        hasWordTiming: false,
+      ),
       const SizedBox(height: 18),
-      const LyricText(text: '已经唱完的一句', active: true, progress: 1),
+      const LyricText(
+        text: '逐词唱到一半',
+        active: true,
+        progress: 0.35,
+        hasWordTiming: true,
+      ),
+      const SizedBox(height: 18),
+      const LyricText(
+        text: '逐词已经唱完',
+        active: true,
+        progress: 1,
+        hasWordTiming: true,
+      ),
     ]));
     await tester.pumpAndSettle();
     await expectLater(

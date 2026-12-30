@@ -43,6 +43,7 @@ class AppSettings extends ChangeNotifier {
   static const _kUpdateNotifications = 'app_update_notifications';
   static const _kAudioCacheEnabled = 'app_audio_cache_enabled';
   static const _kAudioCacheLimitMb = 'app_audio_cache_limit_mb';
+  static const _kAutoSource = 'app_auto_source';
 
   /// 更新渠道取值：稳定渠道只认 Latest Release；测试渠道同时接收 Pre-release。
   static const String updateChannelStable = 'stable';
@@ -76,6 +77,7 @@ class AppSettings extends ChangeNotifier {
   bool _updateNotifications = true;
   bool _audioCacheEnabled = false;
   int _audioCacheLimitMb = 2048;
+  bool _autoSourceEnabled = true;
 
   /// 播放音质（码率上限，无损 = 999000）。
   int get qualityBr => _qualityBr;
@@ -165,6 +167,10 @@ class AppSettings extends ChangeNotifier {
   /// 自动缓存容量上限（MB），默认 2048；超出按最近最少使用淘汰。
   int get audioCacheLimitMb => _audioCacheLimitMb;
 
+  /// 播放失败自动换源：仅在当前音源明确无可用地址或业务拒绝时尝试其他音源；
+  /// 默认开启，关闭后完全保持原有同源重试/跳过行为。
+  bool get autoSourceEnabled => _autoSourceEnabled;
+
   Future<void> load() async {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
@@ -204,6 +210,7 @@ class AppSettings extends ChangeNotifier {
     _audioCacheEnabled = p.getBool(_kAudioCacheEnabled) ?? false;
     _audioCacheLimitMb =
         (p.getInt(_kAudioCacheLimitMb) ?? 2048).clamp(128, 16384).toInt();
+    _autoSourceEnabled = p.getBool(_kAutoSource) ?? true;
   }
 
   Future<void> setQualityBr(int v) async {
@@ -363,6 +370,13 @@ class AppSettings extends ChangeNotifier {
     if (_audioCacheLimitMb == next) return;
     _audioCacheLimitMb = next;
     await ProfileStore.instance.setInt(_kAudioCacheLimitMb, next);
+    notifyListeners();
+  }
+
+  Future<void> setAutoSourceEnabled(bool v) async {
+    if (_autoSourceEnabled == v) return;
+    _autoSourceEnabled = v;
+    await ProfileStore.instance.setBool(_kAutoSource, v);
     notifyListeners();
   }
 

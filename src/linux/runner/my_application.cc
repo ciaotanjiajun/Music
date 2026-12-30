@@ -39,6 +39,7 @@ struct _MyApplication {
   gchar* float_main;
   gchar* float_sub;
   double float_progress;
+  gboolean float_word_timing;
   int float_cfg_font_size;
   int float_cfg_opacity;
   int float_cfg_show_sub;
@@ -452,7 +453,8 @@ static gboolean on_float_draw(GtkWidget* widget, cairo_t* cr,
   }
   float_draw_line(cr, self->float_main, main_px, self->float_cfg_weight, win_w,
                   main_top, main_bot, self->float_col_base, alpha, TRUE,
-                  self->float_progress, self->float_col_hi, alpha);
+                  self->float_word_timing ? self->float_progress : 1.0,
+                  self->float_col_hi, alpha);
   if (show_sub) {
     const int sub_weight =
         self->float_cfg_weight > 0 ? self->float_cfg_weight - 1 : 0;
@@ -669,11 +671,13 @@ static void float_apply_config(MyApplication* self) {
 }
 
 static void float_update(MyApplication* self, const gchar* main_text,
-                         const gchar* sub_text, double progress);
+                         const gchar* sub_text, double progress,
+                         gboolean word_timing);
 
 static gboolean float_demo_tick(gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
-  float_update(self, "爱就像蓝天白云 晴空万里", "副行：测试歌词 · 卡拉OK 进度", 0.45);
+  float_update(self, "爱就像蓝天白云 晴空万里", "副行：测试歌词 · 卡拉OK 进度", 0.45,
+               TRUE);
   return FALSE;
 }
 
@@ -687,6 +691,7 @@ static gboolean float_start(MyApplication* self, int x, int y, int w, int h) {
   if (self->float_main == nullptr) self->float_main = g_strdup("");
   if (self->float_sub == nullptr) self->float_sub = g_strdup("");
   self->float_progress = 0.0;
+  self->float_word_timing = TRUE;
   self->float_dragging = FALSE;
 
   GtkWindow* win = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
@@ -776,14 +781,16 @@ static gboolean float_start(MyApplication* self, int x, int y, int w, int h) {
 }
 
 static void float_update(MyApplication* self, const gchar* main_text,
-                         const gchar* sub_text, double progress) {
+                         const gchar* sub_text, double progress,
+                         gboolean word_timing) {
   g_free(self->float_main);
   self->float_main = g_strdup(main_text != nullptr ? main_text : "");
   g_free(self->float_sub);
   self->float_sub = g_strdup(sub_text != nullptr ? sub_text : "");
+  self->float_word_timing = word_timing;
   if (progress < 0.0) progress = 0.0;
   if (progress > 1.0) progress = 1.0;
-  self->float_progress = progress;
+  self->float_progress = word_timing ? progress : 1.0;
   if (self->float_area != nullptr) gtk_widget_queue_draw(self->float_area);
 }
 
@@ -1364,7 +1371,8 @@ static void method_call_cb(FlMethodChannel* channel, FlMethodCall* method_call,
     const gchar* main_text = float_map_str(args, "main");
     const gchar* sub_text = float_map_str(args, "sub");
     const double progress = float_map_double(args, "progress", 0.0);
-    float_update(self, main_text, sub_text, progress);
+    const gboolean word_timing = float_map_bool(args, "wordTiming", TRUE);
+    float_update(self, main_text, sub_text, progress, word_timing);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(method, "floatSetPos") == 0) {
     float_set_pos(self, float_map_int(args, "x", 0),

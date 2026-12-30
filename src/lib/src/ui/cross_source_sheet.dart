@@ -1,31 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../framework/plugin/plugin_host.dart';
-import '../framework/plugin/plugin_manifest.dart';
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../services/cross_source_service.dart';
+import '../services/cross_source_sources.dart';
 import '../state/player_controller.dart';
 import 'adaptive.dart';
 import 'source_image.dart';
 import 'touch_feedback.dart';
 
-/// 当前已启用且运行正常、支持曲目搜索的其他插件（排除原歌曲 sourceId）。
-List<MusicSource> crossSourceSourcesForSong(Song song) {
-  final excluded = song.sourceId.trim();
-  final out = <MusicSource>[];
-  final seen = <String>{};
-  for (final entry in PluginHost.instance.entries) {
-    if (!entry.enabled || entry.state != PluginState.ready) continue;
-    final source = entry.source;
-    if (source == null || !source.supports('search.tracks')) continue;
-    if (source.id == excluded) continue;
-    if (!seen.add(source.id)) continue;
-    out.add(source);
-  }
-  return out;
-}
+export '../services/cross_source_sources.dart' show crossSourceSourcesForSong;
 
 /// 打开「在其他音源查找」候选面板。
 ///

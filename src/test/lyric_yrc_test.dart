@@ -1,4 +1,4 @@
-// YRC 逐字歌词回归：协议字段透传、解析逐字时间戳、逐字进度与线性回退。
+// YRC 逐字歌词回归：协议字段透传、解析逐字时间戳、逐字进度与整句高亮回退。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music/src/framework/platform/noop_shell.dart';
 import 'package:music/src/framework/platform/platform_shell.dart';
@@ -15,7 +15,8 @@ class _FakeProcess implements PluginProcessHandle {
 
   @override
   Future<Object?> call(String method,
-          [Map<String, Object?>? params, Duration timeout = const Duration(seconds: 30)]) =>
+          [Map<String, Object?>? params,
+          Duration timeout = const Duration(seconds: 30)]) =>
       handler(method, params);
 
   @override
@@ -112,7 +113,8 @@ void main() {
           '(12360,240,0)isn\'t\n';
       final line = LrcParser.parseYrc(enYrc).single;
       expect(line.text, "The club isn't");
-      expect(line.words.map((w) => w.text).toList(), ['The ', 'club ', "isn't"]);
+      expect(
+          line.words.map((w) => w.text).toList(), ['The ', 'club ', "isn't"]);
       // 共 14 字符（The_4 + club_5 + isn't_5）。
       expect(line.progressAt(const Duration(milliseconds: 11940)),
           closeTo(4 / 14, 1e-6));
@@ -140,28 +142,50 @@ void main() {
       expect(fallback.translation, '普通译文（偏差 280ms）');
     });
 
-    test('无 YRC 时保留原有整行线性进度回退', () {
+    test('无 YRC 时当前行整句高亮，不再按整行时长匀速估算', () {
       final lines = LrcParser.parseWithTranslation(
         '[00:10.000]第一句\n[00:14.000]第二句\n',
         '',
       );
       expect(lines.first.hasWordTiming, isFalse);
+      // 行中、行尾都直接整句亮色，不产生半截进度。
+      expect(
+        LrcParser.lineProgress(lines, 0, const Duration(seconds: 11)),
+        1.0,
+      );
       expect(
         LrcParser.lineProgress(lines, 0, const Duration(seconds: 12)),
-        closeTo(0.5, 1e-6),
+        1.0,
+      );
+      expect(
+        LrcParser.lineProgress(lines, 0, const Duration(milliseconds: 13999)),
+        1.0,
+      );
+      // 尚未进入第一句时仍是 0，未唱行不会被提前点亮。
+      expect(
+        LrcParser.lineProgress(lines, -1, const Duration(seconds: 9)),
+        0.0,
       );
       expect(lines, hasLength(2));
     });
 
-    test('YRC 只返回部分行时，普通 LRC 的其余行仍保留且走线性回退', () {
+    test('YRC 只返回部分行时：有逐词的行按词推进，其余无逐词行整句高亮', () {
       final lines = LrcParser.parseLyrics(
         lrc: '[00:10.000]第一句\n[00:14.000]第二句\n',
-        yrc: '[10000,1000](10000,500,0)第(10500,500,0)一(10500,0,0)句\n',
+        yrc: '[10000,1500](10000,500,0)第(10500,500,0)一(11000,500,0)句\n',
       );
       expect(lines, hasLength(2));
       expect(lines[0].hasWordTiming, isTrue);
+      expect(
+        LrcParser.lineProgress(lines, 0, const Duration(milliseconds: 10750)),
+        closeTo(0.5, 1e-6),
+      );
       expect(lines[1].hasWordTiming, isFalse);
       expect(lines[1].text, '第二句');
+      expect(
+        LrcParser.lineProgress(lines, 1, const Duration(milliseconds: 15000)),
+        1.0,
+      );
     });
   });
 
@@ -235,6 +259,23 @@ void main() {
       expect(
         lyric.lineProgress(const Duration(milliseconds: 13315)),
         closeTo(2.5 / 8, 1e-6),
+      );
+    });
+
+    test('LyricController.lineProgress 对无逐词行返回 1 整句高亮', () {
+      final api = _FakeSource();
+      final player = PlayerController(api);
+      final lyric = LyricController(api, player);
+      addTearDown(() {
+        lyric.dispose();
+        player.dispose();
+      });
+      lyric.lines = LrcParser.parse('[00:10.000]第一句\n[00:14.000]第二句\n');
+      lyric.index = 0;
+      lyric.offsetMs = 0;
+      expect(
+        lyric.lineProgress(const Duration(seconds: 12)),
+        1.0,
       );
     });
   });

@@ -218,7 +218,8 @@ class MainActivity : FlutterActivity() {
                 val main = call.argument<String>("main") ?: ""
                 val sub = call.argument<String>("sub") ?: ""
                 val progress = call.argument<Number>("progress")?.toFloat() ?: 0f
-                LyricOverlay.update(main, sub, progress)
+                val wordTiming = call.argument<Boolean>("wordTiming") ?: true
+                LyricOverlay.update(main, sub, progress, wordTiming)
                 result.success(null)
             }
             "floatSetPos" -> {

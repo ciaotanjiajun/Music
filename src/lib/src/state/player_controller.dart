@@ -12,6 +12,8 @@ import '../services/profile_store.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import '../services/app_settings.dart';
+import '../services/cross_source_service.dart';
+import '../services/cross_source_sources.dart';
 import '../services/network_router.dart';
 import '../framework/source/source_exception.dart';
 import '../library/ab_repeat.dart';
@@ -88,12 +90,49 @@ class CrossSourceReturnInfo {
   final Song originalSong;
 }
 
+/// 播放失败自动换源成功后的一次性用户提示。
+class AutoSourceNotice {
+  const AutoSourceNotice({
+    required this.sourceId,
+    required this.sourceName,
+    required this.song,
+  });
+
+  final String sourceId;
+  final String sourceName;
+  final Song song;
+
+  String get message => '已自动换到 $sourceName：${song.name} - ${song.artistText}';
+}
+
+/// 自动换源尝试的上下文：保存原队列快照、原错误与本次候选列表，
+/// 用于候选失败时依次尝试下一个候选，或在全部失败后完整回滚。
+class _AutoSourceSession {
+  const _AutoSourceSession({
+    required this.original,
+    required this.reason,
+    required this.originalSource,
+    required this.sourceError,
+    required this.candidates,
+  });
+
+  final CrossSourceReturnInfo original;
+  final String reason;
+  final MusicSource originalSource;
+  final Object? sourceError;
+  final List<CrossSourceCandidate> candidates;
+}
+
 class PlayerController extends ChangeNotifier {
   final MusicSource api;
 
   /// 多插件并存时按歌曲的 [Song.sourceId] 找到真正产出它的源；缺省一直用
   /// 全局在线源门面（单插件 / 测试场景）。
   final MusicSource Function(String sourceId)? _sourceResolver;
+
+  /// 跨音源候选来源筛选与搜索服务（默认走插件宿主，测试可注入）。
+  final List<MusicSource> Function(Song song) _crossSourceSourceProvider;
+  final CrossSourceSearchService _crossSourceService;
 
   AudioPlayer _player = AudioPlayer();
   AudioPlayer _preload = AudioPlayer(); // 预载下一首，供无缝接续（gapless）
@@ -112,8 +151,16 @@ class PlayerController extends ChangeNotifier {
   bool? _debugPlaying;
   ProcessingState? _debugProcessingState;
 
-  PlayerController(this.api, {MusicSource Function(String sourceId)? sourceFor})
-      : _sourceResolver = sourceFor {
+  PlayerController(
+    this.api, {
+    MusicSource Function(String sourceId)? sourceFor,
+    List<MusicSource> Function(Song song)? crossSourceSources,
+    CrossSourceSearchService? crossSourceService,
+  })  : _sourceResolver = sourceFor,
+        _crossSourceSourceProvider =
+            crossSourceSources ?? crossSourceSourcesForSong,
+        _crossSourceService =
+            crossSourceService ?? const CrossSourceSearchService() {
     PlatformShell.instance.mediaInit(); // 注册 Windows SMTC 媒体会话（识别为媒体软件）
     _wireActive();
     _restorePlayMode();
@@ -303,7 +350,8 @@ class PlayerController extends ChangeNotifier {
     if (AudioEffects.usesSystemEqualizer) {
       final sid = _resolveEqSession();
       if (sid == null) {
-        _log('eq(android): pending enabled=$enabled preset=$preset sessionId=(none)');
+        _log(
+            'eq(android): pending enabled=$enabled preset=$preset sessionId=(none)');
         return;
       }
       final res = await AudioEffects.applyAndroidEqualizer(
@@ -1144,10 +1192,33 @@ class PlayerController extends ChangeNotifier {
   CrossSourceReturnInfo? _crossSourceReturn;
   bool _crossSourceTransition = false;
 
+  static const int _autoSourceMaxCandidates = 2;
+  String? _autoSourceAttemptedKey;
+  _AutoSourceSession? _autoSourceSession;
+  AutoSourceNotice? _pendingAutoSourceNotice;
+  bool _suppressAutoSkip = false;
+
   /// 当前是否处于跨音源候选播放中；非空时界面提供「返回原歌曲」入口。
   CrossSourceReturnInfo? get crossSourceReturn => _crossSourceReturn;
   Song? get crossSourceOriginalSong => _crossSourceReturn?.originalSong;
   bool get canReturnToOriginalSong => _crossSourceReturn != null;
+
+  /// 取走一次性的自动换源成功提示（展示一次后清空）。
+  AutoSourceNotice? takeAutoSourceNotice() {
+    final notice = _pendingAutoSourceNotice;
+    _pendingAutoSourceNotice = null;
+    return notice;
+  }
+
+  String _autoSourceKey(Song song) =>
+      '${song.sourceId.trim()}|${song.id}|${song.filePath ?? ''}';
+
+  void _autoSourceLog(String message) => _log('[auto-source] $message');
+
+  void _resetAutoSourceCycle() {
+    _autoSourceAttemptedKey = null;
+    _autoSourceSession = null;
+  }
 
   AudioPlayer get player => _player;
   Song? get current => (queue.isEmpty || index < 0 || index >= queue.length)
@@ -1181,6 +1252,12 @@ class PlayerController extends ChangeNotifier {
   int get shuffleDepth => _history.depth;
 
   Future<void> playQueue(List<Song> songs, int start) async {
+    _resetAutoSourceCycle();
+    _pendingAutoSourceNotice = null;
+    await _playQueueCore(songs, start);
+  }
+
+  Future<void> _playQueueCore(List<Song> songs, int start) async {
     if (songs.isEmpty) return;
     if (!_crossSourceTransition) _crossSourceReturn = null;
     queue = List.of(songs);
@@ -1198,6 +1275,8 @@ class PlayerController extends ChangeNotifier {
   /// 调用前必须由用户明确选择候选，本方法不会在搜索后自动触发。
   Future<void> playCrossSourceCandidate(Song candidate) async {
     if (candidate.sourceId.trim().isEmpty) return;
+    _resetAutoSourceCycle();
+    _pendingAutoSourceNotice = null;
     if (_crossSourceReturn == null && queue.isNotEmpty && current != null) {
       var pos = Duration.zero;
       try {
@@ -1212,7 +1291,7 @@ class PlayerController extends ChangeNotifier {
     }
     _crossSourceTransition = true;
     try {
-      await playQueue([candidate], 0);
+      await _playQueueCore([candidate], 0);
     } finally {
       _crossSourceTransition = false;
     }
@@ -1222,6 +1301,8 @@ class PlayerController extends ChangeNotifier {
   Future<void> returnFromCrossSource() async {
     final ret = _crossSourceReturn;
     if (ret == null || ret.queue.isEmpty) return;
+    _resetAutoSourceCycle();
+    _pendingAutoSourceNotice = null;
     _crossSourceReturn = null;
     queue = List<Song>.of(ret.queue);
     index = ret.index.clamp(0, queue.length - 1);
@@ -1229,8 +1310,12 @@ class PlayerController extends ChangeNotifier {
     _skipCount = 0;
     _forcedNextKey = null;
     _history.reset(index);
+    // 返回原歌曲只恢复原队列与原位置，不在这里立刻再触发一轮自动换源，
+    // 否则原本仍无地址的歌会被马上换走，退回操作看起来无效。
+    _autoSourceAttemptedKey = _autoSourceKey(ret.originalSong);
+    _suppressAutoSkip = true;
     notifyListeners();
-    await playAt(index);
+    await playAt(index, resetAutoSource: false);
     if (ret.position > Duration.zero && !ret.position.isNegative) {
       try {
         await _player.seek(ret.position);
@@ -1240,8 +1325,14 @@ class PlayerController extends ChangeNotifier {
 
   /// 切到第 [i] 首。[record] = false 用于「历史前进/后退」：
   /// 那一步已经由 `_history` 自己移动游标，再记一次会把 redo 分支截断。
-  Future<void> playAt(int i, {bool record = true}) async {
+  Future<void> playAt(int i,
+      {bool record = true, bool resetAutoSource = true}) async {
     if (i < 0 || i >= queue.length) return;
+    if (resetAutoSource) {
+      _resetAutoSourceCycle();
+    } else {
+      _autoSourceSession = null;
+    }
     // 目标正是已经预载就绪的下一首：直接换播放器接棒，不再重新取流 + setUrl。
     if (!_handoffBusy && _preloadReady && !_preloadBusy && _preloadMatches(i)) {
       error = null;
@@ -1501,6 +1592,7 @@ class PlayerController extends ChangeNotifier {
         _ResolvedOnlineStream? resolved,
         Object? loadError,
         Object? sourceError,
+        Object? businessError,
       })> _loadOnlineStream(
     AudioPlayer player,
     Song song,
@@ -1509,6 +1601,7 @@ class PlayerController extends ChangeNotifier {
   ) async {
     Object? loadError;
     Object? sourceError;
+    Object? businessError;
     final resolved = await firstPlayableQuality<_ResolvedOnlineStream>(
       preferredBr: AppSettings.instance.qualityBr,
       isCancelled: () => !isCurrent(),
@@ -1519,6 +1612,7 @@ class PlayerController extends ChangeNotifier {
           urls = await source.songUrls([song.id], br: br);
         } catch (e) {
           sourceError = e;
+          if (_isAutoSourceBusinessRejection(e)) businessError = e;
           rethrow;
         }
         if (!isCurrent()) return null;
@@ -1539,7 +1633,12 @@ class PlayerController extends ChangeNotifier {
         return _ResolvedOnlineStream(br, s);
       },
     );
-    return (resolved: resolved, loadError: loadError, sourceError: sourceError);
+    return (
+      resolved: resolved,
+      loadError: loadError,
+      sourceError: sourceError,
+      businessError: businessError,
+    );
   }
 
   AudioCacheHit? _lookupAudioCache(Song song) {
@@ -1550,6 +1649,265 @@ class PlayerController extends ChangeNotifier {
       if (hit != null) return hit;
     }
     return null;
+  }
+
+  static const List<String> _autoSourceNetworkHints = [
+    'timeout',
+    'timed out',
+    '超时',
+    '网络',
+    '断网',
+    '离线',
+    'offline',
+    'network',
+    'socket',
+    'dns',
+    'handshake',
+    '连接',
+    '过期',
+    'expired',
+    'rate limit',
+    '限流',
+  ];
+
+  static const List<String> _autoSourceBusinessHints = [
+    '无版权',
+    '版权',
+    '需要会员',
+    '会员',
+    'vip',
+    '付费',
+    '购买',
+    '独家',
+    '下架',
+    '不可播放',
+    '无法播放',
+    '暂不可播',
+    '暂无播放',
+    '无播放地址',
+    '没有播放地址',
+    '无可用',
+    '没有可用',
+    '未登录',
+    '地区限制',
+    'not available',
+    'unavailable',
+    'copyright',
+    'premium',
+    'paid',
+    'region',
+  ];
+
+  /// 插件返回无版权、需要会员等业务拒绝时才能触发自动换源；
+  /// 网络超时/断网/地址过期等一律按普通播放失败处理。
+  bool _isAutoSourceBusinessRejection(Object? error) {
+    if (error == null) return false;
+    if (error is TimeoutException ||
+        error is SocketException ||
+        error is HttpException) {
+      return false;
+    }
+    final raw = error is SourceException ? error.message : error.toString();
+    final msg = raw.trim().toLowerCase();
+    if (msg.isEmpty) return false;
+    for (final hint in _autoSourceNetworkHints) {
+      if (msg.contains(hint)) return false;
+    }
+    for (final hint in _autoSourceBusinessHints) {
+      if (msg.contains(hint)) return true;
+    }
+    return false;
+  }
+
+  String _sourceFailureText(Object? error) =>
+      error is SourceException ? error.message : '播放失败：$error';
+
+  Future<String> _noPlayableError(Song song, MusicSource source) async {
+    var loggedIn = false;
+    try {
+      loggedIn = (await source.account()).loggedIn;
+    } catch (_) {}
+    final hasSession = source.hasSession;
+    return loggedIn
+        ? '「${song.name}」暂时无法播放 | 无版权或需要会员'
+        : hasSession
+            ? '「${song.name}」需要联网确认账号后才能播放；本地曲库不受影响'
+            : '未登录只能播放少部分歌曲，登录后可正常播放';
+  }
+
+  /// 尝试自动换源。返回 true 表示已接管本次失败（换源成功，或候选全部失败后
+  /// 已回滚并恢复原错误）；返回 false 表示未尝试/无候选/搜索失败，调用方继续
+  /// 原有同源重试、跳过或错误提示流程。
+  Future<bool> _tryAutoSource(
+    Song song,
+    MusicSource source,
+    int epoch, {
+    required String reason,
+    Object? sourceError,
+  }) async {
+    if (!AppSettings.instance.autoSourceEnabled) {
+      _autoSourceLog('skip sourceId=${song.sourceId} reason=disabled');
+      return false;
+    }
+    if (song.filePath != null) return false;
+    if (_crossSourceReturn != null) {
+      _autoSourceLog(
+          'skip sourceId=${song.sourceId} reason=already-cross-source title=${song.name}');
+      return false;
+    }
+    if (_autoSourceSession != null) return false;
+    final key = _autoSourceKey(song);
+    if (_autoSourceAttemptedKey == key) {
+      _autoSourceLog(
+          'skip sourceId=${song.sourceId} reason=already-attempted title=${song.name}');
+      return false;
+    }
+    _autoSourceAttemptedKey = key;
+
+    final excluded = song.sourceId.trim();
+    final sources = _crossSourceSourceProvider(song)
+        .where((s) => s.id != excluded && s.supports('search.tracks'))
+        .toList(growable: false);
+    _autoSourceLog(
+        'trigger sourceId=$excluded reason=$reason title=${song.name} sources=${sources.length}');
+    CrossSourceSearchResult result;
+    try {
+      result =
+          await _crossSourceService.search(original: song, sources: sources);
+    } catch (e) {
+      _autoSourceLog(
+          'search failed sourceId=$excluded reason=$reason error=${e.runtimeType}');
+      return false;
+    }
+    if (epoch != _playEpoch) {
+      _autoSourceLog('search discarded sourceId=$excluded reason=stale');
+      return false;
+    }
+    final candidates = result.candidates
+        .take(_autoSourceMaxCandidates)
+        .toList(growable: false);
+    if (candidates.isEmpty) {
+      _autoSourceLog(
+          'no candidates sourceId=$excluded reason=$reason queried=${result.queriedSources} failed=${result.failedSources}');
+      return false;
+    }
+    for (final candidate in candidates) {
+      _autoSourceLog(
+          'candidate sourceId=${candidate.sourceId} title=${candidate.song.name} '
+          'score=${candidate.titleScore.toStringAsFixed(3)} '
+          'artistScore=${candidate.artistScore.toStringAsFixed(3)}');
+    }
+
+    var pos = Duration.zero;
+    try {
+      pos = _player.position;
+    } catch (_) {}
+    final snapshot = CrossSourceReturnInfo(
+      queue: List<Song>.of(queue),
+      index: index,
+      position: pos,
+      originalSong: song,
+    );
+    _autoSourceSession = _AutoSourceSession(
+      original: snapshot,
+      reason: reason,
+      originalSource: source,
+      sourceError: sourceError,
+      candidates: candidates,
+    );
+    _crossSourceReturn = snapshot;
+    _crossSourceTransition = true;
+    try {
+      await _playQueueCore(
+        candidates.map((c) => c.song).toList(growable: false),
+        0,
+      );
+    } finally {
+      _crossSourceTransition = false;
+    }
+    return true;
+  }
+
+  /// 自动换源候选播放失败：先尝试候选列表里的下一首；全部失败则回滚原队列、
+  /// 原索引与原错误提示。候选自身失败绝不再次搜索换源。
+  Future<void> _handleAutoSourceCandidateFailure(
+    Song failedSong,
+    int epoch,
+    String failureKind,
+  ) async {
+    final session = _autoSourceSession;
+    if (session == null || epoch != _playEpoch) return;
+    _autoSourceLog(
+        'candidate failed sourceId=${failedSong.sourceId} title=${failedSong.name} '
+        'kind=$failureKind index=$index');
+    final nextIndex = index + 1;
+    if (nextIndex < session.candidates.length && nextIndex < queue.length) {
+      final next = session.candidates[nextIndex];
+      _autoSourceLog(
+          'try next sourceId=${next.sourceId} title=${next.song.name} '
+          'score=${next.titleScore.toStringAsFixed(3)}');
+      index = nextIndex;
+      error = null;
+      _skipCount = 0;
+      _retriedOnce = false;
+      notifyListeners();
+      await _playCurrent();
+      return;
+    }
+
+    final String message;
+    if (session.sourceError != null) {
+      message = _sourceFailureText(session.sourceError);
+    } else {
+      message = await _noPlayableError(
+          session.original.originalSong, session.originalSource);
+    }
+    if (epoch != _playEpoch) return;
+    _autoSourceSession = null;
+    final orig = session.original;
+    _crossSourceReturn = null;
+    queue = List<Song>.of(orig.queue);
+    index = orig.index.clamp(0, queue.length - 1);
+    _history.reset(index);
+    _skipCount = 0;
+    _retriedOnce = false;
+    error = message;
+    unawaited(_player.stop().catchError((Object _) {}));
+    _autoSourceLog(
+        'all candidates failed rollback sourceId=${orig.originalSong.sourceId} '
+        'title=${orig.originalSong.name}');
+    notifyListeners();
+  }
+
+  /// 自动换源候选成功开始播放：只保留当前成功候选为跨音源播放队列，
+  /// 原队列仍在 `_crossSourceReturn` 快照中，供返回原歌曲使用。
+  void _completeAutoSourceSuccess(Song song) {
+    final session = _autoSourceSession;
+    if (session == null) return;
+    _autoSourceSession = null;
+    final candidateIndex = index;
+    if (candidateIndex < 0 || candidateIndex >= session.candidates.length) {
+      return;
+    }
+    final candidate = session.candidates[candidateIndex];
+    if (queue.length != 1 ||
+        index != 0 ||
+        queue.first.id != song.id ||
+        queue.first.sourceId != song.sourceId) {
+      queue = [song];
+      index = 0;
+      _history.reset(0);
+    }
+    _pendingAutoSourceNotice = AutoSourceNotice(
+      sourceId: candidate.sourceId,
+      sourceName: candidate.sourceName,
+      song: song,
+    );
+    _autoSourceLog(
+        'switched sourceId=${session.original.originalSong.sourceId} '
+        'reason=${session.reason} candidateSourceId=${candidate.sourceId} '
+        'title=${candidate.song.name} '
+        'score=${candidate.titleScore.toStringAsFixed(3)}');
   }
 
   Future<void> _playCurrent() async {
@@ -1586,6 +1944,9 @@ class PlayerController extends ChangeNotifier {
     if (epoch != _playEpoch) return;
     _log(
         'play: start id=${song.id} name=${song.name} quality=${AppSettings.instance.qualityBr}');
+    final suppressAutoSkip = _suppressAutoSkip;
+    _suppressAutoSkip = false;
+    MusicSource? source;
     try {
       // 本地文件：直接播，不走取地址/探测流程。
       if (song.filePath != null) {
@@ -1621,11 +1982,13 @@ class PlayerController extends ChangeNotifier {
         _startFadeIn();
         _smtcAnnounce(song);
         _log('play: started (local)');
+        _completeAutoSourceSuccess(song);
         notifyListeners();
         unawaited(_ensurePreloaded()); // 立刻预载下一首，手动切歌也能秒切
         return;
       }
-      final source = _apiFor(song);
+      final src = _apiFor(song);
+      source = src;
       // 自动缓存命中：直接本地秒开，不请求在线地址。
       final cacheHit = _lookupAudioCache(song);
       if (cacheHit != null) {
@@ -1642,6 +2005,7 @@ class PlayerController extends ChangeNotifier {
           _startFadeIn();
           _smtcAnnounce(song);
           _log('play: started (cache)');
+          _completeAutoSourceSuccess(song);
           notifyListeners();
           unawaited(_ensurePreloaded());
           return;
@@ -1655,10 +2019,18 @@ class PlayerController extends ChangeNotifier {
       // 预探测既多一轮网络往返，1500ms 超时在移动网络下还会把完全可播的歌误判成坏链。
       // 按用户选定档位开始逐档尝试：插件拒绝、无地址或 setUrl 失败都静默降下一档。
       final load = await _loadOnlineStream(
-          _player, song, source, () => epoch == _playEpoch);
+          _player, song, src, () => epoch == _playEpoch);
       if (epoch != _playEpoch) return;
       final resolved = load.resolved;
       if (resolved == null) {
+        if (_autoSourceSession != null) {
+          await _handleAutoSourceCandidateFailure(
+            song,
+            epoch,
+            load.loadError != null ? 'load' : 'source',
+          );
+          return;
+        }
         if (load.loadError != null && !_retriedOnce) {
           // 所有档位都因网络抖动/地址过期装载失败时，整条链路重试一次。
           _retriedOnce = true;
@@ -1677,35 +2049,45 @@ class PlayerController extends ChangeNotifier {
         }
         if (load.sourceError != null) {
           _log('play: source error ${load.sourceError}');
-          final e = load.sourceError;
-          error = e is SourceException ? e.message : '播放失败：$e';
+          if (load.businessError != null) {
+            final handled = await _tryAutoSource(
+              song,
+              src,
+              epoch,
+              reason: 'business_rejected',
+              sourceError: load.businessError,
+            );
+            if (epoch != _playEpoch) return;
+            if (handled) return;
+          }
+          error = _sourceFailureText(load.sourceError);
           notifyListeners();
           return;
         }
         _log('play: no playable url, skip/error');
-        _skipCount++;
-        if (_skipCount < queue.length) {
-          // 自动跳过无法播放的歌（无版权/需要会员）。
-          final i = _nextIndex(auto: true);
-          if (i != index) {
-            index = i;
-            notifyListeners();
-            await _playCurrent();
-            return;
+        final handled = await _tryAutoSource(
+          song,
+          src,
+          epoch,
+          reason: 'no_playable_url',
+        );
+        if (epoch != _playEpoch) return;
+        if (handled) return;
+        if (!suppressAutoSkip) {
+          _skipCount++;
+          if (_skipCount < queue.length) {
+            // 自动跳过无法播放的歌（无版权/需要会员）。
+            final i = _nextIndex(auto: true);
+            if (i != index) {
+              index = i;
+              notifyListeners();
+              await _playCurrent();
+              return;
+            }
           }
         }
-        var loggedIn = false;
-        try {
-          loggedIn = (await source.account()).loggedIn;
-        } catch (_) {}
-        // 在线曲目放不出来时，先分清「没登录」和「离线」：cookie 还在却告诉用户
-        // 「未登录」，会把人赶去重扫码（本地播放其实完好无损）。
-        final hasSession = source.hasSession;
-        error = loggedIn
-            ? '「${song.name}」暂时无法播放 | 无版权或需要会员'
-            : hasSession
-                ? '「${song.name}」需要联网确认账号后才能播放；本地曲库不受影响'
-                : '未登录只能播放少部分歌曲，登录后可正常播放';
+        error = await _noPlayableError(song, src);
+        if (epoch != _playEpoch) return;
         notifyListeners();
         return;
       }
@@ -1721,6 +2103,7 @@ class PlayerController extends ChangeNotifier {
       _startFadeIn();
       _smtcAnnounce(song);
       _log('play: started (net)');
+      _completeAutoSourceSuccess(song);
       // 边播边缓存：不阻塞首播，后台写好 .part 再原子改名。
       AudioCacheService.instance.cacheSong(
         song: song,
@@ -1732,11 +2115,31 @@ class PlayerController extends ChangeNotifier {
     } on SourceException catch (e) {
       _log('play: SourceException $e');
       if (epoch != _playEpoch) return;
+      if (_autoSourceSession != null) {
+        await _handleAutoSourceCandidateFailure(song, epoch, 'source');
+        return;
+      }
+      final src = source ?? _apiFor(song);
+      if (song.filePath == null && _isAutoSourceBusinessRejection(e)) {
+        final handled = await _tryAutoSource(
+          song,
+          src,
+          epoch,
+          reason: 'business_rejected',
+          sourceError: e,
+        );
+        if (epoch != _playEpoch) return;
+        if (handled) return;
+      }
       error = e.message;
       notifyListeners();
     } catch (e) {
       _log('play: EXCEPTION $e');
       if (epoch != _playEpoch) return;
+      if (_autoSourceSession != null) {
+        await _handleAutoSourceCandidateFailure(song, epoch, 'load');
+        return;
+      }
       if (!_retriedOnce) {
         // 播放失败自动重试一次（网络抖动 / 地址过期）。
         _retriedOnce = true;
@@ -1768,6 +2171,8 @@ class PlayerController extends ChangeNotifier {
     } else {
       // 刚暂停后恢复；从未加载过则重新取播放地址。
       if (_player.processingState == ProcessingState.idle) {
+        // 用户手动播放后重置自动换源限制（同一首歌可再尝试一次）。
+        _resetAutoSourceCycle();
         await _playCurrent();
       } else {
         // 恢复播放也不 await：原生后端要等播完才 resolve（红线 58），挂在这后面
@@ -1836,6 +2241,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> seek(Duration position) {
+    // 用户拖拽进度后重置「同一首歌仅自动换源一次」的限制，供下一次实际播放失败再尝试。
+    _autoSourceAttemptedKey = null;
     // 手动拖出 [A, B) 片段范围：自动解除 A-B 循环，避免拖完又被弹回去。
     if (abShouldClearOnSeek(_abA, _abB, position.inMilliseconds)) {
       _abA = null;
@@ -2122,6 +2529,7 @@ class PlayerController extends ChangeNotifier {
       _preloadForId = -2;
       _preloadBusy = false;
       index = i;
+      _resetAutoSourceCycle();
       _resetAbRepeat(); // 无缝换到下一首：上一首的 A-B 片段作废
       error = null;
       _forcedNextKey = null; // 钉子已经兑现（这一首就是它），别留给下一轮

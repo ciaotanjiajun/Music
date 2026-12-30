@@ -497,6 +497,13 @@ class _SettingsPageState extends State<SettingsPage> {
                           );
                         },
                       ),
+                      SettingsSwitchRow(
+                        key: const Key('settings-auto-source'),
+                        icon: Icons.swap_horiz_rounded,
+                        title: '自动换源',
+                        value: api.autoSourceEnabled,
+                        onChanged: (v) => api.setAutoSourceEnabled(v),
+                      ),
                     ],
                   ),
                 ),

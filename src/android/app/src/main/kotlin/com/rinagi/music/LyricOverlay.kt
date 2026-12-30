@@ -58,6 +58,7 @@ object LyricOverlay {
     private var lastMain = ""
     private var lastSub = ""
     private var lastProgress = 0f
+    private var lastWordTiming = true
 
     fun show(ctx: Context, x: Int, y: Int, w: Int, h: Int): Boolean {
         appContext = ctx.applicationContext
@@ -224,17 +225,23 @@ object LyricOverlay {
         shown = true
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> clampWindow() }
         applyConfig()
-        update(lastMain, lastSub, lastProgress)
+        update(lastMain, lastSub, lastProgress, lastWordTiming)
         root.post { clampWindow() }
         return true
     }
 
-    fun update(main: String, sub: String, progress: Float) {
+    fun update(
+        main: String,
+        sub: String,
+        progress: Float,
+        wordTiming: Boolean = true
+    ) {
         lastMain = main
         lastSub = sub
-        lastProgress = progress.coerceIn(0f, 1f)
+        lastWordTiming = wordTiming
+        lastProgress = if (wordTiming) progress.coerceIn(0f, 1f) else 1f
         if (!shown) return
-        lineView?.setLine(lastMain, lastProgress)
+        lineView?.setLine(lastMain, lastProgress, lastWordTiming)
         val sv = subView ?: return
         val visibleSub = showSub && style != 0 && lastSub.isNotEmpty()
         sv.visibility = if (visibleSub) View.VISIBLE else View.GONE
@@ -486,6 +493,7 @@ class KaraokeLineView(context: Context) : View(context) {
     private var displayText: CharSequence = ""
     private var targetProgress = 0f
     private var renderProgress = 0f
+    private var wholeLine = false
     private var textSizePx = 22f * context.resources.displayMetrics.scaledDensity
     private var bold = false
     private var frameScheduled = false
@@ -556,12 +564,17 @@ class KaraokeLineView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setLine(text: String, p: Float) {
-        val newProgress = p.coerceIn(0f, 1f)
+    fun setLine(text: String, p: Float, wordTiming: Boolean = true) {
+        val nowWholeLine = !wordTiming
+        val wholeChanged = nowWholeLine != wholeLine
+        wholeLine = nowWholeLine
+        val newProgress = if (wholeLine) 1f else p.coerceIn(0f, 1f)
         val textChanged = text != rawText
         rawText = text
         val now = System.nanoTime()
         val jumped = textChanged ||
+            wholeChanged ||
+            wholeLine ||
             newProgress < targetProgress - 0.02f ||
             abs(newProgress - targetProgress) > 0.12f
         if (textChanged) {
@@ -571,7 +584,7 @@ class KaraokeLineView(context: Context) : View(context) {
         targetProgress = newProgress
         lastUpdateNanos = now
         if (jumped) {
-            // 切句 / 拖动进度条：直接跳到目标位置，不插值。
+            // 切句 / 拖动进度条 / 无逐词时间整句高亮：直接跳到目标位置，不插值。
             renderProgress = newProgress
             lastFrameNanos = 0L
             invalidate()
@@ -613,7 +626,7 @@ class KaraokeLineView(context: Context) : View(context) {
         // 与桌面版一致：整行文字在悬浮窗内水平居中。
         val startX = max(0f, (width - textW) / 2f)
         canvas.drawText(displayText, 0, displayText.length, startX, baseline, basePaint)
-        val p = renderProgress
+        val p = if (wholeLine) 1f else renderProgress
         if (p > 0.0005f) {
             val clipW = textW * p
             canvas.save()

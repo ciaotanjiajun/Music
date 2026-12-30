@@ -37,6 +37,7 @@ class AndroidShell extends PlatformShell {
   String _pendingMain = '';
   String _pendingSub = '';
   double _pendingProgress = 0;
+  bool _pendingWordTiming = true;
 
   Future<Object?> _handleNative(MethodCall call) async {
     if (call.method == 'mediaAction') {
@@ -282,8 +283,7 @@ class AndroidShell extends PlatformShell {
           detail: raw['detail']?.toString(),
         );
       }
-      return SystemEqualizerResult.failed('当前设备不支持系统均衡器',
-          detail: '返回结果格式无效');
+      return SystemEqualizerResult.failed('当前设备不支持系统均衡器', detail: '返回结果格式无效');
     } on PlatformException catch (e) {
       return SystemEqualizerResult.failed(
         (e.message?.trim().isNotEmpty ?? false)
@@ -292,8 +292,7 @@ class AndroidShell extends PlatformShell {
         detail: e.code,
       );
     } catch (e) {
-      return SystemEqualizerResult.failed('当前设备不支持系统均衡器',
-          detail: e.toString());
+      return SystemEqualizerResult.failed('当前设备不支持系统均衡器', detail: e.toString());
     }
   }
 
@@ -381,11 +380,13 @@ class AndroidShell extends PlatformShell {
   void floatUpdate(String main, String sub) => floatUpdateEx(main, sub, 0);
 
   @override
-  void floatUpdateEx(String main, String sub, double progress) {
+  void floatUpdateEx(String main, String sub, double progress,
+      {bool wordTiming = true}) {
     if (!_floatAlive) return;
     _pendingMain = main;
     _pendingSub = sub;
-    _pendingProgress = progress.clamp(0.0, 1.0);
+    _pendingWordTiming = wordTiming;
+    _pendingProgress = wordTiming ? progress.clamp(0.0, 1.0) : 1.0;
     final now = DateTime.now().millisecondsSinceEpoch;
     const minInterval = 32; // ~30Hz：配合悬浮窗 Choreographer 插值，肉眼连续不跳段
     final wait = minInterval - (now - _lastFloatSendMs);
@@ -406,6 +407,7 @@ class AndroidShell extends PlatformShell {
       'main': _pendingMain,
       'sub': _pendingSub,
       'progress': _pendingProgress,
+      'wordTiming': _pendingWordTiming,
     });
   }
 

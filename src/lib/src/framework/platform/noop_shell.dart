@@ -103,7 +103,8 @@ class NoopShell extends PlatformShell {
   void floatUpdate(String main, String sub) {}
 
   @override
-  void floatUpdateEx(String main, String sub, double progress) {}
+  void floatUpdateEx(String main, String sub, double progress,
+      {bool wordTiming = true}) {}
 
   @override
   void floatSetPos(int x, int y) {}

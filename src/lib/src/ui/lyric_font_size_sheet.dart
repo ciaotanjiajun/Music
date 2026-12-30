@@ -36,15 +36,16 @@ Future<void> showLyricFontSizeSheet(
                         color: scheme.onSurface)),
                 const SizedBox(height: 4),
                 Text('影响播放页歌词、竖屏歌词条与完整歌词页',
-                    style:
-                        TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    style: TextStyle(
+                        fontSize: 12, color: scheme.onSurfaceVariant)),
                 const SizedBox(height: 12),
                 // 预览区：用生产 LyricText，所见即所得；固定最小高度避免拖滑杆时面板跳动。
                 Container(
                   width: double.infinity,
                   constraints: BoxConstraints(
                       minHeight: math.max(112, extent + 28).toDouble()),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
                     color: scheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(16),
@@ -55,7 +56,8 @@ Future<void> showLyricFontSizeSheet(
                       LyricText(
                         text: '当旋律响起，歌词刚好落在心里',
                         active: true,
-                        progress: 0.56,
+                        progress: 0,
+                        hasWordTiming: false,
                         baseSize: size,
                         activeSize: active,
                       ),
@@ -64,10 +66,12 @@ Future<void> showLyricFontSizeSheet(
                         text: '下一句歌词会安静地等在这里',
                         active: false,
                         progress: 0,
+                        hasWordTiming: false,
                         baseSize: size,
                       ),
                       const SizedBox(height: 4),
-                      Text('当前行 ${active.toStringAsFixed(1)} px | 行高 ${extent.round()} px',
+                      Text(
+                          '当前行 ${active.toStringAsFixed(1)} px | 行高 ${extent.round()} px',
                           style: TextStyle(
                               fontSize: 11, color: scheme.onSurfaceVariant)),
                     ],

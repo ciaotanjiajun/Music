@@ -341,8 +341,9 @@ class RustCore {
     }
   }
 
-  /// 更新悬浮歌词文本（含逐字进度 0..1）。
-  static void floatLyricUpdateEx(String main, String sub, double progress) {
+  /// 更新悬浮歌词文本（含逐字进度 0..1；无逐词时间时按 1.0 整句高亮）。
+  static void floatLyricUpdateEx(String main, String sub, double progress,
+      {bool wordTiming = true}) {
     _ensure();
     final fn = _floatUpdateEx;
     if (fn == null) {
@@ -352,7 +353,8 @@ class RustCore {
     final m = main.toNativeUtf8();
     final s = sub.toNativeUtf8();
     try {
-      fn(m.cast<Utf8>(), s.cast<Utf8>(), progress);
+      fn(m.cast<Utf8>(), s.cast<Utf8>(),
+          wordTiming ? progress.clamp(0.0, 1.0) : 1.0);
     } catch (_) {
     } finally {
       malloc.free(m);

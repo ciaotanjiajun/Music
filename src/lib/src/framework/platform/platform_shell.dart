@@ -232,7 +232,10 @@ abstract class PlatformShell {
 
   void floatUpdate(String main, String sub);
 
-  void floatUpdateEx(String main, String sub, double progress);
+  /// [progress] 为当前行逐词进度 0..1；[wordTiming] 为 false 表示没有逐词
+  /// 时间，原生必须整句高亮，不能按 [progress] 做局部渐变填充。
+  void floatUpdateEx(String main, String sub, double progress,
+      {bool wordTiming = true});
 
   void floatSetPos(int x, int y);
 

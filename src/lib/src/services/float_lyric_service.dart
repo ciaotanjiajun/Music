@@ -117,10 +117,22 @@ class FloatLyricService extends ChangeNotifier {
     return true;
   }
 
-  /// 更新歌词。main=当前行，sub=译文/歌手，progress=当前行逐字进度(0..1)。
-  void updateLyric(String main, String sub, [double progress = 0]) {
+  /// 更新歌词。main=当前行，sub=译文/歌手，progress=当前行逐词进度(0..1)。
+  /// [wordTiming] 为 false 表示当前行没有逐词时间，原生应整句高亮，
+  /// 不允许按 progress 做从左到右的局部渐变。
+  void updateLyric(
+    String main,
+    String sub, {
+    double progress = 0,
+    bool wordTiming = true,
+  }) {
     if (!isApiAvailable) return;
-    PlatformShell.instance.floatUpdateEx(main, sub, progress);
+    PlatformShell.instance.floatUpdateEx(
+      main,
+      sub,
+      progress,
+      wordTiming: wordTiming,
+    );
   }
 
   /// 移动窗口（屏幕坐标）。

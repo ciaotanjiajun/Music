@@ -327,11 +327,15 @@ Future<void> main(List<String> args) async {
     }
   });
 
-  // 托盘悬浮提示跟随当前歌曲。
+  // 托盘悬浮提示跟随当前歌曲；自动换源成功时弹一次性提示并提供返回原歌曲。
   player.addListener(() {
     final s = player.current;
     PlatformShell.instance
         .setTip(s == null ? '音乐' : '${s.name} - ${s.artists.join('/')}');
+    if (_appMessengerKey.currentState != null) {
+      final notice = player.takeAutoSourceNotice();
+      if (notice != null) _showAutoSourceNotice(player, notice);
+    }
   });
 
   // 命令行传入的音频文件（文件关联「打开方式 / 双击」带 %1 进来）→ 首帧后入队直接播放。
@@ -410,6 +414,22 @@ void _showShortcutToast(String text) {
     content: Text(text, textAlign: TextAlign.center),
     behavior: SnackBarBehavior.floating,
     duration: const Duration(milliseconds: 1100),
+  ));
+}
+
+/// 自动换源成功提示：展示一次，附带「返回原歌曲」操作。
+void _showAutoSourceNotice(PlayerController player, AutoSourceNotice notice) {
+  final m = _appMessengerKey.currentState;
+  if (m == null) return;
+  m.hideCurrentSnackBar();
+  m.showSnackBar(SnackBar(
+    content: Text(notice.message),
+    behavior: SnackBarBehavior.floating,
+    duration: const Duration(seconds: 5),
+    action: SnackBarAction(
+      label: '返回原歌曲',
+      onPressed: () => player.returnFromCrossSource(),
+    ),
   ));
 }
 

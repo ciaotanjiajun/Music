@@ -54,7 +54,7 @@ class LyricLine {
     this.words = const [],
   });
 
-  /// 是否有可用的逐字时间戳；没有时 `LrcParser.lineProgress` 回退整行线性估算。
+  /// 是否有可用的逐字时间戳；没有时 `LrcParser.lineProgress` 返回 1 表示整句高亮。
   bool get hasWordTiming => words.any((w) => w.text.isNotEmpty);
 
   /// 语义别名，便于调用方按「逐字时间」读取。
@@ -82,9 +82,8 @@ class LyricLine {
       if (posUs <= startUs) {
         return (before / total).clamp(0.0, 1.0);
       }
-      final fraction = durUs <= 0
-          ? 1.0
-          : ((posUs - startUs) / durUs).clamp(0.0, 1.0);
+      final fraction =
+          durUs <= 0 ? 1.0 : ((posUs - startUs) / durUs).clamp(0.0, 1.0);
       return ((before + weight * fraction) / total).clamp(0.0, 1.0);
     }
     return 1;
@@ -149,7 +148,7 @@ class LrcParser {
   /// 解析原文歌词 + 译文 + 罗马音，并按需合并 YRC 逐字时间戳。
   ///
   /// 前三个参数与历史调用完全兼容；`yrc` / `ytlrc` / `yromalrc` 为可选扩展，
-  /// 为空或解析不到逐字数据时回退普通 LRC（保留整行线性进度）。
+  /// 为空或解析不到逐字数据时回退普通 LRC（当前行整句高亮）。
   static List<LyricLine> parseWithTranslation(
     String lrc,
     String tlyric, [
@@ -194,7 +193,7 @@ class LrcParser {
       out.add(_toLyricLine(y, translation, romaji, offsetMs));
     }
     // YRC 理论上覆盖整首歌；若插件只返回了部分行，则把普通 LRC 中未被
-    // YRC 覆盖的行按原时间补回（这些行没有逐字数据，自动走线性回退）。
+    // YRC 覆盖的行按原时间补回（这些行没有逐字数据，自动走整句高亮）。
     // 网易云 YRC 与 LRC 的行起点偶尔会差几百毫秒（实测可达 ~560ms），
     // 因此同一句文本在 2.5s 内也视为已覆盖，避免把同一行重复塞回来。
     const coverWindowMs = 400;
@@ -204,9 +203,9 @@ class LrcParser {
       final bAt = b.time.inMilliseconds;
       final bNorm = norm(b.text);
       final covered = yrcLines.any((y) {
-        final ySourceAt = _shiftByLrcOffset(
-                Duration(milliseconds: y.sourceStartMs), offsetMs)
-            .inMilliseconds;
+        final ySourceAt =
+            _shiftByLrcOffset(Duration(milliseconds: y.sourceStartMs), offsetMs)
+                .inMilliseconds;
         final diff = (ySourceAt - bAt).abs();
         if (diff <= coverWindowMs) return true;
         return diff <= sameTextWindowMs && norm(y.text) == bNorm;
@@ -262,8 +261,9 @@ class LrcParser {
     return out;
   }
 
-  static List<LyricLine> _parse(String lrc, Map<int, String> trans,
-      Map<int, String> romaji, {int offsetMs = 0}) {
+  static List<LyricLine> _parse(
+      String lrc, Map<int, String> trans, Map<int, String> romaji,
+      {int offsetMs = 0}) {
     final lines = <LyricLine>[];
     for (final raw in lrc.split('\n')) {
       final matches = _timeRe.allMatches(raw).toList();
@@ -303,10 +303,8 @@ class LrcParser {
       for (final y in parsed)
         _toLyricLine(
           y,
-          yt[y.sourceStartMs] ??
-              _near(yt, y.sourceStartMs, tolerance: 400),
-          yr[y.sourceStartMs] ??
-              _near(yr, y.sourceStartMs, tolerance: 400),
+          yt[y.sourceStartMs] ?? _near(yt, y.sourceStartMs, tolerance: 400),
+          yr[y.sourceStartMs] ?? _near(yr, y.sourceStartMs, tolerance: 400),
           offsetMs,
         ),
     ];
@@ -438,17 +436,12 @@ class LrcParser {
   /// 当前行的演唱进度 0~1。
   ///
   /// 有 YRC 逐字/逐词时间戳时按逐字时间戳计算（停顿保持、长音/快唱不漂移）；
-  /// 没有逐字数据时保留原来的整行时长线性估算回退。
+  /// 没有逐字数据时返回 1.0 表示整句高亮，避免按整行时长匀速扫过的假逐字动画。
   static double lineProgress(
       List<LyricLine> lines, int idx, Duration position) {
     if (idx < 0 || idx >= lines.length) return 0;
     final line = lines[idx];
-    if (line.hasWordTiming) return line.progressAt(position);
-    final start = line.time.inMilliseconds;
-    final end = idx + 1 < lines.length
-        ? lines[idx + 1].time.inMilliseconds
-        : start + 5000;
-    final span = (end - start).clamp(1, 1 << 30);
-    return ((position.inMilliseconds - start) / span).clamp(0.0, 1.0);
+    if (!line.hasWordTiming) return 1;
+    return line.progressAt(position);
   }
 }

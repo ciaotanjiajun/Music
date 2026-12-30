@@ -149,8 +149,9 @@ class WindowsShell extends PlatformShell {
       RustCore.floatLyricUpdate(main, sub);
 
   @override
-  void floatUpdateEx(String main, String sub, double progress) =>
-      RustCore.floatLyricUpdateEx(main, sub, progress);
+  void floatUpdateEx(String main, String sub, double progress,
+          {bool wordTiming = true}) =>
+      RustCore.floatLyricUpdateEx(main, sub, progress, wordTiming: wordTiming);
 
   @override
   void floatSetPos(int x, int y) => RustCore.floatLyricSetPos(x, y);

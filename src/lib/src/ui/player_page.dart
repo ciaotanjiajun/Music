@@ -1045,11 +1045,12 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                                 Column(
                                                                               mainAxisAlignment: MainAxisAlignment.center,
                                                                               children: [
-                                                                                // 当前行：逐字/逐词进度填充（无 YRC 时回退整行线性）
+                                                                                // 当前行：有逐词时间按词推进；无逐词时间整句高亮
                                                                                 LyricText(
                                                                                   text: line.text,
                                                                                   active: active,
                                                                                   progress: active ? progress : 0,
+                                                                                  hasWordTiming: active && line.hasWordTiming,
                                                                                   baseSize: lyricSize,
                                                                                   activeSize: activeLyricFontSize(lyricSize),
                                                                                 ),
@@ -2619,8 +2620,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     );
   }
 
-  /// 手机竖版：一行当前歌词（纯展示）。稳定单行 + 译文小字 + 卡拉OK逐字/逐词填充；
-  /// 完整歌词的入口是歌名行的独立按钮（与收藏并排），不整行可点。
+  /// 手机竖版：一行当前歌词（纯展示）。稳定单行 + 译文小字；有逐词时间时
+  /// 按词填充，无逐词时间时整句高亮；完整歌词的入口是歌名行的独立按钮
+  /// （与收藏并排），不整行可点。
   Widget _mobileLyricStrip(
       PlayerController player,
       LyricController lyric,
@@ -2638,6 +2640,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         var sub = '';
         var p = 0.0;
         var karaoke = false;
+        var hasWordTiming = false;
         if (lines.isEmpty) {
           final loading = lyric.loading;
           return SizedBox(
@@ -2659,6 +2662,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
           main = lines[i].text;
           karaoke = true;
           p = progress;
+          hasWordTiming = lines[i].hasWordTiming;
           final s = context.read<AppSettings>();
           if (s.showTranslation &&
               !s.showRomaji &&
@@ -2685,6 +2689,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                     text: main,
                     active: karaoke,
                     progress: p,
+                    hasWordTiming: karaoke && hasWordTiming,
                     baseSize: kMobileLyricStripBaseFontSize,
                     activeSize: kMobileLyricStripActiveFontSize,
                     activeWeight: FontWeight.w500,
@@ -3036,7 +3041,7 @@ class CoverAuraPainter extends CustomPainter {
       oldDelegate.primary != primary || oldDelegate.secondary != secondary;
 }
 
-/// 歌词行：当前行用“逐句进度填充”（左半亮色渐变推进），并带字号/颜色过渡。
+/// 歌词行：有逐词时间时按词推进填充，无逐词时间时整句高亮，并带字号/颜色过渡。
 /// 圆形唱片旋转：播放时持续旋转、暂停停在当前角度（唱片感）。
 class _SpinningCover extends StatefulWidget {
   const _SpinningCover({required this.playing, required this.child});
@@ -3745,6 +3750,8 @@ class _LyricsPageState extends State<_LyricsPage> {
                                                     text: line.text,
                                                     active: true,
                                                     progress: p,
+                                                    hasWordTiming:
+                                                        line.hasWordTiming,
                                                     baseSize:
                                                         lyricsPageBaseFontSize(
                                                             lyricSize),
@@ -3759,6 +3766,7 @@ class _LyricsPageState extends State<_LyricsPage> {
                                                   text: line.text,
                                                   active: false,
                                                   progress: 0,
+                                                  hasWordTiming: false,
                                                   baseSize:
                                                       lyricsPageBaseFontSize(
                                                           lyricSize),
