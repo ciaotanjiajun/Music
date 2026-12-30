@@ -1,7 +1,7 @@
 name: music
 description: 音乐 - 跨平台音乐播放器（Android / Windows，支持插件扩展，含本地曲库与完整播放能力）
 publish_to: 'none'
-version: 2026.12.30+2026123002
+version: 2026.12.30+2026123003
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
@@ -12,15 +12,15 @@ dependencies:
   pointycastle: ^3.9.0
   crypto: ^3.0.3
   provider: ^6.1.2
-  shared_preferences: ^2.2.3
   qr_flutter: ^4.1.0
   just_audio: ^0.9.40
   audio_session: ^0.1.25
   ffi: ^2.1.0
   collection: ^1.18.0
   just_audio_media_kit: ^2.1.0
-  media_kit_libs_audio: ^1.0.7
   media_kit: ^1.2.6
+  media_kit_libs_windows_audio: ^1.0.9
+  media_kit_libs_linux: ^1.2.1
   path_provider: ^2.1.6
   quickjs_engine: ^0.3.0
 

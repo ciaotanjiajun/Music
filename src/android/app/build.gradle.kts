@@ -63,9 +63,9 @@ android {
         release {
             // 正式签名「release keystore | _setup/codesign/android-release.jks」，不再用 debug 签名兜底。
             signingConfig = signingConfigs.getByName("release")
-            // 关闭 R8 代码与资源裁剪：Flutter 插件注册表与原生插件类通过反射入口加载，
-            // 裁剪会误删 GeneratedPluginRegistrant 及 just_audio / media_kit / quickjs 等实现类。
-            isMinifyEnabled = false
+            // 开启 R8 代码裁剪，配合 proguard-rules.pro 的 keep 规则保留 Flutter 插件注册表与原生插件类。
+            // 资源裁剪保持关闭，避免误删运行期资源。
+            isMinifyEnabled = true
             isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

@@ -1,6 +1,5 @@
 // 歌词解析：原文 + 译文 + 罗马音（网易云 romalrc）按时间戳合并。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:music/src/library/lyric_font_size.dart';
 import 'package:music/src/services/app_settings.dart';
@@ -45,7 +44,6 @@ void main() {
 
   test('设置项：译文与罗马音互斥，打开一个会自动关闭另一个', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    SharedPreferences.setMockInitialValues({});
     final s = AppSettings.instance;
     await s.load();
     expect(s.showTranslation, isFalse);
