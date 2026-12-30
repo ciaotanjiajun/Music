@@ -38,6 +38,16 @@ class SleepTimerController extends ChangeNotifier {
   Timer? _idleChecker;
   bool _idleTriggered = false;
 
+  /// 固定 5 秒淡出：倒计时进入最后 5 秒、智能关闭与空闲自动暂停统一走这里。
+  static const Duration fadeDuration = Duration(seconds: 5);
+
+  /// 本轮倒计时是否已经触发过淡出，保证同一轮只触发一次淡出与暂停。
+  bool _countdownFadeStarted = false;
+
+  /// 当前是否有由本控制器发起的睡眠淡出在进行，以及用于区分轮次的令牌。
+  bool _sleepFadeOwned = false;
+  int _sleepFadeToken = 0;
+
   // 智能关闭（睡眠声音）状态。
   static const Duration _smartInitial = Duration(minutes: 30);
   static const Duration _smartMax = Duration(minutes: 60);
@@ -64,6 +74,9 @@ class SleepTimerController extends ChangeNotifier {
   // ------------------------------------------------------------ 定时关闭
 
   void startCountdown(Duration total) {
+    // 取消或重新设置倒计时：正在淡出时立即取消并恢复音量。
+    _cancelOwnedSleepFade();
+    _countdownFadeStarted = false;
     countdownTotal = total;
     remaining = total;
     mode = SleepMode.countdown;
@@ -72,6 +85,8 @@ class SleepTimerController extends ChangeNotifier {
   }
 
   void startAfterCurrent() {
+    _cancelOwnedSleepFade();
+    _countdownFadeStarted = false;
     countdownTotal = Duration.zero;
     remaining = Duration.zero;
     mode = SleepMode.afterCurrent;
@@ -80,6 +95,8 @@ class SleepTimerController extends ChangeNotifier {
   }
 
   void cancel() {
+    _cancelOwnedSleepFade();
+    _countdownFadeStarted = false;
     mode = SleepMode.off;
     remaining = Duration.zero;
     // 智能关闭仍在运行时只关闭定时选项，不显示「已取消定时关闭」，
@@ -88,15 +105,48 @@ class SleepTimerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _cancelOwnedSleepFade() {
+    _sleepFadeToken++;
+    _sleepFadeOwned = false;
+    player.cancelSleepFade();
+  }
+
+  void _beginSleepFade(Duration duration) {
+    final token = ++_sleepFadeToken;
+    _sleepFadeOwned = true;
+    unawaited(player.fadeOutAndPause(duration: duration).then((completed) {
+      if (token != _sleepFadeToken) return;
+      _sleepFadeOwned = false;
+      if (!completed && mode == SleepMode.countdown && _countdownFadeStarted) {
+        // 淡出被用户手动播放 / 暂停 / 切歌 / 调音量取消：本轮定时一并结束。
+        _countdownFadeStarted = false;
+        mode = SleepMode.off;
+        remaining = Duration.zero;
+        lastAction = '已取消定时关闭';
+        notifyListeners();
+      }
+    }));
+  }
+
   void _tick() {
     if (mode == SleepMode.countdown) {
-      remaining = countdownTotal == Duration.zero
-          ? Duration.zero
-          : remaining - const Duration(seconds: 1);
+      if (remaining > Duration.zero) {
+        remaining = countdownTotal == Duration.zero
+            ? Duration.zero
+            : remaining - const Duration(seconds: 1);
+      }
+      // 剩余时间进入最后 5 秒：开始淡出；不足 5 秒的定时按剩余时长淡出。
+      if (!_countdownFadeStarted && remaining <= fadeDuration) {
+        _countdownFadeStarted = true;
+        final d = remaining <= Duration.zero
+            ? Duration.zero
+            : (remaining < fadeDuration ? remaining : fadeDuration);
+        _beginSleepFade(d);
+      }
       if (remaining <= Duration.zero) {
         mode = SleepMode.off;
         remaining = Duration.zero;
-        player.hardPause();
+        // 淡出已在本轮触发：到点由淡出完成暂停，不再重复调用 hardPause。
         lastAction = '定时关闭：时间到，已暂停播放';
       }
       notifyListeners();
@@ -154,12 +204,20 @@ class SleepTimerController extends ChangeNotifier {
       _micMonitorActive = false;
       _smartRemaining = Duration.zero;
       unawaited(PlatformShell.instance.stopSleepSound());
-      player.hardPause();
+      _beginSleepFade(fadeDuration);
       lastAction = '智能关闭：检测到已入睡，已暂停播放';
       notifyListeners();
       return;
     }
     if (_smartPhase != phaseBefore) notifyListeners();
+  }
+
+  /// 测试使用：直接设定智能关闭剩余时长，避免真实等待数十分钟。
+  @visibleForTesting
+  void debugSetSmartRemaining(Duration remaining) {
+    _smartRemaining = remaining;
+    _smartCalmSeconds = 0;
+    _noiseBaseline = 0;
   }
 
   int get _smartPhase {
@@ -175,6 +233,7 @@ class SleepTimerController extends ChangeNotifier {
   Future<bool> setAutoSleep(bool enabled, {Duration? threshold}) async {
     if (threshold != null) idleThreshold = threshold;
     if (!enabled) {
+      if (_sleepFadeOwned) _cancelOwnedSleepFade();
       autoSleepEnabled = false;
       _micMonitorActive = false;
       _smartRemaining = Duration.zero;
@@ -188,6 +247,8 @@ class SleepTimerController extends ChangeNotifier {
     if (usesSleepSound) {
       // 智能关闭接管定时：不再同时跑固定倒计时。
       if (mode == SleepMode.countdown) {
+        _cancelOwnedSleepFade();
+        _countdownFadeStarted = false;
         mode = SleepMode.off;
         remaining = Duration.zero;
       }
@@ -224,7 +285,7 @@ class SleepTimerController extends ChangeNotifier {
     if (idle >= idleThreshold) {
       if (_idleTriggered) return; // 空闲期间只触发一次
       _idleTriggered = true;
-      player.hardPause();
+      _beginSleepFade(fadeDuration);
       lastAction = '智能关闭：检测到已 ${idle.inMinutes} 分钟无操作，已自动暂停播放';
       notifyListeners();
     } else {

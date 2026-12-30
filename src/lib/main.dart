@@ -162,6 +162,8 @@ Future<void> main(List<String> args) async {
     final online = host.active != null;
     SourceHub.instance.setOnline(online);
     _openLog('plugins: active=${host.active?.id ?? '-'} online=$online');
+    // 下载恢复任务按 sourceId 找插件；插件就绪后重新拉起等待中的任务。
+    DownloadManager.instance.resumePending();
     // 首屏先起、插件后到：插件就绪后补一次账号确认（启动瞬间的 account
     // 请求因无可用源会失败，不能一直停在未登录态）。
     if (online && !retriedAuthAfterPlugin && auth.profile == null) {

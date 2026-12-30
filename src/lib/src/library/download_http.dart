@@ -1,17 +1,19 @@
-/// 单文件 HTTP 下载引擎（续91，纯 Dart，不 import Flutter）。
+/// 单文件 HTTP 下载引擎（支持断点续传，纯 Dart，不 import Flutter）。
 ///
-/// 负责把在线音频严格落到本地，规则见 `download_rules.dart`：
+/// 规则见 `download_rules.dart`：
 /// - 先写 `<最终路径>.part`，完整收完并校验长度后才改名成最终文件；
-/// - 失败 / 取消 / 超时都会关闭 HTTP client、关闭文件流并删除 `.part`；
+/// - 网络错误、连接/响应/读取超时、HTTP 5xx 等失败保留 `.part` 与旁挂 `.meta`，
+///   只有用户主动取消才清理 `.part` 与 `.meta`；
+/// - 已有 `.part` 大于 0 时发送 `Range` + `If-Range`，206 追加写入，200 截断重下；
+/// - 416 已完整则直接收尾，否则删除 `.part` 从头重试一次，绝不无限循环；
+/// - 206 的 Content-Range 起点必须等于本地已有字节数，不匹配时丢弃旧片段重下一次；
 /// - 连接超时、等待响应超时、读取空闲超时、总超时四道超时；
-/// - 支持用 [DownloadCancelToken] 中途取消；
 /// - 同路径已有非空成品文件时直接返回（幂等），不重新下载；
-/// - 0 字节的旧残留文件删除后重新下载。
-///
-/// 不做断点续传、不复用旧 `.part`、不猜扩展名、不做多源回退。
+/// - 不猜扩展名、不做多源回退。
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'download_rules.dart';
@@ -105,6 +107,56 @@ class DownloadCancelToken {
   }
 }
 
+class _ContentRange {
+  const _ContentRange({this.start, this.end, this.total});
+  final int? start;
+  final int? end;
+  final int? total;
+
+  static final RegExp _range =
+      RegExp(r'^bytes\s+(\d+)-(\d+)/(\d+|\*)$', caseSensitive: false);
+  static final RegExp _unsatisfied =
+      RegExp(r'^bytes\s+\*/(\d+|\*)$', caseSensitive: false);
+
+  /// 解析 206 的 `bytes start-end/total`；格式不合法返回 null。
+  static _ContentRange? parseRange(String? raw) {
+    if (raw == null) return null;
+    final m = _range.firstMatch(raw.trim());
+    if (m == null) return null;
+    final start = int.tryParse(m.group(1)!);
+    final end = int.tryParse(m.group(2)!);
+    if (start == null || end == null) return null;
+    final totalRaw = m.group(3)!;
+    final total = totalRaw == '*' ? null : int.tryParse(totalRaw);
+    if (totalRaw != '*' && total == null) return null;
+    return _ContentRange(start: start, end: end, total: total);
+  }
+
+  /// 解析 416 的 `bytes */total`；格式不合法返回 null。
+  static _ContentRange? parseUnsatisfied(String? raw) {
+    if (raw == null) return null;
+    final m = _unsatisfied.firstMatch(raw.trim());
+    if (m == null) return null;
+    final totalRaw = m.group(1)!;
+    final total = totalRaw == '*' ? null : int.tryParse(totalRaw);
+    if (totalRaw != '*' && total == null) return null;
+    return _ContentRange(total: total);
+  }
+}
+
+class _PartMeta {
+  const _PartMeta({this.etag, this.lastModified});
+  final String? etag;
+  final String? lastModified;
+
+  String? get validator {
+    final e = etag?.trim() ?? '';
+    if (e.isNotEmpty) return e;
+    final l = lastModified?.trim() ?? '';
+    return l.isEmpty ? null : l;
+  }
+}
+
 /// 单文件下载器：一个实例可复用，无内部可变状态。
 class HttpFileDownloader {
   const HttpFileDownloader({this.timeouts = const DownloadTimeouts()});
@@ -117,8 +169,9 @@ class HttpFileDownloader {
 
   /// 下载 [url] 到 [directory]，文件名由 [stem] 清洗后加 URL 扩展名。
   ///
-  /// [onProgress] 每次收到数据块回调（receivedBytes / totalBytes，
-  /// totalBytes 为 -1 表示服务端未给 Content-Length）。
+  /// [onProgress] 每次收到数据块回调（receivedBytes / totalBytes），
+  /// 续传时 receivedBytes 为完整文件已下载字节数，totalBytes 为完整文件总长度，
+  /// -1 表示服务端未给总长度。
   Future<DownloadOutcome> download({
     required String url,
     required String directory,
@@ -171,6 +224,7 @@ class HttpFileDownloader {
     }
 
     final partFile = File(partialPathFor(finalPath));
+    final metaFile = File(partialMetaPathFor(finalPath));
     final purpose = NetworkRouter.instance.purposeForSource(
       sourceId,
       url: uri,
@@ -188,10 +242,11 @@ class HttpFileDownloader {
     });
     try {
       try {
-        return await _run(
+        return await _runWithResume(
           client: client,
           uri: uri,
           partFile: partFile,
+          metaFile: metaFile,
           finalFile: finalFile,
           finalPath: finalPath,
           cancelToken: cancelToken,
@@ -200,7 +255,6 @@ class HttpFileDownloader {
           headers: headers,
         );
       } catch (_) {
-        // 总超时触发后先让 _run 的 finally 关流并删掉 .part，再改成超时文案。
         if (totalExpired) {
           throw DownloadException('下载超时 | ${_formatTimeout(timeouts.total)}');
         }
@@ -213,10 +267,11 @@ class HttpFileDownloader {
     }
   }
 
-  Future<DownloadOutcome> _run({
+  Future<DownloadOutcome> _runWithResume({
     required HttpClient client,
     required Uri uri,
     required File partFile,
+    required File metaFile,
     required File finalFile,
     required String finalPath,
     required DownloadCancelToken cancelToken,
@@ -224,67 +279,152 @@ class HttpFileDownloader {
     required String userAgent,
     required Map<String, String> headers,
   }) async {
-    IOSink? sink;
+    var canRestartFromZero = true;
     try {
-      if (cancelToken.isCanceled) throw const DownloadCanceled();
-
-      final HttpClientRequest request;
-      try {
-        request = await client.getUrl(uri).timeout(timeouts.connect);
-      } on TimeoutException {
-        throw DownloadException('连接超时 | ${_formatTimeout(timeouts.connect)}');
-      }
-      if (cancelToken.isCanceled) throw const DownloadCanceled();
-      request.headers.set(HttpHeaders.userAgentHeader, userAgent);
-      headers.forEach((k, v) {
-        if (v.isNotEmpty) request.headers.set(k, v);
-      });
-      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-
-      final HttpClientResponse response;
-      try {
-        response = await request.close().timeout(timeouts.response);
-      } on TimeoutException {
-        throw DownloadException(
-            '等待响应超时 | ${_formatTimeout(timeouts.response)}');
-      }
-      if (!isAcceptableDownloadStatus(response.statusCode)) {
-        throw DownloadException('下载失败 | HTTP ${response.statusCode}');
-      }
-
-      final totalBytes = response.contentLength;
-      sink = partFile.openWrite();
-      var received = 0;
-      try {
-        await for (final chunk in response.timeout(timeouts.read)) {
-          if (cancelToken.isCanceled) throw const DownloadCanceled();
-          sink.add(chunk);
-          received += chunk.length;
-          onProgress(received, totalBytes);
+      while (true) {
+        if (cancelToken.isCanceled) throw const DownloadCanceled();
+        var existing = 0;
+        try {
+          if (await partFile.exists()) existing = await partFile.length();
+        } on FileSystemException catch (e) {
+          throw DownloadException(
+              '读取临时文件失败 | ${e.osError?.message ?? e.message}');
         }
-      } on TimeoutException {
-        throw DownloadException('读取超时 | ${_formatTimeout(timeouts.read)} 无数据');
+        if (existing <= 0) {
+          existing = 0;
+          await _deleteQuiet(partFile);
+          await _deleteQuiet(metaFile);
+        }
+
+        final request = await _openRequest(
+          client: client,
+          uri: uri,
+          userAgent: userAgent,
+          headers: headers,
+          existing: existing,
+          metaFile: metaFile,
+        );
+        if (cancelToken.isCanceled) throw const DownloadCanceled();
+
+        final HttpClientResponse response;
+        try {
+          response = await request.close().timeout(timeouts.response);
+        } on TimeoutException {
+          throw DownloadException(
+              '等待响应超时 | ${_formatTimeout(timeouts.response)}');
+        }
+        if (cancelToken.isCanceled) {
+          await _discardResponse(response);
+          throw const DownloadCanceled();
+        }
+        final status = response.statusCode;
+
+        if (status == HttpStatus.partialContent) {
+          final cr = _ContentRange.parseRange(
+              response.headers.value(HttpHeaders.contentRangeHeader));
+          final validRange = existing > 0 &&
+              cr != null &&
+              cr.start == existing &&
+              cr.end != null &&
+              cr.total != null &&
+              cr.end! >= cr.start! &&
+              cr.end! < cr.total!;
+          if (!validRange) {
+            await _discardResponse(response);
+            await _resetPart(partFile, metaFile);
+            if (canRestartFromZero) {
+              canRestartFromZero = false;
+              continue;
+            }
+            throw const DownloadException('下载分段范围异常，已取消续传');
+          }
+          final total = cr.total!;
+          await _saveResponseMeta(metaFile, response, replace: false);
+          final received = await _writeResponse(
+            response: response,
+            partFile: partFile,
+            append: true,
+            offset: existing,
+            totalBytes: total,
+            cancelToken: cancelToken,
+            onProgress: onProgress,
+          );
+          final fullBytes = existing + received;
+          final lengthError = contentLengthError(
+            contentLength: total,
+            receivedBytes: fullBytes,
+          );
+          if (lengthError != null) throw DownloadException(lengthError);
+          return await _finalize(
+            partFile: partFile,
+            metaFile: metaFile,
+            finalFile: finalFile,
+            finalPath: finalPath,
+            bytes: fullBytes,
+          );
+        }
+
+        if (status == HttpStatus.ok) {
+          // 200 表示服务端不支持续传或文件已变化：必须截断旧片段从头写。
+          await _deleteQuiet(metaFile);
+          await _saveResponseMeta(metaFile, response, replace: true);
+          final expected = response.contentLength;
+          final received = await _writeResponse(
+            response: response,
+            partFile: partFile,
+            append: false,
+            offset: 0,
+            totalBytes: expected,
+            cancelToken: cancelToken,
+            onProgress: onProgress,
+          );
+          final lengthError = contentLengthError(
+            contentLength: expected,
+            receivedBytes: received,
+          );
+          if (lengthError != null) throw DownloadException(lengthError);
+          return await _finalize(
+            partFile: partFile,
+            metaFile: metaFile,
+            finalFile: finalFile,
+            finalPath: finalPath,
+            bytes: received,
+          );
+        }
+
+        if (status == HttpStatus.requestedRangeNotSatisfiable) {
+          final cr = _ContentRange.parseUnsatisfied(
+              response.headers.value(HttpHeaders.contentRangeHeader));
+          await _discardResponse(response);
+          final total = cr?.total;
+          if (existing > 0 && total != null && existing == total) {
+            onProgress(existing, existing);
+            return await _finalize(
+              partFile: partFile,
+              metaFile: metaFile,
+              finalFile: finalFile,
+              finalPath: finalPath,
+              bytes: existing,
+            );
+          }
+          await _resetPart(partFile, metaFile);
+          if (canRestartFromZero) {
+            canRestartFromZero = false;
+            continue;
+          }
+          throw const DownloadException('下载失败 | HTTP 416');
+        }
+
+        await _discardResponse(response);
+        throw DownloadException('下载失败 | HTTP $status');
       }
-      await sink.flush();
-      await sink.close();
-      sink = null;
-
-      if (cancelToken.isCanceled) throw const DownloadCanceled();
-      final lengthError = contentLengthError(
-        contentLength: totalBytes,
-        receivedBytes: received,
-      );
-      if (lengthError != null) throw DownloadException(lengthError);
-
-      if (await finalFile.exists()) await finalFile.delete();
-      await partFile.rename(finalPath);
-      return DownloadOutcome(
-        path: finalPath,
-        bytes: received,
-        skippedExisting: false,
-      );
     } catch (e) {
-      if (cancelToken.isCanceled) throw const DownloadCanceled();
+      if (cancelToken.isCanceled) {
+        // 只有用户主动取消才丢弃 .part 与旁挂元信息。
+        await _deleteQuiet(partFile);
+        await _deleteQuiet(metaFile);
+        throw const DownloadCanceled();
+      }
       if (e is DownloadException || e is DownloadCanceled) rethrow;
       if (e is SocketException) {
         final detail = e.osError?.message;
@@ -299,19 +439,154 @@ class HttpFileDownloader {
         throw DownloadException('写入文件失败：${e.message}');
       }
       throw DownloadException('下载失败：$e');
-    } finally {
-      if (sink != null) {
-        try {
-          await sink.close();
-        } catch (_) {
-          // 关闭流时的次生异常不覆盖主错误；随后统一清理 .part。
-        }
-      }
-      try {
-        if (await partFile.exists()) await partFile.delete();
-      } catch (_) {
-        // 清理临时文件失败不掩盖主错误；下次下载会截断同名 .part。
+    }
+  }
+
+  Future<HttpClientRequest> _openRequest({
+    required HttpClient client,
+    required Uri uri,
+    required String userAgent,
+    required Map<String, String> headers,
+    required int existing,
+    required File metaFile,
+  }) async {
+    final HttpClientRequest request;
+    try {
+      request = await client.getUrl(uri).timeout(timeouts.connect);
+    } on TimeoutException {
+      throw DownloadException('连接超时 | ${_formatTimeout(timeouts.connect)}');
+    }
+    request.headers.set(HttpHeaders.userAgentHeader, userAgent);
+    headers.forEach((k, v) {
+      if (v.isNotEmpty) request.headers.set(k, v);
+    });
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    if (existing > 0) {
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
+      final validator = (await _readMeta(metaFile)).validator;
+      if (validator != null && validator.isNotEmpty) {
+        request.headers.set(HttpHeaders.ifRangeHeader, validator);
       }
     }
+    return request;
+  }
+
+  Future<int> _writeResponse({
+    required HttpClientResponse response,
+    required File partFile,
+    required bool append,
+    required int offset,
+    required int totalBytes,
+    required DownloadCancelToken cancelToken,
+    required void Function(int receivedBytes, int totalBytes) onProgress,
+  }) async {
+    IOSink? sink;
+    try {
+      sink = partFile.openWrite(
+        mode: append ? FileMode.append : FileMode.write,
+      );
+      var received = 0;
+      try {
+        await for (final chunk in response.timeout(timeouts.read)) {
+          if (cancelToken.isCanceled) throw const DownloadCanceled();
+          sink.add(chunk);
+          received += chunk.length;
+          onProgress(offset + received, totalBytes);
+          // 进度回调内可能触发用户取消：立即中断，不等下一个数据块或超时。
+          if (cancelToken.isCanceled) throw const DownloadCanceled();
+        }
+      } on TimeoutException {
+        throw DownloadException('读取超时 | ${_formatTimeout(timeouts.read)} 无数据');
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      return received;
+    } finally {
+      if (sink != null) {
+        // 失败 / 取消时为已收到的片段尽量落盘，保证后续可续传；写盘异常
+        // 不覆盖主错误。
+        try {
+          await sink.flush();
+        } catch (_) {}
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<DownloadOutcome> _finalize({
+    required File partFile,
+    required File metaFile,
+    required File finalFile,
+    required String finalPath,
+    required int bytes,
+  }) async {
+    if (await finalFile.exists()) await finalFile.delete();
+    await partFile.rename(finalPath);
+    await _deleteQuiet(metaFile);
+    return DownloadOutcome(
+      path: finalPath,
+      bytes: bytes,
+      skippedExisting: false,
+    );
+  }
+
+  Future<void> _resetPart(File partFile, File metaFile) async {
+    await _deleteQuiet(partFile);
+    await _deleteQuiet(metaFile);
+  }
+
+  Future<void> _discardResponse(HttpClientResponse response) async {
+    try {
+      await response.listen(null).cancel();
+    } catch (_) {}
+  }
+
+  Future<_PartMeta> _readMeta(File metaFile) async {
+    try {
+      if (!await metaFile.exists()) return const _PartMeta();
+      final raw = await metaFile.readAsString();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const _PartMeta();
+      return _PartMeta(
+        etag: decoded['etag'] is String ? decoded['etag'] as String : null,
+        lastModified: decoded['lastModified'] is String
+            ? decoded['lastModified'] as String
+            : null,
+      );
+    } catch (_) {
+      return const _PartMeta();
+    }
+  }
+
+  Future<void> _saveResponseMeta(
+    File metaFile,
+    HttpClientResponse response, {
+    required bool replace,
+  }) async {
+    final etag = response.headers.value(HttpHeaders.etagHeader)?.trim() ?? '';
+    final lastModified =
+        response.headers.value(HttpHeaders.lastModifiedHeader)?.trim() ?? '';
+    if (etag.isEmpty && lastModified.isEmpty) {
+      if (replace) await _deleteQuiet(metaFile);
+      return;
+    }
+    try {
+      final payload = <String, String>{
+        if (etag.isNotEmpty) 'etag': etag,
+        if (lastModified.isNotEmpty) 'lastModified': lastModified,
+      };
+      await metaFile.writeAsString(jsonEncode(payload), flush: true);
+    } catch (_) {
+      // 元信息只是续传校验辅助，写失败不影响当前下载。
+    }
+  }
+
+  Future<void> _deleteQuiet(File f) async {
+    try {
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
   }
 }

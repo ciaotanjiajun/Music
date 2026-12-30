@@ -4,7 +4,7 @@
 /// - 扩展名只认下载 URL 路径里的受支持音频后缀，不猜、不默认 `.mp3`；
 /// - 文件名清洗规则保持原 `DownloadManager._safeName` 的正常结果不变，
 ///   额外拦截控制字符与 Windows 保留设备名，并限制长度；
-/// - `.part` 是唯一临时文件形态，不复用旧 `.part`，不做断点续传。
+/// - `.part` 是唯一临时文件形态，断点续传复用已有 `.part` 并用旁挂 `.meta` 校验。
 library;
 
 /// 下载允许的音频扩展名（全部小写，含前导点）。
@@ -108,9 +108,11 @@ String downloadFileName({
 /// 最终文件对应的唯一临时文件路径。
 String partialPathFor(String finalPath) => '$finalPath.part';
 
-/// 下载响应状态是否可接受：只接受 200。
-///
-/// 206（分段内容）、3xx（重定向由 HttpClient 自行跟随到最终响应）等一律拒绝。
+/// `.part` 旁的轻量校验元信息路径（ETag / Last-Modified）。
+String partialMetaPathFor(String finalPath) =>
+    '${partialPathFor(finalPath)}.meta';
+
+/// 旧口径的 200 完整响应判定（保留给底层兼容工具；断点续传由下载器单独处理 206 / 416）。
 bool isAcceptableDownloadStatus(int statusCode) => statusCode == 200;
 
 /// 校验响应内容长度；通过返回 null，否则返回明确中文错误。
