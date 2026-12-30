@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music/src/framework/platform/android_shell.dart';
 import 'package:music/src/framework/platform/noop_shell.dart';
-import 'package:music/src/framework/platform/platform_shell.dart';
 
 class _SinglePathShell extends NoopShell {
   @override
@@ -71,7 +69,7 @@ void main() {
       return null;
     });
     final shell = AndroidShell();
-    final codec = const StandardMethodCodec();
+    const codec = StandardMethodCodec();
     final done = Completer<void>();
     messenger.handlePlatformMessage(
       'music/platform',
