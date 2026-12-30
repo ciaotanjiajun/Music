@@ -34,6 +34,7 @@ import 'src/state/sleep_timer_controller.dart';
 import 'src/ui/adaptive.dart';
 import 'src/ui/app_shortcuts.dart';
 import 'src/ui/home_page.dart';
+import 'src/ui/icon_font_keep.dart';
 import 'src/ui/theme.dart';
 import 'src/framework/platform/platform_shell.dart';
 
@@ -77,6 +78,10 @@ Future<void> _initEncryptedAudio() async {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 触发常量图标列表的编译期引用，让发布包图标子集保留 Material 隐式码位。
+  if (kMaterialImplicitIconData.isEmpty) {
+    _openLog('icon keep list unexpectedly empty');
+  }
 
   // Android 15（targetSdk 36）默认强制 edge-to-edge；显式开启让旧系统同样
   // 画到系统栏下方，由 SafeArea + 页面 surface 色承担系统栏 scrim。
