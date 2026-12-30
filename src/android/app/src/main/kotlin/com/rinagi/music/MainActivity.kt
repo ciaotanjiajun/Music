@@ -6,12 +6,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -34,6 +38,30 @@ class MainActivity : FlutterActivity() {
     private var pendingInstallPath: String? = null
     private var channel: MethodChannel? = null
 
+    private val equalizer = SystemEqualizerController()
+    private val incomingExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val pendingIncomingPaths = ArrayList<String>()
+    private val pendingIncomingErrors = ArrayList<String>()
+    private var lastHandledIncomingIntent: Intent? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            // 冷启动先清掉上一次残留的 incoming 缓存；与后续复制任务在同一
+            // 单线程队列里串行执行，保证先清理再写入本次文件。
+            incomingExecutor.execute {
+                IncomingAudio.cleanup(applicationContext)
+            }
+        }
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(incoming: Intent) {
+        super.onNewIntent(incoming)
+        setIntent(incoming)
+        handleIncomingIntent(incoming)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "music/platform")
@@ -49,9 +77,14 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        if (pendingIncomingPaths.isNotEmpty() || pendingIncomingErrors.isNotEmpty()) {
+            PlatformBridge.sendIncomingReady()
+        }
     }
 
     override fun onDestroy() {
+        equalizer.release()
+        incomingExecutor.shutdownNow()
         if (PlatformBridge.channel === channel) {
             PlatformBridge.channel = null
         }
@@ -101,6 +134,30 @@ class MainActivity : FlutterActivity() {
             }
             "shareText" -> shareText(call.argument<String>("text") ?: "", result)
             "installApk" -> installApk(call.argument<String>("path") ?: "", result)
+
+            // ---- 系统均衡器 ----
+            "setEqualizer" -> {
+                val args = call.arguments as? Map<*, *>
+                val sessionId = (args?.get("sessionId") as? Number)?.toInt() ?: 0
+                val enabled = args?.get("enabled") as? Boolean ?: false
+                val gains = numberList(args?.get("gains"))
+                val freqs = numberList(args?.get("frequencies"))
+                result.success(equalizer.apply(sessionId, enabled, gains, freqs))
+            }
+            "releaseEqualizer" -> {
+                equalizer.release()
+                result.success(null)
+            }
+
+            // ---- 系统打开 / 分享音频 ----
+            "takeIncomingAudio" -> {
+                val out = HashMap<String, Any>()
+                out["paths"] = ArrayList(pendingIncomingPaths)
+                out["errors"] = ArrayList(pendingIncomingErrors)
+                pendingIncomingPaths.clear()
+                pendingIncomingErrors.clear()
+                result.success(out)
+            }
 
             // ---- 智能关闭：睡眠声音监测 ----
             "sleepMicStart" -> startSleepMic(result)
@@ -194,6 +251,37 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    private fun numberList(raw: Any?): List<Int> {
+        val list = raw as? List<*> ?: return emptyList()
+        val out = ArrayList<Int>(list.size)
+        for (v in list) {
+            if (v is Number) out.add(v.toInt())
+        }
+        return out
+    }
+
+    /** 冷启动 onCreate 与热启动 onNewIntent 共用的入口；同一个 intent 只处理一次。 */
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null || !IncomingAudio.isIncoming(incoming)) return
+        if (incoming === lastHandledIncomingIntent) return
+        lastHandledIncomingIntent = incoming
+        val snapshot = Intent(incoming)
+        incomingExecutor.execute {
+            val r = IncomingAudio.process(applicationContext, snapshot)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    if (r.paths.isNotEmpty()) pendingIncomingPaths.addAll(r.paths)
+                    if (r.errors.isNotEmpty()) pendingIncomingErrors.addAll(r.errors)
+                    Log.i(
+                        "MusicIncoming",
+                        "incoming ready paths=${r.paths.size} errors=${r.errors}"
+                    )
+                    PlatformBridge.sendIncomingReady()
+                }
+            }
         }
     }
 

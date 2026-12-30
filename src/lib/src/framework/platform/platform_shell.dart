@@ -24,6 +24,32 @@ import 'linux_shell.dart';
 import 'noop_shell.dart';
 import 'windows_shell.dart';
 
+/// Android 系统均衡器（`android.media.audiofx.Equalizer`）一次应用的结果。
+class SystemEqualizerResult {
+  const SystemEqualizerResult({
+    required this.ok,
+    this.error,
+    this.sessionId,
+    this.nativeBandCount,
+    this.minMb,
+    this.maxMb,
+    this.bandLevels = const <int>[],
+    this.detail,
+  });
+
+  final bool ok;
+  final String? error;
+  final int? sessionId;
+  final int? nativeBandCount;
+  final int? minMb;
+  final int? maxMb;
+  final List<int> bandLevels;
+  final String? detail;
+
+  factory SystemEqualizerResult.failed(String error, {String? detail}) =>
+      SystemEqualizerResult(ok: false, error: error, detail: detail);
+}
+
 abstract class PlatformShell {
   /// 选一个实现。Windows 走 Rust 原生壳，Android 走 Kotlin MethodChannel 壳；
   /// 其它平台仍走 [NoopShell]。
@@ -147,6 +173,35 @@ abstract class PlatformShell {
 
   /// 取走别的实例转发来的待打开文件路径（没有则 null）。
   String? takeOpenPath();
+
+  /// 取走一批待打开文件路径。桌面端默认兼容旧的 [takeOpenPath] 单路径接口，
+  /// Android 端一次拉取系统打开 / 分享缓冲的全部音频路径。
+  Future<List<String>> takeOpenPaths() async {
+    final p = takeOpenPath();
+    return p == null ? const <String>[] : <String>[p];
+  }
+
+  /// 取走外部打开失败时的简短用户提示；默认没有。
+  List<String> takeOpenErrors() => const <String>[];
+
+  // ---------------------------------------------------------------- 系统均衡器
+
+  /// 是否有原生系统均衡器。目前只有 Android 通过 Equalizer 实现；
+  /// Windows / Linux 走 mpv `af` 滤镜，不经过这里。
+  bool get hasSystemEqualizer => false;
+
+  /// 把开关与 10 段增益应用到指定音频 session 的系统均衡器。
+  /// 失败时返回 `ok=false` 与可直接展示的简短原因，绝不抛异常。
+  Future<SystemEqualizerResult> applySystemEqualizer({
+    required int sessionId,
+    required bool enabled,
+    required List<int> gains,
+    required List<int> frequencies,
+  }) async =>
+      SystemEqualizerResult.failed('当前设备不支持系统均衡器');
+
+  /// 释放当前绑定的系统均衡器（退出播放器 / Activity 销毁时）。
+  Future<void> releaseSystemEqualizer() async {}
 
   // ---------------------------------------------------------------- 媒体会话
 

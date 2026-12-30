@@ -109,4 +109,25 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(Slider), findsNWidgets(kEqBandCount));
   });
+
+  testWidgets('均衡器面板：原生失败回落显示提示，不显示虚假成功文案', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: EqualizerPanel(
+          enabled: false,
+          gains: List<int>.filled(kEqBandCount, 0),
+          errorText: '当前设备不支持系统均衡器',
+          onEnabledChanged: (_) {},
+          onPresetSelected: (_) {},
+          onGainChanged: (_, __) {},
+          onReset: () {},
+          onClose: () {},
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('当前设备不支持系统均衡器'), findsOneWidget);
+    expect(find.text('正在处理本机播放输出'), findsNothing);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+  });
 }

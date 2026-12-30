@@ -25,6 +25,7 @@ Future<void> showEqualizerSheet(BuildContext context, PlayerController player) {
           builder: (context, _) => EqualizerPanel(
             enabled: player.eqEnabled,
             gains: player.eqGains,
+            errorText: player.eqError,
             onEnabledChanged: (v) {
               if (v) {
                 player.setEqEnabled(true);
@@ -55,6 +56,7 @@ class EqualizerPanel extends StatelessWidget {
     super.key,
     required this.enabled,
     required this.gains,
+    this.errorText,
     required this.onEnabledChanged,
     required this.onPresetSelected,
     required this.onGainChanged,
@@ -64,6 +66,9 @@ class EqualizerPanel extends StatelessWidget {
 
   final bool enabled;
   final List<int> gains;
+
+  /// 系统均衡器应用失败时的简短提示（例如 Android 设备不支持）。
+  final String? errorText;
   final ValueChanged<bool> onEnabledChanged;
   final ValueChanged<String> onPresetSelected;
   final void Function(int index, int gain) onGainChanged;
@@ -75,6 +80,11 @@ class EqualizerPanel extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final g = normalizeEqGains(gains);
     final presetId = matchEqPresetId(g);
+    final eqError =
+        (errorText?.trim().isNotEmpty ?? false) ? errorText!.trim() : null;
+    final bypassLabel = !enabled && eqError != null
+        ? eqError
+        : '已旁路，保留当前增益数值';
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
       child: Column(
@@ -112,8 +122,13 @@ class EqualizerPanel extends StatelessWidget {
             value: enabled,
             title: const Text('开启均衡器'),
             subtitle: Text(
-              enabled ? '正在处理本机播放输出' : '已旁路，保留当前增益数值',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              enabled ? '正在处理本机播放输出' : bypassLabel,
+              style: TextStyle(
+                fontSize: 12,
+                color: (!enabled && eqError != null)
+                    ? scheme.error
+                    : scheme.onSurfaceVariant,
+              ),
             ),
             onChanged: onEnabledChanged,
           ),

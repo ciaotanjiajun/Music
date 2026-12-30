@@ -26,6 +26,10 @@ class AndroidShell extends PlatformShell {
   final Queue<int> _actions = Queue<int>();
   int _seekMs = 0;
 
+  final List<String> _pendingOpenPaths = <String>[];
+  final List<String> _pendingOpenErrors = <String>[];
+  Future<void>? _incomingDrain;
+
   bool _floatAlive = false;
   double? _sleepLevel;
   Timer? _floatThrottle;
@@ -52,8 +56,42 @@ class AndroidShell extends PlatformShell {
       if (raw is num) {
         _sleepLevel = raw.toDouble().clamp(0.0, 1.0);
       }
+    } else if (call.method == 'incomingAudioReady') {
+      // 原生复制完外部音频后发来的即时提醒；真正的路径仍由 takeIncomingAudio
+      // 原子取走，避免冷启动早于通道就绪时丢失。
+      unawaited(_drainIncoming());
     }
     return null;
+  }
+
+  Future<void> _drainIncoming() {
+    final inFlight = _incomingDrain;
+    if (inFlight != null) return inFlight;
+    final task = () async {
+      try {
+        final raw = await _channel.invokeMethod<Object?>('takeIncomingAudio');
+        if (raw is Map) {
+          final paths = raw['paths'];
+          if (paths is List) {
+            for (final p in paths) {
+              if (p is String && p.isNotEmpty) _pendingOpenPaths.add(p);
+            }
+          }
+          final errors = raw['errors'];
+          if (errors is List) {
+            for (final e in errors) {
+              if (e is String && e.isNotEmpty) _pendingOpenErrors.add(e);
+            }
+          }
+        }
+      } catch (_) {
+        // 通道尚未就绪或原生异常：路径继续留在原生 pending 列表，下次轮询再取。
+      } finally {
+        _incomingDrain = null;
+      }
+    }();
+    _incomingDrain = task;
+    return task;
   }
 
   Future<T?> _invoke<T>(String method, [Object? args]) async {
@@ -187,6 +225,84 @@ class AndroidShell extends PlatformShell {
 
   @override
   String? takeOpenPath() => null;
+
+  @override
+  Future<List<String>> takeOpenPaths() async {
+    await _drainIncoming();
+    if (_pendingOpenPaths.isEmpty) return const <String>[];
+    final out = List<String>.from(_pendingOpenPaths);
+    _pendingOpenPaths.clear();
+    return out;
+  }
+
+  @override
+  List<String> takeOpenErrors() {
+    if (_pendingOpenErrors.isEmpty) return const <String>[];
+    final out = List<String>.from(_pendingOpenErrors);
+    _pendingOpenErrors.clear();
+    return out;
+  }
+
+  // ---------------------------------------------------------------- 系统均衡器
+
+  @override
+  bool get hasSystemEqualizer => true;
+
+  @override
+  Future<SystemEqualizerResult> applySystemEqualizer({
+    required int sessionId,
+    required bool enabled,
+    required List<int> gains,
+    required List<int> frequencies,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('setEqualizer', {
+        'sessionId': sessionId,
+        'enabled': enabled,
+        'gains': gains,
+        'frequencies': frequencies,
+      });
+      if (raw is Map) {
+        final levels = <int>[];
+        final rawLevels = raw['bandLevels'];
+        if (rawLevels is List) {
+          for (final v in rawLevels) {
+            if (v is num) levels.add(v.toInt());
+          }
+        }
+        final error = raw['error'];
+        return SystemEqualizerResult(
+          ok: raw['ok'] == true,
+          error: error is String && error.trim().isNotEmpty ? error : null,
+          sessionId: (raw['sessionId'] as num?)?.toInt(),
+          nativeBandCount: (raw['nativeBandCount'] as num?)?.toInt(),
+          minMb: (raw['minMb'] as num?)?.toInt(),
+          maxMb: (raw['maxMb'] as num?)?.toInt(),
+          bandLevels: levels,
+          detail: raw['detail']?.toString(),
+        );
+      }
+      return SystemEqualizerResult.failed('当前设备不支持系统均衡器',
+          detail: '返回结果格式无效');
+    } on PlatformException catch (e) {
+      return SystemEqualizerResult.failed(
+        (e.message?.trim().isNotEmpty ?? false)
+            ? e.message!.trim()
+            : '当前设备不支持系统均衡器',
+        detail: e.code,
+      );
+    } catch (e) {
+      return SystemEqualizerResult.failed('当前设备不支持系统均衡器',
+          detail: e.toString());
+    }
+  }
+
+  @override
+  Future<void> releaseSystemEqualizer() async {
+    try {
+      await _channel.invokeMethod<Object?>('releaseEqualizer');
+    } catch (_) {}
+  }
 
   // ---------------------------------------------------------------- 媒体会话
 

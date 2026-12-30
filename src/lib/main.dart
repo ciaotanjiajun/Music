@@ -287,22 +287,41 @@ Future<void> main(List<String> args) async {
     }
   });
 
-  // 已有实例运行时，第二个实例会把「双击的音频文件」转发过来，这里接住播放。
-  String? lastOpenPath;
+  // 已有实例运行时，第二个实例会把「双击的音频文件」转发过来；Android 则把
+  // 系统「用音乐打开」/分享的音频复制到缓存后送进待打开队列，这里按原顺序
+  // 一次入队并从第一首开始播。空队列/全部失败时不动当前播放队列。
+  String? lastOpenKey;
   var opening = false;
   Timer.periodic(const Duration(milliseconds: 400), (_) async {
-    final p = PlatformShell.instance.takeOpenPath();
-    if (p == null || p == lastOpenPath || opening) return;
-    lastOpenPath = p;
+    if (opening) return;
     opening = true;
     try {
-      _openLog('open from peer: $p');
-      final songs = await songsFromOpenPaths([p]);
+      final paths = await PlatformShell.instance.takeOpenPaths();
+      final errors = PlatformShell.instance.takeOpenErrors();
+      if (errors.isNotEmpty) {
+        _openLog('open errors: ${errors.join(" | ")}');
+        _showOpenToast(errors.first);
+      }
+      if (paths.isEmpty) return;
+      final key = paths.join('\u0000');
+      if (key == lastOpenKey) {
+        _openLog('open duplicate ignored: ${paths.join(" | ")}');
+        return;
+      }
+      lastOpenKey = key;
+      _openLog('open from peer: ${paths.join(" | ")}');
+      final songs = await songsFromOpenPaths(paths);
       _openLog('open from peer parsed=${songs.length} '
           '${songs.map((s) => '${s.name}/${s.artists.join("/")}/${s.album}').join(" | ")}');
-      if (songs.isNotEmpty) await player.playQueue(songs, 0);
+      if (songs.isNotEmpty) {
+        await player.playQueue(songs, 0);
+      } else {
+        _openLog('open from peer: no playable audio');
+        _showOpenToast(errors.isEmpty ? '无法打开所选音频' : errors.first);
+      }
     } catch (e) {
       _openLog('open from peer ERROR $e');
+      _showOpenToast('无法打开所选音频');
     } finally {
       opening = false;
     }
@@ -392,6 +411,28 @@ void _showShortcutToast(String text) {
     behavior: SnackBarBehavior.floating,
     duration: const Duration(milliseconds: 1100),
   ));
+}
+
+/// 外部打开/分享音频失败的轻量提示（Android 原生错误或解析失败时用）。
+void _showOpenToast(String text) {
+  final msg = text.trim();
+  if (msg.isEmpty) return;
+  void show() {
+    final m = _appMessengerKey.currentState;
+    if (m == null) return;
+    m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(
+      content: Text(msg, textAlign: TextAlign.center),
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(milliseconds: 2200),
+    ));
+  }
+
+  if (_appMessengerKey.currentState != null) {
+    show();
+  } else {
+    WidgetsBinding.instance.addPostFrameCallback((_) => show());
+  }
 }
 
 /// 键盘快捷键 → PlayerController（续80）。反馈只针对没有页面自身 UI 回显的动作：

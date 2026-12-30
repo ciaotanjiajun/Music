@@ -147,9 +147,16 @@ class PlayerController extends ChangeNotifier {
   static const String _kEqualizer = 'app_equalizer';
   bool _eqEnabled = false;
   List<int> _eqGains = List<int>.filled(kEqBandCount, 0);
+  String? _eqError;
+  StreamSubscription<int?>? _eqSessionSub;
+  int? _eqSessionId;
+  int _eqApplyGen = 0;
 
   /// 均衡器开关。
   bool get eqEnabled => _eqEnabled;
+
+  /// 最近一次原生均衡器失败的简短提示；成功后清空。
+  String? get eqError => _eqError;
 
   /// 10 段增益（-12…+12 dB，只读副本）。
   List<int> get eqGains => List<int>.unmodifiable(_eqGains);
@@ -175,6 +182,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> setEqEnabled(bool enabled) async {
     if (_eqEnabled == enabled) return;
     _eqEnabled = enabled;
+    if (enabled) _eqError = null;
     notifyListeners();
     await _applyEqualizer();
     await _persistEqualizer();
@@ -213,9 +221,10 @@ class PlayerController extends ChangeNotifier {
 
   /// 恢复默认：关闭均衡器并把 10 段清零。
   Future<void> resetEqualizer() async {
-    final wasDefault = !_eqEnabled && isFlatEq(_eqGains);
+    final wasDefault = !_eqEnabled && isFlatEq(_eqGains) && _eqError == null;
     if (wasDefault) return;
     _eqEnabled = false;
+    _eqError = null;
     _eqGains = List<int>.filled(kEqBandCount, 0);
     notifyListeners();
     await _applyEqualizer();
@@ -229,12 +238,113 @@ class PlayerController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// 把当前均衡器换算成 mpv `af` 滤镜串并写到所有存活播放器；回读确认。
+  int? _validEqSession(int? id) => id != null && id > 0 ? id : null;
+
+  /// 当前活动播放器的音频 session；拿不到就返回 null，调用方挂起等待。
+  int? _resolveEqSession() {
+    final live = _validEqSession(_player.androidAudioSessionId);
+    if (live != null) {
+      if (_eqSessionId != live) {
+        _eqSessionId = live;
+        _log('eq(android): active sessionId=$live');
+      }
+      return live;
+    }
+    return _validEqSession(_eqSessionId);
+  }
+
+  /// 把均衡器绑定到当前活动播放器的 androidAudioSessionId。
+  ///
+  /// 构造初期 ExoPlayer 尚未创建时 sessionId 为 null，`_applyEqualizer` 挂起；
+  /// 一旦播放器装载音频发出真实 sessionId，这里自动用当前保存的开关与增益
+  /// 重新应用。无缝接续/交叠换手后 `_wireActive` 会重绑到新的活动播放器。
+  void _bindEqualizerSession() {
+    if (!AudioEffects.usesSystemEqualizer) return;
+    _eqSessionSub?.cancel();
+    _eqSessionSub = null;
+    final p = _player;
+    final live = _validEqSession(p.androidAudioSessionId);
+    if (live == null) {
+      _eqSessionId = null;
+    } else if (live != _eqSessionId) {
+      _eqSessionId = live;
+      _log('eq(android): active sessionId=$live');
+      unawaited(_applyEqualizer());
+    }
+    _eqSessionSub = p.androidAudioSessionIdStream.listen(
+      (id) {
+        if (!identical(_player, p)) return;
+        final valid = _validEqSession(id);
+        if (valid == null) {
+          if (_eqSessionId != null) {
+            _eqSessionId = null;
+            _log('eq(android): sessionId cleared, pending next playback');
+          }
+          return;
+        }
+        if (valid == _eqSessionId) return;
+        _eqSessionId = valid;
+        _log('eq(android): sessionId changed -> $valid');
+        unawaited(_applyEqualizer());
+      },
+      onError: (Object e) {
+        _log('eq(android): session stream error $e');
+      },
+    );
+  }
+
+  /// 单一应用入口：桌面换算成 mpv `af` 滤镜串并回读确认；Android 按当前
+  /// 活动播放器的音频 session 调原生 Equalizer。
   Future<void> _applyEqualizer() async {
-    final filter = mpvEqualizerFilter(_eqEnabled, _eqGains);
+    final gen = ++_eqApplyGen;
+    final enabled = _eqEnabled;
+    final gains = List<int>.from(_eqGains);
+    final preset = matchEqPresetId(gains);
+    if (AudioEffects.usesSystemEqualizer) {
+      final sid = _resolveEqSession();
+      if (sid == null) {
+        _log('eq(android): pending enabled=$enabled preset=$preset sessionId=(none)');
+        return;
+      }
+      final res = await AudioEffects.applyAndroidEqualizer(
+        sessionId: sid,
+        enabled: enabled,
+        gains: gains,
+      );
+      if (gen != _eqApplyGen) return;
+      if (res.ok) {
+        final hadError = _eqError != null;
+        _eqError = null;
+        _log(
+          'eq(android): enabled=$enabled preset=$preset sessionId=${res.sessionId ?? sid} '
+          'nativeBands=${res.nativeBandCount ?? 0} '
+          'rangeMb=${res.minMb ?? 0}..${res.maxMb ?? 0} '
+          'levelsMb=${res.bandLevels.join(",")} ok=true',
+        );
+        if (hadError) notifyListeners();
+        return;
+      }
+      final msg = (res.error?.trim().isNotEmpty ?? false)
+          ? res.error!.trim()
+          : '当前设备不支持系统均衡器';
+      _log(
+        'eq(android): sessionId=$sid nativeBands=${res.nativeBandCount ?? 0} '
+        'ok=false error=$msg detail=${res.detail ?? ""}',
+      );
+      if (enabled) {
+        // 原生失败不能假装成功：开关回落关闭，保留增益并给界面简短提示。
+        _eqEnabled = false;
+        _eqError = msg;
+        notifyListeners();
+        unawaited(_persistEqualizer());
+      }
+      return;
+    }
+    final filter = mpvEqualizerFilter(enabled, gains);
     final back = await AudioEffects.applyEqFilter(filter);
+    if (gen != _eqApplyGen) return;
     _log(
-      'eq: enabled=$_eqEnabled preset=$eqPresetId filter='
+      'eq: enabled=$enabled preset=$preset filter='
       '${filter.isEmpty ? '(empty)' : filter} back=${back ?? '(null)'}',
     );
   }
@@ -559,6 +669,7 @@ class PlayerController extends ChangeNotifier {
       if (state == ProcessingState.completed) _onCompleted();
     });
     _fadeSub = _player.positionStream.listen(_handleFade);
+    _bindEqualizerSession();
   }
 
   // ------------------------------------------------------------ 音频焦点（同时播放）
@@ -2097,8 +2208,15 @@ class PlayerController extends ChangeNotifier {
     _playingSub?.cancel();
     _procSub?.cancel();
     _fadeSub?.cancel();
+    _eqSessionSub?.cancel();
+    _eqSessionSub = null;
     _fadeTimer?.cancel();
     _crossfadeTimer?.cancel();
+    if (AudioEffects.usesSystemEqualizer) {
+      try {
+        await AudioEffects.releaseAndroidEqualizer();
+      } catch (_) {}
+    }
     await _player.dispose();
     await _preload.dispose();
     await _posCtrl.close();

@@ -37,4 +37,16 @@ object PlatformBridge {
             }
         }
     }
+
+    /// 通知 Dart 侧有新的待打开音频；实际路径由 takeIncomingAudio 原子取走，
+    /// 即使这条即时通知早于 Dart 首帧注册 handler 丢失也不影响。
+    fun sendIncomingReady() {
+        val ch = channel ?: return
+        mainHandler.post {
+            try {
+                ch.invokeMethod("incomingAudioReady", null)
+            } catch (_: Throwable) {
+            }
+        }
+    }
 }
