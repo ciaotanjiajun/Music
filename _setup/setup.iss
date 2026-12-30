@@ -3,9 +3,9 @@
 ; 日期版只有日期（2026.12.19）；序号版在日期后加 .N（N = 当天第 N 版，如 2026.12.19.2）。
 ; 一律用 _setup\set_version.ps1 -Channel release|debug 写入，勿手改。
 ; AppFull = 用户可见版本（文件名用）；AppVer4 = 安装包资源四段版本（日期版补 .0）。
-#define AppVersion "2026.12.30"
-#define AppFull "2026.12.30.4"
-#define AppVer4 "2026.12.30.4"
+#define AppVersion "2026.12.31"
+#define AppFull "2026.12.31"
+#define AppVer4 "2026.12.31.0"
 #define AppExeName "music.exe"
 #define SrcDir "D:\music\程序"
 
