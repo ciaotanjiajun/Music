@@ -19,27 +19,45 @@ const int kDefaultQualityBr = 320000;
 /// 无损 FLAC（最高档，需要会员账号）。
 const int kLosslessQualityBr = 999000;
 
-/// 非会员选择最高档（无损）时，自动降一个挡位到极高 320K。
-int effectiveQualityBr(int br, {required bool isVip}) {
-  if (isVip) return br;
-  final tiers = kQualityTiers.map((e) => e.$1).toList(); // 升序
-  final idx = tiers.indexOf(br);
-  if (idx > 0 && br == kLosslessQualityBr) return tiers[idx - 1];
-  return br;
-}
-
-/// 在线取流优先级：从「当前有效档位」开始逐级向下退（无损→极高→较高→标准），
-/// 而不是拿不到地址就直接掉到标准 128K。非会员从极高 320K 开始。
-List<int> qualityFallbackOrder(int preferredBr, {required bool isVip}) {
-  final effective = effectiveQualityBr(preferredBr, isVip: isVip);
+/// 在线取流优先级：从用户选定的档位开始逐级向下退
+/// （无损→极高→较高→标准），直到找到能播放的档位。
+///
+/// 不在选档时按账号会员字段预判降级：同一个账号在不同音源、不同歌曲上的
+/// 可播放档位并不相同，应该以实际取流和装载结果为准。
+List<int> qualityFallbackOrder(int preferredBr) {
   final tiers = kQualityTiers.map((e) => e.$1).toList()
     ..sort((a, b) => b.compareTo(a)); // 降序
-  final out = <int>[];
-  for (final t in tiers) {
-    if (t <= effective) out.add(t);
-  }
+  final out = <int>[
+    for (final t in tiers)
+      if (t <= preferredBr) t,
+  ];
   if (out.isEmpty) out.add(tiers.last);
   return out;
+}
+
+/// 按 [qualityFallbackOrder] 从选定档位逐档尝试，直到 [attempt] 返回非空。
+///
+/// 某一档返回 null（没有地址/不可用）或抛异常（插件拒绝、需要会员、地址装载
+/// 失败等）都视为这一档不可播放，静默切到下一档继续尝试；[onError] 只供调用方
+/// 记日志，不应向用户弹提示。全部档位都失败时返回 null。
+Future<T?> firstPlayableQuality<T>({
+  required int preferredBr,
+  required Future<T?> Function(int br) attempt,
+  void Function(int br, Object error)? onError,
+  bool Function()? isCancelled,
+}) async {
+  for (final br in qualityFallbackOrder(preferredBr)) {
+    if (isCancelled?.call() ?? false) return null;
+    try {
+      final value = await attempt(br);
+      if (isCancelled?.call() ?? false) return null;
+      if (value != null) return value;
+    } catch (e) {
+      if (isCancelled?.call() ?? false) return null;
+      onError?.call(br, e);
+    }
+  }
+  return null;
 }
 
 /// 码率上限 → 显示名。未知值按最接近的档位取，绝不返回空串。

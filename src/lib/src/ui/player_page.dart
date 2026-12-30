@@ -26,7 +26,6 @@ import '../framework/source/music_source.dart';
 import '../services/app_settings.dart';
 import '../services/cover_resolver.dart';
 import '../services/float_lyric_service.dart';
-import '../state/auth_controller.dart';
 import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
 import '../state/sleep_timer_controller.dart';
@@ -375,8 +374,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final player = context.watch<PlayerController>();
-    final auth = context.watch<AuthController>();
-    final isVip = (auth.profile?.vipType ?? 0) != 0;
     // 定时状态只在计时胶囊和定时按钮内部订阅：倒计时每秒 tick 时
     // 只重建这两个小控件，不再带动整个播放页（含模糊封面）重建。
     final lyric = context.watch<LyricController>();
@@ -504,7 +501,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                     layout: layout,
                     coverRound: coverRound,
                     coverSpin: coverSpin,
-                    isVip: isVip,
                   ),
                 if (!layout.portrait)
                   KeyedSubtree(
@@ -669,10 +665,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                             GestureDetector(
                                                               onTap: song.filePath ==
                                                                       null
-                                                                  ? () => _showQualitySheet(
-                                                                      settings,
-                                                                      isVip:
-                                                                          isVip)
+                                                                  ? () =>
+                                                                      _showQualitySheet(
+                                                                          settings)
                                                                   : null,
                                                               child:
                                                                   ListenableBuilder(
@@ -686,12 +681,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                                   song.filePath !=
                                                                           null
                                                                       ? '本地文件'
-                                                                      : qualityLabel(effectiveQualityBr(
-                                                                          AppSettings
-                                                                              .instance
-                                                                              .qualityBr,
-                                                                          isVip:
-                                                                              isVip)),
+                                                                      : qualityLabel(AppSettings
+                                                                          .instance
+                                                                          .qualityBr),
                                                                   trailing: song
                                                                               .filePath ==
                                                                           null
@@ -1147,8 +1139,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                 coverRound,
                                                 coverSpin,
                                                 settings,
-                                                playerPos,
-                                                isVip);
+                                                playerPos);
                                           }
                                           return tapToLyrics(_mobileBody(
                                               player,
@@ -1158,8 +1149,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                               coverRound,
                                               coverSpin,
                                               settings,
-                                              playerPos,
-                                              isVip));
+                                              playerPos));
                                         },
                                       ),
                                     ),
@@ -1340,11 +1330,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   }
 
   /// 播放音质选择（底部弹出），切换后写入设置并刷新徽标。
-  /// 非会员点「无损 FLAC」时自动降一档到「极高 320K」并给出提示。
-  void _showQualitySheet(AppSettings api, {bool? isVip}) {
-    final vip =
-        isVip ?? (context.read<AuthController>().profile?.vipType ?? 0) != 0;
-    final selected = effectiveQualityBr(api.qualityBr, isVip: vip);
+  /// 选档只记录偏好，不做会员预判；实际播放时从选定档位逐档向下尝试。
+  void _showQualitySheet(AppSettings api) {
+    final selected = api.qualityBr;
     showAdaptiveSheet<void>(
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
@@ -1373,19 +1361,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                         color: Theme.of(context).colorScheme.primary)
                     : null,
                 onTap: TouchFeedback.onTap(() async {
-                  final effective = effectiveQualityBr(br, isVip: vip);
-                  await api.setQualityBr(effective);
+                  await api.setQualityBr(br);
                   if (ctx.mounted) Navigator.of(ctx).pop();
-                  if (!mounted) return;
-                  setState(() {});
-                  if (effective != br) {
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      SnackBar(
-                        content:
-                            Text('未开通会员，已自动降级为 ${qualityLabel(effective)}'),
-                      ),
-                    );
-                  }
+                  if (mounted) setState(() {});
                 }),
               ),
             const SizedBox(height: 10),
@@ -2007,7 +1985,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     required PlayerLayout layout,
     required bool coverRound,
     required bool coverSpin,
-    required bool isVip,
   }) {
     final density = AppDensity.of(context);
     final playerPos = (_showLyrics ? _hiddenPos : _pos);
@@ -2038,7 +2015,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                   coverSpin,
                   settings,
                   playerPos,
-                  isVip,
                 ),
               );
             },
@@ -2198,8 +2174,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       bool coverRound,
       bool coverSpin,
       AppSettings settings,
-      ValueListenable<Duration> position,
-      bool isVip) {
+      ValueListenable<Duration> position) {
     final song = player.current;
     if (song == null) return const SizedBox.shrink();
     final coverUrl = _coverOf(song);
@@ -2352,7 +2327,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
               ),
             ),
             SizedBox(height: short ? 2 : 4),
-            _mobileUtilityRow(player, scheme, song, settings, isVip),
+            _mobileUtilityRow(player, scheme, song, settings),
             const SizedBox(height: 4),
           ],
         );
@@ -2363,7 +2338,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   /// 手机竖屏的低干扰工具行：播放模式 / 倍速 / 定时关闭 / 播放音质。
   /// 完整歌词入口已移除，改为点击播放页空白区域进入。
   Widget _mobileUtilityRow(PlayerController player, ColorScheme scheme,
-      Song song, AppSettings settings, bool isVip) {
+      Song song, AppSettings settings) {
     Widget item({
       Key? key,
       required IconData icon,
@@ -2447,12 +2422,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
               item(
                 key: const ValueKey('player-quality-utility'),
                 icon: Icons.high_quality_rounded,
-                label: qualityShortLabel(
-                    effectiveQualityBr(settings.qualityBr, isVip: isVip)),
-                tooltip:
-                    '播放音质 | ${qualityLabel(effectiveQualityBr(settings.qualityBr, isVip: isVip))}',
+                label: qualityShortLabel(settings.qualityBr),
+                tooltip: '播放音质 | ${qualityLabel(settings.qualityBr)}',
                 trailingChevron: true,
-                onTap: () => _showQualitySheet(settings, isVip: isVip),
+                onTap: () => _showQualitySheet(settings),
               ),
             ],
           ],
@@ -2471,8 +2444,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       bool coverRound,
       bool coverSpin,
       AppSettings settings,
-      ValueListenable<Duration> position,
-      bool isVip) {
+      ValueListenable<Duration> position) {
     final song = player.current;
     if (song == null) return const SizedBox.shrink();
     final coverUrl = _coverOf(song);

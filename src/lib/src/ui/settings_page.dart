@@ -16,7 +16,6 @@ import '../services/download_manager.dart';
 import '../services/source_hub.dart';
 import '../services/update_service.dart';
 import '../utils/quality_labels.dart';
-import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import 'brand_mark.dart';
 import 'download_dir_sheet.dart';
@@ -425,8 +424,6 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final api = context.watch<AppSettings>();
     final player = context.watch<PlayerController>();
-    final auth = context.watch<AuthController>();
-    final isVip = (auth.profile?.vipType ?? 0) != 0;
     final scheme = Theme.of(context).colorScheme;
     final android = PlatformShell.instance.id == 'android';
     final online = SourceHub.instance.hasOnlineSource;
@@ -459,9 +456,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       SettingsNavRow(
                         icon: Icons.high_quality_rounded,
                         title: '播放音质',
-                        value: _qualityLabel(
-                            effectiveQualityBr(api.qualityBr, isVip: isVip)),
-                        onTap: () => _showQualitySheet(context, api, isVip),
+                        value: _qualityLabel(api.qualityBr),
+                        onTap: () => _showQualitySheet(context, api),
                       ),
                       SettingsNavRow(
                         icon: Icons.download_rounded,
@@ -793,8 +789,8 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  void _showQualitySheet(BuildContext context, AppSettings api, bool isVip) {
-    final selected = effectiveQualityBr(api.qualityBr, isVip: isVip);
+  void _showQualitySheet(BuildContext context, AppSettings api) {
+    final selected = api.qualityBr;
     showAdaptiveSheet<void>(
       context: context,
       useSafeArea: true,
@@ -818,20 +814,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   value: br,
                   groupValue: selected,
                   title: Text(label),
-                  onChanged: (v) {
+                  onChanged: (v) async {
                     if (v == null) return;
                     TouchFeedback.fire(TouchHaptic.selection);
-                    final effective = effectiveQualityBr(v, isVip: isVip);
-                    api.setQualityBr(effective);
-                    Navigator.of(sheetContext).pop();
-                    if (effective != v && mounted) {
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        SnackBar(
-                          content:
-                              Text('未开通会员，已自动降级为 ${qualityLabel(effective)}'),
-                        ),
-                      );
-                    }
+                    await api.setQualityBr(v);
+                    if (sheetContext.mounted) Navigator.of(sheetContext).pop();
                   },
                 ),
             ],

@@ -95,8 +95,6 @@ class PlayerController extends ChangeNotifier {
   /// 全局在线源门面（单插件 / 测试场景）。
   final MusicSource Function(String sourceId)? _sourceResolver;
 
-  /// 当前账号是否会员；用于非会员把「无损」自动降一档到「极高 320K」。
-  final bool Function() _isVip;
   AudioPlayer _player = AudioPlayer();
   AudioPlayer _preload = AudioPlayer(); // 预载下一首，供无缝接续（gapless）
   final _rand = Random();
@@ -114,11 +112,8 @@ class PlayerController extends ChangeNotifier {
   bool? _debugPlaying;
   ProcessingState? _debugProcessingState;
 
-  PlayerController(this.api,
-      {MusicSource Function(String sourceId)? sourceFor,
-      bool Function()? isVip})
-      : _sourceResolver = sourceFor,
-        _isVip = isVip ?? (() => true) {
+  PlayerController(this.api, {MusicSource Function(String sourceId)? sourceFor})
+      : _sourceResolver = sourceFor {
     PlatformShell.instance.mediaInit(); // 注册 Windows SMTC 媒体会话（识别为媒体软件）
     _wireActive();
     _restorePlayMode();
@@ -1386,29 +1381,59 @@ class PlayerController extends ChangeNotifier {
 
   int _skipCount = 0;
 
-  /// 按优先级依次尝试清晰度：非会员把无损自动降一档到极高 320K；
-  /// 某一档拿不到地址时再按 320K→192K→128K 逐级向下，而不是直接掉到标准。
-  Future<_ResolvedOnlineStream?> _resolveStreamOnline(
-      Song song, MusicSource source, int epoch) async {
-    final qualities = qualityFallbackOrder(
-      AppSettings.instance.qualityBr,
-      isVip: _isVip(),
+  /// 按「用户选定档位 → 下一档 → … → 标准」逐个解析在线播放流。
+  ///
+  /// 某一档被插件拒绝（例如需要会员）、没有返回地址或地址无法装载时，
+  /// 都静默尝试下一档，直到拿到能播放的流；全部失败才返回 null。
+  Future<
+      ({
+        _ResolvedOnlineStream? resolved,
+        Object? loadError,
+        Object? sourceError,
+      })> _loadOnlineStream(
+    AudioPlayer player,
+    Song song,
+    MusicSource source,
+    bool Function() isCurrent,
+  ) async {
+    Object? loadError;
+    Object? sourceError;
+    final resolved = await firstPlayableQuality<_ResolvedOnlineStream>(
+      preferredBr: AppSettings.instance.qualityBr,
+      isCancelled: () => !isCurrent(),
+      onError: (br, e) => _log('play: quality $br unavailable -> $e'),
+      attempt: (br) async {
+        Map<int, SourceStream> urls;
+        try {
+          urls = await source.songUrls([song.id], br: br);
+        } catch (e) {
+          sourceError = e;
+          rethrow;
+        }
+        if (!isCurrent()) return null;
+        final s = urls[song.id];
+        if (s == null || s.url.isEmpty) {
+          _log('play: quality $br no stream');
+          return null;
+        }
+        final preview = s.url.length > 60 ? s.url.substring(0, 60) : s.url;
+        _log('play: setUrl(net) br=$br url=$preview');
+        try {
+          await player.setUrl(s.url, headers: s.headers);
+        } catch (e) {
+          loadError = e;
+          rethrow;
+        }
+        if (!isCurrent()) return null;
+        return _ResolvedOnlineStream(br, s);
+      },
     );
-    for (final br in qualities) {
-      final urls = await source.songUrls([song.id], br: br);
-      if (epoch != _playEpoch) return null;
-      final s = urls[song.id];
-      if (s != null && s.url.isNotEmpty) return _ResolvedOnlineStream(br, s);
-    }
-    return null;
+    return (resolved: resolved, loadError: loadError, sourceError: sourceError);
   }
 
   AudioCacheHit? _lookupAudioCache(Song song) {
     if (!AppSettings.instance.audioCacheEnabled) return null;
-    final qualities = qualityFallbackOrder(
-      AppSettings.instance.qualityBr,
-      isVip: _isVip(),
-    );
+    final qualities = qualityFallbackOrder(AppSettings.instance.qualityBr);
     for (final br in qualities) {
       final hit = AudioCacheService.instance.lookup(song, br);
       if (hit != null) return hit;
@@ -1517,11 +1542,35 @@ class PlayerController extends ChangeNotifier {
       }
       // 有地址就直接交给播放器装载：不再先用 Dart HTTP 预探测。
       // 预探测既多一轮网络往返，1500ms 超时在移动网络下还会把完全可播的歌误判成坏链。
-      // 地址真失效时 setUrl 会抛错，由下面的重试逻辑换新地址。
-      final resolved = await _resolveStreamOnline(song, source, epoch);
+      // 按用户选定档位开始逐档尝试：插件拒绝、无地址或 setUrl 失败都静默降下一档。
+      final load = await _loadOnlineStream(
+          _player, song, source, () => epoch == _playEpoch);
       if (epoch != _playEpoch) return;
-      final stream = resolved?.stream;
-      if (stream == null) {
+      final resolved = load.resolved;
+      if (resolved == null) {
+        if (load.loadError != null && !_retriedOnce) {
+          // 所有档位都因网络抖动/地址过期装载失败时，整条链路重试一次。
+          _retriedOnce = true;
+          _log('play: all qualities failed (${load.loadError}), retry once');
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          if (epoch != _playEpoch) return;
+          await _playCurrent();
+          return;
+        }
+        _retriedOnce = false;
+        if (load.loadError != null) {
+          _log('play: all qualities failed (${load.loadError})');
+          error = '播放失败：${load.loadError}';
+          notifyListeners();
+          return;
+        }
+        if (load.sourceError != null) {
+          _log('play: source error ${load.sourceError}');
+          final e = load.sourceError;
+          error = e is SourceException ? e.message : '播放失败：$e';
+          notifyListeners();
+          return;
+        }
         _log('play: no playable url, skip/error');
         _skipCount++;
         if (_skipCount < queue.length) {
@@ -1551,10 +1600,8 @@ class PlayerController extends ChangeNotifier {
       }
       _skipCount = 0;
       _retriedOnce = false;
-      _log(
-          'play: setUrl(net) url=${stream.url.substring(0, stream.url.length.clamp(0, 60))}');
-      await _player.setUrl(stream.url, headers: stream.headers);
-      if (epoch != _playEpoch) return;
+      final stream = resolved.stream;
+      _log('play: loaded quality=${resolved.br}');
       await _player.setSpeed(_playbackSpeed); // 新装载媒体后重申倍速
       if (_eqEnabled && !isFlatEq(_eqGains)) await _applyEqualizer();
       _loadingMedia = false; // 同上：装载完成即解除「事件不可信」窗口
@@ -1566,7 +1613,7 @@ class PlayerController extends ChangeNotifier {
       // 边播边缓存：不阻塞首播，后台写好 .part 再原子改名。
       AudioCacheService.instance.cacheSong(
         song: song,
-        br: resolved!.br,
+        br: resolved.br,
         url: stream.url,
         headers: stream.headers,
       );
@@ -1901,17 +1948,17 @@ class PlayerController extends ChangeNotifier {
           await target.setUrl(Uri.file(hit.path).toString(), headers: {});
         } else {
           final source = _apiFor(song);
-          final resolved = await _resolveStreamOnline(song, source, _playEpoch);
+          final load = await _loadOnlineStream(
+              target, song, source, () => gen == _loadGen);
           if (gen != _loadGen) return;
+          final resolved = load.resolved;
           if (resolved == null) {
             _preloadReady = false;
             _preloadForIndex = -2;
             _preloadForId = -2;
-            return; // 无版权/需会员：不预载，交回常规切歌处理
+            return; // 全部档位都不可播：不预载，交回常规切歌处理
           }
-          await target.setUrl(resolved.stream.url,
-              headers: resolved.stream.headers);
-          // 预载下一首时也顺手缓存，无缝接棒后不漏掉自动缓存。
+          // 预载装载时也顺手缓存，无缝接棒后不漏掉自动缓存。
           AudioCacheService.instance.cacheSong(
             song: song,
             br: resolved.br,
