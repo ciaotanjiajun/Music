@@ -1,11 +1,8 @@
-/// 「清除已播」的纯规则（续89）：**纯 Dart**，不 import Flutter。
-///
-/// 播放队列前面已经播过的曲目越积越多时，一键把当前曲之前的都剪掉，
-/// 只留「当前正在播 + 后面待播」；当前曲下标随之变成 0。
-/// 剪枝不能误伤当前曲或后续顺序，所以单独提出来逐条验。
+/// 「清除已播」规则适配层：剪枝下标与提示文案由 Rust `playback` 唯一实现。
 library;
 
-/// 剪掉已播前缀后的结果：`items` 是新列表，`index` 是新的当前下标。
+import '../services/business_core.dart';
+
 class QueueTrimView<T> {
   const QueueTrimView({
     required this.items,
@@ -13,43 +10,44 @@ class QueueTrimView<T> {
     required this.removed,
     required this.changed,
   });
-
   final List<T> items;
   final int index;
-
-  /// 被剪掉的已播曲目数量（下标 0 .. current-1）。
   final int removed;
   final bool changed;
-
   @override
   String toString() =>
       'QueueTrimView(index=$index, removed=$removed, items=$items)';
 }
 
-/// 把 [current] 之前已经播过的曲目剪掉，保留 [current] 及之后。
-///
-/// - 队列为空 / 没有有效当前曲（`current <= 0` 或越界）：不修改，原样返回
-///   `items` 引用、原 `index`、`removed = 0`、`changed = false`；
-/// - `current > 0` 且有效：返回从 `current` 开始的新列表，`index = 0`，
-///   `removed = current`、`changed = true`。绝不修改入参。
 QueueTrimView<T> trimPlayedQueueView<T>(List<T> items, int current) {
-  if (items.isEmpty || current <= 0 || current >= items.length) {
+  final env = BusinessCore.instance.command('playback', 'trimPlayed',
+      {'index': current, 'length': items.length});
+  if (env['ok'] != true) {
+    throw StateError('playback.trimPlayed 失败：${env['error']}');
+  }
+  final r = Map<String, dynamic>.from(env['result'] as Map);
+  if (r['changed'] != true) {
     return QueueTrimView<T>(
       items: items,
-      index: current,
-      removed: 0,
+      index: (r['index'] as num).toInt(),
+      removed: (r['removed'] as num).toInt(),
       changed: false,
     );
   }
+  final removed = (r['removed'] as num).toInt();
   return QueueTrimView<T>(
-    items: List<T>.of(items.sublist(current)),
-    index: 0,
-    removed: current,
+    items: List<T>.of(items.sublist(removed)),
+    index: (r['index'] as num).toInt(),
+    removed: removed,
     changed: true,
   );
 }
 
 String queueTrimmedNotice(int removed) {
-  final n = removed < 0 ? 0 : removed;
-  return '已清除 $n 首已播曲目';
+  final env = BusinessCore.instance
+      .command('playback', 'trimNotice', {'removed': removed});
+  if (env['ok'] != true) {
+    throw StateError('playback.trimNotice 失败：${env['error']}');
+  }
+  return (Map<String, dynamic>.from(env['result'] as Map))['text'] as String;
 }

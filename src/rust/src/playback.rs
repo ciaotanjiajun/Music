@@ -346,6 +346,31 @@ impl PlaybackState {
                 Self::emit(effects, "update_mode", json!({"mode": self.mode}));
                 json!({"ok": true, "mode": self.mode})
             }
+            "normalizeSpeed" => {
+                let raw = p.get("speed").and_then(|v| v.as_f64());
+                json!({ "speed": normalize_speed(raw) })
+            }
+            "speedLabel" => {
+                let raw = p.get("speed").and_then(|v| v.as_f64());
+                json!({ "label": speed_label(raw) })
+            }
+            "isDefaultSpeed" => {
+                let raw = p.get("speed").and_then(|v| v.as_f64());
+                json!({ "isDefault": normalize_speed(raw) == 1.0 })
+            }
+            "trimPlayed" => {
+                let current = p.get("index").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
+                let total = p.get("length").and_then(|v| v.as_i64()).unwrap_or(0).max(0) as usize;
+                if total == 0 || current == 0 || current >= total {
+                    json!({ "changed": false, "index": current as i64, "removed": 0 })
+                } else {
+                    json!({ "changed": true, "index": 0, "removed": current as i64 })
+                }
+            }
+            "trimNotice" => {
+                let removed = p.get("removed").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                json!({ "text": format!("已清除 {} 首已播曲目", removed) })
+            }
             "setSpeed" => {
                 let speed = p.get("speed").and_then(|v| v.as_f64()).unwrap_or(1.0);
                 self.speed = speed.clamp(0.5, 3.0);
@@ -691,6 +716,27 @@ impl PlaybackState {
     }
 }
 
+/// 倍速归一化：非法值回到 1.0，范围 0.5..=2.0，保留两位小数。
+pub fn normalize_speed(raw: Option<f64>) -> f64 {
+    match raw {
+        Some(v) if v.is_finite() && v > 0.0 => {
+            let c = v.clamp(0.5, 2.0);
+            (c * 100.0).round() / 100.0
+        }
+        _ => 1.0,
+    }
+}
+
+/// 倍速徽标：至少一位小数，第二位为 0 时去掉。
+pub fn speed_label(raw: Option<f64>) -> String {
+    let s = normalize_speed(raw);
+    let mut t = format!("{:.2}", s);
+    if t.ends_with('0') {
+        t.pop();
+    }
+    format!("{}x", t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,6 +770,28 @@ mod tests {
         assert_eq!(s.index, 1);
         cmd(&mut s, "next", json!({"consumeHistory": true}));
         assert_eq!(s.index, picked);
+    }
+
+    #[test]
+    fn speed_normalization_label_and_trim_rules() {
+        assert_eq!(normalize_speed(None), 1.0);
+        assert_eq!(normalize_speed(Some(f64::NAN)), 1.0);
+        assert_eq!(normalize_speed(Some(-1.0)), 1.0);
+        assert_eq!(normalize_speed(Some(9.0)), 2.0);
+        assert_eq!(normalize_speed(Some(0.333)), 0.33);
+        assert_eq!(speed_label(Some(0.5)), "0.5x");
+        assert_eq!(speed_label(Some(1.0)), "1.0x");
+        assert_eq!(speed_label(Some(1.25)), "1.25x");
+        assert_eq!(speed_label(Some(2.0)), "2.0x");
+        let mut s = PlaybackState::default();
+        let (v, _) = cmd(&mut s, "trimPlayed", json!({"index": 2, "length": 5}));
+        assert_eq!(v["changed"], true);
+        assert_eq!(v["removed"], 2);
+        assert_eq!(v["index"], 0);
+        let (v, _) = cmd(&mut s, "trimPlayed", json!({"index": 0, "length": 5}));
+        assert_eq!(v["changed"], false);
+        let (n, _) = cmd(&mut s, "trimNotice", json!({"removed": -2}));
+        assert_eq!(n["text"], "已清除 0 首已播曲目");
     }
 
     #[test]
