@@ -363,6 +363,21 @@ mod tests {
     }
 
     #[test]
+    fn mv_availability_ttl_record_invalidate_and_clear() {
+        let mut c = MusicCore::default();
+        let r = c.command(&json!({"module":"media","action":"mvRecord","payload":{"sourceId":"ncm","mvId":9,"playable":true,"detail":{"url":"https://v"},"nowMs":1000}}));
+        assert_eq!(r["ok"], true);
+        let q = c.command(&json!({"module":"media","action":"mvQuery","payload":{"sourceId":"ncm","mvId":9,"nowMs":2000}}));
+        assert_eq!(q["result"]["playable"], true);
+        assert_eq!(q["result"]["detail"]["url"], "https://v");
+        let expired = c.command(&json!({"module":"media","action":"mvQuery","payload":{"sourceId":"ncm","mvId":9,"nowMs":99999999}}));
+        assert_eq!(expired["result"]["playable"], false);
+        c.command(&json!({"module":"media","action":"mvInvalidate","payload":{"sourceId":"ncm","mvId":9}}));
+        let gone = c.command(&json!({"module":"media","action":"mvQuery","payload":{"sourceId":"ncm","mvId":9,"nowMs":2000}}));
+        assert_eq!(gone["result"]["known"], false);
+    }
+
+    #[test]
     fn unified_lyrics_and_storage_and_network_routing() {
         let mut c = MusicCore::default();
         let l = c.command(&json!({"module":"lyrics","action":"parse","payload":{"id":"s1","raw":"[00:01.00]hello","positionMs":1000}}));
