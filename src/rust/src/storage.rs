@@ -193,6 +193,10 @@ impl AppStore {
                 let b = p.get("local").and_then(|v| v.as_str()).unwrap_or("");
                 json!({ "cmp": compare_app_versions(a, b) })
             }
+            "updateAssetSizeText" => {
+                let size = p.get("size").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "text": update_asset_size_text(size) })
+            }
             "updateSelectAsset" => {
                 let assets = p.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                 let platform = p.get("platform").and_then(|v| v.as_str()).unwrap_or("other");
@@ -825,6 +829,18 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+fn update_asset_size_text(size: i64) -> String {
+    if size <= 0 {
+        return String::new();
+    }
+    let mb = size as f64 / 1024.0 / 1024.0;
+    if mb >= 1.0 {
+        format!("{:.1} MB", mb)
+    } else {
+        format!("{} KB", ((size as f64 / 1024.0).round()) as i64)
+    }
+}
+
 fn asset_name_lower(a: &Value) -> String {
     a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase()
 }
@@ -1299,6 +1315,9 @@ mod tests {
         let b = only_portable.as_array().unwrap();
         assert_eq!(select_update_asset(b, "windows")["url"], "zip");
         assert!(select_update_asset(b, "linux").is_null());
+        assert_eq!(update_asset_size_text(0), "");
+        assert_eq!(update_asset_size_text(1536), "2 KB");
+        assert_eq!(update_asset_size_text(5 * 1024 * 1024), "5.0 MB");
     }
 
     #[test]

@@ -51,11 +51,12 @@ class UpdateAsset {
   final String? digest;
 
   String get sizeText {
-    if (size <= 0) return '';
-    final mb = size / 1024 / 1024;
-    return mb >= 1
-        ? '${mb.toStringAsFixed(1)} MB'
-        : '${(size / 1024).round()} KB';
+    final env = BusinessCore.instance
+        .command('storage', 'updateAssetSizeText', {'size': size});
+    if (env['ok'] != true) {
+      throw StateError('storage.updateAssetSizeText 失败：${env['error']}');
+    }
+    return (Map<String, dynamic>.from(env['result'] as Map))['text'] as String;
   }
 }
 
