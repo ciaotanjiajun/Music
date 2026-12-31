@@ -37,9 +37,14 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # 打包 Rust 核心库（music_core.dll）到输出目录，供 dart:ffi 加载。
+# 睡眠定时唯一事实源已在 music_core 中，缺失原生库时配置阶段直接失败。
+set(MUSIC_CORE_DLL "${CMAKE_SOURCE_DIR}/../rust/target/release/music_core.dll")
+if(NOT EXISTS "${MUSIC_CORE_DLL}")
+  message(FATAL_ERROR "缺少 Rust 核心库：${MUSIC_CORE_DLL}；请先在 src/rust 执行 cargo build --release（需导出 sleep_timer_command / sleep_timer_free_string）")
+endif()
 add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_SOURCE_DIR}/../rust/target/release/music_core.dll"
+    "${MUSIC_CORE_DLL}"
     "$<TARGET_FILE_DIR:${BINARY_NAME}>"
   COMMENT "Copying Rust core (music_core.dll)")
 
