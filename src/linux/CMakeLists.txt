@@ -114,7 +114,7 @@ execute_process(
 if(NOT MUSIC_CORE_NM_RC EQUAL 0)
   message(FATAL_ERROR "读取 ${MUSIC_CORE_LIB} 导出符号失败：${MUSIC_CORE_NM_ERR}")
 endif()
-foreach(_sym sleep_timer_command sleep_timer_snapshot sleep_timer_free_string)
+foreach(_sym music_core_command music_core_snapshot music_core_free_string sleep_timer_command sleep_timer_snapshot sleep_timer_free_string)
   string(FIND "${MUSIC_CORE_SYMBOLS}" "${_sym}" _sym_pos)
   if(_sym_pos EQUAL -1)
     message(FATAL_ERROR "Rust 核心库 ${MUSIC_CORE_LIB} 缺少必需符号 ${_sym}")

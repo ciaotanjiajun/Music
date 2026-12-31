@@ -2,7 +2,7 @@
 
 **跨平台音乐播放器「Music」**：支持插件扩展 | **Windows、Android 与 Linux 三端支持** | 内置本地曲库、歌单与完整播放能力。
 
-基于 **Flutter**「Dart 负责界面与系统桥接」与 **Rust**「跨平台核心：睡眠定时唯一事实源、Windows 原生系统集成」构建，两者以 C ABI + UTF-8 JSON FFI 直连；桌面音频播放经 `just_audio_media_kit` 落到 **media_kit | libmpv**，Android 使用 `just_audio` 原生后端；插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**「按封面生成主题色」。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展在线音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Windows、Android「arm64」与 Linux「amd64」**，手机与桌面共用同一套业务与插件生态。
+基于 **Flutter**「Dart 负责界面与系统桥接」与 **Rust**「跨平台核心：业务状态、播放状态机、网络与存储效果、歌词解析与睡眠定时唯一事实源、Windows 原生系统集成」构建，两者以 C ABI + UTF-8 JSON FFI 直连；桌面音频播放经 `just_audio_media_kit` 落到 **media_kit | libmpv**，Android 使用 `just_audio` 原生后端；插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**「按封面生成主题色」。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展在线音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Windows、Android「arm64」与 Linux「amd64」**，手机与桌面共用同一套业务与插件生态。
 
 > [!IMPORTANT]
 > ### 免责与分发来源声明

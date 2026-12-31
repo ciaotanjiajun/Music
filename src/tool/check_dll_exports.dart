@@ -72,6 +72,10 @@ const List<String> kExports = [
   'win_system_font_file',
   // win_a11y.rs
   'win_quiet_a11y',
+  // core.rs
+  'music_core_command',
+  'music_core_snapshot',
+  'music_core_free_string',
   // sleep_timer.rs
   'sleep_timer_command',
   'sleep_timer_snapshot',

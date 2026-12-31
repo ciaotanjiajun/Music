@@ -98,6 +98,9 @@ val verifyMusicCore by tasks.registering {
         }
         val ascii = String(musicCoreArm64.readBytes(), Charsets.ISO_8859_1)
         listOf(
+            "music_core_command",
+            "music_core_snapshot",
+            "music_core_free_string",
             "sleep_timer_command",
             "sleep_timer_snapshot",
             "sleep_timer_free_string"
