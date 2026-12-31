@@ -1,89 +1,88 @@
 import 'package:just_audio/just_audio.dart' show ProcessingState;
 
-/// 播放页歌词/进度高刷外推的纯状态机。
-///
-/// 规则：
-/// - 只有 `playing && processingState == ready` 时才允许按墙钟外推；
-/// - 暂停/缓冲/loading/seeking/completed 时冻结在最近一次真实 position；
-/// - 起播、暂停恢复、缓冲恢复或 seek 后先作废旧锚点，必须等新的真实 position
-///   回调重新锚定，避免恢复瞬间歌词领先人声；
-/// - 真实 position 长时间未回调时，单次最多外推 400ms。
+import '../services/business_core.dart';
+
+/// 播放页歌词/进度高刷外推：规则与状态转换由 Rust `playback.lyricPos*` 唯一实现。
 class LyricPlaybackPosition {
   static const Duration maxExtrapolation = Duration(milliseconds: 400);
 
-  Duration _anchor = Duration.zero;
-  Duration _lastRaw = Duration.zero;
+  int _anchorMs = 0;
+  int _lastRawMs = 0;
   bool _hasFreshAnchor = false;
 
-  Duration get lastRaw => _lastRaw;
-  Duration get anchor => _anchor;
+  static Map<String, dynamic> _call(
+      String action, Map<String, dynamic> payload) {
+    final env = BusinessCore.instance.command('playback', action, payload);
+    if (env['ok'] != true) {
+      throw StateError('playback.$action 失败：${env['error']}');
+    }
+    return Map<String, dynamic>.from(env['result'] as Map);
+  }
+
+  Duration get lastRaw => Duration(milliseconds: _lastRawMs);
+  Duration get anchor => Duration(milliseconds: _anchorMs);
   bool get hasFreshAnchor => _hasFreshAnchor;
 
-  static Duration _nonNegative(Duration value) =>
-      value.isNegative ? Duration.zero : value;
-
   static bool canExtrapolate(bool playing, ProcessingState state) =>
-      playing && state == ProcessingState.ready;
+      _call('lyricPosCanExtrapolate', {
+        'playing': playing,
+        'state': state.name,
+      })['ok'] ==
+      true;
 
   void reset() {
-    _anchor = Duration.zero;
-    _lastRaw = Duration.zero;
+    _anchorMs = 0;
+    _lastRawMs = 0;
     _hasFreshAnchor = false;
   }
 
-  /// 真实 position 回调：重新锚定，并在允许外推的状态下由调用方启动时钟。
   void onRaw(Duration position) {
-    _lastRaw = _nonNegative(position);
-    _anchor = _lastRaw;
-    _hasFreshAnchor = true;
+    final r = _call('lyricPosRaw', {'positionMs': position.inMilliseconds});
+    _anchorMs = r['anchorMs'] as int;
+    _lastRawMs = r['lastRawMs'] as int;
+    _hasFreshAnchor = r['hasFreshAnchor'] as bool;
   }
 
-  /// seek 后立即清掉旧锚点，目标位置先显示但不外推，等真实回调重新锚定。
   void onSeek(Duration target) {
-    _lastRaw = _nonNegative(target);
-    _anchor = _lastRaw;
-    _hasFreshAnchor = false;
+    final r = _call('lyricPosSeek', {'positionMs': target.inMilliseconds});
+    _anchorMs = r['anchorMs'] as int;
+    _lastRawMs = r['lastRawMs'] as int;
+    _hasFreshAnchor = r['hasFreshAnchor'] as bool;
   }
 
-  /// 播放/缓冲状态变化。返回当前是否仍可沿用有效锚点继续外推。
   bool onPlaybackStateChanged({
     required bool wasPlaying,
     required ProcessingState? previousState,
     required bool playing,
     required ProcessingState state,
   }) {
-    final nowCan = canExtrapolate(playing, state);
-    final wasCan = wasPlaying && previousState == ProcessingState.ready;
-    if (!nowCan) {
-      // 冻结在最近一次真实位置，不保留旧锚点。
-      _hasFreshAnchor = false;
-      _anchor = _lastRaw;
-      return false;
-    }
-    if (!wasCan) {
-      // 起播 / 暂停恢复 / 缓冲恢复：旧位置不能充当新锚点，等真实回调。
-      _hasFreshAnchor = false;
-      _anchor = _lastRaw;
-      return false;
-    }
-    return _hasFreshAnchor;
+    final r = _call('lyricPosOnState', {
+      'wasPlaying': wasPlaying,
+      'previousState': previousState?.name,
+      'playing': playing,
+      'state': state.name,
+      'anchorMs': _anchorMs,
+      'lastRawMs': _lastRawMs,
+      'hasFreshAnchor': _hasFreshAnchor,
+    });
+    _anchorMs = r['anchorMs'] as int;
+    _hasFreshAnchor = r['hasFreshAnchor'] as bool;
+    return r['canContinue'] as bool;
   }
 
-  /// 在允许外推且已有真实锚点时估算当前显示位置；否则返回最近一次真实位置。
   Duration estimate({
     required Duration elapsed,
     required double rate,
     Duration? duration,
   }) {
-    if (!_hasFreshAnchor) return _lastRaw;
-    var e = elapsed.isNegative ? Duration.zero : elapsed;
-    if (e > maxExtrapolation) e = maxExtrapolation;
-    final r = rate <= 0 ? 1.0 : rate;
-    var estimate = _anchor + e * r;
-    if (estimate.isNegative) estimate = Duration.zero;
-    if (duration != null && duration > Duration.zero && estimate > duration) {
-      estimate = duration;
-    }
-    return estimate;
+    final r = _call('lyricPosEstimate', {
+      'anchorMs': _anchorMs,
+      'lastRawMs': _lastRawMs,
+      'hasFreshAnchor': _hasFreshAnchor,
+      'elapsedMs': elapsed.inMilliseconds,
+      'rate': rate,
+      'durationMs': duration?.inMilliseconds,
+    });
+    return Duration(milliseconds: r['positionMs'] as int);
   }
 }

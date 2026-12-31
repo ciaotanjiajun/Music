@@ -847,6 +847,105 @@ impl PlaybackState {
                 self.auto_source_attempted = true;
                 json!({"ok": true})
             }
+            "queueAppendNotice" => {
+                let added = p.get("added").and_then(|v| v.as_i64()).unwrap_or(0);
+                let skipped = p.get("skipped").and_then(|v| v.as_i64()).unwrap_or(0);
+                let started = p.get("started").and_then(|v| v.as_bool()).unwrap_or(false);
+                let text = if added <= 0 {
+                    "已在播放队列中".to_string()
+                } else {
+                    let count = if added == 1 { String::new() } else { format!(" | {} 首", added) };
+                    let skip = if skipped > 0 { format!("，{} 首已在队列中", skipped) } else { String::new() };
+                    if started { format!("已加入播放队列并开始播放{}{}", count, skip) }
+                    else { format!("已添加到播放队列{}{}", count, skip) }
+                };
+                json!({ "text": text })
+            }
+            "shuffleRecord" => {
+                let max_depth = p.get("maxDepth").and_then(|v| v.as_i64()).unwrap_or(64).max(2) as usize;
+                let mut entries: Vec<i64> = p.get("entries").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+                let mut cursor = p.get("cursor").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let index = p.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if index >= 0 {
+                    let at = if cursor >= 0 && (cursor as usize) < entries.len() { Some(entries[cursor as usize]) } else { None };
+                    if at != Some(index) {
+                        if cursor >= 0 && cursor < entries.len() as i64 - 1 {
+                            entries.truncate((cursor + 1) as usize);
+                        }
+                        entries.push(index);
+                        while entries.len() > max_depth { entries.remove(0); }
+                        cursor = entries.len() as i64 - 1;
+                    }
+                }
+                json!({ "entries": entries, "cursor": cursor })
+            }
+            "shuffleBack" => {
+                let entries: Vec<i64> = p.get("entries").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+                let cursor = p.get("cursor").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if cursor > 0 && cursor <= entries.len() as i64 {
+                    let c = cursor - 1;
+                    json!({ "entries": entries, "cursor": c, "value": entries.get(c as usize) })
+                } else {
+                    json!({ "entries": entries, "cursor": cursor, "value": Value::Null })
+                }
+            }
+            "shuffleForward" => {
+                let entries: Vec<i64> = p.get("entries").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+                let cursor = p.get("cursor").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if cursor >= 0 && cursor < entries.len() as i64 - 1 {
+                    let c = cursor + 1;
+                    json!({ "entries": entries, "cursor": c, "value": entries.get(c as usize) })
+                } else {
+                    json!({ "entries": entries, "cursor": cursor, "value": Value::Null })
+                }
+            }
+            "shuffleReset" => {
+                let seed = p.get("seed").and_then(|v| v.as_i64());
+                match seed {
+                    Some(s) if s >= 0 => json!({ "entries": [s], "cursor": 0 }),
+                    _ => json!({ "entries": [], "cursor": -1 }),
+                }
+            }
+            "lyricPosRaw" | "lyricPosSeek" => {
+                let pos = p.get("positionMs").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                let fresh = action == "lyricPosRaw";
+                json!({ "anchorMs": pos, "lastRawMs": pos, "hasFreshAnchor": fresh })
+            }
+            "lyricPosCanExtrapolate" => {
+                let playing = p.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
+                let ready = p.get("state").and_then(|v| v.as_str()) == Some("ready");
+                json!({ "ok": playing && ready })
+            }
+            "lyricPosOnState" => {
+                let was_can = p.get("wasPlaying").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && p.get("previousState").and_then(|v| v.as_str()) == Some("ready");
+                let now_can = p.get("playing").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && p.get("state").and_then(|v| v.as_str()) == Some("ready");
+                let last_raw = p.get("lastRawMs").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                let has = p.get("hasFreshAnchor").and_then(|v| v.as_bool()).unwrap_or(false);
+                if !now_can || !was_can {
+                    json!({ "anchorMs": last_raw, "hasFreshAnchor": false, "canContinue": false })
+                } else {
+                    json!({ "anchorMs": p.get("anchorMs").and_then(|v| v.as_i64()).unwrap_or(last_raw), "hasFreshAnchor": has, "canContinue": has })
+                }
+            }
+            "lyricPosEstimate" => {
+                let last_raw = p.get("lastRawMs").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                let has = p.get("hasFreshAnchor").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut ms = last_raw;
+                if has {
+                    let anchor = p.get("anchorMs").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                    let mut elapsed = p.get("elapsedMs").and_then(|v| v.as_i64()).unwrap_or(0).max(0).min(400);
+                    let rate_raw = p.get("rate").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                    let rate = if !rate_raw.is_finite() || rate_raw <= 0.0 { 1.0 } else { rate_raw };
+                    elapsed = (elapsed as f64 * rate).round() as i64;
+                    ms = (anchor + elapsed).max(0);
+                    if let Some(dur) = p.get("durationMs").and_then(|v| v.as_i64()) {
+                        if dur > 0 && ms > dur { ms = dur; }
+                    }
+                }
+                json!({ "positionMs": ms })
+            }
             _ => json!({"ok": false, "error": format!("unknown playback action: {}", action)}),
         }
     }
@@ -1146,6 +1245,32 @@ mod tests {
         assert_eq!(cleared["text"], "已清空播放队列 | 0 首");
         let (restored_n, _) = cmd(&mut s, "queueRestoredNotice", json!({"count": 2}));
         assert_eq!(restored_n["text"], "已恢复播放队列 | 2 首");
+    }
+
+    #[test]
+    fn shuffle_history_and_lyric_position_and_queue_notice() {
+        let mut s = PlaybackState::default();
+        let mut fx = Vec::new();
+        let r = s.apply_command("shuffleRecord", &json!({"entries": [], "cursor": -1, "maxDepth": 64, "index": 2}), &mut fx);
+        assert_eq!(r["entries"], json!([2]));
+        let r = s.apply_command("shuffleRecord", &json!({"entries": [2], "cursor": 0, "maxDepth": 2, "index": 5}), &mut fx);
+        assert_eq!(r["entries"], json!([2, 5]));
+        let r = s.apply_command("shuffleRecord", &json!({"entries": [2, 5], "cursor": 1, "maxDepth": 2, "index": 7}), &mut fx);
+        assert_eq!(r["entries"], json!([5, 7]));
+        let r = s.apply_command("shuffleBack", &json!({"entries": [2, 5], "cursor": 1}), &mut fx);
+        assert_eq!(r["value"], 2);
+        let r = s.apply_command("shuffleForward", &json!({"entries": [2, 5], "cursor": 0}), &mut fx);
+        assert_eq!(r["value"], 5);
+        assert!(s.apply_command("shuffleForward", &json!({"entries": [2, 5], "cursor": 1}), &mut fx)["value"].is_null());
+        let r = s.apply_command("lyricPosRaw", &json!({"positionMs": 1000}), &mut fx);
+        assert_eq!(r["anchorMs"], 1000);
+        let r = s.apply_command("lyricPosEstimate", &json!({"anchorMs": 1000, "lastRawMs": 1000, "hasFreshAnchor": true, "elapsedMs": 900, "rate": 1.0, "durationMs": 5000}), &mut fx);
+        assert_eq!(r["positionMs"], 1400);
+        let r = s.apply_command("lyricPosOnState", &json!({"wasPlaying": true, "previousState": "ready", "playing": true, "state": "buffering", "anchorMs": 1000, "lastRawMs": 1000, "hasFreshAnchor": true}), &mut fx);
+        assert_eq!(r["hasFreshAnchor"], false);
+        assert_eq!(r["canContinue"], false);
+        assert_eq!(s.apply_command("queueAppendNotice", &json!({"added": 0}), &mut fx)["text"], "已在播放队列中");
+        assert_eq!(s.apply_command("queueAppendNotice", &json!({"added": 2, "skipped": 1, "started": true}), &mut fx)["text"], "已加入播放队列并开始播放 | 2 首，1 首已在队列中");
     }
 
     #[test]

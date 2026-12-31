@@ -5,6 +5,8 @@
 /// 队列为空时，结果下标给 0（调用方据此从第一首开始播放）。
 library;
 
+import '../services/business_core.dart';
+
 /// 一次「添加到队列末尾」的结果：新队列 + 当前下标 + 新增 / 跳过数量。
 class QueueAppendView<T> {
   const QueueAppendView(
@@ -84,9 +86,13 @@ String queueAppendNotice({
   int skipped = 0,
   bool started = false,
 }) {
-  if (added <= 0) return '已在播放队列中';
-  final count = added == 1 ? '' : ' | $added 首';
-  final skip = skipped > 0 ? '，$skipped 首已在队列中' : '';
-  if (started) return '已加入播放队列并开始播放$count$skip';
-  return '已添加到播放队列$count$skip';
+  final env = BusinessCore.instance.command('playback', 'queueAppendNotice', {
+    'added': added,
+    'skipped': skipped,
+    'started': started,
+  });
+  if (env['ok'] != true) {
+    throw StateError('playback.queueAppendNotice 失败：${env['error']}');
+  }
+  return (env['result'] as Map)['text'] as String;
 }
