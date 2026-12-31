@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
+import '../services/business_core.dart';
 import '../services/network_router.dart';
 
 class DownloadMetadataOutcome {
@@ -66,13 +67,12 @@ class DownloadMetadataWriter {
       try {
         final metaFile = File('$stem.music.json');
         if (await _nonEmpty(metaFile)) return;
-        final payload = jsonEncode({
+        final payload = _callMeta('metaPayload', {
           'title': song.name,
           'artists': song.artists,
           'album': song.album,
-          'albumArtist': song.artists.isEmpty ? '' : song.artists.first,
-          if (song.sourceId.trim().isNotEmpty) 'sourceId': song.sourceId.trim(),
-        });
+          'sourceId': song.sourceId.trim(),
+        })['json'] as String;
         metaSaved = await _writeStringAtomic(metaFile.path, payload);
       } catch (_) {}
     }
@@ -122,15 +122,20 @@ class DownloadMetadataWriter {
     );
   }
 
-  static bool _isHttp(String url) =>
-      url.startsWith('http://') || url.startsWith('https://');
-
-  static String? _stemOf(String path) {
-    final name = path.split(RegExp(r'[\\/]')).last;
-    final dot = name.lastIndexOf('.');
-    if (dot <= 0) return null;
-    return path.substring(0, path.length - (name.length - dot));
+  static Map<String, dynamic> _callMeta(
+      String action, Map<String, dynamic> payload) {
+    final env = BusinessCore.instance.command('storage', action, payload);
+    if (env['ok'] != true) {
+      throw StateError('storage.$action 失败：${env['error']}');
+    }
+    return Map<String, dynamic>.from(env['result'] as Map);
   }
+
+  static bool _isHttp(String url) =>
+      _callMeta('metaIsHttp', {'url': url})['ok'] == true;
+
+  static String? _stemOf(String path) =>
+      _callMeta('metaStem', {'path': path})['stem'] as String?;
 
   static String? _existingCover(String stem) {
     for (final ext in const ['.jpg', '.jpeg', '.png', '.webp']) {
@@ -210,32 +215,8 @@ class DownloadMetadataWriter {
   }
 
   static String? _sniffImageExt(Uint8List b) {
-    if (b.length >= 8 &&
-        b[0] == 0x89 &&
-        b[1] == 0x50 &&
-        b[2] == 0x4E &&
-        b[3] == 0x47 &&
-        b[4] == 0x0D &&
-        b[5] == 0x0A &&
-        b[6] == 0x1A &&
-        b[7] == 0x0A) {
-      return '.png';
-    }
-    if (b.length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
-      return '.jpg';
-    }
-    if (b.length >= 12 &&
-        b[0] == 0x52 &&
-        b[1] == 0x49 &&
-        b[2] == 0x46 &&
-        b[3] == 0x46 &&
-        b[8] == 0x57 &&
-        b[9] == 0x45 &&
-        b[10] == 0x42 &&
-        b[11] == 0x50) {
-      return '.webp';
-    }
-    return null;
+    final head = b.length > 12 ? b.sublist(0, 12) : b;
+    return _callMeta('metaSniffImage', {'bytes': head})['ext'] as String?;
   }
 }
 

@@ -259,6 +259,13 @@ pub fn snapshot(doc: &LyricDoc, position_ms: i64) -> Value {
     })
 }
 
+pub fn normalize_font(raw: f64) -> f64 {
+    if !raw.is_finite() {
+        return 17.0;
+    }
+    raw.clamp(14.0, 30.0).round()
+}
+
 pub fn normalize_offset(raw: Option<i64>) -> i64 {
     raw.unwrap_or(0).clamp(-10000, 10000)
 }
@@ -311,6 +318,25 @@ pub fn handle(action: &str, payload: &Value) -> Value {
             let mut doc = parse(raw);
             doc.offset_ms = payload.get("offsetMs").and_then(|v| v.as_i64()).unwrap_or(0);
             snapshot(&doc, 0)
+        }
+        "fontMetrics" => {
+            let base = payload.get("base").and_then(|v| v.as_f64()).unwrap_or(17.0);
+            let n = normalize_font(base);
+            let active = n * 20.0 / 17.0;
+            json!({
+                "base": n,
+                "active": active,
+                "translationActive": n * 13.0 / 17.0,
+                "translationIdle": n * 11.5 / 17.0,
+                "lineExtent": (active * 2.375).round().max(76.0),
+                "pageBase": n * 0.88,
+                "pageActive": active * 0.88,
+                "pageTranslationActive": n * 13.0 / 17.0 * 0.88,
+                "pageTranslationIdle": n * 11.5 / 17.0 * 0.88,
+                "pageLineExtent": (active * 0.88 * 2.375).round().max(68.0),
+                "label": format!("{} px", n.round() as i64),
+                "isDefault": n == 17.0
+            })
         }
         "normalizeOffset" => {
             let raw = payload.get("offsetMs").and_then(|v| v.as_i64());
@@ -373,6 +399,24 @@ mod tests {
         let snap = snapshot(&doc, 3300);
         assert_eq!(snap["activeLine"], 1);
         assert_eq!(snap["activeWord"], 1);
+    }
+
+    #[test]
+    fn lyric_font_metrics_and_clamp() {
+        assert_eq!(normalize_font(f64::NAN), 17.0);
+        assert_eq!(normalize_font(99.0), 30.0);
+        assert_eq!(normalize_font(16.6), 17.0);
+        let r = handle("fontMetrics", &json!({"base": 17.0}));
+        assert_eq!(r["base"], 17.0);
+        assert_eq!(r["active"], 20.0);
+        assert_eq!(r["lineExtent"], 76.0);
+        assert_eq!(r["pageBase"], 14.96);
+        assert_eq!(r["pageLineExtent"], 68.0);
+        assert_eq!(r["label"], "17 px");
+        assert_eq!(r["isDefault"], true);
+        let r = handle("fontMetrics", &json!({"base": 30.0}));
+        assert_eq!(r["lineExtent"], 84.0);
+        assert_eq!(r["isDefault"], false);
     }
 
     #[test]

@@ -172,6 +172,34 @@ impl AppStore {
 
     pub fn handle(&mut self, action: &str, p: &Value) -> Value {
         match action {
+            "metaStem" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+                let stem = match name.rfind('.') {
+                    Some(dot) if dot > 0 => Some(&path[..path.len() - (name.len() - dot)]),
+                    _ => None,
+                };
+                json!({ "stem": stem })
+            }
+            "metaIsHttp" => {
+                let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "ok": url.starts_with("http://") || url.starts_with("https://") })
+            }
+            "metaSniffImage" => {
+                let b: Vec<u8> = p.get("bytes").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect()).unwrap_or_default();
+                json!({ "ext": sniff_image_ext(&b) })
+            }
+            "metaPayload" => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("title".into(), p.get("title").cloned().unwrap_or(json!("")));
+                obj.insert("artists".into(), p.get("artists").cloned().unwrap_or(json!([])));
+                obj.insert("album".into(), p.get("album").cloned().unwrap_or(json!("")));
+                let artists = p.get("artists").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                obj.insert("albumArtist".into(), artists.first().cloned().unwrap_or(json!("")));
+                let sid = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if !sid.is_empty() { obj.insert("sourceId".into(), json!(sid)); }
+                json!({ "json": Value::Object(obj).to_string() })
+            }
             "downloadAudioExtension" => {
                 let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
                 json!({ "extension": audio_extension_from_url(url) })
@@ -864,6 +892,22 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+fn sniff_image_ext(b: &[u8]) -> Value {
+    if b.len() >= 8 && b[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
+        return json!(".png");
+    }
+    if b.len() >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF {
+        return json!(".jpg");
+    }
+    if b.len() >= 12
+        && &b[..4] == b"RIFF"
+        && &b[8..12] == b"WEBP"
+    {
+        return json!(".webp");
+    }
+    Value::Null
+}
+
 const SUPPORTED_AUDIO_EXTENSIONS: [&str; 7] =
     [".mp3", ".flac", ".m4a", ".aac", ".ogg", ".wav", ".opus"];
 
@@ -1404,6 +1448,25 @@ mod tests {
         assert_eq!(r["hasUpdate"], true);
         assert_eq!(compare_update("2026.12.31.8", &m)["hasUpdate"], false);
         assert_eq!(compare_versions("2026.12.31.9", "2026.12.31.10"), 1);
+    }
+
+    #[test]
+    fn download_metadata_stem_http_sniff_and_payload() {
+        let mut s = AppStore::default();
+        let r = s.handle("metaStem", &json!({"path":"C:\\Music\\a.b.flac"}));
+        assert_eq!(r["stem"], "C:\\Music\\a.b");
+        assert!(s.handle("metaStem", &json!({"path":"C:\\Music\\noext"}))["stem"].is_null());
+        assert_eq!(s.handle("metaIsHttp", &json!({"url":"https://x"}))["ok"], true);
+        assert_eq!(s.handle("metaIsHttp", &json!({"url":"file://x"}))["ok"], false);
+        assert_eq!(sniff_image_ext(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), ".png");
+        assert_eq!(sniff_image_ext(&[0xFF, 0xD8, 0xFF, 0]), ".jpg");
+        assert_eq!(sniff_image_ext(b"RIFF0000WEBP"), ".webp");
+        assert!(sniff_image_ext(b"hello").is_null());
+        let p = s.handle("metaPayload", &json!({"title":"歌","artists":["甲","乙"],"album":"专","sourceId":" ncm "}));
+        let parsed: Value = serde_json::from_str(p["json"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed["title"], "歌");
+        assert_eq!(parsed["albumArtist"], "甲");
+        assert_eq!(parsed["sourceId"], "ncm");
     }
 
     #[test]
