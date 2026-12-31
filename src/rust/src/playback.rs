@@ -778,7 +778,8 @@ mod tests {
         assert_eq!(normalize_speed(Some(f64::NAN)), 1.0);
         assert_eq!(normalize_speed(Some(-1.0)), 1.0);
         assert_eq!(normalize_speed(Some(9.0)), 2.0);
-        assert_eq!(normalize_speed(Some(0.333)), 0.33);
+        assert_eq!(normalize_speed(Some(1.234)), 1.23);
+        assert_eq!(normalize_speed(Some(0.333)), 0.5);
         assert_eq!(speed_label(Some(0.5)), "0.5x");
         assert_eq!(speed_label(Some(1.0)), "1.0x");
         assert_eq!(speed_label(Some(1.25)), "1.25x");
