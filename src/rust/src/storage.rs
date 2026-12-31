@@ -193,6 +193,16 @@ impl AppStore {
                 let b = p.get("local").and_then(|v| v.as_str()).unwrap_or("");
                 json!({ "cmp": compare_app_versions(a, b) })
             }
+            "updateSelectAsset" => {
+                let assets = p.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let platform = p.get("platform").and_then(|v| v.as_str()).unwrap_or("other");
+                json!({ "asset": select_update_asset(&assets, platform) })
+            }
+            "updateAssetKind" => {
+                let assets = p.get("assets").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let kind = p.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "asset": select_update_asset_kind(&assets, kind) })
+            }
             "releasePickLatest" => {
                 let list = p.get("list").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                 let include_debug = p.get("includeDebug").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -815,6 +825,63 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+fn asset_name_lower(a: &Value) -> String {
+    a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase()
+}
+
+fn pick_asset_prefix(assets: &[Value], prefix: &str) -> Value {
+    let p = prefix.to_lowercase();
+    assets
+        .iter()
+        .find(|a| asset_name_lower(a).starts_with(&p))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn pick_asset_kind(assets: &[Value], kind: &str) -> Value {
+    match kind {
+        "setup" => pick_asset_prefix(assets, "music-setup"),
+        "portable" => {
+            let a = pick_asset_prefix(assets, "music-portable");
+            if a.is_null() { pick_asset_prefix(assets, "music-win64") } else { a }
+        }
+        "androidApk" => assets
+            .iter()
+            .find(|a| {
+                let n = asset_name_lower(a);
+                n.starts_with("music-android") && n.ends_with(".apk")
+            })
+            .cloned()
+            .unwrap_or(Value::Null),
+        "linuxDeb" => assets
+            .iter()
+            .find(|a| {
+                let n = asset_name_lower(a);
+                n.starts_with("music-linux") && n.ends_with("-amd64.deb")
+            })
+            .cloned()
+            .unwrap_or(Value::Null),
+        "sums" => pick_asset_prefix(assets, "sha256sums"),
+        _ => Value::Null,
+    }
+}
+
+fn select_update_asset(assets: &[Value], platform: &str) -> Value {
+    match platform {
+        "android" => pick_asset_kind(assets, "androidApk"),
+        "linux" => pick_asset_kind(assets, "linuxDeb"),
+        "windows" => {
+            let setup = pick_asset_kind(assets, "setup");
+            if setup.is_null() { pick_asset_kind(assets, "portable") } else { setup }
+        }
+        _ => Value::Null,
+    }
+}
+
+fn select_update_asset_kind(assets: &[Value], kind: &str) -> Value {
+    pick_asset_kind(assets, kind)
+}
+
 fn normalize_app_tag(raw: &str) -> String {
     let t = raw.trim();
     t.strip_prefix('v').or_else(|| t.strip_prefix('V')).unwrap_or(t).to_string()
@@ -1209,6 +1276,29 @@ mod tests {
         assert_eq!(r["hasUpdate"], true);
         assert_eq!(compare_update("2026.12.31.8", &m)["hasUpdate"], false);
         assert_eq!(compare_versions("2026.12.31.9", "2026.12.31.10"), 1);
+    }
+
+    #[test]
+    fn update_asset_selection_platforms_and_legacy_names() {
+        let assets = json!([
+            {"name":"Music-Setup-1.exe","url":"exe"},
+            {"name":"Music-win64-old.zip","url":"legacy"},
+            {"name":"Music-Android-1-arm64.apk","url":"apk"},
+            {"name":"Music-Linux-1-amd64.deb","url":"deb"},
+            {"name":"Music-Linux-Portable-1-amd64.tar.gz","url":"tar"},
+            {"name":"SHA256SUMS.txt","url":"sums"}
+        ]);
+        let a = assets.as_array().unwrap();
+        assert_eq!(select_update_asset(a, "windows")["url"], "exe");
+        assert_eq!(select_update_asset(a, "android")["url"], "apk");
+        assert_eq!(select_update_asset(a, "linux")["url"], "deb");
+        assert!(select_update_asset(a, "other").is_null());
+        assert_eq!(pick_asset_kind(a, "portable")["url"], "legacy");
+        assert_eq!(pick_asset_kind(a, "sums")["url"], "sums");
+        let only_portable = json!([{"name":"music-portable-x.zip","url":"zip"}]);
+        let b = only_portable.as_array().unwrap();
+        assert_eq!(select_update_asset(b, "windows")["url"], "zip");
+        assert!(select_update_asset(b, "linux").is_null());
     }
 
     #[test]

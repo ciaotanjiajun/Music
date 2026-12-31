@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../app_version.dart';
 import '../library/app_release.dart' as app_release;
+import 'business_core.dart';
 import 'network_router.dart';
 import 'profile_store.dart';
 
@@ -78,48 +79,52 @@ class UpdateInfo {
   final DateTime? publishedAt;
   final List<UpdateAsset> assets;
 
+  List<Map<String, dynamic>> get _assetMaps => assets
+      .map((a) => <String, dynamic>{
+            'name': a.name,
+            'url': a.url,
+            'size': a.size,
+            'digest': a.digest,
+          })
+      .toList();
+
+  UpdateAsset? _select(String action, Map<String, dynamic> payload) {
+    final env = BusinessCore.instance.command('storage', action, {
+      ...payload,
+      'assets': _assetMaps,
+    });
+    if (env['ok'] != true) {
+      throw StateError('storage.$action 失败：${env['error']}');
+    }
+    final raw = (Map<String, dynamic>.from(env['result'] as Map))['asset'];
+    if (raw is! Map) return null;
+    final m = Map<String, dynamic>.from(raw);
+    return UpdateAsset(
+      name: m['name'] as String? ?? '',
+      url: m['url'] as String? ?? '',
+      size: (m['size'] as num?)?.toInt() ?? 0,
+      digest: m['digest'] as String?,
+    );
+  }
+
   /// 静默安装包（Inno Setup，支持 /SILENT /CLOSEAPPLICATIONS）。
-  UpdateAsset? get setup => _pick('music-setup');
+  UpdateAsset? get setup => _select('updateAssetKind', {'kind': 'setup'});
 
   /// 便携包，安装包缺失时的退路；兼容旧版 music-win64 命名。
-  UpdateAsset? get portable => _pick('music-portable') ?? _pick('music-win64');
+  UpdateAsset? get portable => _select('updateAssetKind', {'kind': 'portable'});
 
   /// Android 安装包（arm64 APK）。
-  UpdateAsset? get androidApk {
-    for (final a in assets) {
-      final n = a.name.toLowerCase();
-      if (n.startsWith('music-android') && n.endsWith('.apk')) return a;
-    }
-    return null;
-  }
+  UpdateAsset? get androidApk => _select('updateAssetKind', {'kind': 'androidApk'});
 
-  /// Linux 安装包（amd64 deb）。匹配新命名 `Music-Linux-<版本>-amd64.deb`，
-  /// 并兼容旧的小写 `music-linux-<版本>-amd64.deb`；不会把 Linux 便携
-  /// tar.gz 误选为应用内更新包。
-  UpdateAsset? get linuxDeb {
-    for (final a in assets) {
-      final n = a.name.toLowerCase();
-      if (n.startsWith('music-linux') && n.endsWith('-amd64.deb')) return a;
-    }
-    return null;
-  }
+  /// Linux 安装包（amd64 deb）。
+  UpdateAsset? get linuxDeb => _select('updateAssetKind', {'kind': 'linuxDeb'});
 
   /// 校验用的 SHA256SUMS.txt。
-  UpdateAsset? get sums => _pick('sha256sums');
+  UpdateAsset? get sums => _select('updateAssetKind', {'kind': 'sums'});
 
   /// 按平台明确选择更新资产，Linux 永远不会选到 Windows exe/zip。
-  UpdateAsset? assetFor(UpdatePlatform platform) {
-    switch (platform) {
-      case UpdatePlatform.android:
-        return androidApk;
-      case UpdatePlatform.linux:
-        return linuxDeb;
-      case UpdatePlatform.windows:
-        return setup ?? portable;
-      case UpdatePlatform.other:
-        return null;
-    }
-  }
+  UpdateAsset? assetFor(UpdatePlatform platform) =>
+      _select('updateSelectAsset', {'platform': platform.name});
 
   /// 当前运行平台对应的更新资产。
   UpdateAsset? get currentAsset => assetFor(UpdateInfo.currentPlatform);
@@ -131,13 +136,6 @@ class UpdateInfo {
     return UpdatePlatform.other;
   }
 
-  UpdateAsset? _pick(String prefix) {
-    final p = prefix.toLowerCase();
-    for (final a in assets) {
-      if (a.name.toLowerCase().startsWith(p)) return a;
-    }
-    return null;
-  }
 }
 
 /// 基于 GitHub Releases 的更新检查（无自建服务端）。
