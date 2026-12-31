@@ -167,7 +167,7 @@
 
 ```powershell
 # 1. Rust 核心库（输出 src\rust\target\release\music_core.dll）
-#    构建脚本同时执行 DLL 导出符号自检（含 sleep_timer_command / sleep_timer_free_string）
+#    构建脚本同时执行 DLL 导出符号自检（含 sleep_timer_command / sleep_timer_snapshot / sleep_timer_free_string）
 powershell.exe -File _setup\build_rust.ps1 -Deploy
 
 # 2. 应用（CMake 会强制检查并复制 music_core.dll 到 exe 同目录）
@@ -190,13 +190,13 @@ cd src/rust
 CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="<NDK>/toolchains/llvm/prebuilt/<host>/bin/aarch64-linux-android24-clang" \
   cargo build --release --target aarch64-linux-android
 nm -D --defined-only target/aarch64-linux-android/release/libmusic_core.so \
-  | grep -E ' sleep_timer_(command|free_string)$'
+  | grep -E ' sleep_timer_(command|snapshot|free_string)$'
 mkdir -p ../android/app/src/main/jniLibs/arm64-v8a
 cp target/aarch64-linux-android/release/libmusic_core.so \
   ../android/app/src/main/jniLibs/arm64-v8a/
 ```
 
-Gradle 的 `verifyMusicCore` 任务在 `preBuild` 前检查 `jniLibs/arm64-v8a/libmusic_core.so` 及 `sleep_timer_command`、`sleep_timer_free_string` 符号，缺失时构建失败，不静默回退 Dart 旧逻辑。
+Gradle 的 `verifyMusicCore` 任务在 `preBuild` 前检查 `jniLibs/arm64-v8a/libmusic_core.so` 及 `sleep_timer_command`、`sleep_timer_snapshot`、`sleep_timer_free_string` 符号，缺失时构建失败，不静默回退 Dart 旧逻辑。
 
 ```powershell
 # release APK（arm64-v8a）；需 JAVA_HOME（JDK 17）与 src\android\key.properties 就位
@@ -223,7 +223,7 @@ flutter build linux --release  # CMake 检查 libmusic_core.so 与导出符号�
 # 产物：build/linux/x64/release/bundle/
 ```
 
-`src/linux/CMakeLists.txt` 强制检查 `src/rust/target/release/libmusic_core.so` 存在且导出 `sleep_timer_command`、`sleep_timer_free_string`，随后安装到 bundle 的 `lib/`；`_setup/package_deb.sh` 在打包 `.deb` 与便携 `.tar.gz` 前再次验证 `bundle/lib/libmusic_core.so` 与符号，缺失时直接失败。三端发布包都必须携带带睡眠定时 FFI 符号的 `music_core` 原生库。
+`src/linux/CMakeLists.txt` 强制检查 `src/rust/target/release/libmusic_core.so` 存在且导出 `sleep_timer_command`、`sleep_timer_snapshot`、`sleep_timer_free_string`，随后安装到 bundle 的 `lib/`；`_setup/package_deb.sh` 在打包 `.deb` 与便携 `.tar.gz` 前再次验证 `bundle/lib/libmusic_core.so` 与符号，缺失时直接失败。三端发布包都必须携带带睡眠定时 FFI 符号的 `music_core` 原生库。
 
 Linux 打包输出统一命名为 `Music-Linux-<version>-amd64.deb` 与 `Music-Linux-Portable-<version>-amd64.tar.gz`；便携包把 `build/linux/x64/release/bundle/` 完整打包并保留可执行权限，解压后为单一顶层目录，进入后直接运行 `./music`。Windows 端安装包输出 `Music-Setup-<version>-x64.exe`，便携包输出 `Music-Portable-<version>-x64.zip`；Android 只输出 `Music-Android-<version>-arm64.apk`。发布时五个包与 `SHA256SUMS.txt` 必须齐全，发布脚本在创建 Release 前校验清单与哈希，缺任意一个直接失败。
 
@@ -243,7 +243,9 @@ dart run tool/verify_update_order.dart
 dart run tool/verify_plugin_release.dart
 ```
 
-Windows 端可额外执行 `dart run tool\check_dll_exports.dart <music_core.dll 路径>` 检查完整导出符号面；Linux 端可用 `nm -D --defined-only target/release/libmusic_core.so | grep -E ' sleep_timer_(command|free_string)$'` 检查睡眠定时 FFI 符号。应用启动时 `RustCore.ensureSleepTimerAvailable()` 自检失败会写启动日志并终止，不会退回 Dart 状态机。
+Windows 端可额外执行 `dart run tool\check_dll_exports.dart <music_core.dll 路径>` 检查完整导出符号面；Linux 端可用 `nm -D --defined-only target/release/libmusic_core.so | grep -E ' sleep_timer_(command|snapshot|free_string)$'` 检查睡眠定时 FFI 符号。应用启动时 `RustCore.ensureSleepTimerAvailable()` 自检失败会写启动日志并终止，不会退回 Dart 状态机。
+
+睡眠定时全部业务逻辑与时间基准位于 `src/rust/src/sleep_timer.rs`：Rust 内部 `sleep-timer-tick` 定时线程每 16ms 驱动倒计时到点、5 秒淡出、待暂停与智能关闭每秒步进；`sleep_timer_command(json)` 接收 UI 命令，`sleep_timer_snapshot()` 返回轮询快照（含面板状态、顶部胶囊文案、淡出增益与待执行效果列表）。Flutter `SleepTimerController` 只是薄桥接层，轮询快照并把 Rust 效果原样交给音频引擎；不再用 Dart 递减倒计时或自行判断暂停时机。Windows 系统空闲时长由 Rust 直接读取 `user32!GetLastInputInfo`；Android / Linux 应用内交互时间仅由 Flutter 以输入事件上报 Rust 的 `user_activity` 命令。
 
 ### 源码结构
 

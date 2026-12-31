@@ -61,6 +61,7 @@ jobs:
           cargo build --locked --release
           SYMBOLS="$(nm -D --defined-only target/release/libmusic_core.so)"
           printf '%s\n' "$SYMBOLS" | grep -q '[[:space:]]sleep_timer_command$'
+          printf '%s\n' "$SYMBOLS" | grep -q '[[:space:]]sleep_timer_snapshot$'
           printf '%s\n' "$SYMBOLS" | grep -q '[[:space:]]sleep_timer_free_string$'
 
       - name: Flutter analyze

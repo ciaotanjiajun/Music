@@ -68,8 +68,11 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
     final countdownOn = timer.countdownActive;
     final pendingFinish = timer.pendingFinishCurrentTrack;
     final sleepSoundMode = timer.usesSleepSound;
-    // 智能关闭开启后接管整个面板：隐藏手动时长卡片与底部勾选项。
-    final smartActive = timer.autoSleepEnabled;
+    // 面板显示状态全部由 Rust 快照字段给出：智能关闭接管整张面板时隐藏
+    // 手动时长卡片与底部勾选项，关闭后恢复。
+    final smartActive = timer.showSmartGuide;
+    final showTimeCard = timer.showTimeCard;
+    final showFinishOption = timer.showFinishOption;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -133,7 +136,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                         children: [
                           Visibility(
                             key: const ValueKey('sleep-time-card'),
-                            visible: !smartActive,
+                            visible: showTimeCard,
                             maintainSize: true,
                             maintainAnimation: true,
                             maintainState: true,
@@ -232,11 +235,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    countdownOn
-                                        ? '剩余 ${_fmt(timer.remaining)} 后自动暂停播放'
-                                        : pendingFinish
-                                            ? '播完整首歌后暂停'
-                                            : '选择时长立即开始计时，到点自动暂停',
+                                    timer.panelHintText,
                                     textAlign: TextAlign.center,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -385,7 +384,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
 
                   // —— 底部：播完整首歌再停止（官方 ChoiceChip）——
                   // 只是手动倒计时的附加勾选项；智能关闭接管面板时隐藏。
-                  if (!timer.autoSleepEnabled)
+                  if (showFinishOption)
                     Center(
                       child: ChoiceChip(
                         key: const ValueKey('sleep-after-current'),
@@ -593,11 +592,6 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
         .startCountdown(Duration(minutes: result));
   }
 
-  String _fmt(Duration d) {
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
-  }
 }
 
 /// 播放页与歌词页共用的顶部定时状态胶囊。

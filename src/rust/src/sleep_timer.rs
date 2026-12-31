@@ -6,20 +6,30 @@
 //! 状态机，Dart 侧不再保留重复状态分支。
 //!
 //! 对外入口：
-//! - `sleep_timer_command(command_json, now_ms)` 返回快照 JSON 字符串（调用方负责释放）
+//! - `sleep_timer_command(command_json)` 发送命令并返回快照 JSON 字符串（调用方负责释放）
+//! - `sleep_timer_snapshot()` 读取最新快照并取走待执行效果（调用方负责释放）
 //! - `sleep_timer_free_string(ptr)` 释放上面的返回值
+//!
+//! 内部独占一个 `sleep-timer-tick` 定时线程驱动所有时间推进（倒计时到点、
+//! 5 秒淡出、智能关闭每秒采样与空闲判定）；Flutter 只轮询快照并转发命令，
+//! 不再由 Dart 递减时间或传入毫秒时间。
+//! Windows 的系统空闲时长由本模块直接读取 `user32!GetLastInputInfo`；
+//! Android / Linux 的应用内交互由 Flutter 上报 `user_activity` 输入事件。
 //!
 //! 命令 JSON 字段使用 camelCase，快照字段同样使用 camelCase；时间单位均为毫秒。
 
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const FADE_MS: i64 = 5_000;
 const SMART_INITIAL_MS: i64 = 30 * 60 * 1000;
 const SMART_MAX_MS: i64 = 60 * 60 * 1000;
 const DEFAULT_IDLE_MS: i64 = 20 * 60 * 1000;
+const THREAD_TICK_MS: u64 = 16;
+const SMART_STEP_MS: i64 = 1_000;
 
 // ---------------------------------------------------------------- 极简 JSON
 
@@ -414,6 +424,12 @@ struct SleepTimer {
     fade: Option<FadeState>,
     last_action: Option<String>,
     pending_sound_level: Option<f64>,
+    /// 智能关闭每秒逻辑步进基准（内部定时线程 / 测试 tick 共用）。
+    last_smart_step_ms: Option<i64>,
+    /// Android / Linux 由 Flutter 上报的最近一次应用内输入时刻。
+    last_user_activity_ms: Option<i64>,
+    /// 已产生但尚未随快照交付给 Flutter 的效果队列。
+    pending_effects: Vec<Effect>,
 }
 
 impl Default for SleepTimer {
@@ -441,11 +457,42 @@ impl SleepTimer {
             fade: None,
             last_action: None,
             pending_sound_level: None,
+            last_smart_step_ms: None,
+            last_user_activity_ms: None,
+            pending_effects: Vec::new(),
         }
     }
 
     fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    fn drain_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.pending_effects)
+    }
+
+    /// 把新效果并入待交付队列；淡出增益只保留最新一帧，避免 Flutter 卡顿时堆积过期帧。
+    fn enqueue_effects(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            match &effect {
+                Effect::SleepFadeApply { .. } => {
+                    self.pending_effects
+                        .retain(|e| !matches!(e, Effect::SleepFadeApply { .. }));
+                    self.pending_effects.push(effect);
+                }
+                Effect::SleepFadeCancel => {
+                    self.pending_effects
+                        .retain(|e| !matches!(e, Effect::SleepFadeApply { .. }));
+                    self.pending_effects.push(effect);
+                }
+                _ => self.pending_effects.push(effect),
+            }
+        }
+    }
+
+    fn app_idle_ms(&self, now_ms: i64) -> Option<i64> {
+        self.last_user_activity_ms
+            .map(|last| (now_ms - last).max(0))
     }
 
     fn remaining_ms(&self, now_ms: i64) -> i64 {
@@ -580,19 +627,74 @@ impl SleepTimer {
         }
     }
 
-    fn tick(&mut self, now_ms: i64, effects: &mut Vec<Effect>) {
+    /// 智能关闭每秒步进一次：内部线程每 16ms 醒来，但声音/空闲算法仍按 1 秒节奏推进。
+    fn smart_step_due(&mut self, now_ms: i64) -> bool {
+        match self.last_smart_step_ms {
+            None => {
+                self.last_smart_step_ms = Some(now_ms);
+                false
+            }
+            Some(last) if now_ms - last >= SMART_STEP_MS => {
+                self.last_smart_step_ms = Some(now_ms);
+                true
+            }
+            Some(last) if now_ms < last => {
+                self.last_smart_step_ms = Some(now_ms);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn tick_with_idle(
+        &mut self,
+        now_ms: i64,
+        idle_ms: Option<i64>,
+        effects: &mut Vec<Effect>,
+    ) {
         if self.countdown.is_some() {
             self.tick_countdown(now_ms, effects);
             self.process_fade(now_ms, effects);
             return;
         }
         if self.pending_finish_current_track {
+            self.process_fade(now_ms, effects);
             return;
         }
-        if self.auto_sleep_enabled && self.mic_monitor_active {
-            self.tick_smart_sleep(now_ms, effects);
+        if self.auto_sleep_enabled {
+            if self.use_sleep_sound {
+                if self.mic_monitor_active && self.smart_step_due(now_ms) {
+                    self.tick_smart_sleep(now_ms, effects);
+                }
+            } else if let Some(idle) = idle_ms {
+                if self.smart_step_due(now_ms) {
+                    self.report_idle(Some(idle), now_ms, effects);
+                }
+            }
         }
         self.process_fade(now_ms, effects);
+    }
+
+    fn tick(&mut self, now_ms: i64, effects: &mut Vec<Effect>) {
+        self.tick_with_idle(now_ms, None, effects);
+    }
+
+    /// 内部定时线程每 16ms 调用一次：自行采样平台空闲时长并推进状态机。
+    fn thread_tick(&mut self, now_ms: i64, effects: &mut Vec<Effect>) {
+        let idle = if self.auto_sleep_enabled
+            && !self.use_sleep_sound
+            && self.playing
+            && self.countdown.is_none()
+            && !self.pending_finish_current_track
+        {
+            match system_idle_ms() {
+                Some(system_idle) => Some(system_idle),
+                None => self.app_idle_ms(now_ms),
+            }
+        } else {
+            None
+        };
+        self.tick_with_idle(now_ms, idle, effects);
     }
 
     fn dispatch(&mut self, command: &JsonValue, now_ms: i64) -> Vec<Effect> {
@@ -602,7 +704,15 @@ impl SleepTimer {
         };
         match kind {
             "reset" => {
+                let had_fade = self.fade.is_some();
+                let had_mic = self.mic_monitor_active;
                 self.reset();
+                if had_fade {
+                    effects.push(Effect::SleepFadeCancel);
+                }
+                if had_mic {
+                    effects.push(Effect::StopSleepSound);
+                }
             }
             "tick" => {
                 self.tick(now_ms, &mut effects);
@@ -638,7 +748,7 @@ impl SleepTimer {
                 self.set_finish_current_track(next, &mut effects);
             }
             "set_auto_sleep" => {
-                self.set_auto_sleep(command, &mut effects);
+                self.set_auto_sleep(command, now_ms, &mut effects);
             }
             "track_completed" => {
                 if self.pending_finish_current_track {
@@ -670,6 +780,9 @@ impl SleepTimer {
             }
             "idle_ms" => {
                 self.report_idle(command.get_i64("idleMs"), now_ms, &mut effects);
+            }
+            "user_activity" => {
+                self.last_user_activity_ms = Some(now_ms);
             }
             "fade_interrupted" => {
                 self.interrupt_fade(&mut effects);
@@ -710,23 +823,30 @@ impl SleepTimer {
         // 不在这里自行扣减时间，保持所有时间判断只在 tick / 命令传入的 now_ms。
     }
 
-    fn set_auto_sleep(&mut self, command: &JsonValue, effects: &mut Vec<Effect>) {
+    fn set_auto_sleep(
+        &mut self,
+        command: &JsonValue,
+        now_ms: i64,
+        effects: &mut Vec<Effect>,
+    ) {
         if let Some(ms) = command.get_i64("thresholdMs") {
             self.idle_threshold_ms = ms.max(0);
         }
         let enabled = command.get_bool("enabled").unwrap_or(false);
         let use_sleep_sound = command.get_bool("useSleepSound").unwrap_or(self.use_sleep_sound);
         let mic_ok = command.get_bool("micOk").unwrap_or(false);
+        let was_mic = self.mic_monitor_active;
         self.use_sleep_sound = use_sleep_sound;
         if !enabled {
             self.cancel_fade(effects);
-            let was_mic = self.mic_monitor_active;
             self.auto_sleep_enabled = false;
             self.mic_monitor_active = false;
             self.smart_remaining_ms = 0;
             self.smart_calm_seconds = 0;
             self.noise_baseline = 0.0;
             self.idle_triggered = false;
+            self.last_smart_step_ms = None;
+            self.last_user_activity_ms = None;
             self.last_action = Some("智能关闭已关闭".into());
             if use_sleep_sound || was_mic {
                 effects.push(Effect::StopSleepSound);
@@ -740,22 +860,30 @@ impl SleepTimer {
         self.pending_finish_current_track = false;
         self.finish_current_track = false;
         self.idle_triggered = false;
+        self.smart_remaining_ms = SMART_INITIAL_MS;
+        self.smart_calm_seconds = 0;
+        self.noise_baseline = 0.0;
+        self.last_smart_step_ms = Some(now_ms);
+        self.last_user_activity_ms = Some(now_ms);
         if use_sleep_sound {
             if !mic_ok {
                 self.auto_sleep_enabled = false;
                 self.mic_monitor_active = false;
                 self.last_action = Some("需要麦克风权限才能使用智能关闭".into());
+                if was_mic {
+                    effects.push(Effect::StopSleepSound);
+                }
                 return;
             }
             self.auto_sleep_enabled = true;
             self.mic_monitor_active = true;
-            self.smart_remaining_ms = SMART_INITIAL_MS;
-            self.smart_calm_seconds = 0;
-            self.noise_baseline = 0.0;
             self.last_action = Some("智能关闭已开启，请把手机放在枕边".into());
         } else {
             self.auto_sleep_enabled = true;
             self.mic_monitor_active = false;
+            if was_mic {
+                effects.push(Effect::StopSleepSound);
+            }
             self.last_action = Some(format!(
                 "智能关闭已开启：{} 分钟无操作将自动暂停",
                 self.idle_threshold_ms / 60_000
@@ -868,14 +996,49 @@ impl SleepTimer {
         if let Some(fade) = self.fade {
             return fade_gain_at(&fade, now_ms);
         }
-        if let Some(Effect::SleepFadeApply { gain, .. }) = effects
+        if let Some(effect) = effects
             .iter()
             .rev()
             .find(|e| matches!(e, Effect::SleepFadeApply { .. }))
         {
-            return gain.clamp(0.0, 1.0);
+            if let Effect::SleepFadeApply { gain, .. } = effect {
+                return gain.clamp(0.0, 1.0);
+            }
         }
         1.0
+    }
+
+    /// 取走待交付效果并生成快照；淡出进行中时保证本帧带最新增益效果。
+    fn take_snapshot_json(&mut self, now_ms: i64) -> String {
+        let mut effects = self.drain_effects();
+        if let Some(fade) = self.fade {
+            let has_apply = effects
+                .iter()
+                .any(|e| matches!(e, Effect::SleepFadeApply { .. }));
+            if !has_apply {
+                effects.push(Effect::SleepFadeApply {
+                    gain: fade_gain_at(&fade, now_ms),
+                    active: true,
+                });
+            }
+        }
+        self.snapshot_json(now_ms, &effects)
+    }
+
+    fn panel_hint_text(&self, now_ms: i64) -> String {
+        if self.auto_sleep_enabled {
+            return String::new();
+        }
+        if self.pending_finish_current_track {
+            return "播完整首歌后暂停".into();
+        }
+        if self.countdown.is_some() {
+            return format!(
+                "剩余 {} 后自动暂停播放",
+                Self::format_remaining(self.remaining_ms(now_ms))
+            );
+        }
+        "选择时长立即开始计时，到点自动暂停".into()
     }
 
     fn snapshot_json(&self, now_ms: i64, effects: &[Effect]) -> String {
@@ -892,6 +1055,8 @@ impl SleepTimer {
         let active = self.countdown.is_some()
             || self.pending_finish_current_track
             || self.auto_sleep_enabled;
+        let smart = self.auto_sleep_enabled;
+        let panel_mode = if smart { "smart" } else { "manual" };
         let last_action = match &self.last_action {
             Some(s) => json_escape(s),
             None => "null".into(),
@@ -906,6 +1071,11 @@ impl SleepTimer {
                 "{{",
                 "\"ok\":true,",
                 "\"mode\":\"{}\",",
+                "\"panelMode\":\"{}\",",
+                "\"showTimeCard\":{},",
+                "\"showSmartGuide\":{},",
+                "\"showFinishOption\":{},",
+                "\"panelHintText\":{},",
                 "\"countdownTotalMs\":{},",
                 "\"remainingMs\":{},",
                 "\"finishCurrentTrack\":{},",
@@ -928,6 +1098,11 @@ impl SleepTimer {
                 "}}"
             ),
             mode,
+            panel_mode,
+            !smart,
+            smart,
+            !smart,
+            json_escape(&self.panel_hint_text(now_ms)),
             total,
             remaining,
             self.finish_current_track,
@@ -951,48 +1126,132 @@ impl SleepTimer {
     }
 }
 
+// ---------------------------------------------------------------- 时间与平台空闲
+
+fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Windows 系统级空闲时长：直接读取 `user32!GetLastInputInfo`，Dart 不再 FFI 调 user32。
+#[cfg(windows)]
+fn system_idle_ms() -> Option<i64> {
+    #[repr(C)]
+    struct LastInputInfo {
+        cb_size: u32,
+        dw_time: u32,
+    }
+    #[allow(non_snake_case)]
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetLastInputInfo(info: *mut LastInputInfo) -> i32;
+    }
+    #[allow(non_snake_case)]
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetTickCount() -> u32;
+    }
+    let mut info = LastInputInfo {
+        cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+        dw_time: 0,
+    };
+    let ok = unsafe { GetLastInputInfo(&mut info) };
+    if ok == 0 {
+        return None;
+    }
+    let tick = unsafe { GetTickCount() };
+    Some(tick.wrapping_sub(info.dw_time) as i64)
+}
+
+#[cfg(not(windows))]
+fn system_idle_ms() -> Option<i64> {
+    None
+}
+
 // ---------------------------------------------------------------- C ABI
 
 static SLEEP_TIMER: OnceLock<Mutex<SleepTimer>> = OnceLock::new();
+static TIMER_THREAD: OnceLock<()> = OnceLock::new();
+
+fn lock_state() -> MutexGuard<'static, SleepTimer> {
+    match SLEEP_TIMER
+        .get_or_init(|| Mutex::new(SleepTimer::new()))
+        .lock()
+    {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn ensure_timer_thread() {
+    TIMER_THREAD.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("sleep-timer-tick".into())
+            .spawn(|| loop {
+                std::thread::sleep(Duration::from_millis(THREAD_TICK_MS));
+                let now = now_unix_ms();
+                let mut state = lock_state();
+                let mut effects = Vec::new();
+                state.thread_tick(now, &mut effects);
+                state.enqueue_effects(effects);
+            });
+    });
+}
 
 fn global_state() -> &'static Mutex<SleepTimer> {
+    ensure_timer_thread();
     SLEEP_TIMER.get_or_init(|| Mutex::new(SleepTimer::new()))
 }
 
-fn process_command_json(command_json: &str, now_ms: i64) -> String {
+fn process_command_json(command_json: &str) -> String {
+    let now_ms = now_unix_ms();
     let mut state = match global_state().lock() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    let (effects, snapshot) = match parse_json(command_json) {
+    match parse_json(command_json) {
         Ok(command) => {
             let effects = state.dispatch(&command, now_ms);
-            let snapshot = state.snapshot_json(now_ms, &effects);
-            (effects, snapshot)
+            state.enqueue_effects(effects);
+            state.take_snapshot_json(now_ms)
         }
         Err(err) => {
-            let effects: Vec<Effect> = Vec::new();
-            let snapshot = state.snapshot_json(now_ms, &effects);
+            let snapshot = state.take_snapshot_json(now_ms);
             // 附上解析错误字段，保持原快照主体结构可用。
             let prefix = format!("{{\"ok\":false,\"error\":{}", json_escape(&err));
             let rest = snapshot.trim_start_matches('{');
-            return format!("{prefix},{rest}");
+            format!("{prefix},{rest}")
         }
+    }
+}
+
+fn process_snapshot_json() -> String {
+    let now_ms = now_unix_ms();
+    let mut state = match global_state().lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
     };
-    let _ = effects;
-    snapshot
+    state.take_snapshot_json(now_ms)
+}
+
+fn to_c_string(result: String) -> *mut c_char {
+    // CString::new 失败时把 NUL 去掉；快照内容不应含 NUL。
+    let normalized = result.replace('\0', "");
+    CString::new(normalized)
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// 睡眠定时统一命令入口。
 ///
-/// `command_json` 为 UTF-8、null 结尾的命令 JSON；`now_ms` 为调用方当前毫秒时间。
-/// 返回快照 JSON（UTF-8 字符串，必须通过 [`sleep_timer_free_string`] 释放）。
+/// `command_json` 为 UTF-8、null 结尾的命令 JSON；所有时间基准由 Rust 内部
+/// 定时线程与系统时钟提供。返回快照 JSON（UTF-8 字符串，必须通过
+/// [`sleep_timer_free_string`] 释放），其中 `effects` 为本轮新增待执行效果。
 /// 任何异常都会返回带 `ok:false` 的 JSON，绝不跨越 FFI 边界 panic。
 #[no_mangle]
-pub extern "C" fn sleep_timer_command(
-    command_json: *const c_char,
-    now_ms: i64,
-) -> *mut c_char {
+pub extern "C" fn sleep_timer_command(command_json: *const c_char) -> *mut c_char {
     let result = std::panic::catch_unwind(|| {
         if command_json.is_null() {
             return "{\"ok\":false,\"error\":\"command_json is null\"}".to_string();
@@ -1001,17 +1260,24 @@ pub extern "C" fn sleep_timer_command(
             Ok(s) => s,
             Err(_) => return "{\"ok\":false,\"error\":\"command_json is not utf-8\"}".to_string(),
         };
-        process_command_json(input, now_ms)
+        process_command_json(input)
     })
     .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"panic in sleep_timer_command\"}".to_string());
-    // CString::new 失败时把 NUL 去掉；快照内容不应含 NUL。
-    let normalized = result.replace('\0', "");
-    CString::new(normalized)
-        .map(CString::into_raw)
-        .unwrap_or(std::ptr::null_mut())
+    to_c_string(result)
 }
 
-/// 释放 [`sleep_timer_command`] 返回的字符串指针；传 null 安全无操作。
+/// 读取当前睡眠定时快照并取走 Rust 产生的待执行效果列表。
+///
+/// 返回 UTF-8 JSON 字符串，必须通过 [`sleep_timer_free_string`] 释放。
+#[no_mangle]
+pub extern "C" fn sleep_timer_snapshot() -> *mut c_char {
+    let result = std::panic::catch_unwind(process_snapshot_json)
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"panic in sleep_timer_snapshot\"}".to_string());
+    to_c_string(result)
+}
+
+/// 释放 [`sleep_timer_command`] / [`sleep_timer_snapshot`] 返回的字符串指针；
+/// 传 null 安全无操作。
 #[no_mangle]
 pub extern "C" fn sleep_timer_free_string(ptr: *mut c_char) {
     if ptr.is_null() {
@@ -1038,7 +1304,9 @@ mod tests {
 
     fn run(state: &mut SleepTimer, json: &str, now: i64) -> Vec<Effect> {
         let c = cmd(json);
-        state.dispatch(&c, now)
+        let effects = state.dispatch(&c, now);
+        state.enqueue_effects(effects);
+        state.drain_effects()
     }
 
     fn has_effect(effects: &[Effect], pred: impl Fn(&Effect) -> bool) -> bool {
@@ -1050,6 +1318,25 @@ mod tests {
             .iter()
             .filter(|e| matches!(e, Effect::HardPause))
             .count()
+    }
+
+    static FFI_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn ffi_command(json: &str) -> String {
+        let input = CString::new(json).unwrap();
+        let ptr = sleep_timer_command(input.as_ptr());
+        assert!(!ptr.is_null());
+        let out = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        sleep_timer_free_string(ptr);
+        out
+    }
+
+    fn ffi_snapshot() -> String {
+        let ptr = sleep_timer_snapshot();
+        assert!(!ptr.is_null());
+        let out = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        sleep_timer_free_string(ptr);
+        out
     }
 
     #[test]
@@ -1489,28 +1776,85 @@ mod tests {
 
     #[test]
     fn reset_and_invalid_json_do_not_panic_and_global_ffi_round_trip_works() {
+        let _ffi_guard = FFI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = SleepTimer::new();
         run(&mut s, r#"{"type":"start_countdown","totalMs":5000}"#, 0);
-        run(&mut s, r#"{"type":"reset"}"#, 1000);
+        let e = run(&mut s, r#"{"type":"reset"}"#, 1000);
+        assert!(has_effect(&e, |x| matches!(x, Effect::SleepFadeCancel)));
         assert!(s.countdown.is_none());
         assert!(!s.finish_current_track);
         assert!(!s.auto_sleep_enabled);
 
-        let json = CString::new("{\"type\":\"reset\"}").unwrap();
-        let ptr = sleep_timer_command(json.as_ptr(), 1234);
-        assert!(!ptr.is_null());
-        let snap = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
-        sleep_timer_free_string(ptr);
+        let snap = ffi_command(r#"{"type":"reset"}"#);
         assert!(snap.contains("\"ok\":true"));
         assert!(snap.contains("\"mode\":\"off\""));
+        assert!(snap.contains("\"panelMode\":\"manual\""));
 
-        let bad = CString::new("{not-json").unwrap();
-        let ptr = sleep_timer_command(bad.as_ptr(), 1234);
-        assert!(!ptr.is_null());
-        let snap = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
-        sleep_timer_free_string(ptr);
-        assert!(snap.contains("\"ok\":false"));
-        assert!(snap.contains("\"error\":"));
+        let bad = ffi_command("{not-json");
+        assert!(bad.contains("\"ok\":false"));
+        assert!(bad.contains("\"error\":"));
+    }
+
+    #[test]
+    fn global_ffi_snapshot_and_internal_timer_thread_drive_countdown_and_fade() {
+        let _ffi_guard = FFI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let started = ffi_command(r#"{"type":"start_countdown","totalMs":600000}"#);
+        assert!(started.contains("\"mode\":\"countdown\""), "{started}");
+        assert!(started.contains("\"remainingMs\":600000"), "{started}");
+        assert!(started.contains("\"statusCapsuleText\":\"10:00 后自动暂停\""), "{started}");
+
+        std::thread::sleep(Duration::from_millis(140));
+        let polled = ffi_snapshot();
+        assert!(polled.contains("\"mode\":\"countdown\""), "{polled}");
+        assert!(!polled.contains("\"remainingMs\":600000"), "{polled}");
+
+        // 不调用任何 tick 命令：内部定时线程必须自行推进 5 秒内淡出并在到点后 hard_pause。
+        let short = ffi_command(r#"{"type":"start_countdown","totalMs":350}"#);
+        assert!(short.contains("\"fadeActive\":true"), "{short}");
+        std::thread::sleep(Duration::from_millis(520));
+        let done = ffi_snapshot();
+        assert!(done.contains("\"mode\":\"off\""), "{done}");
+        assert!(done.contains("\"fadeActive\":false"), "{done}");
+        assert!(done.contains("\"type\":\"hard_pause\""), "{done}");
+        assert!(done.contains("\"fadeGain\":0.000000"), "{done}");
+        assert!(!done.contains("播完当前歌曲后自动暂停"), "{done}");
+
+        let reset = ffi_command(r#"{"type":"reset"}"#);
+        assert!(reset.contains("\"mode\":\"off\""), "{reset}");
+    }
+
+    #[test]
+    fn user_activity_updates_app_idle_and_internal_idle_step_triggers_smart_sleep() {
+        let mut s = SleepTimer::new();
+        s.dispatch(
+            &cmd(r#"{"type":"playback_state","playing":true,"hasTrack":true}"#),
+            0,
+        );
+        run(
+            &mut s,
+            r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":10000,"useSleepSound":false}"#,
+            0,
+        );
+        assert_eq!(s.app_idle_ms(3000), Some(3000));
+        run(&mut s, r#"{"type":"user_activity"}"#, 3000);
+        assert_eq!(s.last_user_activity_ms, Some(3000));
+        assert_eq!(s.app_idle_ms(7000), Some(4000));
+
+        let idle = s.app_idle_ms(7000);
+        let mut fx = Vec::new();
+        s.tick_with_idle(7000, idle, &mut fx);
+        assert!(s.fade.is_none());
+        assert!(!s.idle_triggered);
+
+        let idle = s.app_idle_ms(14000);
+        let mut fx = Vec::new();
+        s.tick_with_idle(14000, idle, &mut fx);
+        assert_eq!(s.fade.map(|f| f.kind), Some(FadeKind::Idle));
+        assert!(s.idle_triggered);
+        assert!(has_effect(&fx, |x| matches!(
+            x,
+            Effect::SleepFadeApply { .. }
+        )));
     }
 
     #[test]
@@ -1520,6 +1864,11 @@ mod tests {
         let snap = s.snapshot_json(100, &effects);
         for key in [
             "\"mode\":\"countdown\"",
+            "\"panelMode\":\"manual\"",
+            "\"showTimeCard\":true",
+            "\"showSmartGuide\":false",
+            "\"showFinishOption\":true",
+            "\"panelHintText\":\"剩余 00:05 后自动暂停播放\"",
             "\"countdownTotalMs\":5000",
             "\"remainingMs\":5000",
             "\"finishCurrentTrack\":false",

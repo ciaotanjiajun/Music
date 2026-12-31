@@ -21,7 +21,6 @@ import 'src/services/app_settings.dart';
 import 'src/services/audio_cache_service.dart';
 import 'src/services/cover_resolver.dart';
 import 'src/services/download_manager.dart';
-import 'src/services/idle_detector.dart';
 import 'src/services/float_lyric_service.dart';
 import 'src/services/profile_store.dart';
 import 'src/services/rust_core.dart';
@@ -536,9 +535,16 @@ class MusicApp extends StatelessWidget {
     // 不支持动态取色时降级为默认种子色，Light / Dark 均完整支持。
     final accent = context.watch<MonetController>().accent;
     final player = context.read<PlayerController>();
+    final sleepTimer = context.read<SleepTimerController>();
+    // Windows 的系统空闲时长由 Rust 直接读取 user32；Android / Linux 仅由
+    // Flutter 把应用内输入事件上报给 Rust 判定无操作空闲。
+    final reportsInputActivity =
+        io.Platform.isAndroid || io.Platform.isLinux;
     return Listener(
-      onPointerDown: (_) => IdleDetector.noteAppActivity(),
-      onPointerMove: (_) => IdleDetector.noteAppActivity(),
+      onPointerDown:
+          reportsInputActivity ? (_) => sleepTimer.noteUserActivity() : null,
+      onPointerSignal:
+          reportsInputActivity ? (_) => sleepTimer.noteUserActivity() : null,
       child: AppShortcuts(
         onAction: (action) => _handleShortcutAction(player, action),
         child: MaterialApp(

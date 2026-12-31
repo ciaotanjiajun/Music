@@ -73,8 +73,10 @@ typedef _WinFontNameNative = IntPtr Function(Pointer<Uint8>, IntPtr);
 typedef _WinFontNameDart = int Function(Pointer<Uint8>, int);
 typedef _AudioAnalyzeNative = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, IntPtr);
 typedef _AudioAnalyzeDart = int Function(Pointer<Utf8>, Pointer<Utf8>, int);
-typedef _SleepTimerCommandNative = Pointer<Utf8> Function(Pointer<Utf8>, Int64);
-typedef _SleepTimerCommandDart = Pointer<Utf8> Function(Pointer<Utf8>, int);
+typedef _SleepTimerCommandNative = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _SleepTimerCommandDart = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _SleepTimerSnapshotNative = Pointer<Utf8> Function();
+typedef _SleepTimerSnapshotDart = Pointer<Utf8> Function();
 typedef _SleepTimerFreeNative = Void Function(Pointer<Utf8>);
 typedef _SleepTimerFreeDart = void Function(Pointer<Utf8>);
 
@@ -93,9 +95,9 @@ typedef _SmtcHwndDart = int Function();
 /// Rust 核心库（music_core）封装。
 ///
 /// 普通辅助能力（weapi / 托盘 / SMTC 等）加载失败时返回 null，由调用方按平台能力
-/// 安全降级；睡眠定时是强制能力：三端安装包必须携带带 `sleep_timer_command` 与
-/// `sleep_timer_free_string` 符号的 `music_core`，缺失时明确抛错并在启动自检记录
-/// 日志，禁止退回 Dart 状态机。
+/// 安全降级；睡眠定时是强制能力：三端安装包必须携带带 `sleep_timer_command`、
+/// `sleep_timer_snapshot` 与 `sleep_timer_free_string` 符号的 `music_core`，
+/// 缺失时明确抛错并在启动自检记录日志，禁止退回 Dart 状态机。
 class RustCore {
   static _WeapiEncryptDart? _weapiEncrypt;
   static _FloatStartDart? _floatStart;
@@ -131,6 +133,7 @@ class RustCore {
   static _WinFontNameDart? _winFontFile;
   static _AudioAnalyzeDart? _audioAnalyze;
   static _SleepTimerCommandDart? _sleepTimerCommand;
+  static _SleepTimerSnapshotDart? _sleepTimerSnapshot;
   static _SleepTimerFreeDart? _sleepTimerFree;
   static String? _loadError;
   static bool _tried = false;
@@ -138,6 +141,7 @@ class RustCore {
 
   static const List<String> sleepTimerSymbols = [
     'sleep_timer_command',
+    'sleep_timer_snapshot',
     'sleep_timer_free_string',
   ];
 
@@ -146,10 +150,12 @@ class RustCore {
     return _weapiEncrypt != null;
   }
 
-  /// 睡眠定时 Rust FFI 是否完整可用（两个符号都必须存在）。
+  /// 睡眠定时 Rust FFI 是否完整可用（三个符号都必须存在）。
   static bool get sleepTimerAvailable {
     _ensure();
-    return _sleepTimerCommand != null && _sleepTimerFree != null;
+    return _sleepTimerCommand != null &&
+        _sleepTimerSnapshot != null &&
+        _sleepTimerFree != null;
   }
 
   /// 启动自检：缺少原生核心库或睡眠定时符号时明确失败并输出诊断。
@@ -162,38 +168,61 @@ class RustCore {
     throw StateError(message);
   }
 
-  /// 睡眠定时统一命令入口：发送命令 JSON 与当前毫秒时间，返回 Rust 快照 Map。
+  static Map<String, dynamic> _decodeSleepTimerSnapshot(
+      Pointer<Utf8> out, String symbol) {
+    if (out == nullptr) {
+      throw StateError('[sleep_timer] $symbol 返回空指针');
+    }
+    final raw = out.toDartString();
+    if (raw.isEmpty) {
+      throw StateError('[sleep_timer] $symbol 返回空字符串');
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw StateError('[sleep_timer] 快照不是 JSON 对象：$raw');
+    }
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  /// 睡眠定时统一命令入口：发送命令 JSON，返回 Rust 快照 Map。
   ///
-  /// 该入口不允许失败时回退 Dart 逻辑：符号缺失、返回空指针或非法 JSON 都抛
-  /// [StateError]，确保构建/启动自检能第一时间暴露问题。
-  static Map<String, dynamic> sleepTimerCommand(
-      Map<String, dynamic> command, int nowMs) {
+  /// 时间基准完全由 Rust 内部定时线程与系统时钟提供，Dart 不传时间戳也不自行
+  /// 递减倒计时。符号缺失、返回空指针或非法 JSON 都抛 [StateError]，绝不回退
+  /// Dart 逻辑。
+  static Map<String, dynamic> sleepTimerCommand(Map<String, dynamic> command) {
     _ensure();
     final fn = _sleepTimerCommand;
     final free = _sleepTimerFree;
-    if (fn == null || free == null) {
+    if (fn == null || free == null || _sleepTimerSnapshot == null) {
       final reason = _loadError ?? '未找到符号: ${sleepTimerSymbols.join(", ")}';
       throw StateError('[sleep_timer] music_core FFI 不可用：$reason');
     }
     final commandPtr = jsonEncode(command).toNativeUtf8();
     Pointer<Utf8> out = nullptr;
     try {
-      out = fn(commandPtr, nowMs);
-      if (out == nullptr) {
-        throw StateError('[sleep_timer] sleep_timer_command 返回空指针');
-      }
-      final raw = out.toDartString();
-      if (raw.isEmpty) {
-        throw StateError('[sleep_timer] sleep_timer_command 返回空字符串');
-      }
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        throw StateError('[sleep_timer] 快照不是 JSON 对象：$raw');
-      }
-      return Map<String, dynamic>.from(decoded);
+      out = fn(commandPtr);
+      return _decodeSleepTimerSnapshot(out, 'sleep_timer_command');
     } finally {
       if (out != nullptr) free(out);
       malloc.free(commandPtr);
+    }
+  }
+
+  /// 读取 Rust 睡眠定时最新快照（并取走 Rust 产生的待执行效果列表）。
+  static Map<String, dynamic> sleepTimerSnapshot() {
+    _ensure();
+    final fn = _sleepTimerSnapshot;
+    final free = _sleepTimerFree;
+    if (fn == null || free == null || _sleepTimerCommand == null) {
+      final reason = _loadError ?? '未找到符号: ${sleepTimerSymbols.join(", ")}';
+      throw StateError('[sleep_timer] music_core FFI 不可用：$reason');
+    }
+    Pointer<Utf8> out = nullptr;
+    try {
+      out = fn();
+      return _decodeSleepTimerSnapshot(out, 'sleep_timer_snapshot');
+    } finally {
+      if (out != nullptr) free(out);
     }
   }
 
@@ -353,11 +382,15 @@ class RustCore {
       _sleepTimerCommand =
           lib.lookupFunction<_SleepTimerCommandNative, _SleepTimerCommandDart>(
               'sleep_timer_command');
+      _sleepTimerSnapshot =
+          lib.lookupFunction<_SleepTimerSnapshotNative,
+              _SleepTimerSnapshotDart>('sleep_timer_snapshot');
       _sleepTimerFree =
           lib.lookupFunction<_SleepTimerFreeNative, _SleepTimerFreeDart>(
               'sleep_timer_free_string');
     } catch (_) {
       _sleepTimerCommand = null;
+      _sleepTimerSnapshot = null;
       _sleepTimerFree = null;
     }
   }

@@ -17,22 +17,18 @@ import 'package:music/src/ui/sleep_timer_sheet.dart';
 /// 固定快照桥：用于同一棵组件树并排渲染三种 Rust 快照状态（golden 用），
 /// 不复制任何状态机逻辑；快照内容由真实 Rust 核心命令生成。
 class _PresetBridge implements SleepTimerBridge {
-  _PresetBridge(this.snapshot);
-  final Map<String, dynamic> snapshot;
+  _PresetBridge(this.data);
+  final Map<String, dynamic> data;
 
   @override
-  Map<String, dynamic> command(Map<String, dynamic> command, int nowMs) =>
-      snapshot;
+  Map<String, dynamic> command(Map<String, dynamic> command) => data;
+
+  @override
+  Map<String, dynamic> snapshot() => data;
 }
 
-const _goldenNowMs = 1700000000000;
-
-Map<String, dynamic> _rustSleepCommand(Map<String, dynamic> command,
-        {int? nowMs}) =>
-    RustCore.sleepTimerCommand(
-      command,
-      nowMs ?? _goldenNowMs,
-    );
+Map<String, dynamic> _rustSleepCommand(Map<String, dynamic> command) =>
+    RustCore.sleepTimerCommand(command);
 
 class _FakeSource implements MusicSource {
   @override
@@ -114,12 +110,14 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 680));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final player = PlayerController(_FakeSource());
-    final timer = SleepTimerController(player, nowMs: () => _goldenNowMs);
+    final timer = SleepTimerController(player);
     addTearDown(() {
       timer.dispose();
       player.dispose();
     });
-    timer.startCountdown(const Duration(minutes: 10));
+    // 真实 Rust 内部时钟推进 1ms 也会从 10:00 跳到 09:59；这里给 900ms 余量，
+    // 让「开始倒计时 + 勾选」两步命令后的面板仍稳定显示 10:00。
+    timer.startCountdown(const Duration(milliseconds: 600900));
     timer.setFinishCurrentTrack(true);
 
     await tester.pumpWidget(_panelHarness(timer));
@@ -138,7 +136,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 680));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final player = PlayerController(_FakeSource());
-    final timer = SleepTimerController(player, nowMs: () => _goldenNowMs);
+    final timer = SleepTimerController(player);
     addTearDown(() {
       timer.dispose();
       player.dispose();
@@ -166,7 +164,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 680));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final player = PlayerController(_FakeSource());
-    final timer = SleepTimerController(player, nowMs: () => _goldenNowMs);
+    final timer = SleepTimerController(player);
     addTearDown(() {
       timer.dispose();
       player.dispose();
@@ -189,18 +187,24 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     // 用真实 Rust 命令生成三种状态的快照，再分别注入布局测试，避免 Rust
-    // 全局单例在三个并排控制器之间互相覆盖。
+    // 全局单例在三个并排控制器之间互相覆盖。时间完全由 Rust 内部时钟决定。
     _rustSleepCommand({'type': 'reset'});
-    _rustSleepCommand({'type': 'start_countdown', 'totalMs': 600000});
-    final countdownSnapshot = _rustSleepCommand({'type': 'tick'}, nowMs: _goldenNowMs + 6000);
+    final countdownSnapshot = _rustSleepCommand({
+      'type': 'start_countdown',
+      'totalMs': 594000,
+    });
     expect(countdownSnapshot['statusCapsuleText'], '09:54 后自动暂停');
 
     _rustSleepCommand({'type': 'reset'});
-    _rustSleepCommand({'type': 'playback_state', 'playing': true, 'hasTrack': true});
+    _rustSleepCommand(
+        {'type': 'playback_state', 'playing': true, 'hasTrack': true});
     _rustSleepCommand({'type': 'set_finish_current_track', 'value': true});
-    _rustSleepCommand({'type': 'start_countdown', 'totalMs': 1000});
-    final pendingSnapshot = _rustSleepCommand({'type': 'tick'}, nowMs: _goldenNowMs + 1000);
+    final pendingSnapshot = _rustSleepCommand({
+      'type': 'start_countdown',
+      'totalMs': 0,
+    });
     expect(pendingSnapshot['pendingFinishCurrentTrack'], isTrue);
+    expect(pendingSnapshot['statusCapsuleText'], '播完整首歌后暂停');
 
     _rustSleepCommand({'type': 'reset'});
     final smartSnapshot = _rustSleepCommand({
@@ -213,14 +217,14 @@ void main() {
     expect(smartSnapshot['smartStatusText'], '无操作 20 分钟后自动暂停');
 
     final player1 = PlayerController(_FakeSource());
-    final timer1 = SleepTimerController(player1,
-        bridge: _PresetBridge(countdownSnapshot), nowMs: () => _goldenNowMs);
+    final timer1 = SleepTimerController(
+        player1, bridge: _PresetBridge(countdownSnapshot));
     final player2 = PlayerController(_FakeSource());
-    final timer2 = SleepTimerController(player2,
-        bridge: _PresetBridge(pendingSnapshot), nowMs: () => _goldenNowMs);
+    final timer2 =
+        SleepTimerController(player2, bridge: _PresetBridge(pendingSnapshot));
     final player3 = PlayerController(_FakeSource());
-    final timer3 = SleepTimerController(player3,
-        bridge: _PresetBridge(smartSnapshot), nowMs: () => _goldenNowMs);
+    final timer3 =
+        SleepTimerController(player3, bridge: _PresetBridge(smartSnapshot));
     addTearDown(() {
       timer1.dispose();
       player1.dispose();

@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
-import 'package:fake_async/fake_async.dart';
-// ignore: depend_on_referenced_packages
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 
 import 'package:music/src/framework/platform/noop_shell.dart';
@@ -11,57 +9,8 @@ import 'package:music/src/framework/platform/platform_shell.dart';
 import 'package:music/src/framework/source/music_source.dart';
 import 'package:music/src/models/models.dart';
 import 'package:music/src/services/app_settings.dart';
-import 'package:music/src/services/idle_detector.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/state/sleep_timer_controller.dart';
-
-class _FakeStopwatch implements Stopwatch {
-  _FakeStopwatch(this.fake);
-  final FakeAsync fake;
-  Duration _accum = Duration.zero;
-  Duration? _start;
-
-  @override
-  void start() {
-    _start ??= fake.elapsed;
-  }
-
-  @override
-  void stop() {
-    final s = _start;
-    if (s != null) {
-      _accum += fake.elapsed - s;
-      _start = null;
-    }
-  }
-
-  @override
-  void reset() {
-    _accum = Duration.zero;
-    if (_start != null) _start = fake.elapsed;
-  }
-
-  @override
-  bool get isRunning => _start != null;
-
-  @override
-  Duration get elapsed {
-    final s = _start;
-    return _accum + (s == null ? Duration.zero : fake.elapsed - s);
-  }
-
-  @override
-  int get elapsedMicroseconds => elapsed.inMicroseconds;
-
-  @override
-  int get elapsedTicks => elapsedMicroseconds;
-
-  @override
-  int get elapsedMilliseconds => elapsed.inMilliseconds;
-
-  @override
-  int get frequency => 1000000;
-}
 
 class _FakeAudioHost {
   final Map<String, _FakeAudioPlayerPlatform> players = {};
@@ -147,7 +96,6 @@ class _FakeAudioPlayerPlatform extends AudioPlayerPlatform {
   @override
   Future<LoadResponse> load(LoadRequest request) async {
     const duration = Duration(minutes: 3);
-    // 稍后发出 ready，确保 just_audio 先登记 processingStateStream 的等待者。
     Timer.run(() => _emit(ProcessingStateMessage.ready, Duration.zero));
     return LoadResponse(duration: duration);
   }
@@ -226,25 +174,6 @@ class _FakeSource extends Fake implements MusicSource {
       };
 }
 
-class _SleepSoundShell extends NoopShell {
-  double level = 0.01;
-  int stopCalls = 0;
-
-  @override
-  bool get hasSleepSound => true;
-
-  @override
-  Future<bool> startSleepSound() async => true;
-
-  @override
-  Future<void> stopSleepSound() async {
-    stopCalls++;
-  }
-
-  @override
-  double? takeSleepSoundLevel() => level;
-}
-
 const _song1 = Song(
   id: 1,
   name: '第一首',
@@ -254,6 +183,7 @@ const _song1 = Song(
   durationMs: 180000,
   sourceId: 'fake',
 );
+
 const _song2 = Song(
   id: 2,
   name: '第二首',
@@ -264,12 +194,73 @@ const _song2 = Song(
   sourceId: 'fake',
 );
 
+Map<String, dynamic> _snap({
+  String mode = 'off',
+  bool pendingFinishCurrentTrack = false,
+  bool finishCurrentTrack = false,
+  bool autoSleepEnabled = false,
+  bool fadeActive = false,
+  String statusCapsuleText = '',
+  String smartStatusText = '',
+  String panelHintText = '选择时长立即开始计时，到点自动暂停',
+  List<Map<String, dynamic>> effects = const [],
+}) {
+  final smart = autoSleepEnabled;
+  return {
+    'ok': true,
+    'mode': mode,
+    'panelMode': smart ? 'smart' : 'manual',
+    'showTimeCard': !smart,
+    'showSmartGuide': smart,
+    'showFinishOption': !smart,
+    'panelHintText': panelHintText,
+    'countdownTotalMs': mode == 'countdown' ? 5000 : 0,
+    'remainingMs': mode == 'countdown' ? 5000 : 0,
+    'finishCurrentTrack': finishCurrentTrack,
+    'pendingFinishCurrentTrack': pendingFinishCurrentTrack,
+    'autoSleepEnabled': smart,
+    'micMonitorActive': false,
+    'useSleepSound': false,
+    'idleThresholdMs': 1200000,
+    'idleTriggered': false,
+    'smartRemainingMs': 0,
+    'smartCalmSeconds': 0,
+    'noiseBaseline': 0.0,
+    'smartStatusText': smartStatusText,
+    'statusCapsuleText': statusCapsuleText,
+    'lastAction': null,
+    'fadeActive': fadeActive,
+    'fadeGain': 1.0,
+    'active': mode == 'countdown' || pendingFinishCurrentTrack || smart,
+    'effects': effects,
+  };
+}
+
+class _ScriptedBridge implements SleepTimerBridge {
+  Map<String, dynamic> current = _snap();
+  final List<Map<String, dynamic>> commands = [];
+  Map<String, dynamic> Function(Map<String, dynamic> command)? handler;
+
+  @override
+  Map<String, dynamic> command(Map<String, dynamic> command) {
+    commands.add(Map<String, dynamic>.from(command));
+    return handler?.call(command) ?? current;
+  }
+
+  @override
+  Map<String, dynamic> snapshot() => current;
+
+  List<Map<String, dynamic>> ofType(String type) =>
+      commands.where((c) => c['type'] == type).toList();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final host = _FakeAudioHost();
   final originalPlatform = JustAudioPlatform.instance;
+  late _FakeAudioHost host;
 
   setUpAll(() {
+    host = _FakeAudioHost();
     JustAudioPlatform.instance = _FakeJustAudioPlatform(host);
   });
 
@@ -287,13 +278,9 @@ void main() {
     PlatformShell.debugOverride(null);
   });
 
-  FakeAsync? activeFake;
-
   Future<PlayerController> makePlayer() async {
-    final p = PlayerController(_FakeSource(),
-        stopwatchFactory: () => _FakeStopwatch(activeFake!));
+    final p = PlayerController(_FakeSource());
     await p.playQueue(const [_song1, _song2], 0);
-    // 等 play() 经过 AudioSession 平台异步后真正落到 fake 平台并写入音量。
     await Future<void>.delayed(const Duration(milliseconds: 40));
     expect(p.current?.id, 1);
     expect(p.playing, isTrue);
@@ -301,569 +288,172 @@ void main() {
     return p;
   }
 
-  Future<void> settle(FakeAsync async) async {
-    for (var i = 0; i < 5; i++) {
-      async.flushMicrotasks();
-      await Future<void>.delayed(Duration.zero);
-    }
-    async.flushMicrotasks();
-  }
-
-  test('倒计时最后 5 秒开始淡出，到点暂停且只暂停一次；暂停后再播放音量正常', () async {
+  test('Rust 淡出增益经桥接应用到播放器音量，取消效果恢复音量，完成效果执行 hardPause 与回到开头', () async {
     final player = await makePlayer();
-    addTearDown(player.dispose);
+    final bridge = _ScriptedBridge();
+    final timer = SleepTimerController(player, bridge: bridge);
+    addTearDown(() {
+      timer.dispose();
+      player.dispose();
+    });
     final baseline = host.activeVolume;
-    expect(baseline, greaterThan(0));
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.startCountdown(const Duration(seconds: 11));
-    });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(player.sleepFadeActive, isFalse, reason: '剩余 6 秒不应提前淡出');
-    expect(host.activeVolume, closeTo(baseline, 0.001));
 
-    async.elapse(const Duration(seconds: 1)); // 剩余 5 秒，开始淡出
-    await settle(async);
+    bridge.current = _snap(
+      mode: 'countdown',
+      fadeActive: true,
+      statusCapsuleText: '00:05 后自动暂停',
+      panelHintText: '剩余 00:05 后自动暂停播放',
+      effects: [
+        {'type': 'sleep_fade_apply', 'gain': 0.5, 'active': true},
+      ],
+    );
+    timer.startCountdown(const Duration(seconds: 5));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(player.sleepFadeActive, isTrue);
-    async.elapse(const Duration(seconds: 2));
-    await settle(async);
-    final mid = host.activeVolume;
-    expect(mid, lessThan(baseline));
-    expect(mid, greaterThan(0));
-
-    async.elapse(const Duration(seconds: 3));
-    await settle(async);
-    expect(player.sleepFadeActive, isFalse);
-    expect(timer.countdownActive, isFalse);
-    expect(host.activePauseCalls, 1);
-    // 暂停后逻辑电平已恢复到正常值，不会停在 0。
-    expect(host.activeVolume, closeTo(baseline, 0.001));
-
-    // 手动恢复播放，音量保持正常。
-    async.run((_) {
-      unawaited(player.toggle());
-    });
-    await settle(async);
-    expect(player.playing, isTrue);
-    expect(host.activeVolume, closeTo(baseline, 0.001));
-    async.elapse(const Duration(seconds: 10));
-    await settle(async);
-    expect(host.activePauseCalls, 1, reason: '同一轮倒计时不能再次暂停');
-    timer.dispose();
-  });
-
-  test('取消定时立即取消淡出并恢复音量，不再到点暂停', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final baseline = host.activeVolume;
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.startCountdown(const Duration(seconds: 7));
-    });
-    async.elapse(const Duration(seconds: 2)); // 剩余 5 秒，开始淡出
-    await settle(async);
-    expect(player.sleepFadeActive, isTrue);
-    async.elapse(const Duration(seconds: 1));
-    await settle(async);
+    expect(player.sleepFadeGain, closeTo(0.5, 1e-6));
     expect(host.activeVolume, lessThan(baseline));
-    final pauseBefore = host.activePauseCalls;
 
-    async.run((_) => timer.cancel());
-    await settle(async);
+    // 取消淡出：只应用 Rust 给出的 sleep_fade_cancel，音量恢复正常。
+    bridge.current = _snap(effects: [
+      {'type': 'sleep_fade_cancel'},
+    ]);
+    timer.cancel();
+    bridge.current = _snap();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(player.sleepFadeActive, isFalse);
-    expect(timer.countdownActive, isFalse);
     expect(host.activeVolume, closeTo(baseline, 0.001));
 
-    async.elapse(const Duration(seconds: 10));
-    await settle(async);
-    expect(host.activePauseCalls, pauseBefore);
-    timer.dispose();
-  });
-
-  test('淡出期间用户手动暂停取消淡出，随后再播放音量正常', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final baseline = host.activeVolume;
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player,
-          nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.startCountdown(const Duration(seconds: 7));
-    });
-    async.elapse(const Duration(seconds: 2)); // 剩余 5 秒，Rust 核心开始淡出
-    await settle(async);
-    async.elapse(const Duration(seconds: 2));
-    await settle(async);
-    final mid = host.activeVolume;
-    expect(mid, lessThan(baseline));
-    expect(player.sleepFadeActive, isTrue);
-
-    async.run((_) {
-      unawaited(player.toggle()); // 用户手动暂停
-    });
-    await settle(async);
+    // 到点效果：先加 0 增益，再 hardPause，再回到开头。
+    final completion = _snap(effects: [
+      {'type': 'sleep_fade_apply', 'gain': 0.0, 'active': true},
+      {'type': 'hard_pause'},
+      {'type': 'seek_zero'},
+    ]);
+    bridge.handler = (cmd) {
+      if (cmd['type'] == 'start_countdown') return completion;
+      return bridge.current;
+    };
+    final pausesBefore = host.activePauseCalls;
+    timer.startCountdown(const Duration(seconds: 5));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(host.activePauseCalls, greaterThan(pausesBefore));
     expect(player.sleepFadeActive, isFalse);
     expect(player.playing, isFalse);
-    expect(host.activePauseCalls, 1);
-    expect(host.activeVolume, closeTo(baseline, 0.001));
-
-    async.run((_) {
-      unawaited(player.toggle()); // 再次播放
-    });
-    await settle(async);
-    expect(player.playing, isTrue);
-    expect(host.activeVolume, closeTo(baseline, 0.001));
-    async.elapse(const Duration(seconds: 8));
-    await settle(async);
-    expect(host.activePauseCalls, 1);
-    timer.dispose();
+    expect(host.lastSeekPosition, Duration.zero);
   });
 
-  test('淡出期间调整音量取消淡出并应用新音量', () async {
+  test('待暂停状态拦截曲目自然播完：不切下一首，应用 hardPause 与回到开头', () async {
     final player = await makePlayer();
-    addTearDown(player.dispose);
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player,
-          nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.startCountdown(const Duration(seconds: 7));
+    final bridge = _ScriptedBridge();
+    bridge.current = _snap(
+      pendingFinishCurrentTrack: true,
+      finishCurrentTrack: true,
+      statusCapsuleText: '播完整首歌后暂停',
+      panelHintText: '播完整首歌后暂停',
+    );
+    bridge.handler = (cmd) {
+      if (cmd['type'] == 'track_completed') {
+        bridge.current = _snap();
+        return _snap(effects: [
+          {'type': 'hard_pause'},
+          {'type': 'seek_zero'},
+        ]);
+      }
+      if (cmd['type'] == 'user_transport_action') return _snap();
+      return bridge.current;
+    };
+    final timer = SleepTimerController(player, bridge: bridge);
+    addTearDown(() {
+      timer.dispose();
+      player.dispose();
     });
-    async.elapse(const Duration(seconds: 2));
-    await settle(async);
-    expect(player.sleepFadeActive, isTrue);
-
-    async.run((_) {
-      unawaited(player.setVolume(0.35));
-    });
-    await settle(async);
-    expect(player.sleepFadeActive, isFalse);
-    expect(host.activeVolume, closeTo(0.35, 0.001));
-    expect(host.activePauseCalls, 0);
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(host.activePauseCalls, 0);
-    timer.dispose();
-  });
-
-  test('淡出期间收到曲末完成事件也不会自动切下一首', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    expect(player.current?.id, 1);
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player,
-          nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.startCountdown(const Duration(seconds: 7));
-    });
-    async.elapse(const Duration(seconds: 2));
-    await settle(async);
-    expect(player.sleepFadeActive, isTrue);
-    async.elapse(const Duration(seconds: 1));
-    host.emitCompleted();
-    await settle(async);
-    expect(player.sleepFadeActive, isTrue);
-    expect(player.current?.id, 1);
-    expect(player.index, 0);
-    async.elapse(const Duration(seconds: 4));
-    await settle(async);
-    expect(player.sleepFadeActive, isFalse);
-    expect(player.current?.id, 1);
-    expect(player.index, 0);
-    expect(host.activePauseCalls, 1);
-    timer.dispose();
-  });
-
-  test('智能关闭触发时走 5 秒淡出后暂停，不再直接 hardPause', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final baseline = host.activeVolume;
-    final async = FakeAsync();
-    activeFake = async;
-    final shell = _SleepSoundShell();
-    late SleepTimerController timer;
-    async.run((_) {
-      PlatformShell.debugOverride(shell);
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      unawaited(timer.setAutoSleep(true));
-    });
-    await settle(async);
-    expect(timer.usesSleepSound, isTrue);
-    expect(timer.autoSleepEnabled, isTrue);
-
-    async.run((_) {
-      timer.debugSetSmartRemaining(const Duration(seconds: 1));
-    });
-    async.elapse(const Duration(seconds: 1));
-    await settle(async);
-    expect(player.sleepFadeActive, isTrue);
-    expect(host.activePauseCalls, 0, reason: '触发瞬间不能直接硬停');
-    expect(shell.stopCalls, 1);
-    async.elapse(const Duration(seconds: 2));
-    await settle(async);
-    final mid = host.activeVolume;
-    expect(mid, lessThan(baseline));
-    expect(mid, greaterThan(0));
-    async.elapse(const Duration(seconds: 3));
-    await settle(async);
-    expect(player.sleepFadeActive, isFalse);
-    expect(host.activePauseCalls, 1);
-    expect(host.activeVolume, closeTo(baseline, 0.001));
-    timer.dispose();
-  });
-
-  test('空闲自动暂停触发时走 5 秒淡出后暂停', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final baseline = host.activeVolume;
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      IdleDetector.noteAppActivity();
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      unawaited(timer.setAutoSleep(true, threshold: Duration.zero));
-    });
-    await settle(async);
-    expect(timer.autoSleepEnabled, isTrue);
-    async.elapse(const Duration(seconds: 30)); // 空闲检查周期到点
-    await settle(async);
-    expect(player.sleepFadeActive, isTrue);
-    expect(host.activePauseCalls, 0, reason: '触发瞬间不能直接硬停');
-    async.elapse(const Duration(seconds: 2));
-    await settle(async);
-    expect(host.activeVolume, lessThan(baseline));
-    expect(host.activeVolume, greaterThan(0));
-    async.elapse(const Duration(seconds: 3));
-    await settle(async);
-    expect(player.sleepFadeActive, isFalse);
-    expect(host.activePauseCalls, 1);
-    expect(host.activeVolume, closeTo(baseline, 0.001));
-    timer.dispose();
-  });
-
-  test('勾选播完整首歌：倒计时到点不淡出不暂停，曲末自然播完后暂停并停在原曲', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final baseline = host.activeVolume;
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
-    });
-
-    async.elapse(const Duration(seconds: 4));
-    await settle(async);
-    expect(timer.countdownActive, isTrue);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(player.sleepFadeActive, isFalse);
-    expect(host.activePauseCalls, 0);
-    expect(timer.statusCapsuleText, '00:01 后自动暂停');
-
-    async.elapse(const Duration(seconds: 1));
-    await settle(async);
-    expect(timer.countdownActive, isFalse);
-    expect(timer.pendingFinishCurrentTrack, isTrue);
-    expect(timer.active, isTrue);
-    expect(timer.statusCapsuleText, '播完整首歌后暂停');
-    expect(player.sleepFadeActive, isFalse, reason: '勾选后到点不能提前淡出');
-    expect(player.playing, isTrue);
-    expect(host.activePauseCalls, 0);
-    expect(player.current?.id, 1);
     expect(player.willInterceptTrackEnd?.call(), isTrue);
 
-    // 当前曲自然播完：不切下一首，暂停并回到开头，结束定时与待暂停。
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    host.emitCompleted();
-    await settle(async);
-    expect(player.current?.id, 1);
-    expect(player.index, 0);
-    expect(player.playing, isFalse);
-    expect(host.activePauseCalls, 1);
-    expect(host.lastSeekPosition, Duration.zero);
-    expect(player.sleepFadeActive, isFalse);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(timer.countdownActive, isFalse);
-    expect(host.activeVolume, closeTo(baseline, 0.001));
-    timer.dispose();
-  });
-
-  test('未开启倒计时时勾选播完整首歌，曲目自然播完不会暂停', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final timer = SleepTimerController(player);
-    timer.setFinishCurrentTrack(true);
-    expect(timer.finishCurrentTrack, isTrue);
-    expect(timer.countdownActive, isFalse);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(player.willInterceptTrackEnd?.call(), isFalse);
-
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    // 等待真实播放时间越过 completed 防旧事件门槛后再触发自然播完。
+    await Future<void>.delayed(const Duration(milliseconds: 450));
     host.emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 80));
-    expect(player.current?.id, 2);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(host.activePauseCalls, 0);
-    timer.dispose();
-  });
+    await Future<void>.delayed(const Duration(milliseconds: 80));
 
-  test('勾选但倒计时到点时未在播放：直接结束定时，不暂停也不淡出', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    await player.toggle(); // 手动暂停
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(bridge.ofType('track_completed'), hasLength(1));
+    expect(player.current?.id, 1, reason: '待暂停时曲目自然播完不能自动切到下一首');
     expect(player.playing, isFalse);
-    final pauseBefore = host.activePauseCalls;
-
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
-    });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(timer.countdownActive, isFalse);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(timer.lastAction, '定时关闭：时间到，已结束定时');
-    expect(player.sleepFadeActive, isFalse);
-    expect(host.activePauseCalls, pauseBefore);
-    timer.dispose();
+    expect(host.activePauseCalls, greaterThan(0));
+    expect(host.lastSeekPosition, Duration.zero);
   });
 
-  test('待暂停期间取消定时：清除待暂停并恢复正常播放', () async {
+  test('勾选但未进入待暂停时不拦截：取消勾选/用户手动操作只转发命令并解除拦截', () async {
     final player = await makePlayer();
-    addTearDown(player.dispose);
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
+    final bridge = _ScriptedBridge();
+    bridge.current = _snap(finishCurrentTrack: true);
+    bridge.handler = (cmd) {
+      if (cmd['type'] == 'user_transport_action') {
+        bridge.current = _snap(finishCurrentTrack: true);
+        return bridge.current;
+      }
+      return bridge.current;
+    };
+    final timer = SleepTimerController(player, bridge: bridge);
+    addTearDown(() {
+      timer.dispose();
+      player.dispose();
     });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(timer.pendingFinishCurrentTrack, isTrue);
 
-    async.run((_) => timer.cancel());
-    await settle(async);
-    expect(timer.countdownActive, isFalse);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(timer.lastAction, '已取消定时关闭');
+    // 未开启倒计时仅勾选：Rust 快照不是待暂停，播放器不能拦截自然播完。
     expect(player.willInterceptTrackEnd?.call(), isFalse);
     expect(player.interceptTrackEnd?.call(), isFalse);
-    expect(player.playing, isTrue);
-    expect(host.activePauseCalls, 0);
-    timer.dispose();
+
+    // 待暂停期间用户手动暂停：播放器上报 user_transport_action，Rust 清待暂停。
+    bridge.current = _snap(
+      pendingFinishCurrentTrack: true,
+      finishCurrentTrack: true,
+      statusCapsuleText: '播完整首歌后暂停',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(player.willInterceptTrackEnd?.call(), isTrue);
+    bridge.commands.clear();
+    await player.toggle();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(bridge.ofType('user_transport_action'), isNotEmpty);
+    expect(timer.pendingFinishCurrentTrack, isFalse);
+    expect(player.willInterceptTrackEnd?.call(), isFalse);
   });
 
-  test('待暂停期间重新设置倒计时：清除待暂停并开始新一轮倒计时', () async {
+  test('智能关闭快照接管面板状态，自身淡出效果仍通过同一播放器桥接执行', () async {
     final player = await makePlayer();
-    addTearDown(player.dispose);
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
+    final bridge = _ScriptedBridge();
+    bridge.handler = (cmd) {
+      if (cmd['type'] == 'set_auto_sleep') {
+        bridge.current = _snap(
+          autoSleepEnabled: true,
+          fadeActive: true,
+          smartStatusText: '播放时自动检测睡眠状态',
+          statusCapsuleText: '播放时自动检测睡眠状态',
+          panelHintText: '',
+          effects: [
+            {'type': 'sleep_fade_apply', 'gain': 0.25, 'active': true},
+          ],
+        );
+        return bridge.current;
+      }
+      if (cmd['type'] == 'playback_state' || cmd['type'] == 'reset') {
+        return bridge.current;
+      }
+      return _snap();
+    };
+    final timer = SleepTimerController(player, bridge: bridge);
+    addTearDown(() {
+      timer.dispose();
+      player.dispose();
     });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(timer.pendingFinishCurrentTrack, isTrue);
-
-    async.run((_) => timer.startCountdown(const Duration(minutes: 10)));
-    await settle(async);
-    expect(timer.countdownActive, isTrue);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isTrue);
-    expect(timer.statusCapsuleText, '10:00 后自动暂停');
-    expect(player.willInterceptTrackEnd?.call(), isFalse);
-    timer.dispose();
-  });
-
-  test('待暂停期间开启智能关闭：清除待暂停与勾选项，智能关闭仍走淡出暂停', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final async = FakeAsync();
-    activeFake = async;
-    final shell = _SleepSoundShell();
-    late SleepTimerController timer;
-    async.run((_) {
-      PlatformShell.debugOverride(shell);
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
-    });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(timer.pendingFinishCurrentTrack, isTrue);
-
-    async.run((_) {
-      unawaited(timer.setAutoSleep(true));
-    });
-    await settle(async);
-    expect(timer.autoSleepEnabled, isTrue);
-    expect(timer.countdownActive, isFalse);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.finishCurrentTrack, isFalse);
-    expect(timer.active, isTrue);
-    expect(player.willInterceptTrackEnd?.call(), isFalse);
-    expect(timer.statusCapsuleText, isNot(contains('播完整首歌')));
-
-    // 智能关闭触发仍然走自身的 5 秒淡出暂停。
-    async.run((_) => timer.debugSetSmartRemaining(const Duration(seconds: 1)));
-    async.elapse(const Duration(seconds: 1));
-    await settle(async);
+    final ok =
+        await timer.setAutoSleep(true, threshold: const Duration(minutes: 20));
+    expect(ok, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(timer.panelMode, 'smart');
+    expect(timer.showFinishOption, isFalse);
+    expect(timer.statusCapsuleText, '播放时自动检测睡眠状态');
     expect(player.sleepFadeActive, isTrue);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(host.activePauseCalls, 0);
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(player.sleepFadeActive, isFalse);
-    expect(host.activePauseCalls, 1);
-    timer.dispose();
-  });
-
-  test('待暂停期间手动切歌：清除待暂停，下一首正常播放', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
-    });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(timer.pendingFinishCurrentTrack, isTrue);
-
-    async.run((_) {
-      unawaited(player.next());
-    });
-    await settle(async);
-    expect(player.current?.id, 2);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(player.willInterceptTrackEnd?.call(), isFalse);
-    expect(player.interceptTrackEnd?.call(), isFalse);
-    expect(player.playing, isTrue);
-    expect(host.activePauseCalls, 0);
-    timer.dispose();
-  });
-
-  test('待暂停期间手动暂停：清除待暂停，恢复播放后正常', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
-    });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(timer.pendingFinishCurrentTrack, isTrue);
-
-    async.run((_) {
-      unawaited(player.toggle());
-    });
-    await settle(async);
-    expect(player.playing, isFalse);
-    expect(player.current?.id, 1);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(player.willInterceptTrackEnd?.call(), isFalse);
-    expect(host.activePauseCalls, 1);
-
-    async.run((_) {
-      unawaited(player.toggle());
-    });
-    await settle(async);
-    expect(player.playing, isTrue);
-    expect(player.current?.id, 1);
-    expect(player.willInterceptTrackEnd?.call(), isFalse);
-    timer.dispose();
-  });
-
-  test('待暂停期间拖动进度：清除待暂停，正常继续播放', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
-    });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(timer.pendingFinishCurrentTrack, isTrue);
-
-    async.run((_) {
-      unawaited(player.seek(const Duration(seconds: 30)));
-    });
-    await settle(async);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(player.willInterceptTrackEnd?.call(), isFalse);
-    expect(player.playing, isTrue);
-    expect(host.lastSeekPosition, const Duration(seconds: 30));
-    expect(host.activePauseCalls, 0);
-    timer.dispose();
-  });
-
-  test('待暂停期间取消勾选：清除待暂停并恢复正常切歌', () async {
-    final player = await makePlayer();
-    addTearDown(player.dispose);
-    final async = FakeAsync();
-    activeFake = async;
-    late SleepTimerController timer;
-    async.run((_) {
-      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
-      timer.setFinishCurrentTrack(true);
-      timer.startCountdown(const Duration(seconds: 5));
-    });
-    async.elapse(const Duration(seconds: 5));
-    await settle(async);
-    expect(timer.pendingFinishCurrentTrack, isTrue);
-
-    async.run((_) => timer.setFinishCurrentTrack(false));
-    await settle(async);
-    expect(timer.finishCurrentTrack, isFalse);
-    expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.active, isFalse);
-    expect(player.willInterceptTrackEnd?.call(), isFalse);
-    expect(player.playing, isTrue);
-    expect(host.activePauseCalls, 0);
-    timer.dispose();
+    expect(player.sleepFadeGain, closeTo(0.25, 1e-6));
   });
 }

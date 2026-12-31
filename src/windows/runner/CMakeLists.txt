@@ -40,7 +40,7 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 # 睡眠定时唯一事实源已在 music_core 中，缺失原生库时配置阶段直接失败。
 set(MUSIC_CORE_DLL "${CMAKE_SOURCE_DIR}/../rust/target/release/music_core.dll")
 if(NOT EXISTS "${MUSIC_CORE_DLL}")
-  message(FATAL_ERROR "缺少 Rust 核心库：${MUSIC_CORE_DLL}；请先在 src/rust 执行 cargo build --release（需导出 sleep_timer_command / sleep_timer_free_string）")
+  message(FATAL_ERROR "缺少 Rust 核心库：${MUSIC_CORE_DLL}；请先在 src/rust 执行 cargo build --release（需导出 sleep_timer_command / sleep_timer_snapshot / sleep_timer_free_string）")
 endif()
 add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different

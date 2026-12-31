@@ -74,6 +74,7 @@ const List<String> kExports = [
   'win_quiet_a11y',
   // sleep_timer.rs
   'sleep_timer_command',
+  'sleep_timer_snapshot',
   'sleep_timer_free_string',
 ];
 

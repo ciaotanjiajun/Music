@@ -3,25 +3,30 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../framework/platform/platform_shell.dart';
-import '../services/idle_detector.dart';
 import '../services/rust_core.dart';
 import 'player_controller.dart';
 
-/// 睡眠定时 FFI 传输桥：生产实现调用 Rust 核心统一命令入口；测试可注入记录/桩实现。
+/// 睡眠定时 FFI 桥：生产实现只调用 Rust 核心命令入口与快照入口；
+/// 测试可注入记录/桩实现。桥不持有任何计时或状态机逻辑。
 abstract class SleepTimerBridge {
-  Map<String, dynamic> command(Map<String, dynamic> command, int nowMs);
+  Map<String, dynamic> command(Map<String, dynamic> command);
+  Map<String, dynamic> snapshot();
 }
 
-/// 生产桥接：只经由 `sleep_timer_command` C ABI 转发命令，绝不回退 Dart 状态机。
+/// 生产桥接：只经由 `sleep_timer_command` / `sleep_timer_snapshot` C ABI，
+/// 绝不回退 Dart 状态机。
 class RustSleepTimerBridge implements SleepTimerBridge {
   const RustSleepTimerBridge();
 
   @override
-  Map<String, dynamic> command(Map<String, dynamic> command, int nowMs) =>
-      RustCore.sleepTimerCommand(command, nowMs);
+  Map<String, dynamic> command(Map<String, dynamic> command) =>
+      RustCore.sleepTimerCommand(command);
+
+  @override
+  Map<String, dynamic> snapshot() => RustCore.sleepTimerSnapshot();
 }
 
-/// Rust 返回的效果列表项：由薄桥接层转成播放器/平台动作。
+/// Rust 返回的效果列表项：由薄桥接层原样转成播放器/平台动作。
 class SleepTimerEffect {
   const SleepTimerEffect({
     required this.type,
@@ -47,6 +52,11 @@ class SleepTimerEffect {
 class SleepTimerSnapshot {
   const SleepTimerSnapshot({
     required this.mode,
+    required this.panelMode,
+    required this.showTimeCard,
+    required this.showSmartGuide,
+    required this.showFinishOption,
+    required this.panelHintText,
     required this.countdownTotalMs,
     required this.remainingMs,
     required this.finishCurrentTrack,
@@ -69,6 +79,11 @@ class SleepTimerSnapshot {
   });
 
   final String mode;
+  final String panelMode;
+  final bool showTimeCard;
+  final bool showSmartGuide;
+  final bool showFinishOption;
+  final String panelHintText;
   final int countdownTotalMs;
   final int remainingMs;
   final bool finishCurrentTrack;
@@ -116,13 +131,28 @@ class SleepTimerSnapshot {
       }
     }
     final rawLast = map['lastAction'];
+    final autoSleep = _bool(map['autoSleepEnabled']);
+    final panelModeRaw = _string(map['panelMode']);
     return SleepTimerSnapshot(
       mode: _string(map['mode']),
+      panelMode: panelModeRaw.isEmpty
+          ? (autoSleep ? 'smart' : 'manual')
+          : panelModeRaw,
+      showTimeCard: map.containsKey('showTimeCard')
+          ? _bool(map['showTimeCard'])
+          : !autoSleep,
+      showSmartGuide: map.containsKey('showSmartGuide')
+          ? _bool(map['showSmartGuide'])
+          : autoSleep,
+      showFinishOption: map.containsKey('showFinishOption')
+          ? _bool(map['showFinishOption'])
+          : !autoSleep,
+      panelHintText: _string(map['panelHintText']),
       countdownTotalMs: _int(map['countdownTotalMs']),
       remainingMs: _int(map['remainingMs']),
       finishCurrentTrack: _bool(map['finishCurrentTrack']),
       pendingFinishCurrentTrack: _bool(map['pendingFinishCurrentTrack']),
-      autoSleepEnabled: _bool(map['autoSleepEnabled']),
+      autoSleepEnabled: autoSleep,
       micMonitorActive: _bool(map['micMonitorActive']),
       useSleepSound: _bool(map['useSleepSound']),
       idleThresholdMs: _int(map['idleThresholdMs'], 20 * 60 * 1000),
@@ -141,18 +171,18 @@ class SleepTimerSnapshot {
   }
 }
 
-/// 睡眠定时的薄桥接层：所有状态、时间判断、文案与效果都在 Rust
-/// `music_core::sleep_timer`；Dart 仅把命令转发给 Rust，并把 Rust 返回的
-/// 快照缓存交给 UI、把快照里的效果应用到现有播放器/平台壳。
+/// 睡眠定时的薄桥接层：所有状态、时间判断、文案、淡出时机与效果都在 Rust
+/// `music_core::sleep_timer`，Rust 内部定时线程自行驱动 tick。Dart 只做四件事：
+/// 1. 轮询 Rust 快照并缓存；2. 把 UI 操作作为命令转发给 Rust；
+/// 3. 把 Rust 快照里的效果原样交给播放器/平台壳；4. 通知 UI 重绘。
 class SleepTimerController extends ChangeNotifier {
   final PlayerController player;
   final SleepTimerBridge bridge;
-  final int Function() _nowMs;
 
   late SleepTimerSnapshot _snapshot;
-  Timer? _ticker;
-  Timer? _idleChecker;
-  Timer? _fadeTicker;
+  Timer? _poller;
+  Timer? _soundPoller;
+  bool _pollerFast = false;
   bool _disposed = false;
   bool _lastReportedPlaying = false;
   bool _lastReportedHasTrack = false;
@@ -162,33 +192,40 @@ class SleepTimerController extends ChangeNotifier {
   SleepTimerController(
     this.player, {
     SleepTimerBridge? bridge,
-    int Function()? nowMs,
-  })  : bridge = bridge ?? const RustSleepTimerBridge(),
-        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch) {
-    _snapshot = _encodeSnapshot(this.bridge.command({'type': 'reset'}, _nowMs()));
+  }) : bridge = bridge ?? const RustSleepTimerBridge() {
+    _snapshot = _encodeSnapshot(this.bridge.command({'type': 'reset'}));
+    _applyEffects(_snapshot.effects);
     _reportPlayback(notify: false);
-    _syncFadeTicker();
+    _syncPoller();
+    _soundPoller = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _reportSoundLevel(),
+    );
     player.interceptTrackEnd = _onTrackEnd;
-    player.willInterceptTrackEnd = () => _snapshot.pendingFinishCurrentTrack;
+    player.willInterceptTrackEnd = _willInterceptTrackEnd;
     player.onUserTransportAction = _onUserTransportAction;
     player.onSleepFadeInterrupted = _onSleepFadeInterrupted;
     player.addListener(_onPlayerChanged);
-    _idleChecker =
-        Timer.periodic(const Duration(seconds: 30), (_) => _checkIdle());
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
   SleepTimerSnapshot get snapshot => _snapshot;
 
   /// 只读镜像字段；任何计算都由 Rust 结果直接给出。
   String get mode => _snapshot.mode;
+  String get panelMode => _snapshot.panelMode;
+  bool get showTimeCard => _snapshot.showTimeCard;
+  bool get showSmartGuide => _snapshot.showSmartGuide;
+  bool get showFinishOption => _snapshot.showFinishOption;
+  String get panelHintText => _snapshot.panelHintText;
   bool get countdownActive => _snapshot.countdownActive;
-  Duration get countdownTotal => Duration(milliseconds: _snapshot.countdownTotalMs);
+  Duration get countdownTotal =>
+      Duration(milliseconds: _snapshot.countdownTotalMs);
   Duration get remaining => Duration(milliseconds: _snapshot.remainingMs);
   bool get finishCurrentTrack => _snapshot.finishCurrentTrack;
   bool get pendingFinishCurrentTrack => _snapshot.pendingFinishCurrentTrack;
   bool get autoSleepEnabled => _snapshot.autoSleepEnabled;
-  Duration get idleThreshold => Duration(milliseconds: _snapshot.idleThresholdMs);
+  Duration get idleThreshold =>
+      Duration(milliseconds: _snapshot.idleThresholdMs);
   String? get lastAction => _snapshot.lastAction;
   bool get active => _snapshot.active;
   String get smartStatusText => _snapshot.smartStatusText;
@@ -206,12 +243,25 @@ class SleepTimerController extends ChangeNotifier {
     Map<String, dynamic> command, {
     bool notify = true,
   }) {
-    final next = _encodeSnapshot(bridge.command(command, _nowMs()));
+    final next = _encodeSnapshot(bridge.command(command));
     _snapshot = next;
     _applyEffects(next.effects);
-    _syncFadeTicker();
+    _syncPoller();
     if (notify && !_disposed) notifyListeners();
     return next;
+  }
+
+  /// 轮询 Rust 快照：只取回 Rust 内部定时线程推进后的最新状态与效果。
+  void _pollOnce({bool notify = true}) {
+    if (_disposed) return;
+    final previous = _snapshot;
+    final next = _encodeSnapshot(bridge.snapshot());
+    _snapshot = next;
+    _applyEffects(next.effects);
+    _syncPoller();
+    if (notify && !_disposed && _displayChanged(previous, next)) {
+      notifyListeners();
+    }
   }
 
   void _applyEffects(List<SleepTimerEffect> effects) {
@@ -238,33 +288,26 @@ class SleepTimerController extends ChangeNotifier {
     }
   }
 
-  void _syncFadeTicker() {
+  /// 淡出期间加快轮询以逐帧取回 Rust 计算的增益；其余时候低频轮询文案变化。
+  void _syncPoller() {
     if (_disposed) return;
-    if (_snapshot.fadeActive) {
-      _fadeTicker ??= Timer.periodic(
-        const Duration(milliseconds: 16),
-        (_) => _tickFade(),
-      );
-    } else {
-      _fadeTicker?.cancel();
-      _fadeTicker = null;
-    }
-  }
-
-  void _tickFade() {
-    if (_disposed || !_snapshot.fadeActive) {
-      _syncFadeTicker();
-      return;
-    }
-    final previous = _snapshot;
-    final next = _dispatch({'type': 'tick'}, notify: false);
-    if (!_disposed && _displayChanged(previous, next)) {
-      notifyListeners();
-    }
+    final fast = _snapshot.fadeActive;
+    if (_poller != null && _pollerFast == fast) return;
+    _poller?.cancel();
+    _pollerFast = fast;
+    final period = fast
+        ? const Duration(milliseconds: 16)
+        : const Duration(milliseconds: 200);
+    _poller = Timer.periodic(period, (_) => _pollOnce());
   }
 
   bool _displayChanged(SleepTimerSnapshot a, SleepTimerSnapshot b) =>
       a.mode != b.mode ||
+      a.panelMode != b.panelMode ||
+      a.showTimeCard != b.showTimeCard ||
+      a.showSmartGuide != b.showSmartGuide ||
+      a.showFinishOption != b.showFinishOption ||
+      a.panelHintText != b.panelHintText ||
       a.countdownTotalMs != b.countdownTotalMs ||
       a.finishCurrentTrack != b.finishCurrentTrack ||
       a.pendingFinishCurrentTrack != b.pendingFinishCurrentTrack ||
@@ -301,9 +344,10 @@ class SleepTimerController extends ChangeNotifier {
     _reportPlayback(notify: true);
   }
 
-  void _tick() {
+  /// 允许的系统桥接：每秒从平台壳读取声音强度并上报 Rust；倒计时与判断仍由
+  /// Rust 内部定时线程推进，Dart 不发送 tick。
+  void _reportSoundLevel() {
     if (_disposed) return;
-    _reportPlayback(notify: false);
     if (_snapshot.autoSleepEnabled &&
         _snapshot.micMonitorActive &&
         _snapshot.useSleepSound) {
@@ -312,19 +356,13 @@ class SleepTimerController extends ChangeNotifier {
         _dispatch({'type': 'sound_level', 'level': level}, notify: false);
       }
     }
-    _dispatch({'type': 'tick'});
   }
 
-  void _checkIdle() {
+  /// Android / Linux 的应用内输入事件：由 Flutter 上报给 Rust 计算空闲时长。
+  /// 时间基准与阈值判断完全在 Rust 内完成。
+  void noteUserActivity() {
     if (_disposed) return;
-    if (!_snapshot.autoSleepEnabled ||
-        _snapshot.useSleepSound ||
-        !player.playing) {
-      return;
-    }
-    final idle = IdleDetector.idle;
-    if (idle == null) return;
-    _dispatch({'type': 'idle_ms', 'idleMs': idle.inMilliseconds});
+    _dispatch({'type': 'user_activity'}, notify: false);
   }
 
   // ------------------------------------------------------------ 命令转发
@@ -337,7 +375,6 @@ class SleepTimerController extends ChangeNotifier {
   }
 
   void setFinishCurrentTrack(bool value) {
-    if (_snapshot.finishCurrentTrack == value) return;
     _dispatch({'type': 'set_finish_current_track', 'value': value});
   }
 
@@ -349,8 +386,17 @@ class SleepTimerController extends ChangeNotifier {
     _dispatch({'type': 'cancel'});
   }
 
+  /// 曲目自然播完前先同步一次 Rust 快照；只有 Rust 的待暂停状态才拦截。
+  bool _willInterceptTrackEnd() {
+    if (_disposed) return false;
+    _pollOnce(notify: false);
+    return _snapshot.pendingFinishCurrentTrack;
+  }
+
   /// 曲目自然播完时的拦截：只有 Rust 快照的待暂停状态才拦截并转发报告。
   bool _onTrackEnd() {
+    if (_disposed) return false;
+    _pollOnce(notify: false);
     if (!_snapshot.pendingFinishCurrentTrack) return false;
     _dispatch({'type': 'track_completed'});
     return true;
@@ -398,9 +444,10 @@ class SleepTimerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _ticker?.cancel();
-    _idleChecker?.cancel();
-    _fadeTicker?.cancel();
+    _poller?.cancel();
+    _poller = null;
+    _soundPoller?.cancel();
+    _soundPoller = null;
     if (_snapshot.micMonitorActive) {
       unawaited(PlatformShell.instance.stopSleepSound());
     }

@@ -127,12 +127,11 @@ abstract class PlatformShell {
   /// 调起系统 APK 安装器。返回 `started` / `permission` / `missing` / `failed`。
   Future<String?> installApk(String path) async => 'failed';
 
-  /// 有没有**系统级空闲时长**查询（睡眠自动暂停用）。
+  /// 诊断能力标记：本平台是否具备系统级空闲时长来源。
   ///
-  /// Windows 由 `user32!GetLastInputInfo` 提供；Linux 要 XScreenSaver 扩展、
-  /// macOS 要 `CGEventSource`，都还没实现。为 false 时调用方退化为
-  /// 「应用内无交互计时」——功能降级但不消失，也绝不去 `DynamicLibrary.open`
-  /// 一个本平台没有的库。
+  /// 睡眠定时已全部迁入 Rust 核心：Windows 由 Rust 直接读取
+  /// `user32!GetLastInputInfo`，Android / Linux 由 Flutter 上报输入事件，
+  /// Dart 不再通过 FFI 读取 user32，此字段仅用于媒体诊断页展示。
   bool get hasSystemIdle;
 
   /// 是否支持通过麦克风监听睡眠声音（智能关闭用）。

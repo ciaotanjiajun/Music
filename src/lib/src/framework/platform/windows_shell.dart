@@ -59,7 +59,7 @@ class WindowsShell extends PlatformShell {
     }
   }
 
-  // user32!GetLastInputInfo 同样是 Windows 独有。
+  // 诊断能力标记：实际空闲读取由 Rust 核心完成，Dart 侧不调用 user32。
   @override
   bool get hasSystemIdle => windowsShellSupported;
 

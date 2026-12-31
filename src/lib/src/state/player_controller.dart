@@ -942,6 +942,7 @@ class PlayerController extends ChangeNotifier {
 
   /// 是否正处于睡眠淡出（UI / 外部可查询，状态文案不新增设置）。
   bool get sleepFadeActive => _sleepFading;
+  double get sleepFadeGain => _sleepFadeGain;
 
   /// 把当前曲目元数据上报给 SMTC 媒体会话。
   void _smtcAnnounce(Song song) {
@@ -1003,8 +1004,12 @@ class PlayerController extends ChangeNotifier {
     // 睡眠淡出 / 完成停声期间：只记录进度，禁止 A-B 回跳、曲末交叠、
     // 预载接棒、自动切歌与任何淡入淡出改写电平。
     if (_sleepFading || _sleepPauseInProgress) return;
+    // 睡眠定时「播完整首歌再停止播放」待暂停期间：不打断当前曲正常播放，
+    // 但禁止 A-B 回跳、曲末交叠、普通淡出与预载接棒，确保当前曲自然播完。
+    final sleepTrackEndBlocked = willInterceptTrackEnd?.call() == true;
     // A-B 循环：播到 B 点回跳 A 点（带防抖，避免 seek 生效前重复触发）。
-    if (abLoopDue(
+    if (!sleepTrackEndBlocked &&
+        abLoopDue(
       aMs: _abA,
       bMs: _abB,
       posMs: pos.inMilliseconds,
@@ -1067,8 +1072,9 @@ class PlayerController extends ChangeNotifier {
       _listenAnchorMs = pos.inMilliseconds;
     }
     // 临近结尾预载下一首，供无缝接续（与是否开启智能过渡无关）。
-    // A-B 会话期间（已设 A，哪怕 B 还没设）不预载也不交叠，避免提前换歌。
-    if (total > Duration.zero && _abA == null) {
+    // A-B 会话期间（已设 A，哪怕 B 还没设）以及睡眠待暂停期间不预载也不交叠，
+    // 避免提前换歌或预载接棒。
+    if (!sleepTrackEndBlocked && total > Duration.zero && _abA == null) {
       final remainMs = total.inMilliseconds - pos.inMilliseconds;
       if (remainMs > 0 && remainMs <= 7500) _ensurePreloaded();
       // 智能过渡：末段开启交叠淡入淡出（旧曲渐弱 + 新曲渐入）。
@@ -2655,8 +2661,12 @@ class PlayerController extends ChangeNotifier {
   /// 同一时刻只有一次预载：已有装载在途时返回同一个 Future，切歌流程可以等它
   /// 完成而不是杀掉重来。
   Future<void> _ensurePreloaded() {
-    // 睡眠淡出期间禁止预载接棒与背景预载出声。
-    if (_sleepFading || _sleepPauseInProgress) return Future<void>.value();
+    // 睡眠淡出 / 待暂停期间禁止预载接棒与背景预载出声。
+    if (_sleepFading ||
+        _sleepPauseInProgress ||
+        willInterceptTrackEnd?.call() == true) {
+      return Future<void>.value();
+    }
     // 交叠期间预载槽还住着正在渐弱的旧曲，等 _finishCrossfade 释放后再预载。
     if (_crossfading) return Future<void>.value();
     if (_preloadBusy) return _preloadFuture ?? Future<void>.value();
@@ -2746,7 +2756,11 @@ class PlayerController extends ChangeNotifier {
 
   /// 无缝接续：预载好的 _preload 立即接棒，旧播放器转为下一次的预载器。
   Future<void> _seamlessHandoff(int i, {bool recordHistory = true}) async {
-    if (_sleepFading || _sleepPauseInProgress) return;
+    if (_sleepFading ||
+        _sleepPauseInProgress ||
+        willInterceptTrackEnd?.call() == true) {
+      return;
+    }
     if (_handoffBusy) return; // 防重复换手（完成事件与交叠结束同时触发）
     if (i < 0 || i >= queue.length) return;
     if (_preloadForId != queue[i].id) {

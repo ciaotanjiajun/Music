@@ -97,7 +97,11 @@ val verifyMusicCore by tasks.registering {
             )
         }
         val ascii = String(musicCoreArm64.readBytes(), Charsets.ISO_8859_1)
-        listOf("sleep_timer_command", "sleep_timer_free_string").forEach { sym ->
+        listOf(
+            "sleep_timer_command",
+            "sleep_timer_snapshot",
+            "sleep_timer_free_string"
+        ).forEach { sym ->
             if (!ascii.contains(sym)) {
                 throw GradleException(
                     "Android arm64 Rust 核心库缺少必需导出符号 ${sym}：${musicCoreArm64.absolutePath}"

@@ -50,7 +50,7 @@ if [ ! -f "$CORE_LIB" ]; then
   exit 1
 fi
 CORE_SYMBOLS="$(nm -D --defined-only "$CORE_LIB" 2>/dev/null || true)"
-for sym in sleep_timer_command sleep_timer_free_string; do
+for sym in sleep_timer_command sleep_timer_snapshot sleep_timer_free_string; do
   if ! printf '%s\n' "$CORE_SYMBOLS" | grep -q "[[:space:]]${sym}$"; then
     echo "Rust 核心库缺少必需导出符号：${sym}（$CORE_LIB）" >&2
     exit 1
