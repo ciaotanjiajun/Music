@@ -172,6 +172,11 @@ impl AppStore {
 
     pub fn handle(&mut self, action: &str, p: &Value) -> Value {
         match action {
+            "appSettingsSnapshot" => {
+                let debug = p.get("debug").and_then(|v| v.as_bool()).unwrap_or(false);
+                json!({ "settings": app_settings_snapshot(self, debug) })
+            }
+            "appSettingsPatch" => app_settings_patch(self, p),
             "searchHistoryNormalize" => {
                 let items = p.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                 json!({ "items": search_history_normalize(&items) })
@@ -784,6 +789,163 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+fn setting_bool(s: &BTreeMap<String, Value>, k: &str, d: bool) -> bool {
+    s.get(k).and_then(|v| v.as_bool()).unwrap_or(d)
+}
+fn setting_int(s: &BTreeMap<String, Value>, k: &str, d: i64) -> i64 {
+    s.get(k)
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+        .unwrap_or(d)
+}
+fn setting_f64(s: &BTreeMap<String, Value>, k: &str, d: f64) -> f64 {
+    s.get(k).and_then(|v| v.as_f64()).unwrap_or(d)
+}
+fn setting_str(s: &BTreeMap<String, Value>, k: &str, d: &str) -> String {
+    s.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string()
+}
+
+/// 应用偏好有效值：兼容旧缓存与互斥规则，全部归一化后返回 UI 快照。
+fn app_settings_snapshot(store: &AppStore, debug: bool) -> Value {
+    let s = &store.settings;
+    let mut smart = setting_bool(s, "app_smart_fade", false);
+    let mut fade = setting_bool(s, "app_fade_in_out", false);
+    if smart && fade {
+        fade = false;
+    }
+    let mut show_translation = setting_bool(s, "app_show_translation", false);
+    let mut show_romaji = setting_bool(s, "app_show_romaji", false);
+    if show_translation && show_romaji {
+        show_romaji = false;
+    }
+    let lyric_font = (setting_f64(s, "app_lyric_font_size", 17.0))
+        .clamp(14.0, 30.0)
+        .round();
+    let saved_channel = s.get("app_update_channel").and_then(|v| v.as_str());
+    let update_channel = match saved_channel {
+        Some("beta") => "beta",
+        Some("stable") => "stable",
+        None if debug => "beta",
+        _ => "stable",
+    };
+    let history_raw = s.get("app_local_search_history").cloned().unwrap_or(Value::Null);
+    let history = search_history_decode(&history_raw);
+    json!({
+        "qualityBr": setting_int(s, "app_quality_br", 320000),
+        "smartFade": smart,
+        "fadeInOut": fade,
+        "fadeDurationSeconds": setting_int(s, "app_fade_duration", 6).clamp(1, 12),
+        "showTranslation": show_translation,
+        "showRomaji": show_romaji,
+        "lyricFontSize": lyric_font,
+        "floatLyric": setting_bool(s, "app_float_lyric", false),
+        "floatStyle": setting_int(s, "app_float_style", 1).clamp(0, 2),
+        "floatFontSize": setting_f64(s, "app_float_font_size", 22.0).clamp(12.0, 72.0),
+        "floatShowSub": setting_bool(s, "app_float_show_sub", false),
+        "floatOpacity": setting_f64(s, "app_float_opacity", 1.0).clamp(0.10, 1.0),
+        "floatOnTop": setting_bool(s, "app_float_on_top", false),
+        "floatWeight": setting_int(s, "app_float_weight", 2).clamp(0, 4),
+        "floatLocked": setting_bool(s, "app_float_locked", false),
+        "floatPosX": s.get("app_float_x").and_then(|v| v.as_i64()),
+        "floatPosY": s.get("app_float_y").and_then(|v| v.as_i64()),
+        "monet": setting_bool(s, "app_monet", false),
+        "coverStyle": match setting_str(s, "app_cover_style", "square").as_str() { "round" => "round", _ => "square" },
+        "coverSpin": setting_bool(s, "app_cover_spin", false),
+        "closeToTray": setting_bool(s, "app_close_to_tray", false),
+        "localSearchHistory": history,
+        "simultaneousPlayback": setting_bool(s, "app_mix_audio", false),
+        "updateChannel": update_channel,
+        "updateNotifications": setting_bool(s, "app_update_notifications", true),
+        "audioCacheEnabled": setting_bool(s, "app_audio_cache_enabled", false),
+        "audioCacheLimitMb": setting_int(s, "app_audio_cache_limit_mb", 2048).clamp(128, 16384),
+        "autoSourceEnabled": setting_bool(s, "app_auto_source", true),
+        "replayGainEnabled": setting_bool(s, "app_replay_gain", false),
+    })
+}
+
+fn write_setting(store: &mut AppStore, key: &str, value: Value) {
+    store.settings.insert(key.to_string(), value);
+}
+
+/// 应用一次偏好补丁：在 Rust 内执行夹取、互斥与历史列表规范化并落盘。
+fn app_settings_patch(store: &mut AppStore, p: &Value) -> Value {
+    let Some(patch) = p.get("patch").and_then(|v| v.as_object()) else {
+        return json!({"ok": false, "error": "missing patch"});
+    };
+    for (field, v) in patch {
+        match field.as_str() {
+            "smartFade" => {
+                let on = v.as_bool().unwrap_or(false);
+                write_setting(store, "app_smart_fade", json!(on));
+                if on { write_setting(store, "app_fade_in_out", json!(false)); }
+            }
+            "fadeInOut" => {
+                let on = v.as_bool().unwrap_or(false);
+                write_setting(store, "app_fade_in_out", json!(on));
+                if on { write_setting(store, "app_smart_fade", json!(false)); }
+            }
+            "showTranslation" => {
+                let on = v.as_bool().unwrap_or(false);
+                write_setting(store, "app_show_translation", json!(on));
+                if on { write_setting(store, "app_show_romaji", json!(false)); }
+            }
+            "showRomaji" => {
+                let on = v.as_bool().unwrap_or(false);
+                write_setting(store, "app_show_romaji", json!(on));
+                if on { write_setting(store, "app_show_translation", json!(false)); }
+            }
+            "qualityBr" => write_setting(store, "app_quality_br", json!(v.as_i64().unwrap_or(320000))),
+            "fadeDurationSeconds" => write_setting(store, "app_fade_duration", json!(v.as_i64().unwrap_or(6).clamp(1, 12))),
+            "lyricFontSize" => write_setting(store, "app_lyric_font_size", json!(v.as_f64().unwrap_or(17.0).clamp(14.0, 30.0).round())),
+            "floatLyric" => write_setting(store, "app_float_lyric", json!(v.as_bool().unwrap_or(false))),
+            "floatStyle" => write_setting(store, "app_float_style", json!(v.as_i64().unwrap_or(1).clamp(0, 2))),
+            "floatFontSize" => write_setting(store, "app_float_font_size", json!(v.as_f64().unwrap_or(22.0).clamp(12.0, 72.0))),
+            "floatShowSub" => write_setting(store, "app_float_show_sub", json!(v.as_bool().unwrap_or(false))),
+            "floatOpacity" => write_setting(store, "app_float_opacity", json!(v.as_f64().unwrap_or(1.0).clamp(0.10, 1.0))),
+            "floatOnTop" => write_setting(store, "app_float_on_top", json!(v.as_bool().unwrap_or(false))),
+            "floatWeight" => write_setting(store, "app_float_weight", json!(v.as_i64().unwrap_or(2).clamp(0, 4))),
+            "floatLocked" => write_setting(store, "app_float_locked", json!(v.as_bool().unwrap_or(false))),
+            "floatPos" => {
+                if let Some(x) = v.get("x").and_then(|x| x.as_i64()) { write_setting(store, "app_float_x", json!(x)); }
+                if let Some(y) = v.get("y").and_then(|y| y.as_i64()) { write_setting(store, "app_float_y", json!(y)); }
+            }
+            "monet" => write_setting(store, "app_monet", json!(v.as_bool().unwrap_or(false))),
+            "coverStyle" => write_setting(store, "app_cover_style", json!(if v.as_str() == Some("round") { "round" } else { "square" })),
+            "coverSpin" => write_setting(store, "app_cover_spin", json!(v.as_bool().unwrap_or(false))),
+            "closeToTray" => write_setting(store, "app_close_to_tray", json!(v.as_bool().unwrap_or(false))),
+            "simultaneousPlayback" => write_setting(store, "app_mix_audio", json!(v.as_bool().unwrap_or(false))),
+            "updateChannel" => write_setting(store, "app_update_channel", json!(if v.as_str() == Some("beta") { "beta" } else { "stable" })),
+            "updateNotifications" => write_setting(store, "app_update_notifications", json!(v.as_bool().unwrap_or(true))),
+            "audioCacheEnabled" => write_setting(store, "app_audio_cache_enabled", json!(v.as_bool().unwrap_or(false))),
+            "audioCacheLimitMb" => write_setting(store, "app_audio_cache_limit_mb", json!(v.as_i64().unwrap_or(2048).clamp(128, 16384))),
+            "autoSourceEnabled" => write_setting(store, "app_auto_source", json!(v.as_bool().unwrap_or(true))),
+            "replayGainEnabled" => write_setting(store, "app_replay_gain", json!(v.as_bool().unwrap_or(false))),
+            "localSearchHistory" => {
+                let items = v.as_array().cloned().unwrap_or_default();
+                let normalized = Value::Array(search_history_normalize(&items));
+                write_setting(store, "app_local_search_history", Value::String(normalized.to_string()));
+            }
+            "addLocalSearch" => {
+                let q = v.as_str().unwrap_or("");
+                let cur = store.settings.get("app_local_search_history").cloned().unwrap_or(Value::Null);
+                let base = search_history_decode(&cur);
+                let next = search_history_add(&base, q);
+                write_setting(store, "app_local_search_history", Value::String(Value::Array(next).to_string()));
+            }
+            "removeLocalSearch" => {
+                let q = v.as_str().unwrap_or("");
+                let cur = store.settings.get("app_local_search_history").cloned().unwrap_or(Value::Null);
+                let base = search_history_decode(&cur);
+                let next = search_history_remove(&base, q);
+                write_setting(store, "app_local_search_history", Value::String(Value::Array(next).to_string()));
+            }
+            _ => return json!({"ok": false, "error": format!("unknown setting field: {}", field)}),
+        }
+    }
+    let _ = store.persist();
+    let debug = p.get("debug").and_then(|v| v.as_bool()).unwrap_or(false);
+    json!({"ok": true, "settings": app_settings_snapshot(store, debug)})
+}
+
 const SEARCH_HISTORY_MAX: usize = 12;
 
 fn search_history_normalize(raw: &[Value]) -> Vec<Value> {
@@ -936,6 +1098,35 @@ mod tests {
         assert_eq!(r["hasUpdate"], true);
         assert_eq!(compare_update("2026.12.31.8", &m)["hasUpdate"], false);
         assert_eq!(compare_versions("2026.12.31.9", "2026.12.31.10"), 1);
+    }
+
+    #[test]
+    fn app_settings_snapshot_and_patch_rules() {
+        let mut s = AppStore::default();
+        s.settings.insert("app_smart_fade".into(), json!(true));
+        s.settings.insert("app_fade_in_out".into(), json!(true));
+        s.settings.insert("app_show_translation".into(), json!(true));
+        s.settings.insert("app_show_romaji".into(), json!(true));
+        let snap = app_settings_snapshot(&s, true);
+        assert_eq!(snap["smartFade"], true);
+        assert_eq!(snap["fadeInOut"], false);
+        assert_eq!(snap["showTranslation"], true);
+        assert_eq!(snap["showRomaji"], false);
+        assert_eq!(snap["updateChannel"], "beta");
+        let r = s.handle("appSettingsPatch", &json!({"debug": true, "patch": {
+            "fadeInOut": true, "showRomaji": true, "lyricFontSize": 99.0,
+            "audioCacheLimitMb": 1, "addLocalSearch": "  Flac ", "coverStyle": "bad"
+        }}));
+        assert_eq!(r["settings"]["smartFade"], false);
+        assert_eq!(r["settings"]["fadeInOut"], true);
+        assert_eq!(r["settings"]["showTranslation"], false);
+        assert_eq!(r["settings"]["showRomaji"], true);
+        assert_eq!(r["settings"]["lyricFontSize"], 30.0);
+        assert_eq!(r["settings"]["audioCacheLimitMb"], 128);
+        assert_eq!(r["settings"]["localSearchHistory"], json!(["Flac"]));
+        assert_eq!(r["settings"]["coverStyle"], "square");
+        let bad = s.handle("appSettingsPatch", &json!({"patch": {"unknown": 1}}));
+        assert_eq!(bad["ok"], false);
     }
 
     #[test]
