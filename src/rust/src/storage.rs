@@ -822,6 +822,21 @@ mod tests {
     }
 
     #[test]
+    fn replay_gain_cache_hit_key_mismatch_and_peak_limit() {
+        let mut s = AppStore::default();
+        let put = s.handle("replayGainCachePut", &json!({"path":"a.flac","key":"a.flac|10|2","lufs":-20.0,"peak":0.5,"duration":180.0,"nowMs":100}));
+        assert_eq!(put["ok"], true);
+        assert!(put["gainDb"].as_f64().unwrap() > 0.0);
+        let hit = s.handle("replayGainCacheGet", &json!({"path":"a.flac","key":"a.flac|10|2"}));
+        assert_eq!(hit["hit"], true);
+        let stale = s.handle("replayGainCacheGet", &json!({"path":"a.flac","key":"a.flac|11|2"}));
+        assert_eq!(stale["hit"], false);
+        // 高响度峰值会把正增益压到不超过 -1 dBFS 峰值上限。
+        let peak = replay_gain_db(-30.0, 1.0);
+        assert!(peak <= -1.0 + 1e-9);
+    }
+
+    #[test]
     fn update_version_compare_and_assets() {
         let m = json!({"version": "2026.12.31.8", "assets": [{"name":"a.exe"}], "body":"fix"});
         let r = compare_update("2026.12.31.7", &m);

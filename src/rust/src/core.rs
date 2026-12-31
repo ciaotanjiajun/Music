@@ -430,6 +430,21 @@ mod tests {
     }
 
     #[test]
+    fn cover_cache_tried_and_failure_cooldown() {
+        let mut c = MusicCore::default();
+        let q = c.command(&json!({"module":"media","action":"coverRecord","payload":{"sourceId":"ncm","id":7,"url":"https://img/7.jpg"}}));
+        assert_eq!(q["ok"], true);
+        let st = c.command(&json!({"module":"media","action":"coverStatus","payload":{"sourceId":"ncm","id":7,"nowMs":1000}}));
+        assert_eq!(st["result"]["cached"], true);
+        assert_eq!(st["result"]["url"], "https://img/7.jpg");
+        c.command(&json!({"module":"media","action":"coverFail","payload":{"sourceId":"ncm","id":8,"nowMs":1000}}));
+        let blocked = c.command(&json!({"module":"media","action":"coverStatus","payload":{"sourceId":"ncm","id":8,"nowMs":2000}}));
+        assert_eq!(blocked["result"]["blocked"], true);
+        let expired = c.command(&json!({"module":"media","action":"coverStatus","payload":{"sourceId":"ncm","id":8,"nowMs":301000}}));
+        assert_eq!(expired["result"]["blocked"], false);
+    }
+
+    #[test]
     fn unified_lyrics_and_storage_and_network_routing() {
         let mut c = MusicCore::default();
         let l = c.command(&json!({"module":"lyrics","action":"parse","payload":{"id":"s1","raw":"[00:01.00]hello","positionMs":1000}}));
