@@ -172,6 +172,29 @@ impl AppStore {
 
     pub fn handle(&mut self, action: &str, p: &Value) -> Value {
         match action {
+            "searchHistoryNormalize" => {
+                let items = p.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                json!({ "items": search_history_normalize(&items) })
+            }
+            "searchHistoryAdd" => {
+                let items = p.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let query = p.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "items": search_history_add(&items, query) })
+            }
+            "searchHistoryRemove" => {
+                let items = p.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let query = p.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "items": search_history_remove(&items, query) })
+            }
+            "searchHistoryDecode" => {
+                let raw = p.get("raw").cloned().unwrap_or(Value::Null);
+                json!({ "items": search_history_decode(&raw) })
+            }
+            "searchHistoryEncode" => {
+                let items = p.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let v = Value::Array(search_history_normalize(&items));
+                json!({ "encoded": v.to_string() })
+            }
             "init" => {
                 let root = p.get("dataRoot").and_then(|v| v.as_str()).unwrap_or("");
                 if !root.is_empty() {
@@ -761,6 +784,76 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+const SEARCH_HISTORY_MAX: usize = 12;
+
+fn search_history_normalize(raw: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for item in raw {
+        let Some(s) = item.as_str().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if !seen.insert(s.to_lowercase()) {
+            continue;
+        }
+        out.push(Value::String(s.to_string()));
+        if out.len() >= SEARCH_HISTORY_MAX {
+            break;
+        }
+    }
+    out
+}
+
+fn search_history_add(items: &[Value], query: &str) -> Vec<Value> {
+    let base = search_history_normalize(items);
+    let q = query.trim();
+    if q.is_empty() {
+        return base;
+    }
+    let key = q.to_lowercase();
+    let mut out = vec![Value::String(q.to_string())];
+    for e in base {
+        if e.as_str().map(|s| s.to_lowercase()) == Some(key.clone()) {
+            continue;
+        }
+        out.push(e);
+        if out.len() >= SEARCH_HISTORY_MAX {
+            break;
+        }
+    }
+    out
+}
+
+fn search_history_remove(items: &[Value], query: &str) -> Vec<Value> {
+    let key = query.trim().to_lowercase();
+    let base = search_history_normalize(items);
+    if key.is_empty() {
+        return base;
+    }
+    base.into_iter()
+        .filter(|e| e.as_str().map(|s| s.to_lowercase()) != Some(key.clone()))
+        .collect()
+}
+
+fn search_history_decode(raw: &Value) -> Vec<Value> {
+    let decoded = match raw {
+        Value::String(s) => {
+            if s.trim().is_empty() {
+                return Vec::new();
+            }
+            match serde_json::from_str::<Value>(s) {
+                Ok(v) => v,
+                Err(_) => return Vec::new(),
+            }
+        }
+        other => other.clone(),
+    };
+    match decoded {
+        Value::Array(arr) => search_history_normalize(&arr),
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -843,5 +936,25 @@ mod tests {
         assert_eq!(r["hasUpdate"], true);
         assert_eq!(compare_update("2026.12.31.8", &m)["hasUpdate"], false);
         assert_eq!(compare_versions("2026.12.31.9", "2026.12.31.10"), 1);
+    }
+
+    #[test]
+    fn search_history_normalize_add_remove_decode() {
+        let mut s = AppStore::default();
+        let raw = json!(["  Flac ", "flac", "", "周杰伦", "周杰伦 ", 3]);
+        let n = s.handle("searchHistoryNormalize", &json!({"items": raw}));
+        assert_eq!(n["items"], json!(["Flac", "周杰伦"]));
+        let added = s.handle("searchHistoryAdd", &json!({"items": ["A", "b"], "query": " a "}));
+        assert_eq!(added["items"], json!(["a", "b"]));
+        let removed = s.handle("searchHistoryRemove", &json!({"items": ["A", "b"], "query": "a"}));
+        assert_eq!(removed["items"], json!(["b"]));
+        let decoded = s.handle("searchHistoryDecode", &json!({"raw": "[\"x\",\"X\",\"y\"]"}));
+        assert_eq!(decoded["items"], json!(["x", "y"]));
+        assert_eq!(s.handle("searchHistoryDecode", &json!({"raw": "bad"}))["items"], json!([]));
+        // 超过 12 条截断，最新置前。
+        let many: Vec<Value> = (0..20).map(|i| json!(format!("q{}", i))).collect();
+        let added = s.handle("searchHistoryAdd", &json!({"items": many, "query": "new"}));
+        assert_eq!(added["items"].as_array().unwrap().len(), 12);
+        assert_eq!(added["items"][0], "new");
     }
 }
