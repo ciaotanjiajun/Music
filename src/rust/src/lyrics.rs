@@ -259,6 +259,38 @@ pub fn snapshot(doc: &LyricDoc, position_ms: i64) -> Value {
     })
 }
 
+pub fn normalize_offset(raw: Option<i64>) -> i64 {
+    raw.unwrap_or(0).clamp(-10000, 10000)
+}
+
+fn offset_seconds(ms: i64) -> String {
+    format!("{:.1}", (ms.abs() as f64) / 1000.0)
+}
+
+pub fn offset_label(ms: i64) -> String {
+    if ms == 0 {
+        return "0.0s".into();
+    }
+    let sec = offset_seconds(ms);
+    if ms > 0 {
+        format!("+{}s", sec)
+    } else {
+        format!("-{}s", sec)
+    }
+}
+
+pub fn offset_description(ms: i64) -> String {
+    if ms == 0 {
+        return "按原时间轴".into();
+    }
+    let sec = offset_seconds(ms);
+    if ms > 0 {
+        format!("歌词延后 {} 秒", sec)
+    } else {
+        format!("歌词提前 {} 秒", sec)
+    }
+}
+
 pub fn handle(action: &str, payload: &Value) -> Value {
     let raw = payload.get("raw").and_then(|v| v.as_str()).unwrap_or("");
     match action {
@@ -279,6 +311,28 @@ pub fn handle(action: &str, payload: &Value) -> Value {
             let mut doc = parse(raw);
             doc.offset_ms = payload.get("offsetMs").and_then(|v| v.as_i64()).unwrap_or(0);
             snapshot(&doc, 0)
+        }
+        "normalizeOffset" => {
+            let raw = payload.get("offsetMs").and_then(|v| v.as_i64());
+            json!({"offsetMs": normalize_offset(raw)})
+        }
+        "adjustOffset" => {
+            let cur = payload.get("current").and_then(|v| v.as_i64()).unwrap_or(0);
+            let delta = payload.get("deltaMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            json!({"offsetMs": normalize_offset(Some(normalize_offset(Some(cur)) + delta))})
+        }
+        "offsetLabel" => {
+            let ms = normalize_offset(payload.get("offsetMs").and_then(|v| v.as_i64()));
+            json!({"text": offset_label(ms)})
+        }
+        "offsetDescription" => {
+            let ms = normalize_offset(payload.get("offsetMs").and_then(|v| v.as_i64()));
+            json!({"text": offset_description(ms)})
+        }
+        "shiftedPosition" => {
+            let pos = payload.get("playbackMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let off = normalize_offset(payload.get("offsetMs").and_then(|v| v.as_i64()));
+            json!({"positionMs": pos - off})
         }
         _ => json!({"error": "unknown lyrics action"}),
     }
@@ -319,5 +373,24 @@ mod tests {
         let snap = snapshot(&doc, 3300);
         assert_eq!(snap["activeLine"], 1);
         assert_eq!(snap["activeWord"], 1);
+    }
+
+    #[test]
+    fn lyric_offset_normalize_label_description_and_shift() {
+        assert_eq!(normalize_offset(None), 0);
+        assert_eq!(normalize_offset(Some(99999)), 10000);
+        assert_eq!(normalize_offset(Some(-99999)), -10000);
+        let adjusted = handle("adjustOffset", &json!({"current": 9500, "deltaMs": 1000}));
+        assert_eq!(adjusted["offsetMs"], 10000);
+        assert_eq!(offset_label(0), "0.0s");
+        assert_eq!(offset_label(500), "+0.5s");
+        assert_eq!(offset_label(-1000), "-1.0s");
+        assert_eq!(offset_description(0), "按原时间轴");
+        assert_eq!(offset_description(1500), "歌词延后 1.5 秒");
+        assert_eq!(offset_description(-1500), "歌词提前 1.5 秒");
+        let shifted = handle("shiftedPosition", &json!({"playbackMs": 5000, "offsetMs": 1200}));
+        assert_eq!(shifted["positionMs"], 3800);
+        let shifted = handle("shiftedPosition", &json!({"playbackMs": 5000, "offsetMs": -1200}));
+        assert_eq!(shifted["positionMs"], 6200);
     }
 }
