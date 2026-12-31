@@ -119,6 +119,7 @@ impl MusicCore {
                 r
             }
             "lyrics" => self.handle_lyrics(action, &payload),
+            "equalizer" => crate::equalizer::handle(action, &payload),
             "media" => match action {
                 "resolveCover" => {
                     let cands = payload.get("candidates").and_then(|v| v.as_array()).cloned().unwrap_or_default();
