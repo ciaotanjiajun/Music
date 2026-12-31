@@ -20,6 +20,7 @@ pub struct MusicCore {
     pub lyrics_docs: HashMap<String, LyricDoc>,
     pub last_lyric_id: String,
     pub mv_entries: HashMap<String, Value>,
+    pub cover_entries: HashMap<String, Value>,
     pub effects: Vec<Effect>,
     pub next_effect_id: u64,
     pub command_count: u64,
@@ -34,6 +35,7 @@ impl Default for MusicCore {
             lyrics_docs: HashMap::new(),
             last_lyric_id: String::new(),
             mv_entries: HashMap::new(),
+            cover_entries: HashMap::new(),
             effects: Vec::new(),
             next_effect_id: 1,
             command_count: 0,
@@ -173,6 +175,56 @@ impl MusicCore {
                 }
                 "mvClear" => {
                     self.mv_entries.clear();
+                    json!({"ok": true})
+                }
+                "coverStatus" => {
+                    let key = format!("{}#{}",
+                        payload.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                        payload.get("id").and_then(|v| v.as_i64()).unwrap_or(0));
+                    let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if let Some(e) = self.cover_entries.get(&key) {
+                        let url = e.get("coverUrl").and_then(|v| v.as_str()).unwrap_or("");
+                        let tried = e.get("tried").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let failed_at = e.get("failedAtMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let blocked = failed_at > 0 && now > 0 && now - failed_at < 5 * 60 * 1000;
+                        json!({"cached": !url.is_empty(), "url": url, "tried": tried, "blocked": blocked})
+                    } else {
+                        json!({"cached": false, "url": "", "tried": false, "blocked": false})
+                    }
+                }
+                "coverTried" => {
+                    let key = format!("{}#{}",
+                        payload.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                        payload.get("id").and_then(|v| v.as_i64()).unwrap_or(0));
+                    let entry = self.cover_entries.entry(key).or_insert_with(|| json!({"coverUrl":"","failedAtMs":0}));
+                    if let Some(obj) = entry.as_object_mut() {
+                        obj.insert("tried".into(), json!(payload.get("tried").and_then(|v| v.as_bool()).unwrap_or(false)));
+                    }
+                    json!({"ok": true})
+                }
+                "coverRecord" => {
+                    let key = format!("{}#{}",
+                        payload.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                        payload.get("id").and_then(|v| v.as_i64()).unwrap_or(0));
+                    let url = payload.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                    if !url.is_empty() {
+                        self.cover_entries.insert(key, json!({"coverUrl": url, "failedAtMs": 0, "tried": false}));
+                    }
+                    json!({"ok": true})
+                }
+                "coverFail" => {
+                    let key = format!("{}#{}",
+                        payload.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                        payload.get("id").and_then(|v| v.as_i64()).unwrap_or(0));
+                    let entry = self.cover_entries.entry(key).or_insert_with(|| json!({"coverUrl":"","tried":false}));
+                    if let Some(obj) = entry.as_object_mut() {
+                        obj.insert("failedAtMs".into(), json!(payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0)));
+                        obj.insert("tried".into(), json!(false));
+                    }
+                    json!({"ok": true})
+                }
+                "coverClear" => {
+                    self.cover_entries.clear();
                     json!({"ok": true})
                 }
                 _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),

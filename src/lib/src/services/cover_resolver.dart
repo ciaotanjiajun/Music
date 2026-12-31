@@ -2,14 +2,10 @@ import 'package:flutter/foundation.dart';
 
 import '../framework/source/music_source.dart';
 import '../framework/source/song_source_router.dart';
+import 'rust_core.dart';
 
-/// 封面兜底解析器。
-///
-/// 部分接口返回的曲目不带封面（`al.picUrl` 为空），播放页会「专辑图没了」。
-/// 这里按 id 补一次 `songsDetail` 并缓存，`coverResolver` 自增供界面监听刷新。
-///
-/// 从在线源抽出来的原因：它是**缓存 + 通知**，不是网络客户端的一部分；
-/// 换源后同样需要，但不应跟着某个源的实现类走。
+/// 封面兜底解析适配层：缓存、探测中标记、失败 5 分钟冷却与清理全部由
+/// Rust `media.cover*` 命令负责；Dart 只调用插件 `songsDetail` 并转发结果。
 class CoverResolver {
   CoverResolver._();
   static final CoverResolver instance = CoverResolver._();
@@ -17,36 +13,38 @@ class CoverResolver {
   MusicSource? _source;
   SongSourceRouter? _router;
 
-  /// 装配源（与 [SourceHub] 同步调用）。
   void attach(MusicSource source) => _source = source;
-
-  /// 装配统一歌曲来源路由，按 `Song.sourceId` 补封面并隔离缓存键。
   void attachRouter(SongSourceRouter router) => _router = router;
 
-  final Map<String, String> _byId = {};
-  final Set<String> _tried = {};
-  static String _key(int id, String sourceId) => '${sourceId.trim()}#$id';
-
-  /// 上次失败时间：失败后 5 分钟内不再重试。
-  ///
-  /// `coverFor` 会在播放页每次 build 时被调用，以前失败就立刻从 `_tried` 里
-  /// 移除，等于「每一帧都重新发一次 songsDetail」——封面区域反复在
-  /// 「占位图 / 旧图」之间跳，既浪费请求也看着像在刷新。
-  final Map<String, DateTime> _failedAt = {};
-  static const Duration _retryAfter = Duration(minutes: 5);
-
-  /// 每补全一张封面自增一次，供界面监听刷新。
   final ValueNotifier<int> resolver = ValueNotifier<int>(0);
 
-  String? coverFor(int id, {String sourceId = ''}) =>
-      _byId[_key(id, sourceId)];
+  int get _nowMs => DateTime.now().millisecondsSinceEpoch;
 
-  /// 幂等：拿到封面就缓存；失败进入冷却，不跟着界面重建反复重试。
+  Map<String, dynamic> _status(int id, String sourceId) {
+    final out = RustCore.coreCommand('media', 'coverStatus', {
+      'id': id,
+      'sourceId': sourceId,
+      'nowMs': _nowMs,
+    });
+    final r = out['result'];
+    return r is Map ? Map<String, dynamic>.from(r) : const {};
+  }
+
+  void _tried(int id, String sourceId, bool value) {
+    RustCore.coreCommand(
+        'media', 'coverTried', {'id': id, 'sourceId': sourceId, 'tried': value});
+  }
+
+  String? coverFor(int id, {String sourceId = ''}) {
+    final r = _status(id, sourceId);
+    final url = (r['url'] ?? '').toString();
+    return r['cached'] == true && url.isNotEmpty ? url : null;
+  }
+
   Future<void> ensureCover(int id, {String sourceId = ''}) async {
-    final key = _key(id, sourceId);
-    if (id <= 0 || _byId.containsKey(key) || _tried.contains(key)) return;
-    final failed = _failedAt[key];
-    if (failed != null && DateTime.now().difference(failed) < _retryAfter) {
+    if (id <= 0) return;
+    final status = _status(id, sourceId);
+    if (status['cached'] == true || status['tried'] == true || status['blocked'] == true) {
       return;
     }
     final src = _router?.resolveSourceId(
@@ -56,23 +54,25 @@ class CoverResolver {
         ) ??
         _source;
     if (src == null) return;
-    _tried.add(key);
+    _tried(id, sourceId, true);
     try {
       final songs = await src.songsDetail([id]);
       if (songs.isNotEmpty) {
         final pic = songs.first.coverUrl.trim();
         if (pic.isNotEmpty) {
-          _byId[key] = pic;
-          _failedAt.remove(key);
+          RustCore.coreCommand('media', 'coverRecord',
+              {'id': id, 'sourceId': sourceId, 'url': pic});
           resolver.value++;
           return;
         }
       }
-      _failedAt[key] = DateTime.now();
+      RustCore.coreCommand('media', 'coverFail',
+          {'id': id, 'sourceId': sourceId, 'nowMs': _nowMs});
     } catch (_) {
-      _failedAt[key] = DateTime.now();
+      RustCore.coreCommand('media', 'coverFail',
+          {'id': id, 'sourceId': sourceId, 'nowMs': _nowMs});
     } finally {
-      _tried.remove(key);
+      _tried(id, sourceId, false);
     }
   }
 }
