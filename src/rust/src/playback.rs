@@ -367,6 +367,37 @@ impl PlaybackState {
                     json!({ "changed": true, "index": 0, "removed": current as i64 })
                 }
             }
+            "captureClear" => {
+                let len = p.get("length").and_then(|v| v.as_i64()).unwrap_or(0);
+                let index = p.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
+                if len <= 0 {
+                    json!({ "ok": false })
+                } else {
+                    let safe = index.max(0).min(len - 1);
+                    json!({ "ok": true, "index": safe, "length": len })
+                }
+            }
+            "restoreClear" => {
+                let snap_len = p.get("snapshotLength").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                let snap_index = p.get("snapshotIndex").and_then(|v| v.as_i64()).unwrap_or(0);
+                let cur_len = p.get("currentLength").and_then(|v| v.as_i64()).unwrap_or(0);
+                if snap_len == 0 {
+                    json!({ "restored": false, "index": p.get("currentIndex").and_then(|v| v.as_i64()).unwrap_or(0), "message": "没有可恢复的播放队列" })
+                } else if cur_len > 0 {
+                    json!({ "restored": false, "index": p.get("currentIndex").and_then(|v| v.as_i64()).unwrap_or(0), "message": "队列已有内容，未撤销清空" })
+                } else {
+                    let safe = snap_index.max(0).min(snap_len - 1);
+                    json!({ "restored": true, "index": safe, "message": format!("已恢复播放队列 | {} 首", snap_len) })
+                }
+            }
+            "queueClearedNotice" => {
+                let n = p.get("count").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                json!({ "text": format!("已清空播放队列 | {} 首", n) })
+            }
+            "queueRestoredNotice" => {
+                let n = p.get("count").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                json!({ "text": format!("已恢复播放队列 | {} 首", n) })
+            }
             "previewNext" => {
                 let index = p.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
                 let len = p.get("queueLength").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -972,6 +1003,29 @@ mod tests {
         assert_eq!(s.index, 1);
         cmd(&mut s, "next", json!({"consumeHistory": true}));
         assert_eq!(s.index, picked);
+    }
+
+    #[test]
+    fn queue_clear_capture_restore_and_notices() {
+        let mut s = PlaybackState::default();
+        let (capture, _) = cmd(&mut s, "captureClear", json!({"length": 3, "index": 9}));
+        assert_eq!(capture["ok"], true);
+        assert_eq!(capture["index"], 2);
+        let (empty, _) = cmd(&mut s, "captureClear", json!({"length": 0, "index": 0}));
+        assert_eq!(empty["ok"], false);
+        let (blocked, _) = cmd(&mut s, "restoreClear", json!({"snapshotLength": 3, "snapshotIndex": 5, "currentLength": 1, "currentIndex": 0}));
+        assert_eq!(blocked["restored"], false);
+        assert_eq!(blocked["message"], "队列已有内容，未撤销清空");
+        let (restored, _) = cmd(&mut s, "restoreClear", json!({"snapshotLength": 3, "snapshotIndex": 5, "currentLength": 0, "currentIndex": -1}));
+        assert_eq!(restored["restored"], true);
+        assert_eq!(restored["index"], 2);
+        assert_eq!(restored["message"], "已恢复播放队列 | 3 首");
+        let (none, _) = cmd(&mut s, "restoreClear", json!({"snapshotLength": 0, "currentLength": 0}));
+        assert_eq!(none["message"], "没有可恢复的播放队列");
+        let (cleared, _) = cmd(&mut s, "queueClearedNotice", json!({"count": -1}));
+        assert_eq!(cleared["text"], "已清空播放队列 | 0 首");
+        let (restored_n, _) = cmd(&mut s, "queueRestoredNotice", json!({"count": 2}));
+        assert_eq!(restored_n["text"], "已恢复播放队列 | 2 首");
     }
 
     #[test]
