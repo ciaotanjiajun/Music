@@ -61,6 +61,8 @@ pub struct AppStore {
     pub cache_index: BTreeMap<String, CacheEntry>,
     pub cache_limit_mb: u64,
     pub replay_gain: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub replay_gain_cache: BTreeMap<String, Value>,
     pub update_state: Value,
     pub migration_log: Vec<String>,
 }
@@ -83,6 +85,7 @@ impl Default for AppStore {
             cache_index: BTreeMap::new(),
             cache_limit_mb: 2048,
             replay_gain: BTreeMap::new(),
+            replay_gain_cache: BTreeMap::new(),
             update_state: json!({}),
             migration_log: Vec::new(),
         }
@@ -552,6 +555,46 @@ impl AppStore {
                 let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
                 json!({"ok": true, "found": self.replay_gain.contains_key(key), "gainDb": self.replay_gain.get(key).cloned()})
             }
+            "replayGainCacheGet" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                match self.replay_gain_cache.get(path) {
+                    Some(e) if e.get("key").and_then(|v| v.as_str()) == Some(key) => {
+                        let lufs = e.get("lufs").and_then(|v| v.as_f64()).unwrap_or(-14.0);
+                        let peak = e.get("peak").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let db = replay_gain_db(lufs, peak);
+                        json!({"ok": true, "hit": true, "entry": e, "gainDb": db, "gainLinear": db_to_linear(db)})
+                    }
+                    _ => json!({"ok": true, "hit": false}),
+                }
+            }
+            "replayGainCachePut" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if path.is_empty() {
+                    return json!({"ok": false, "error": "empty_path"});
+                }
+                let lufs = p.get("lufs").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let peak = p.get("peak").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if !lufs.is_finite() || !peak.is_finite() || peak < 0.0 {
+                    return json!({"ok": false, "error": "invalid_measurement"});
+                }
+                let entry = json!({
+                    "key": p.get("key").cloned().unwrap_or(json!("")),
+                    "lufs": lufs,
+                    "peak": peak,
+                    "duration": p.get("duration").cloned().unwrap_or(json!(0.0)),
+                    "updatedAt": now_ms_from(p)
+                });
+                self.replay_gain_cache.insert(path, entry);
+                let _ = self.persist();
+                let db = replay_gain_db(lufs, peak);
+                json!({"ok": true, "gainDb": db, "gainLinear": db_to_linear(db)})
+            }
+            "replayGainCacheClear" => {
+                self.replay_gain_cache.clear();
+                let _ = self.persist();
+                json!({"ok": true})
+            }
             // ---------------- 更新检查 ----------------
             "checkUpdate" => {
                 let current = p.get("currentVersion").and_then(|v| v.as_str()).unwrap_or("0.0.0");
@@ -691,6 +734,31 @@ pub fn mv_available(detail: &Value) -> bool {
         .unwrap_or(false)
         || detail.get("brs").and_then(|v| v.as_object()).map(|m| !m.is_empty()).unwrap_or(false);
     id > 0 && url_ok
+}
+
+pub fn db_to_linear(db: f64) -> f64 {
+    if !db.is_finite() { return 1.0; }
+    10f64.powf(db / 20.0)
+}
+
+/// 目标综合响度 -14 LUFS，峰值上限 -1 dBFS，增益范围 ±12 dB。
+pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
+    if !lufs.is_finite() || !peak.is_finite() || peak < 0.0 {
+        return 0.0;
+    }
+    let mut gain = (-14.0 - lufs).clamp(-12.0, 12.0);
+    if gain > 0.0 && peak > 0.0 {
+        let ceiling = db_to_linear(-1.0);
+        let allowed_linear = ceiling / peak;
+        if allowed_linear <= 0.0 {
+            return 0.0;
+        }
+        let peak_limited = 20.0 * allowed_linear.log10();
+        if gain > peak_limited {
+            gain = peak_limited;
+        }
+    }
+    gain.clamp(-12.0, 12.0)
 }
 
 #[cfg(test)]
