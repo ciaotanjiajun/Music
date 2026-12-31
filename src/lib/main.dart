@@ -104,25 +104,22 @@ Future<void> main(List<String> args) async {
     io.exit(0);
   }
 
-  // 唯一用户数据仓库：根目录固定 %LOCALAPPDATA%\音乐，与 exe 的公司名/产品名
-  // 完全解耦（以前路径随 exe 版本资源变化，改名就丢登录态）。
-  // 首次启动会把历史 shared_preferences.json 归并进来并清理旧目录。
-  await ProfileStore.instance.init();
-  await _initEncryptedAudio();
-
-  // 文件关联诊断日志：记录启动时收到的命令行参数与解析结果（%TEMP%\音乐_open.log）。
-  _openLog('start argc=${args.length} args=${args.join(' | ')}');
-  // 睡眠定时唯一事实源在 Rust music_core：启动自检要求三端原生库及 FFI 符号
-  // 完整可用，缺失时明确失败并写启动日志，禁止静默回退 Dart 状态机。
+  // Rust 业务核心自检必须在读取任何持久化配置前完成，缺失时直接失败。
   try {
     RustCore.ensureCoreAvailable();
-    RustCore.coreCommand('storage', 'init',
-        {'dataRoot': ProfileStore.instance.rootPath});
     _openLog('music_core: unified rust core ffi ready');
   } catch (e) {
     _openLog('music_core: FATAL $e');
     rethrow;
   }
+
+  // 唯一用户数据仓库：根目录固定 %LOCALAPPDATA%\音乐，与 exe 的公司名/产品名
+  // 完全解耦；目录定位后交由 Rust storage 模块兼容读取并迁移旧 music.json。
+  await ProfileStore.instance.init();
+  await _initEncryptedAudio();
+
+  // 文件关联诊断日志：记录启动时收到的命令行参数与解析结果（%TEMP%\音乐_open.log）。
+  _openLog('start argc=${args.length} args=${args.join(' | ')}');
 
   // 在线源插件：扫描 %LOCALAPPDATA%\音乐\plugins 并拉起已启用的插件进程。
   // 主程序不内置任何在线实现;没有插件就只有本地播放器。
