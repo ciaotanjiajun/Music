@@ -41,6 +41,10 @@ pub struct PlaybackState {
     pub played_count: u64,
     pub history: Vec<String>,
     pub current_source_id: Option<String>,
+    #[serde(default)]
+    pub first_sound_awaiting: bool,
+    #[serde(default)]
+    pub first_sound_issued_ms: Option<i64>,
 }
 
 impl Default for PlaybackState {
@@ -70,6 +74,8 @@ impl Default for PlaybackState {
             played_count: 0,
             history: Vec::new(),
             current_source_id: None,
+            first_sound_awaiting: false,
+            first_sound_issued_ms: None,
         }
     }
 }
@@ -366,6 +372,31 @@ impl PlaybackState {
                 } else {
                     json!({ "changed": true, "index": 0, "removed": current as i64 })
                 }
+            }
+            "firstSoundMark" => {
+                self.first_sound_awaiting = true;
+                self.first_sound_issued_ms = p.get("atMs").and_then(|v| v.as_i64());
+                json!({ "awaiting": true })
+            }
+            "firstSoundOnPlaying" => {
+                let playing = p.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let mut delta: Option<i64> = None;
+                if playing && self.first_sound_awaiting {
+                    self.first_sound_awaiting = false;
+                    if let Some(at) = self.first_sound_issued_ms {
+                        delta = Some((now - at).max(0));
+                    }
+                }
+                json!({ "deltaMs": delta, "awaiting": self.first_sound_awaiting })
+            }
+            "firstSoundReset" => {
+                self.first_sound_awaiting = false;
+                self.first_sound_issued_ms = None;
+                json!({ "awaiting": false })
+            }
+            "firstSoundStatus" => {
+                json!({ "awaiting": self.first_sound_awaiting })
             }
             "queueIndexAfterMove" => {
                 let c = p.get("current").and_then(|v| v.as_i64()).unwrap_or(-1);
@@ -1055,6 +1086,27 @@ mod tests {
         assert_eq!(s.index, 1);
         cmd(&mut s, "next", json!({"consumeHistory": true}));
         assert_eq!(s.index, picked);
+    }
+
+    #[test]
+    fn first_sound_probe_once_and_clock_rollback() {
+        let mut s = PlaybackState::default();
+        let (m, _) = cmd(&mut s, "firstSoundMark", json!({"atMs": 1000}));
+        assert_eq!(m["awaiting"], true);
+        let (p, _) = cmd(&mut s, "firstSoundOnPlaying", json!({"playing": false, "nowMs": 1200}));
+        assert_eq!(p["deltaMs"], Value::Null);
+        assert_eq!(p["awaiting"], true);
+        let (p, _) = cmd(&mut s, "firstSoundOnPlaying", json!({"playing": true, "nowMs": 900}));
+        assert_eq!(p["deltaMs"], 0);
+        assert_eq!(p["awaiting"], false);
+        let (p, _) = cmd(&mut s, "firstSoundOnPlaying", json!({"playing": true, "nowMs": 2000}));
+        assert_eq!(p["deltaMs"], Value::Null);
+        cmd(&mut s, "firstSoundMark", json!({"atMs": 3000}));
+        cmd(&mut s, "firstSoundReset", json!({}));
+        let (p, _) = cmd(&mut s, "firstSoundOnPlaying", json!({"playing": true, "nowMs": 3500}));
+        assert_eq!(p["deltaMs"], Value::Null);
+        let (st, _) = cmd(&mut s, "firstSoundOnPlaying", json!({"playing": true, "nowMs": 3600}));
+        assert_eq!(st["awaiting"], false);
     }
 
     #[test]
