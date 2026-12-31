@@ -172,6 +172,32 @@ impl AppStore {
 
     pub fn handle(&mut self, action: &str, p: &Value) -> Value {
         match action {
+            "releaseNormalizeTag" => {
+                let raw = p.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "tag": normalize_app_tag(raw) })
+            }
+            "releaseIsStableTag" => {
+                let raw = p.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "ok": is_stable_app_tag(raw) })
+            }
+            "releaseIsDebugTag" => {
+                let raw = p.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "ok": is_debug_app_tag(raw) })
+            }
+            "releaseIsAppTag" => {
+                let raw = p.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "ok": is_stable_app_tag(raw) || is_debug_app_tag(raw) })
+            }
+            "releaseCompareVersions" => {
+                let a = p.get("remote").and_then(|v| v.as_str()).unwrap_or("");
+                let b = p.get("local").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "cmp": compare_app_versions(a, b) })
+            }
+            "releasePickLatest" => {
+                let list = p.get("list").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let include_debug = p.get("includeDebug").and_then(|v| v.as_bool()).unwrap_or(false);
+                json!({ "release": pick_latest_app_release(&list, include_debug) })
+            }
             "appSettingsSnapshot" => {
                 let debug = p.get("debug").and_then(|v| v.as_bool()).unwrap_or(false);
                 json!({ "settings": app_settings_snapshot(self, debug) })
@@ -789,6 +815,91 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+fn normalize_app_tag(raw: &str) -> String {
+    let t = raw.trim();
+    t.strip_prefix('v').or_else(|| t.strip_prefix('V')).unwrap_or(t).to_string()
+}
+
+fn is_stable_app_tag(raw: &str) -> bool {
+    let t = normalize_app_tag(raw);
+    let parts: Vec<&str> = t.split('.').collect();
+    parts.len() == 3
+        && parts[0].len() == 4
+        && parts[0].chars().all(|c| c.is_ascii_digit())
+        && parts[1..].iter().all(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn is_debug_app_tag(raw: &str) -> bool {
+    let t = normalize_app_tag(raw);
+    let parts: Vec<&str> = t.split('.').collect();
+    if parts.len() != 4 {
+        return false;
+    }
+    let date_ok = parts[0].len() == 4
+        && parts[0].chars().all(|c| c.is_ascii_digit())
+        && parts[1..3].iter().all(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()));
+    if !date_ok {
+        return false;
+    }
+    let n = parts[3];
+    !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
+        && !n.starts_with('0')
+}
+
+fn calver_segments(raw: &str) -> [i64; 4] {
+    let norm = normalize_app_tag(raw);
+    let mut out = [0i64; 4];
+    let mut idx = 0usize;
+    for part in norm.split(|c| ".-+_ ".contains(c)) {
+        if idx >= 4 {
+            break;
+        }
+        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            break;
+        }
+        out[idx] = digits.parse::<i64>().unwrap_or(0);
+        idx += 1;
+    }
+    out
+}
+
+fn compare_app_versions(remote: &str, local: &str) -> i64 {
+    let a = calver_segments(remote);
+    let b = calver_segments(local);
+    for i in 0..4 {
+        if a[i] != b[i] {
+            return a[i] - b[i];
+        }
+    }
+    0
+}
+
+fn pick_latest_app_release(list: &[Value], include_debug: bool) -> Value {
+    let mut best: Option<Value> = None;
+    let mut best_version = String::new();
+    for e in list {
+        let Some(obj) = e.as_object() else { continue };
+        if obj.get("draft").and_then(|v| v.as_bool()) == Some(true) {
+            continue;
+        }
+        let raw_tag = obj.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+        let stable = is_stable_app_tag(raw_tag)
+            && obj.get("prerelease").and_then(|v| v.as_bool()) != Some(true);
+        let debug = include_debug && is_debug_app_tag(raw_tag);
+        if !stable && !debug {
+            continue;
+        }
+        let version = normalize_app_tag(raw_tag);
+        if best.is_none() || best_version.is_empty() || compare_app_versions(&version, &best_version) > 0 {
+            best = Some(Value::Object(obj.clone()));
+            best_version = version;
+        }
+    }
+    best.unwrap_or(Value::Null)
+}
+
 fn setting_bool(s: &BTreeMap<String, Value>, k: &str, d: bool) -> bool {
     s.get(k).and_then(|v| v.as_bool()).unwrap_or(d)
 }
@@ -1098,6 +1209,30 @@ mod tests {
         assert_eq!(r["hasUpdate"], true);
         assert_eq!(compare_update("2026.12.31.8", &m)["hasUpdate"], false);
         assert_eq!(compare_versions("2026.12.31.9", "2026.12.31.10"), 1);
+    }
+
+    #[test]
+    fn release_tag_rules_compare_and_pick_latest() {
+        assert_eq!(normalize_app_tag(" v2026.12.31.8 "), "2026.12.31.8");
+        assert!(is_stable_app_tag("v2026.12.18"));
+        assert!(!is_stable_app_tag("v2026.12.18.1"));
+        assert!(is_debug_app_tag("V2026.12.19.2"));
+        assert!(!is_debug_app_tag("2026.12.19.0"));
+        assert!(!is_debug_app_tag("2026.12.19"));
+        assert_eq!(compare_app_versions("2026.12.31.10", "2026.12.31.9"), 1);
+        assert_eq!(compare_app_versions("2026.12.18", "2026.12.18.1"), -1);
+        let list = json!([
+            {"tag_name":"demo-v2026.01.01","prerelease":false},
+            {"tag_name":"v2026.12.18","prerelease":false},
+            {"tag_name":"v2026.12.31.8","prerelease":true},
+            {"tag_name":"v2026.12.31.9","prerelease":true},
+            {"tag_name":"v2026.12.31.10","draft":true}
+        ]);
+        let stable = pick_latest_app_release(list.as_array().unwrap(), false);
+        assert_eq!(stable["tag_name"], "v2026.12.18");
+        let beta = pick_latest_app_release(list.as_array().unwrap(), true);
+        assert_eq!(beta["tag_name"], "v2026.12.31.9");
+        assert!(pick_latest_app_release(&[], true).is_null());
     }
 
     #[test]

@@ -1,99 +1,44 @@
-/// 主程序 Release 选择与 CalVer 比较（纯 Dart，续81；双通道规则见下）。
-///
-/// 版本通道（2026-12-18 定，续101 发布口径；2026-12-19 起支持预发布序号叠加）：
-/// - **正式版**：tag 形如 `vYYYY.MM.DD`（只有日期），如 `v2026.12.18`，发普通 GitHub Release（非 prerelease）
-/// - **测试版（debug）**：tag 形如 `vYYYY.MM.DD.N`（日期后追加预发布序号，N≥1，可叠 `.1` `.2`…），
-///   如 `v2026.12.19.2`，发 GitHub Pre-release（`prerelease=true`，带构建资产，不影响 Latest）
-///
-/// 候选判定：三段的日期 tag（且非 prerelease），或四段且尾段为正整数的 debug tag
-/// （测试版渠道接收）。正式版渠道只认三段日期 tag，测试版 tag 不参与。
-///
-/// 选择规则：不信任 GitHub `/releases` 列表顺序（两位数序号时代实测乱序），
-/// 扫描整个列表、按四段数字逐段比较取最大。
-///
-/// 只依赖 Dart 标准库，供 `services/update_service.dart` 与自检脚本共用。
+/// 主程序 Release 选择与 CalVer 比较适配层：规则由 Rust `storage` 唯一实现。
 library;
 
-/// `v2026.12.13.3` → `2026.12.13.3`（只剥掉开头的 v/V）。
-String normalizeAppTag(String raw) =>
-    raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+import '../services/business_core.dart';
 
-/// 正式版 tag 形状：`vYYYY.MM.DD`（只有日期，不带任何后缀）。
-bool isStableAppReleaseTag(String tag) =>
-    RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}$').hasMatch(tag.trim());
-
-/// debug 版 tag 形状：`vYYYY.MM.DD.N`（日期后追加预发布序号，N≥1）。
-bool isDebugAppReleaseTag(String tag) =>
-    RegExp(r'^[vV]?\d{4}\.\d{1,2}\.\d{1,2}\.[1-9]\d*$').hasMatch(tag.trim());
-
-/// 主程序发布 tag 形状：正式版 `vYYYY.MM.DD` 或 debug 版 `vYYYY.MM.DD.N`。
-///
-/// 与 `framework\plugin\plugin_release.dart` 的 `isAppReleaseTag` 同一条判据；
-/// 这里留一份是因为 `update_service.dart` 不依赖插件层。
-bool isAppReleaseTag(String tag) =>
-    isStableAppReleaseTag(tag) || isDebugAppReleaseTag(tag);
-
-/// 四段 CalVer 逐段比较：>0 表示 [remote] 比 [local] 新。
-///
-/// 每段按十进制整数比较（因此 `.10` > `.9`，不是字符串字典序）；缺段补 0。
-/// 正式版 `2026.12.18` 与 debug 版 `2026.12.18.1` 比：后者大（尾段 1 > 0）。
-int compareAppVersions(String remote, String local) {
-  final a = _appVersionSegments(remote);
-  final b = _appVersionSegments(local);
-  for (var i = 0; i < 4; i++) {
-    if (a[i] != b[i]) return a[i] - b[i];
+Map<String, dynamic> _call(String action, Map<String, dynamic> payload) {
+  final env = BusinessCore.instance.command('storage', action, payload);
+  if (env['ok'] != true) {
+    throw StateError('storage.$action 失败：${env['error']}');
   }
-  return 0;
+  return Map<String, dynamic>.from(env['result'] as Map);
 }
+
+String normalizeAppTag(String raw) =>
+    _call('releaseNormalizeTag', {'tag': raw})['tag'] as String;
+
+bool isStableAppReleaseTag(String tag) =>
+    _call('releaseIsStableTag', {'tag': tag})['ok'] == true;
+
+bool isDebugAppReleaseTag(String tag) =>
+    _call('releaseIsDebugTag', {'tag': tag})['ok'] == true;
+
+bool isAppReleaseTag(String tag) =>
+    _call('releaseIsAppTag', {'tag': tag})['ok'] == true;
+
+int compareAppVersions(String remote, String local) =>
+    (_call('releaseCompareVersions', {'remote': remote, 'local': local})['cmp']
+            as num)
+        .toInt();
 
 bool isNewerAppVersion(String remote, String local) =>
     compareAppVersions(remote, local) > 0;
 
-List<int> _appVersionSegments(String v) {
-  final parts = normalizeAppTag(v).split(RegExp(r'[.\-+_ ]'));
-  final out = <int>[];
-  for (final p in parts) {
-    final m = RegExp(r'^\d+').firstMatch(p);
-    if (m == null) break;
-    out.add(int.parse(m.group(0)!));
-    if (out.length == 4) break;
-  }
-  while (out.length < 4) {
-    out.add(0);
-  }
-  return out;
-}
-
-/// 从 GitHub `/releases` 返回的原始列表里选出**版本号最大**的候选主程序发布。
-///
-/// - 跳过非 Map、`draft=true`、tag 不是「正式版 `vYYYY.MM.DD`」或「debug 版
-///   `vYYYY.MM.DD.N`」的条目（插件 tag 等都被排除）；
-/// - [includeDebug] 为 false（稳定版渠道）：只认非 prerelease 的正式版 tag；
-/// - [includeDebug] 为 true（测试版渠道）：正式版与预发布 tag 都认（预发布在
-///   GitHub 上标 prerelease，测试版客户端要能收到它）；
-/// - 不信任列表顺序，逐条比较版本号取最大；版本号相同的保留靠前那条；
-/// - 没有合格条目返回 null。
 Map<String, dynamic>? pickLatestAppRelease(
   List<dynamic> rawList, {
   bool includeDebug = false,
 }) {
-  Map<String, dynamic>? best;
-  String? bestVersion;
-  for (final e in rawList) {
-    if (e is! Map) continue;
-    if (e['draft'] == true) continue;
-    final rawTagField = e['tag_name'];
-    final rawTag = rawTagField is String ? rawTagField : '';
-    final stable = isStableAppReleaseTag(rawTag) && e['prerelease'] != true;
-    final debug = includeDebug && isDebugAppReleaseTag(rawTag);
-    if (!stable && !debug) continue;
-    final version = normalizeAppTag(rawTag);
-    if (best == null ||
-        bestVersion == null ||
-        compareAppVersions(version, bestVersion) > 0) {
-      best = Map<String, dynamic>.from(e);
-      bestVersion = version;
-    }
-  }
-  return best;
+  final r = _call('releasePickLatest', {
+    'list': rawList,
+    'includeDebug': includeDebug,
+  });
+  final release = r['release'];
+  return release is Map ? Map<String, dynamic>.from(release) : null;
 }
