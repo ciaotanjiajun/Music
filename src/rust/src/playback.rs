@@ -371,6 +371,60 @@ impl PlaybackState {
                 let removed = p.get("removed").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
                 json!({ "text": format!("已清除 {} 首已播曲目", removed) })
             }
+            "abStartAt" => {
+                let pos = p.get("posMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let dur = p.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "ms": ab_start_at(pos, dur) })
+            }
+            "abEndAt" => {
+                let a = p.get("aMs").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let pos = p.get("posMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let dur = p.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "ms": ab_end_at(a, pos, dur) })
+            }
+            "abLoopDue" => {
+                let a = p.get("aMs").and_then(|v| v.as_i64());
+                let b = p.get("bMs").and_then(|v| v.as_i64());
+                let pos = p.get("posMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let last = p.get("lastLoopMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let guard = p.get("guardMs").and_then(|v| v.as_i64()).unwrap_or(350);
+                json!({ "due": ab_loop_due(a, b, pos, now, last, guard) })
+            }
+            "abShouldClearOnSeek" => {
+                let a = p.get("aMs").and_then(|v| v.as_i64());
+                let b = p.get("bMs").and_then(|v| v.as_i64());
+                let pos = p.get("posMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "clear": ab_should_clear_on_seek(a, b, pos) })
+            }
+            "formatTime" => {
+                let ms = p.get("ms").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "text": format_ab_time(ms) })
+            }
+            "abSummary" => {
+                let a = p.get("aMs").and_then(|v| v.as_i64());
+                let b = p.get("bMs").and_then(|v| v.as_i64());
+                json!({ "text": ab_summary(a, b) })
+            }
+            "normalizeVolume" => {
+                let raw = p.get("volume").and_then(|v| v.as_f64());
+                json!({ "volume": normalize_volume(raw) })
+            }
+            "volumeLabel" => {
+                let raw = p.get("volume").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                let muted = p.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
+                json!({ "text": volume_label(raw, muted) })
+            }
+            "volumeLevel" => {
+                let raw = p.get("volume").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                let muted = p.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
+                json!({ "level": volume_level(raw, muted) })
+            }
+            "isDefaultVolume" => {
+                let raw = p.get("volume").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                let muted = p.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
+                json!({ "isDefault": !muted && normalize_volume(Some(raw)) == 1.0 })
+            }
             "setSpeed" => {
                 let speed = p.get("speed").and_then(|v| v.as_f64()).unwrap_or(1.0);
                 self.speed = speed.clamp(0.5, 3.0);
@@ -737,6 +791,112 @@ pub fn speed_label(raw: Option<f64>) -> String {
     format!("{}x", t)
 }
 
+const AB_MIN_GAP_MS: i64 = 1000;
+
+pub fn ab_start_at(pos_ms: i64, duration_ms: i64) -> Option<i64> {
+    if duration_ms < AB_MIN_GAP_MS {
+        return None;
+    }
+    let p = pos_ms.clamp(0, duration_ms);
+    Some(p.min(duration_ms - AB_MIN_GAP_MS))
+}
+
+pub fn ab_end_at(a_ms: i64, pos_ms: i64, duration_ms: i64) -> Option<i64> {
+    if a_ms < 0 || duration_ms <= 0 {
+        return None;
+    }
+    let p = pos_ms.clamp(0, duration_ms);
+    if p - a_ms < AB_MIN_GAP_MS {
+        return None;
+    }
+    Some(p)
+}
+
+pub fn ab_loop_due(
+    a_ms: Option<i64>,
+    b_ms: Option<i64>,
+    pos_ms: i64,
+    now_ms: i64,
+    last_loop_ms: i64,
+    guard_ms: i64,
+) -> bool {
+    let (Some(_), Some(b)) = (a_ms, b_ms) else {
+        return false;
+    };
+    if pos_ms < b {
+        return false;
+    }
+    now_ms - last_loop_ms >= guard_ms
+}
+
+pub fn ab_should_clear_on_seek(a_ms: Option<i64>, b_ms: Option<i64>, pos_ms: i64) -> bool {
+    let (Some(a), Some(b)) = (a_ms, b_ms) else {
+        return false;
+    };
+    pos_ms < a || pos_ms >= b
+}
+
+pub fn format_ab_time(ms: i64) -> String {
+    let total = if ms < 0 { 0 } else { ms / 1000 };
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{}:{:02}:{:02}", h, m, s)
+    } else {
+        format!("{}:{:02}", m, s)
+    }
+}
+
+pub fn ab_summary(a_ms: Option<i64>, b_ms: Option<i64>) -> String {
+    let Some(a) = a_ms else {
+        return "未设置片段".into();
+    };
+    let Some(b) = b_ms else {
+        return format!("A {} | 等待设置 B 点", format_ab_time(a));
+    };
+    let sec = (b - a) as f64 / 1000.0;
+    format!(
+        "A {} → B {} | {:.1} 秒",
+        format_ab_time(a),
+        format_ab_time(b),
+        sec
+    )
+}
+
+pub fn normalize_volume(raw: Option<f64>) -> f64 {
+    match raw {
+        Some(v) if v.is_finite() => {
+            let c = v.clamp(0.0, 1.0);
+            (c * 20.0).round() / 20.0
+        }
+        _ => 1.0,
+    }
+}
+
+pub fn volume_level(raw: f64, muted: bool) -> &'static str {
+    let v = normalize_volume(Some(raw));
+    if muted || v <= 0.0 {
+        return "muted";
+    }
+    let pct = (v * 100.0).round() as i64;
+    if pct <= 33 {
+        "low"
+    } else if pct <= 66 {
+        "medium"
+    } else {
+        "high"
+    }
+}
+
+pub fn volume_label(raw: f64, muted: bool) -> String {
+    if muted {
+        "已静音".into()
+    } else {
+        format!("{}%", (normalize_volume(Some(raw)) * 100.0).round() as i64)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,6 +930,36 @@ mod tests {
         assert_eq!(s.index, 1);
         cmd(&mut s, "next", json!({"consumeHistory": true}));
         assert_eq!(s.index, picked);
+    }
+
+    #[test]
+    fn ab_repeat_volume_rules() {
+        assert_eq!(ab_start_at(500, 800), None);
+        assert_eq!(ab_start_at(5000, 10000), Some(5000));
+        assert_eq!(ab_start_at(9900, 10000), Some(9000));
+        assert_eq!(ab_end_at(1000, 1500, 10000), None);
+        assert_eq!(ab_end_at(1000, 2000, 10000), Some(2000));
+        assert!(!ab_loop_due(None, Some(2), 3, 500, 0, 350));
+        assert!(!ab_loop_due(Some(1), Some(2), 1, 500, 0, 350));
+        assert!(ab_loop_due(Some(1), Some(2), 2, 500, 0, 350));
+        assert!(!ab_loop_due(Some(1), Some(2), 2, 100, 0, 350));
+        assert!(!ab_should_clear_on_seek(None, Some(2), 9));
+        assert!(ab_should_clear_on_seek(Some(1), Some(2), 2));
+        assert!(!ab_should_clear_on_seek(Some(1), Some(2), 1));
+        assert_eq!(format_ab_time(-5), "0:00");
+        assert_eq!(format_ab_time(3723000), "1:02:03");
+        assert_eq!(ab_summary(None, None), "未设置片段");
+        assert_eq!(ab_summary(Some(12000), None), "A 0:12 | 等待设置 B 点");
+        assert_eq!(ab_summary(Some(12000), Some(25000)), "A 0:12 → B 0:25 | 13.0 秒");
+        assert_eq!(normalize_volume(None), 1.0);
+        assert_eq!(normalize_volume(Some(0.33)), 0.35);
+        assert_eq!(normalize_volume(Some(9.0)), 1.0);
+        assert_eq!(volume_level(0.0, false), "muted");
+        assert_eq!(volume_level(0.3, false), "low");
+        assert_eq!(volume_level(0.5, false), "medium");
+        assert_eq!(volume_level(0.9, false), "high");
+        assert_eq!(volume_label(0.5, true), "已静音");
+        assert_eq!(volume_label(0.5, false), "50%");
     }
 
     #[test]
