@@ -367,6 +367,14 @@ impl PlaybackState {
                     json!({ "changed": true, "index": 0, "removed": current as i64 })
                 }
             }
+            "previewNext" => {
+                let index = p.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let len = p.get("queueLength").and_then(|v| v.as_i64()).unwrap_or(0);
+                let mode = p.get("mode").and_then(|v| v.as_i64()).unwrap_or(0);
+                let redo = p.get("redoIndex").and_then(|v| v.as_i64());
+                let auto = p.get("auto").and_then(|v| v.as_bool()).unwrap_or(true);
+                preview_next(index, len, mode, redo, auto)
+            }
             "trimNotice" => {
                 let removed = p.get("removed").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
                 json!({ "text": format!("已清除 {} 首已播曲目", removed) })
@@ -897,6 +905,40 @@ pub fn volume_label(raw: f64, muted: bool) -> String {
     }
 }
 
+/// 下一首预告：mode 0 顺序 / 1 单曲循环 / 2 随机；redo 为随机模式上一首撤销分支。
+pub fn preview_next(index: i64, len: i64, mode: i64, redo: Option<i64>, auto: bool) -> Value {
+    let none = json!({"kind": "none", "index": -1});
+    if len <= 0 || index < 0 || index >= len {
+        return none;
+    }
+    if len == 1 {
+        return if mode == 1 {
+            json!({"kind": "repeatCurrent", "index": index})
+        } else {
+            none
+        };
+    }
+    match mode {
+        1 => json!({"kind": "repeatCurrent", "index": index}),
+        2 => match redo {
+            Some(r) if r >= 0 && r < len && r != index => {
+                json!({"kind": "track", "index": r})
+            }
+            _ => json!({"kind": "unknown", "index": -1}),
+        },
+        _ => {
+            let next = index + 1;
+            if next < len {
+                json!({"kind": "track", "index": next})
+            } else if auto {
+                json!({"kind": "endOfQueue", "index": -1})
+            } else {
+                json!({"kind": "track", "index": 0})
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -930,6 +972,26 @@ mod tests {
         assert_eq!(s.index, 1);
         cmd(&mut s, "next", json!({"consumeHistory": true}));
         assert_eq!(s.index, picked);
+    }
+
+    #[test]
+    fn next_preview_modes_and_boundaries() {
+        assert_eq!(preview_next(0, 0, 0, None, true)["kind"], "none");
+        assert_eq!(preview_next(0, 1, 1, None, true)["kind"], "repeatCurrent");
+        assert_eq!(preview_next(0, 1, 0, None, true)["kind"], "none");
+        let seq = preview_next(1, 3, 0, None, true);
+        assert_eq!(seq["kind"], "track");
+        assert_eq!(seq["index"], 2);
+        assert_eq!(preview_next(2, 3, 0, None, true)["kind"], "endOfQueue");
+        let manual = preview_next(2, 3, 0, None, false);
+        assert_eq!(manual["kind"], "track");
+        assert_eq!(manual["index"], 0);
+        assert_eq!(preview_next(1, 3, 2, None, true)["kind"], "unknown");
+        let redo = preview_next(1, 3, 2, Some(0), true);
+        assert_eq!(redo["kind"], "track");
+        assert_eq!(redo["index"], 0);
+        assert_eq!(preview_next(1, 3, 2, Some(1), true)["kind"], "unknown");
+        assert_eq!(preview_next(2, 3, 1, None, true)["kind"], "repeatCurrent");
     }
 
     #[test]
