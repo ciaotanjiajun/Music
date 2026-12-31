@@ -16,6 +16,7 @@ class LocalSelectionBar extends StatelessWidget {
     required this.onAddToPlaylist,
     required this.onExit,
     this.onDelete,
+    this.onMatchLyricsCover,
     this.bottomInset = 0,
   });
 
@@ -33,6 +34,9 @@ class LocalSelectionBar extends StatelessWidget {
 
   /// 删除所选本地歌曲（带确认）；为空时不显示删除入口。
   final VoidCallback? onDelete;
+
+  /// 批量匹配所选本地歌曲的歌词与封面；为空时不显示入口。
+  final VoidCallback? onMatchLyricsCover;
 
   /// 紧凑首页里底部导航与悬浮迷你条占据的高度：把操作内容抬到悬浮控件
   /// 上方，底色继续铺到底，避免操作条本身被迷你播放条 / 导航胶囊遮住。
@@ -52,7 +56,11 @@ class LocalSelectionBar extends StatelessWidget {
         // 普通字号保持原有单行布局，不改视觉节奏。
         final dense = textScale > 1.15 && width < 380;
         final scaleExtra = ((textScale - 1).clamp(0.0, 1.0) * 48.0).toDouble();
-        final barHeight = 104 + scaleExtra + (dense ? 42 : 0) + bottomInset;
+        final barHeight = 104 +
+            scaleExtra +
+            (dense ? 42 : 0) +
+            (onMatchLyricsCover != null ? 38 : 0) +
+            bottomInset;
         final topActions = [
           TextButton(
             key: const ValueKey('local-selection-add-queue'),
@@ -155,6 +163,21 @@ class LocalSelectionBar extends StatelessWidget {
                     ...topActions,
                   ],
                 ),
+              if (onMatchLyricsCover != null) ...[
+                const SizedBox(height: 4),
+                SizedBox(
+                  width: double.infinity,
+                  height: 32,
+                  child: TextButton.icon(
+                    key: const ValueKey('local-selection-match'),
+                    onPressed: hasSelection ? onMatchLyricsCover : null,
+                    style: _topTextStyle,
+                    icon: const Icon(Icons.travel_explore_rounded, size: 17),
+                    label: const Text('匹配歌词封面',
+                        style: TextStyle(fontSize: 12.5)),
+                  ),
+                ),
+              ],
               const SizedBox(height: 6),
               Row(
                 children: [

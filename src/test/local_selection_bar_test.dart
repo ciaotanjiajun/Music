@@ -40,6 +40,7 @@ Widget _bar({
   VoidCallback? onPlayNext,
   VoidCallback? onAddToQueue,
   VoidCallback? onAddToPlaylist,
+  VoidCallback? onMatchLyricsCover,
   VoidCallback? onExit,
 }) =>
     LocalSelectionBar(
@@ -49,6 +50,7 @@ Widget _bar({
       onPlayNext: onPlayNext ?? () {},
       onAddToQueue: onAddToQueue ?? () {},
       onAddToPlaylist: onAddToPlaylist ?? () {},
+      onMatchLyricsCover: onMatchLyricsCover,
       onExit: onExit ?? () {},
     );
 
@@ -250,6 +252,46 @@ void main() {
     await tester.tap(deleteBtn);
     await tester.pumpAndSettle();
     expect(deleted, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('多选操作栏匹配歌词封面入口：选中可用、0 选禁用、320 宽不溢出', (tester) async {
+    tester.view.physicalSize = const Size(320, 220);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var matched = 0;
+    await tester.pumpWidget(_host(SizedBox(
+      width: 320,
+      child: _bar(
+        selectedCount: 2,
+        onMatchLyricsCover: () => matched++,
+      ),
+    )));
+    await tester.pumpAndSettle();
+    final matchBtn = find.byKey(const ValueKey('local-selection-match'));
+    expect(matchBtn, findsOneWidget);
+    expect(find.text('匹配歌词封面'), findsOneWidget);
+    expect(tester.widget<TextButton>(matchBtn).onPressed, isNotNull);
+    await tester.tap(matchBtn);
+    await tester.pumpAndSettle();
+    expect(matched, 1);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(_host(SizedBox(
+      width: 320,
+      child: _bar(
+        selectedCount: 0,
+        onMatchLyricsCover: () => matched++,
+      ),
+    )));
+    await tester.pumpAndSettle();
+    final disabledBtn = find.byKey(const ValueKey('local-selection-match'));
+    expect(disabledBtn, findsOneWidget);
+    expect(tester.widget<TextButton>(disabledBtn).onPressed, isNull);
+    await tester.tap(disabledBtn);
+    await tester.pumpAndSettle();
+    expect(matched, 1);
     expect(tester.takeException(), isNull);
   });
 

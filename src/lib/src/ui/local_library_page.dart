@@ -23,6 +23,7 @@ import '../services/app_settings.dart';
 import '../state/player_controller.dart';
 import 'local_album_page.dart';
 import 'local_artist_page.dart';
+import 'local_batch_match_sheet.dart';
 import 'local_playlist_page.dart';
 import 'local_search_history_bar.dart';
 import 'local_selection_bar.dart';
@@ -250,6 +251,22 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     if (done && mounted) setState(() => _selection = LocalSelection.idle);
   }
 
+  Future<void> _selectionMatchLyricsCover() async {
+    final tracks = _selection.resolve(_selectionPool());
+    if (tracks.isEmpty) return;
+    await showLocalBatchMatchSheet(context, tracks);
+    if (!mounted) return;
+    setState(() => _selection = LocalSelection.idle);
+  }
+
+  Future<void> _openBatchMatchPicker() async {
+    final pool = _selectionPool();
+    if (pool.isEmpty) return;
+    final picked = await showLocalBatchMatchPicker(context, pool);
+    if (!mounted || picked == null || picked.isEmpty) return;
+    await showLocalBatchMatchSheet(context, picked);
+  }
+
   Future<void> _selectionDelete() async {
     final tracks = _selection.resolve(_selectionPool());
     if (tracks.isEmpty) return;
@@ -277,6 +294,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
       onAddToQueue: _selectionAddToQueue,
       onAddToPlaylist: _selectionAddToPlaylist,
       onDelete: _selectionDelete,
+      onMatchLyricsCover: _selectionMatchLyricsCover,
       onExit: _exitSelection,
       bottomInset: HomeFloatingMiniInset.of(context),
     );
@@ -621,6 +639,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
   Widget _searchHintRow(ColorScheme scheme, {bool showSort = false}) {
     final showSelect =
         !_selection.active && _canSelect && _selectionPool().isNotEmpty;
+    final showBatch = !_selection.active &&
+        _selectionPool().isNotEmpty &&
+        (showSort || _folder != null || _query.trim().isNotEmpty);
     if (!showSort && !showSelect) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 0, 6, 2),
@@ -628,6 +649,18 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
         children: [
           if (showSort) _sortButton(),
           const Spacer(),
+          if (showBatch)
+            TextButton(
+              key: const ValueKey('local-batch-match-open'),
+              onPressed: _openBatchMatchPicker,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 34),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('批量匹配', style: TextStyle(fontSize: 13)),
+            ),
           if (showSelect)
             TextButton(
               key: const ValueKey('local-selection-enter'),

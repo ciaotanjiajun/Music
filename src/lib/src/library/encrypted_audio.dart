@@ -307,15 +307,46 @@ class EncryptedAudio {
       } catch (_) {}
     }
 
-    final raw = await file.readAsBytes();
-    Uint8List? mask;
+    // KGM/VPR：文件可能远大于 64MB，不能整文件读入内存；流式解密到缓存
+    // 临时 `.part` 文件，成功后按嗅探出的真实扩展名原子改名。
     if (outer == '.kgm' || outer == '.kgma' || outer == '.vpr') {
       if (kgmMaskPath == null || kgmMaskPath.isEmpty) {
         throw const EncryptedAudioException('缺少酷狗解密资源 kgm.mask');
       }
-      mask = await File(kgmMaskPath).readAsBytes();
+      final mask = await File(kgmMaskPath).readAsBytes();
+      final tmp = File(
+          '$cacheDir${Platform.pathSeparator}.$hash.$pid.${DateTime.now().microsecondsSinceEpoch}.part');
+      try {
+        final ext = await decodeStreamingToFile(
+          sourcePath: path,
+          outputPath: tmp.path,
+          kgmMask: mask,
+        );
+        final targetPath =
+            '$cacheDir${Platform.pathSeparator}$hash.${ext.isEmpty ? 'mp3' : ext}';
+        try {
+          await tmp.rename(targetPath);
+        } catch (_) {
+          final target = File(targetPath);
+          if (await target.exists() && await target.length() > 0) {
+            try {
+              await tmp.delete();
+            } catch (_) {}
+            return target.path;
+          }
+          rethrow;
+        }
+        return targetPath;
+      } catch (_) {
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } catch (_) {}
+        rethrow;
+      }
     }
-    final decoded = _decodeBytes(raw, outer, kgmMask: mask);
+
+    final raw = await file.readAsBytes();
+    final decoded = _decodeBytes(raw, outer);
     final ext = decoded.ext.isEmpty
         ? _sniffAudioExt(decoded.bytes, 0, _outerToExt[outer] ?? '')
         : decoded.ext;
@@ -342,6 +373,118 @@ class EncryptedAudio {
         if (await tmp.exists()) await tmp.delete();
       } catch (_) {}
       rethrow;
+    }
+  }
+
+  /// 流式解密酷狗 KGM/KGMA/VPR 到 [outputPath]，返回嗅探出的音频扩展名。
+  ///
+  /// 只按固定区块读取密文并写出明文，内存占用与文件大小无关；所有区块共用
+  /// 全局音频偏移计算 key1 / MaskV2 / VPR maskDiff。失败时删除未完成的输出。
+  static Future<String> decodeStreamingToFile({
+    required String sourcePath,
+    required String outputPath,
+    Uint8List? kgmMask,
+    String? kgmMaskPath,
+    int chunkSize = 1024 * 1024,
+  }) async {
+    final outer = _ext(sourcePath);
+    if (outer != '.kgm' && outer != '.kgma' && outer != '.vpr') {
+      throw EncryptedAudioException('不支持的流式解密格式：$outer');
+    }
+    final isVpr = outer == '.vpr';
+    final mask = kgmMask ??
+        (kgmMaskPath != null && kgmMaskPath.isNotEmpty
+            ? await File(kgmMaskPath).readAsBytes()
+            : null);
+    if (mask == null || mask.isEmpty) {
+      throw const EncryptedAudioException('缺少酷狗解密资源 kgm.mask');
+    }
+    RandomAccessFile? input;
+    RandomAccessFile? output;
+    var outputCreated = false;
+    try {
+      final source = File(sourcePath);
+      final sourceLen = await source.length();
+      if (sourceLen < 0x2c) {
+        throw const EncryptedAudioException('不是有效的 KGM/VPR 文件');
+      }
+      input = await source.open();
+      final head = await input.read(0x2c);
+      final header = isVpr ? _vprHeader : _kgmHeader;
+      if (head.length < 0x2c || !_bytesEqPrefix(head, header)) {
+        throw const EncryptedAudioException('不是有效的 KGM/VPR 文件');
+      }
+      final headerLen = _u32le(head, 0x10);
+      if (headerLen < 0x20 || headerLen >= sourceLen) {
+        throw const EncryptedAudioException('KGM 文件头长度异常');
+      }
+      final key1 = Uint8List(17)..setRange(0, 16, head.sublist(0x1c, 0x2c));
+      final audioLen = sourceLen - headerLen;
+      final requiredMask = (audioLen + 15) >> 4;
+      if (mask.length < requiredMask) {
+        throw const EncryptedAudioException('酷狗 mask 数据不完整');
+      }
+      await input.setPosition(headerLen);
+      output = await File(outputPath).open(mode: FileMode.write);
+      outputCreated = true;
+      final step = chunkSize < 16 ? 16 : chunkSize;
+      var global = 0;
+      var remaining = audioLen;
+      String? sniffed;
+      while (remaining > 0) {
+        final want = remaining < step ? remaining : step;
+        final chunk = await input.read(want);
+        if (chunk.isEmpty) {
+          throw const EncryptedAudioException('KGM 文件内容不完整');
+        }
+        var keyIdx = global % 17;
+        var preIdx = global % 272;
+        var maskIdx = global >> 4;
+        var sub = global & 15;
+        for (var i = 0; i < chunk.length; i++) {
+          var med8 = key1[keyIdx] ^ chunk[i];
+          med8 = (med8 ^ ((med8 & 0x0f) << 4)) & 0xff;
+          var msk8 = _kgmMaskPreDef[preIdx] ^ mask[maskIdx];
+          msk8 = (msk8 ^ ((msk8 & 0x0f) << 4)) & 0xff;
+          var plain = (med8 ^ msk8) & 0xff;
+          if (isVpr) plain ^= _vprMaskDiff[keyIdx];
+          chunk[i] = plain;
+          keyIdx++;
+          if (keyIdx == 17) keyIdx = 0;
+          preIdx++;
+          if (preIdx == 272) preIdx = 0;
+          sub++;
+          if (sub == 16) {
+            sub = 0;
+            maskIdx++;
+          }
+        }
+        if (sniffed == null && chunk.isNotEmpty) {
+          sniffed = _sniffAudioExt(chunk, 0, 'mp3');
+        }
+        await output.writeFrom(chunk);
+        global += chunk.length;
+        remaining -= chunk.length;
+      }
+      await output.flush();
+      await output.close();
+      output = null;
+      return sniffed ?? 'mp3';
+    } catch (_) {
+      try {
+        await output?.close();
+      } catch (_) {}
+      if (outputCreated) {
+        try {
+          final f = File(outputPath);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      try {
+        await input?.close();
+      } catch (_) {}
     }
   }
 
@@ -632,9 +775,6 @@ class EncryptedAudio {
       throw const EncryptedAudioException('KGM 文件头长度异常');
     }
     final audio = Uint8List.sublistView(bytes, headerLen);
-    if (audio.length > (1 << 26)) {
-      throw const EncryptedAudioException('KGM 文件超过 64MB，暂不支持');
-    }
     final key1 = Uint8List(17);
     key1.setRange(0, 16, Uint8List.sublistView(bytes, 0x1c, 0x2c));
     final n = audio.length;

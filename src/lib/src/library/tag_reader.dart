@@ -44,6 +44,8 @@ class AudioTag {
     this.cover,
     this.coverMime = '',
     this.lyrics = '',
+    this.replayGainTrackDb,
+    this.replayGainTrackPeak,
   });
 
   final String title;
@@ -67,6 +69,13 @@ class AudioTag {
 
   /// 内嵌歌词原文：可能是带时间轴的 LRC，也可能是纯文本，交给上层判断。
   final String lyrics;
+
+  /// 文件内已有的 ReplayGain 响度标签；缺失或数值非法时为 null。
+  final double? replayGainTrackDb;
+  final double? replayGainTrackPeak;
+
+  bool get hasReplayGainTag =>
+      replayGainTrackDb != null && replayGainTrackPeak != null;
 
   bool get hasAnyText =>
       title.isNotEmpty ||
@@ -230,6 +239,8 @@ class _Builder {
   Uint8List? cover;
   String coverMime = '';
   String lyrics = '';
+  double? replayGainDb;
+  double? replayGainPeak;
 
   bool get hasAnyText =>
       title.isNotEmpty ||
@@ -280,6 +291,24 @@ class _Builder {
     if (incomingSynced && !_looksSynced(lyrics)) lyrics = s;
   }
 
+  void setReplayGain(String key, String raw) {
+    final upper = key.toUpperCase().trim();
+    if (upper == 'REPLAYGAIN_TRACK_GAIN') {
+      if (replayGainDb != null) return;
+      final m = RegExp(r'[-+]?\d+(?:\.\d+)?').firstMatch(raw.trim());
+      if (m == null) return;
+      final v = double.tryParse(m.group(0)!);
+      if (v != null && v.isFinite) replayGainDb = v;
+    } else if (upper == 'REPLAYGAIN_TRACK_PEAK') {
+      if (replayGainPeak != null) return;
+      final m =
+          RegExp(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?').firstMatch(raw.trim());
+      if (m == null) return;
+      final v = double.tryParse(m.group(0)!);
+      if (v != null && v.isFinite && v >= 0) replayGainPeak = v;
+    }
+  }
+
   AudioTag build() => AudioTag(
         title: title,
         artists: List.unmodifiable(artists),
@@ -296,6 +325,8 @@ class _Builder {
         cover: cover,
         coverMime: coverMime,
         lyrics: lyrics,
+        replayGainTrackDb: replayGainDb,
+        replayGainTrackPeak: replayGainPeak,
       );
 }
 
@@ -628,11 +659,18 @@ void _id3Txxx(Uint8List b, int d, int end, _Builder t) {
   if (d >= end) return;
   final enc = b[d];
   final descEnd = _skipTerminator(b, d + 1, end, enc);
-  final desc = _id3Decode(b, d + 1, descEnd, enc)
+  final descRaw = _id3Decode(b, d + 1, descEnd, enc)
       .replaceAll('\x00', '')
       .toUpperCase()
       .trim();
-  if (desc != 'LYRICS' && desc != 'UNSYNCEDLYRICS' && desc != 'UNSYNCED LYRICS') {
+  if (descRaw == 'REPLAYGAIN_TRACK_GAIN' || descRaw == 'REPLAYGAIN_TRACK_PEAK') {
+    if (descEnd >= end) return;
+    t.setReplayGain(descRaw, _id3Decode(b, descEnd, end, enc));
+    return;
+  }
+  if (descRaw != 'LYRICS' &&
+      descRaw != 'UNSYNCEDLYRICS' &&
+      descRaw != 'UNSYNCED LYRICS') {
     return;
   }
   if (descEnd >= end) return;
@@ -761,6 +799,9 @@ void _vorbisComment(Uint8List b, int d, int end, _Builder t) {
       case 'UNSYNCEDLYRICS':
       case 'UNSYNCED LYRICS':
         t.setLyrics(value);
+      case 'REPLAYGAIN_TRACK_GAIN':
+      case 'REPLAYGAIN_TRACK_PEAK':
+        t.setReplayGain(key, value);
     }
     if (coverKeys.contains(key)) continue;
   }
@@ -886,10 +927,32 @@ void _parseMp4(Uint8List b, _Builder t) {
     final itemEnd = p + size;
     final data = _findAtom(b, itemStart, itemEnd, 'data');
     AudioTagReader._log('mp4: item $type data=${data != null}');
-    if (data != null) {
+    if (type == '----') {
+      _mp4Freeform(b, itemStart, itemEnd, t);
+    } else if (data != null) {
       _mp4Item(type, b, data.$1, data.$2, t);
     }
     p += size;
+  }
+}
+
+void _mp4Freeform(Uint8List b, int start, int end, _Builder t) {
+  final nameAtom = _findAtom(b, start, end, 'name');
+  final dataAtom = _findAtom(b, start, end, 'data');
+  if (nameAtom == null || dataAtom == null) return;
+  final (ns, ne) = nameAtom;
+  if (ns >= ne) return;
+  final name = utf8
+      .decode(b.sublist(ns, ne), allowMalformed: true)
+      .replaceAll('\x00', '')
+      .trim()
+      .toUpperCase();
+  final (ds, de) = dataAtom;
+  if (ds + 8 > de) return;
+  final value =
+      utf8.decode(b.sublist(ds + 8, de), allowMalformed: true).trim();
+  if (name == 'REPLAYGAIN_TRACK_GAIN' || name == 'REPLAYGAIN_TRACK_PEAK') {
+    t.setReplayGain(name, value);
   }
 }
 
@@ -1090,6 +1153,8 @@ void _wavInfo(Uint8List b, int d, int end, _Builder t) {
           t.addArtist(v);
         case 'IPRD':
           if (t.album.isEmpty) t.album = v;
+        case 'IAAR':
+          if (t.albumArtist.isEmpty) t.albumArtist = v;
         case 'IGNR':
           if (t.genre.isEmpty) t.genre = v;
         case 'ICRD':

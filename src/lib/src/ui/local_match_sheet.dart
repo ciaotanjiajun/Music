@@ -3,11 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../framework/plugin/plugin_host.dart';
-import '../framework/plugin/plugin_manifest.dart';
 import '../framework/source/music_source.dart';
 import '../library/library_service.dart';
 import '../library/local_match_service.dart';
+import '../library/local_match_sources.dart';
 import '../library/local_track.dart';
 import '../library/lyric_file.dart';
 import '../services/cross_source_service.dart';
@@ -16,17 +15,7 @@ import 'adaptive.dart';
 import 'source_image.dart';
 import 'touch_feedback.dart';
 
-List<MusicSource> _enabledOnlineSources() {
-  final out = <MusicSource>[];
-  final seen = <String>{};
-  for (final e in PluginHost.instance.entries) {
-    if (!e.enabled || e.state != PluginState.ready) continue;
-    final s = e.source;
-    if (s == null || !s.supports('search.tracks')) continue;
-    if (seen.add(s.id)) out.add(s);
-  }
-  return out;
-}
+List<MusicSource> _enabledOnlineSources() => enabledOnlineSearchSources();
 
 /// 打开本地歌曲「匹配歌词与封面」面板。
 Future<void> showLocalMatchSheet(

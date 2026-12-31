@@ -44,6 +44,7 @@ class AppSettings extends ChangeNotifier {
   static const _kAudioCacheEnabled = 'app_audio_cache_enabled';
   static const _kAudioCacheLimitMb = 'app_audio_cache_limit_mb';
   static const _kAutoSource = 'app_auto_source';
+  static const _kReplayGain = 'app_replay_gain';
 
   /// 更新渠道取值：稳定渠道只认 Latest Release；测试渠道同时接收 Pre-release。
   static const String updateChannelStable = 'stable';
@@ -78,6 +79,7 @@ class AppSettings extends ChangeNotifier {
   bool _audioCacheEnabled = false;
   int _audioCacheLimitMb = 2048;
   bool _autoSourceEnabled = true;
+  bool _replayGainEnabled = false;
 
   /// 播放音质（码率上限，无损 = 999000）。
   int get qualityBr => _qualityBr;
@@ -171,6 +173,10 @@ class AppSettings extends ChangeNotifier {
   /// 默认开启，关闭后完全保持原有同源重试/跳过行为。
   bool get autoSourceEnabled => _autoSourceEnabled;
 
+  /// 响度均衡：默认关闭；开启后仅作用于本地与已解码落盘的本地音频，
+  /// 在线流媒体保持原音量。
+  bool get replayGainEnabled => _replayGainEnabled;
+
   Future<void> load() async {
     final p = ProfileStore.instance;
     _qualityBr = p.getInt(_kQuality) ?? 320000;
@@ -211,6 +217,7 @@ class AppSettings extends ChangeNotifier {
     _audioCacheLimitMb =
         (p.getInt(_kAudioCacheLimitMb) ?? 2048).clamp(128, 16384).toInt();
     _autoSourceEnabled = p.getBool(_kAutoSource) ?? true;
+    _replayGainEnabled = p.getBool(_kReplayGain) ?? false;
   }
 
   Future<void> setQualityBr(int v) async {
@@ -377,6 +384,13 @@ class AppSettings extends ChangeNotifier {
     if (_autoSourceEnabled == v) return;
     _autoSourceEnabled = v;
     await ProfileStore.instance.setBool(_kAutoSource, v);
+    notifyListeners();
+  }
+
+  Future<void> setReplayGainEnabled(bool v) async {
+    if (_replayGainEnabled == v) return;
+    _replayGainEnabled = v;
+    await ProfileStore.instance.setBool(_kReplayGain, v);
     notifyListeners();
   }
 

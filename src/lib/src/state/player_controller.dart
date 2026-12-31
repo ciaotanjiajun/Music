@@ -15,6 +15,7 @@ import '../services/app_settings.dart';
 import '../services/cross_source_service.dart';
 import '../services/cross_source_sources.dart';
 import '../services/network_router.dart';
+import '../services/replay_gain.dart';
 import '../framework/source/source_exception.dart';
 import '../library/ab_repeat.dart';
 import '../library/encrypted_audio.dart';
@@ -137,6 +138,12 @@ class PlayerController extends ChangeNotifier {
   /// 淡入淡出计时用的秒表工厂；默认真实时间，测试可注入受控时钟。
   final Stopwatch Function() _stopwatchFactory;
 
+  /// 响度均衡解析（默认 ReplayGainService）；测试可注入确定性增益。
+  final Future<double> Function(String path)? _replayGainResolver;
+
+  /// 响度增益平滑过渡时长；测试可设为 Duration.zero。
+  final Duration _replayGainApplyDuration;
+
   AudioPlayer _player = AudioPlayer();
   AudioPlayer _preload = AudioPlayer(); // 预载下一首，供无缝接续（gapless）
   final _rand = Random();
@@ -160,18 +167,146 @@ class PlayerController extends ChangeNotifier {
     List<MusicSource> Function(Song song)? crossSourceSources,
     CrossSourceSearchService? crossSourceService,
     Stopwatch Function()? stopwatchFactory,
+    Future<double> Function(String path)? replayGainResolver,
+    Duration replayGainApplyDuration = const Duration(milliseconds: 240),
   })  : _sourceResolver = sourceFor,
         _crossSourceSourceProvider =
             crossSourceSources ?? crossSourceSourcesForSong,
         _crossSourceService =
             crossSourceService ?? const CrossSourceSearchService(),
-        _stopwatchFactory = stopwatchFactory ?? (() => Stopwatch()) {
+        _stopwatchFactory = stopwatchFactory ?? (() => Stopwatch()),
+        _replayGainResolver = replayGainResolver,
+        _replayGainApplyDuration = replayGainApplyDuration {
+    _registerReplayGainSettingListener(this);
+    _replayGainSettingSeen = AppSettings.instance.replayGainEnabled;
     PlatformShell.instance.mediaInit(); // 注册 Windows SMTC 媒体会话（识别为媒体软件）
     _wireActive();
     _restorePlayMode();
     _restorePlaybackSpeed();
     _restoreVolume();
     _restoreEqualizer();
+  }
+
+  // ------------------------------------------------------------ 响度均衡
+
+  static final List<WeakReference<PlayerController>> _replayGainControllers =
+      [];
+  static bool _replayGainSettingListenerInstalled = false;
+
+  static void _registerReplayGainSettingListener(PlayerController p) {
+    _replayGainControllers.removeWhere((r) => r.target == null);
+    _replayGainControllers.add(WeakReference(p));
+    if (_replayGainSettingListenerInstalled) return;
+    _replayGainSettingListenerInstalled = true;
+    AppSettings.instance.addListener(() {
+      for (final ref in List<WeakReference<PlayerController>>.of(
+          _replayGainControllers)) {
+        final c = ref.target;
+        if (c == null) {
+          _replayGainControllers.remove(ref);
+        } else {
+          c.onReplayGainSettingChanged();
+        }
+      }
+    });
+  }
+
+  bool _replayGainSettingSeen = false;
+  double _replayGainLinear = 1.0;
+  double _preloadReplayGainLinear = 1.0;
+  Timer? _replayGainTimer;
+  int _replayGainGen = 0;
+  String? _currentReplayGainPath;
+  String? _preloadLocalPath;
+
+  /// 当前活动曲目的线性响度增益（1.0 表示原音量）。
+  double get replayGainLinear => _replayGainLinear;
+
+  void onReplayGainSettingChanged() {
+    final enabled = AppSettings.instance.replayGainEnabled;
+    if (enabled == _replayGainSettingSeen) return;
+    _replayGainSettingSeen = enabled;
+    _replayGainTimer?.cancel();
+    _replayGainTimer = null;
+    if (!enabled) {
+      _replayGainGen++;
+      _replayGainLinear = 1.0;
+      _preloadReplayGainLinear = 1.0;
+      unawaited(_applyVolumeLevels());
+      return;
+    }
+    final path = _currentReplayGainPath;
+    if (path != null && path.isNotEmpty) {
+      _startReplayGainResolution(path, _playEpoch);
+    }
+  }
+
+  void _resetReplayGainForNewSong() {
+    _replayGainGen++;
+    _replayGainTimer?.cancel();
+    _replayGainTimer = null;
+    _replayGainLinear = 1.0;
+    _currentReplayGainPath = null;
+  }
+
+  void _prepareReplayGainForLocalPath(String path, int epoch) {
+    _currentReplayGainPath = path;
+    _startReplayGainResolution(path, epoch);
+  }
+
+  void _startReplayGainResolution(String path, int epoch) {
+    final gen = ++_replayGainGen;
+    _replayGainTimer?.cancel();
+    _replayGainTimer = null;
+    _replayGainLinear = 1.0;
+    if (!AppSettings.instance.replayGainEnabled) {
+      _pushActiveLevel();
+      return;
+    }
+    unawaited(() async {
+      var linear = 1.0;
+      try {
+        final resolver =
+            _replayGainResolver ?? ReplayGainService.instance.gainLinearForFile;
+        final v = await resolver(path);
+        if (v.isFinite && v > 0) linear = v;
+      } catch (_) {
+        linear = 1.0;
+      }
+      if (gen != _replayGainGen || epoch != _playEpoch) return;
+      if (!AppSettings.instance.replayGainEnabled) return;
+      await _rampReplayGainTo(linear, gen);
+    }());
+  }
+
+  Future<void> _rampReplayGainTo(double target, int gen) async {
+    final dur = _replayGainApplyDuration;
+    if (dur <= Duration.zero) {
+      if (gen != _replayGainGen) return;
+      _replayGainLinear = target;
+      _pushActiveLevel();
+      return;
+    }
+    final from = _replayGainLinear;
+    final sw = _stopwatchFactory()..start();
+    _replayGainTimer?.cancel();
+    _replayGainTimer = Timer.periodic(const Duration(milliseconds: 16), (t) {
+      if (gen != _replayGainGen ||
+          !identical(t, _replayGainTimer) ||
+          !AppSettings.instance.replayGainEnabled) {
+        t.cancel();
+        return;
+      }
+      final p = (sw.elapsedMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0);
+      _replayGainLinear = from + (target - from) * p;
+      _pushActiveLevel();
+      if (p >= 1.0) {
+        t.cancel();
+        _replayGainTimer = null;
+        _replayGainLinear = target;
+        _pushActiveLevel();
+      }
+    });
   }
 
   MusicSource _apiFor(Song song) {
@@ -421,8 +556,21 @@ class PlayerController extends ChangeNotifier {
   /// 实际写给播放器的输出比例（静音时为 0）。
   double get effectiveVolume => _muted ? 0.0 : _volume;
 
-  double _scaled(double level) =>
-      (level.clamp(0.0, 1.0) * effectiveVolume).clamp(0.0, 1.0);
+  double _scaled(double level, {double? gain}) {
+    final rg = gain ??
+        (AppSettings.instance.replayGainEnabled ? _replayGainLinear : 1.0);
+    final safeGain = rg.isFinite && rg > 0 ? rg : 1.0;
+    return (level.clamp(0.0, 1.0) * effectiveVolume * safeGain)
+        .clamp(0.0, 1.0)
+        .toDouble();
+  }
+
+  double _scaledPreload(double level) => _scaled(
+        level,
+        gain: AppSettings.instance.replayGainEnabled
+            ? _preloadReplayGainLinear
+            : 1.0,
+      );
 
   void _restoreVolume() {
     try {
@@ -480,7 +628,7 @@ class PlayerController extends ChangeNotifier {
       _log('volume: apply active failed $e');
     }
     try {
-      await _preload.setVolume(_scaled(_preloadLevel));
+      await _preload.setVolume(_scaledPreload(_preloadLevel));
     } catch (e) {
       _log('volume: apply preload failed $e');
     }
@@ -511,7 +659,7 @@ class PlayerController extends ChangeNotifier {
   /// 写入预载播放器的逻辑电平（预载静音 0.0 / 交叠渐入 newVol）。
   void _pushPreloadLevel([AudioPlayer? target]) {
     final player = target ?? _preload;
-    final vol = _scaled(_preloadLevel);
+    final vol = _scaledPreload(_preloadLevel);
     _preloadVolChain = _preloadVolChain.then((_) async {
       try {
         await player.setVolume(vol);
@@ -995,8 +1143,16 @@ class PlayerController extends ChangeNotifier {
     _preloadForId = -2;
     _preloadBusy = false;
     // 立即换手：incoming = 新活动播放器；outgoing = 尾音（暂放 _preload 槽）。
+    final oldActiveGain = _replayGainLinear;
     _player = incoming;
     _preload = outgoing;
+    _preloadReplayGainLinear = oldActiveGain;
+    _replayGainLinear = 1.0;
+    _replayGainTimer?.cancel();
+    _replayGainTimer = null;
+    _replayGainGen++;
+    final nextLocalPath = _preloadLocalPath;
+    _preloadLocalPath = null;
     _crossfading = true;
     _activeLevel = 0.0; // 新曲从 0 音量起播
     _preloadLevel = 1.0; // 旧曲保持满音量开始渐弱
@@ -1011,6 +1167,10 @@ class PlayerController extends ChangeNotifier {
       // 接棒也是「真的出声了一次」：交叠自动切歌也要计入播放统计。
       final path = song.filePath;
       if (path != null) PlayStatsService.instance.markPlayed(path);
+    }
+    _currentReplayGainPath = nextLocalPath;
+    if (nextLocalPath != null && nextLocalPath.isNotEmpty) {
+      _startReplayGainResolution(nextLocalPath, epoch);
     }
     _skipCount = 0;
     _retriedOnce = false;
@@ -1108,6 +1268,7 @@ class PlayerController extends ChangeNotifier {
     if (!identical(_preload, outgoing)) return;
     _crossfading = false;
     _preloadLevel = 0.0;
+    _preloadReplayGainLinear = 1.0;
     _preloadReady = false;
     _preloadForIndex = -2;
     _preloadForId = -2;
@@ -1958,6 +2119,8 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _playCurrentInner(Song song, int epoch) async {
     _resetAbRepeat(); // 切歌即解除 A-B 循环
+    // 换歌先恢复响度系数为 1.0；拿到标签/缓存/分析结果后再平滑应用。
+    _resetReplayGainForNewSong();
     // 切歌指令一到就先停下旧音频：后面的取地址 / setUrl 可能要等几百毫秒，
     // 不能界面已经切到新歌、耳朵里还在放旧歌。
     try {
@@ -1994,6 +2157,7 @@ class PlayerController extends ChangeNotifier {
           if (epoch != _playEpoch) return;
           _log('play: decrypted to $playPath');
         }
+        _prepareReplayGainForLocalPath(playPath, epoch);
         await _player.setUrl(Uri.file(playPath).toString(), headers: {});
         if (epoch != _playEpoch) return;
         await _player.setSpeed(_playbackSpeed); // 新装载媒体后重申倍速
@@ -2024,6 +2188,7 @@ class PlayerController extends ChangeNotifier {
           _skipCount = 0;
           _retriedOnce = false;
           _log('play: cache hit -> ${cacheHit.path}');
+          _prepareReplayGainForLocalPath(cacheHit.path, epoch);
           await _player.setUrl(Uri.file(cacheHit.path).toString(), headers: {});
           if (epoch != _playEpoch) return;
           await _player.setSpeed(_playbackSpeed);
@@ -2448,6 +2613,8 @@ class PlayerController extends ChangeNotifier {
   Future<void> _killOrphanPreload() async {
     _loadGen++; // 作废在途预载装载
     _preloadLevel = 0.0;
+    _preloadLocalPath = null;
+    _preloadReplayGainLinear = 1.0;
     if (_preload.playing) {
       try {
         await _preloadVolChain;
@@ -2492,6 +2659,8 @@ class PlayerController extends ChangeNotifier {
     _preloadReady = false;
     _preloadForIndex = i;
     _preloadForId = queue[i].id;
+    _preloadLocalPath = null;
+    _preloadReplayGainLinear = 1.0;
     _preloadBusy = true;
     final target = _preload; // 绑定对象：中途换手换掉 this._preload 也不影响本次
     final gen = _loadGen;
@@ -2510,10 +2679,12 @@ class PlayerController extends ChangeNotifier {
           playPath = await EncryptedAudio.resolveForPlayback(playPath);
           if (gen != _loadGen) return;
         }
+        _preloadLocalPath = playPath;
         await target.setUrl(Uri.file(playPath).toString(), headers: {});
       } else {
         final hit = _lookupAudioCache(song);
         if (hit != null) {
+          _preloadLocalPath = hit.path;
           await target.setUrl(Uri.file(hit.path).toString(), headers: {});
         } else {
           final source = _apiFor(song);
@@ -2570,8 +2741,17 @@ class PlayerController extends ChangeNotifier {
     _loadGen++; // 作废任何在途预载装载
     try {
       final old = _player;
+      final oldActiveGain = _replayGainLinear;
+      final handoffLocalPath = _preloadLocalPath;
       _player = _preload;
       _preload = old;
+      _preloadReplayGainLinear = oldActiveGain;
+      _replayGainTimer?.cancel();
+      _replayGainTimer = null;
+      _replayGainGen++;
+      _replayGainLinear = 1.0;
+      _currentReplayGainPath = handoffLocalPath;
+      _preloadLocalPath = null;
       // 换手时逻辑电平跟着播放器走：新活动 = 原预载电平（交叠结束为 1.0），
       // 旧活动转为预载后归零。
       _activeLevel = _preloadLevel;
@@ -2634,6 +2814,9 @@ class PlayerController extends ChangeNotifier {
         _log('first-sound: skipped(alreadyPlaying) id=${song?.id}');
       }
       if (song != null) _smtcAnnounce(song); // 无缝接续：更新媒体会话曲目
+      if (handoffLocalPath != null && handoffLocalPath.isNotEmpty) {
+        _startReplayGainResolution(handoffLocalPath, _playEpoch);
+      }
       notifyListeners();
       unawaited(_ensurePreloaded()); // 预载再下一首
     } finally {

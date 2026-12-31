@@ -13,6 +13,7 @@ cbc = { version = "0.1", features = ["alloc"] }
 base64 = "0.22"
 num-bigint = "0.4"
 rand = "0.8"
+symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "flac", "wav", "ogg", "vorbis", "pcm", "aac", "isomp4", "alac"] }
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.58"

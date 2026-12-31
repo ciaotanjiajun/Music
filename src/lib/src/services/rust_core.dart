@@ -70,6 +70,8 @@ typedef _WinQuietA11yNative = Int32 Function();
 typedef _WinQuietA11yDart = int Function();
 typedef _WinFontNameNative = IntPtr Function(Pointer<Uint8>, IntPtr);
 typedef _WinFontNameDart = int Function(Pointer<Uint8>, int);
+typedef _AudioAnalyzeNative = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, IntPtr);
+typedef _AudioAnalyzeDart = int Function(Pointer<Utf8>, Pointer<Utf8>, int);
 
 // 桌面壳层（单实例 / 托盘 / 关闭到托盘）
 typedef _ShellI32Native = Int32 Function(Int32);
@@ -120,6 +122,7 @@ class RustCore {
   static bool _shellOk = false;
   static _WinFontNameDart? _winFontFace;
   static _WinFontNameDart? _winFontFile;
+  static _AudioAnalyzeDart? _audioAnalyze;
   static bool _tried = false;
   static String? _sysFontFace;
 
@@ -270,6 +273,38 @@ class RustCore {
     } catch (_) {
       _smtcTakeAction = null;
       _smtcDiag = null;
+    }
+    try {
+      final lib = _open();
+      _audioAnalyze =
+          lib.lookupFunction<_AudioAnalyzeNative, _AudioAnalyzeDart>(
+              'audio_analyze_loudness');
+    } catch (_) {
+      _audioAnalyze = null;
+    }
+  }
+
+  /// 本地音频响度分析（Rust EBU R128）。库不可用或调用失败返回 null；
+  /// 分析失败返回 `ok=false` 的 JSON Map，由调用方按 unsupported 处理。
+  static Map<String, dynamic>? audioAnalyzeLoudness(String path) {
+    _ensure();
+    final fn = _audioAnalyze;
+    if (fn == null) return null;
+    final pathPtr = path.toNativeUtf8();
+    final out = calloc<Uint8>(65536);
+    try {
+      final rc = fn(
+          pathPtr.cast<Utf8>(), out.cast<Utf8>(), 65536);
+      if (rc != 0) return null;
+      final raw = out.cast<Utf8>().toDartString();
+      if (raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } catch (_) {
+      return null;
+    } finally {
+      malloc.free(pathPtr);
+      calloc.free(out);
     }
   }
 

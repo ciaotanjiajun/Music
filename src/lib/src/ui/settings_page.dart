@@ -525,6 +525,17 @@ class _SettingsPageState extends State<SettingsPage> {
                       value: player.eqEnabled ? player.eqSummaryText : '已关闭',
                       onTap: () => showEqualizerSheet(context, player),
                     ),
+                    SettingsSwitchRow(
+                      key: const Key('settings-replay-gain'),
+                      icon: Icons.balance_rounded,
+                      title: '响度均衡',
+                      value: api.replayGainEnabled,
+                      onChanged: (v) {
+                        api.setReplayGainEnabled(v);
+                        player.onReplayGainSettingChanged();
+                        setState(() {});
+                      },
+                    ),
                     SettingsNavRow(
                       icon: Icons.speed_rounded,
                       title: '播放速度',

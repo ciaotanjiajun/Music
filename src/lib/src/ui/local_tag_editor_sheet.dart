@@ -216,6 +216,12 @@ class _LocalTagEditorSheetState extends State<LocalTagEditorSheet> {
                           style: TextStyle(
                               fontSize: 12, color: scheme.onSurfaceVariant),
                         ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '支持编辑 MP3、FLAC、M4A、OGG、Opus 与 WAV 标签',
+                          style: TextStyle(
+                              fontSize: 11.5, color: scheme.onSurfaceVariant),
+                        ),
                       ],
                     ),
                   ),

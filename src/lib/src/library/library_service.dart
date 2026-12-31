@@ -160,6 +160,15 @@ class LibraryService extends ChangeNotifier {
     return out.path;
   }
 
+  /// 批量匹配结束后的统一刷新入口：只触发一次索引落盘与列表通知。
+  Future<void> refreshAfterBatchMatch() async {
+    _rev++;
+    try {
+      await _saveIndex();
+    } catch (_) {}
+    notifyListeners();
+  }
+
   /// 写入标签后刷新索引，保留曲目路径身份与在线来源标记，并应用封面绑定。
   Future<LocalTrack?> updateTrackTags(
     LocalTrack track,
