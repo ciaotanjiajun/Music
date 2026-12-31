@@ -1,0 +1,418 @@
+//! 网络、账号与音源路由核心：Cookie 存储与校验、请求头合并、音源优先级、
+//! 路由计划、错误分类、登录态、未登录处理。实际 socket 传输作为可确认效果交给
+//! Flutter 系统桥接执行，业务判断全部留在 Rust。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NetworkState {
+    pub cookies: BTreeMap<String, String>,
+    pub accounts: BTreeMap<String, Value>,
+    pub active_source: String,
+    pub source_priority: Vec<String>,
+    pub saved_cookies: BTreeMap<String, Value>,
+    pub last_route: Option<Value>,
+    pub requests_sent: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParsedCookie {
+    pub name: String,
+    pub value: String,
+}
+
+pub fn parse_cookie(raw: &str) -> Vec<ParsedCookie> {
+    raw.split(';')
+        .filter_map(|part| {
+            let item = part.trim();
+            if item.is_empty() {
+                return None;
+            }
+            let eq = item.find('=')?;
+            let name = item[..eq].trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some(ParsedCookie {
+                name: name.to_string(),
+                value: item[eq + 1..].trim().to_string(),
+            })
+        })
+        .collect()
+}
+
+pub fn normalize_cookie(raw: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for pair in parse_cookie(raw) {
+        if !pair.value.is_empty() {
+            out.insert(pair.name, pair.value);
+        }
+    }
+    out
+}
+
+pub fn cookie_header(map: &BTreeMap<String, String>) -> String {
+    map.iter()
+        .map(|(k, v)| format!("{}={}", k, v))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+pub fn cookie_has_login(cookie: &str, source: &str) -> bool {
+    let map = normalize_cookie(cookie);
+    let keys: &[&str] = match source {
+        "ncm" | "netease" => &["MUSIC_U", "__csrf", "NMTID"],
+        "qq" => &["qm_keyst", "qqmusic_key", "uin"],
+        "kugou" => &["KuGoo", "t"],
+        "bilibili" => &["SESSDATA", "bili_jct"],
+        _ => &["MUSIC_U", "SESSDATA", "qm_keyst", "KuGoo"],
+    };
+    keys.iter().any(|k| map.get(*k).map(|v| !v.is_empty()).unwrap_or(false))
+}
+
+pub fn mask_cookie(raw: &str) -> String {
+    let pairs = parse_cookie(raw);
+    if pairs.is_empty() {
+        return String::new();
+    }
+    let masked = pairs
+        .iter()
+        .take(4)
+        .map(|p| {
+            let v = if p.value.chars().count() <= 6 {
+                "••••".to_string()
+            } else {
+                let tail: String = p
+                    .value
+                    .chars()
+                    .rev()
+                    .take(4)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
+                format!("••••{}", tail)
+            };
+            format!("{}={}", p.name, v)
+        })
+        .collect::<Vec<_>>();
+    let mut out = masked.join("; ");
+    if pairs.len() > 4 {
+        out.push_str("; …");
+    }
+    out
+}
+
+pub fn build_headers(
+    source: &str,
+    base: &BTreeMap<String, String>,
+    cookie: &str,
+) -> BTreeMap<String, String> {
+    let mut h = base.clone();
+    h.entry("User-Agent".into()).or_insert_with(|| {
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36".into()
+    });
+    if cookie.trim().is_empty() {
+        return h;
+    }
+    let jar = normalize_cookie(cookie);
+    let mut merged = normalize_cookie(h.get("Cookie").map(|s| s.as_str()).unwrap_or(""));
+    for (k, v) in jar {
+        merged.insert(k, v);
+    }
+    if source == "ncm" || source == "netease" {
+        if let Some(csrf) = merged.get("__csrf").cloned() {
+            h.insert("X-CSRF-Token".into(), csrf);
+        }
+        h.entry("Referer".into()).or_insert_with(|| "https://music.163.com".into());
+        h.entry("Origin".into()).or_insert_with(|| "https://music.163.com".into());
+    }
+    h.insert("Cookie".into(), cookie_header(&merged));
+    h
+}
+
+pub fn classify_error(status: i64, message: &str) -> &'static str {
+    let m = message.to_lowercase();
+    if status == 401 || status == 403 || m.contains("未登录") || m.contains("login") {
+        return "auth";
+    }
+    if status == 429 || m.contains("rate limit") || m.contains("限流") {
+        return "rate_limit";
+    }
+    if status == 404 {
+        return "not_found";
+    }
+    if status >= 500 {
+        return "server";
+    }
+    if m.contains("timeout") || m.contains("超时") || m.contains("timed out") {
+        return "timeout";
+    }
+    if m.contains("dns")
+        || m.contains("socket")
+        || m.contains("network")
+        || m.contains("连接")
+        || m.contains("断网")
+    {
+        return "network";
+    }
+    if m.contains("版权") || m.contains("会员") || m.contains("vip") || m.contains("不可播放") {
+        return "business";
+    }
+    "unknown"
+}
+
+pub fn is_business_rejection(message: &str) -> bool {
+    classify_error(0, message) == "business"
+}
+
+pub fn route_plan(host: &str, has_proxy: bool) -> Value {
+    let domestic = host.contains("music.163.com")
+        || host.contains("qq.com")
+        || host.contains("kugou.com")
+        || host.contains("bilibili.com")
+        || host.contains("126.net")
+        || host.contains("github.com");
+    if domestic {
+        json!({"mode": if has_proxy { "direct_preferred" } else { "direct" }, "candidates": ["direct", "proxy"]})
+    } else {
+        json!({"mode": if has_proxy { "proxy_preferred" } else { "direct" }, "candidates": ["proxy", "direct"]})
+    }
+}
+
+pub fn weapi_params(payload: &Value) -> Result<Value, String> {
+    let json = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+    let (params, sec) = crate::weapi_encrypt_json(&json);
+    Ok(json!({"params": params, "encSecKey": sec}))
+}
+
+impl NetworkState {
+    pub fn handle(&mut self, action: &str, p: &Value) -> Value {
+        match action {
+            "setCookie" => {
+                let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("ncm");
+                let raw = p.get("cookie").and_then(|v| v.as_str()).unwrap_or("");
+                let map = normalize_cookie(raw);
+                let logged = cookie_has_login(raw, source);
+                if logged {
+                    for (k, v) in map {
+                        self.cookies.insert(k, v);
+                    }
+                    self.accounts.insert(
+                        source.into(),
+                        json!({"loggedIn": true, "cookieMasked": mask_cookie(raw), "updatedAt": p.get("nowMs").cloned().unwrap_or(Value::Null)}),
+                    );
+                    if let Some(slot) = p.get("sourceId") {
+                        self.saved_cookies.insert(
+                            slot.as_str().unwrap_or(source).into(),
+                            json!({"sourceId": &source, "cookie": raw.trim(), "savedAt": p.get("nowMs").cloned().unwrap_or(Value::Null)}),
+                        );
+                    }
+                }
+                json!({"ok": true, "loggedIn": logged})
+            }
+            "clearCookie" => {
+                let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("ncm");
+                self.cookies.clear();
+                self.accounts.remove(source);
+                self.saved_cookies.remove(source);
+                json!({"ok": true})
+            }
+            "cookieStatus" => {
+                let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("ncm");
+                let header = self
+                    .saved_cookies
+                    .get(source)
+                    .and_then(|v| v.get("cookie"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| cookie_header(&normalize_cookie(s)))
+                    .unwrap_or_else(|| cookie_header(&self.cookies));
+                json!({"loggedIn": !header.is_empty(), "hasCookie": !header.is_empty(), "sourceId": source})
+            }
+            "setSources" => {
+                let list = p
+                    .get("sources")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                self.source_priority = list
+                    .iter()
+                    .filter_map(|v| {
+                        if let Some(s) = v.as_str() {
+                            Some(s.to_string())
+                        } else {
+                            v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string())
+                        }
+                    })
+                    .collect();
+                if !self.source_priority.is_empty()
+                    && !self.source_priority.contains(&self.active_source)
+                {
+                    self.active_source = self.source_priority[0].clone();
+                }
+                json!({"ok": true, "priority": self.source_priority, "active": self.active_source})
+            }
+            "setActiveSource" => {
+                let id = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                if !id.is_empty() && (self.source_priority.is_empty() || self.source_priority.iter().any(|s| s == id)) {
+                    self.active_source = id.to_string();
+                }
+                json!({"ok": true, "active": self.active_source})
+            }
+            "headers" => {
+                let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("ncm");
+                let mut base = BTreeMap::new();
+                if let Some(obj) = p.get("headers").and_then(|v| v.as_object()) {
+                    for (k, v) in obj {
+                        if let Some(s) = v.as_str() {
+                            base.insert(k.clone(), s.to_string());
+                        }
+                    }
+                }
+                let stored = self
+                    .saved_cookies
+                    .get(source)
+                    .and_then(|v| v.get("cookie"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| cookie_header(&self.cookies));
+                let cookie = p
+                    .get("cookie")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&stored);
+                json!({"headers": build_headers(source, &base, cookie)})
+            }
+            "request" => {
+                const ALLOWED: &[&str] = &[
+                    "search.tracks", "search.artists", "search.users", "search.playlists",
+                    "playlist.detail", "playlist.tracks", "playlist.create", "playlist.subscribe",
+                    "playlist.update", "playlist.delete", "playlist.reorder", "album.detail",
+                    "artist.detail", "artist.songs", "daily.songs", "personal.fm", "charts",
+                    "song.urls", "song.wiki", "lyrics", "cover", "mv.detail", "mv.availability",
+                    "account", "qr.create", "qr.check", "login.cookie", "login.phone",
+                    "comment.list", "comment.post", "liked.ids", "like.song", "follows",
+                    "followers", "events", "podcasts",
+                ];
+                let endpoint = p.get("endpoint").and_then(|v| v.as_str()).unwrap_or("");
+                if !ALLOWED.contains(&endpoint) {
+                    return json!({"ok": false, "error": {"code": "unsupported_endpoint", "message": endpoint}});
+                }
+                let source = p
+                    .get("sourceId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&self.active_source)
+                    .to_string();
+                let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let host = url
+                    .split("://")
+                    .nth(1)
+                    .unwrap_or("")
+                    .split('/')
+                    .next()
+                    .unwrap_or("");
+                let route = route_plan(host, p.get("hasProxy").and_then(|v| v.as_bool()).unwrap_or(false));
+                let headers = self.handle("headers", &json!({"sourceId": &source, "headers": p.get("headers").cloned().unwrap_or(json!({}))}));
+                self.requests_sent += 1;
+                self.last_route = Some(route.clone());
+                let endpoint = endpoint.to_string();
+                json!({
+                    "ok": true,
+                    "effect": {
+                        "type": "http_request",
+                        "payload": {
+                            "requestId": p.get("requestId").cloned().unwrap_or(Value::Null),
+                            "sourceId": &source,
+                            "endpoint": endpoint,
+                            "method": p.get("method").and_then(|v| v.as_str()).unwrap_or("GET"),
+                            "url": url,
+                            "headers": headers["headers"],
+                            "body": p.get("body").cloned().unwrap_or(Value::Null),
+                            "route": route
+                        }
+                    }
+                })
+            }
+            "classifyError" => {
+                let status = p.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
+                let msg = p.get("message").and_then(|v| v.as_str()).unwrap_or("");
+                let kind = classify_error(status, msg);
+                json!({"ok": true, "kind": kind, "reloginRequired": kind == "auth"})
+            }
+            "response" => {
+                let status = p.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
+                let body = p.get("body").cloned().unwrap_or(Value::Null);
+                let err = p.get("message").and_then(|v| v.as_str()).unwrap_or("");
+                if status >= 400 || !err.is_empty() {
+                    json!({"ok": false, "error": {"code": classify_error(status, err), "status": status, "message": err}})
+                } else {
+                    json!({"ok": true, "body": body})
+                }
+            }
+            "snapshot" => self.snapshot(),
+            _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
+        }
+    }
+
+    pub fn snapshot(&self) -> Value {
+        json!({
+            "activeSource": self.active_source,
+            "sourcePriority": self.source_priority,
+            "accounts": self.accounts,
+            "savedCookies": self.saved_cookies.keys().collect::<Vec<_>>(),
+            "hasCookies": !self.cookies.is_empty(),
+            "lastRoute": self.last_route,
+            "requestsSent": self.requests_sent,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_parse_mask_and_login_validation() {
+        let raw = "MUSIC_U=abc123456789; __csrf=csrf-token; NMTID=xyz";
+        let map = normalize_cookie(raw);
+        assert_eq!(map.get("MUSIC_U").unwrap(), "abc123456789");
+        assert!(cookie_has_login(raw, "ncm"));
+        assert!(!cookie_has_login("foo=bar", "ncm"));
+        let masked = mask_cookie(raw);
+        assert!(masked.contains("MUSIC_U=••••6789"));
+        assert!(!masked.contains("abc123456789"));
+    }
+
+    #[test]
+    fn headers_merge_cookie_and_csrf() {
+        let mut base = BTreeMap::new();
+        base.insert("Accept".into(), "application/json".into());
+        let h = build_headers("ncm", &base, "MUSIC_U=u; __csrf=c");
+        assert_eq!(h.get("X-CSRF-Token").unwrap(), "c");
+        assert!(h.get("Cookie").unwrap().contains("MUSIC_U=u"));
+        assert_eq!(h.get("Accept").unwrap(), "application/json");
+    }
+
+    #[test]
+    fn error_classification_and_route_priority() {
+        assert_eq!(classify_error(401, ""), "auth");
+        assert_eq!(classify_error(0, "需要会员"), "business");
+        assert_eq!(classify_error(0, "request timeout"), "timeout");
+        assert_eq!(route_plan("music.163.com", false)["mode"], "direct");
+        assert_eq!(route_plan("api.example.com", true)["mode"], "proxy_preferred");
+    }
+
+    #[test]
+    fn network_state_cookie_account_and_request_effect() {
+        let mut s = NetworkState::default();
+        let r = s.handle("setCookie", &json!({"sourceId": "ncm", "cookie": "MUSIC_U=abc123456; __csrf=x", "nowMs": 1}));
+        assert_eq!(r["loggedIn"], true);
+        let req = s.handle("request", &json!({"endpoint": "search.tracks", "url": "https://music.163.com/weapi/search", "sourceId": "ncm", "requestId": 9}));
+        assert_eq!(req["ok"], true);
+        assert_eq!(req["effect"]["type"], "http_request");
+        assert!(req["effect"]["payload"]["headers"]["Cookie"].as_str().unwrap().contains("MUSIC_U"));
+        let bad = s.handle("request", &json!({"endpoint": "aggregate.search", "url": "https://x"}));
+        assert_eq!(bad["ok"], false);
+    }
+}

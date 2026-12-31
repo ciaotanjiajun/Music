@@ -115,10 +115,12 @@ Future<void> main(List<String> args) async {
   // 睡眠定时唯一事实源在 Rust music_core：启动自检要求三端原生库及 FFI 符号
   // 完整可用，缺失时明确失败并写启动日志，禁止静默回退 Dart 状态机。
   try {
-    RustCore.ensureSleepTimerAvailable();
-    _openLog('sleep_timer: rust core ffi ready');
+    RustCore.ensureCoreAvailable();
+    RustCore.coreCommand('storage', 'init',
+        {'dataRoot': ProfileStore.instance.rootPath});
+    _openLog('music_core: unified rust core ffi ready');
   } catch (e) {
-    _openLog('sleep_timer: FATAL $e');
+    _openLog('music_core: FATAL $e');
     rethrow;
   }
 

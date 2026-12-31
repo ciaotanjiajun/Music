@@ -1,0 +1,327 @@
+//! 统一音乐核心入口：模块路由、快照、可确认效果队列与 C ABI。
+//!
+//! 命令格式：`{"module":"playback|network|storage|lyrics|media|effects|core","action":"...","payload":{...}}`
+//! 返回：`{"ok":bool,"module":"...","result":...,"snapshot":{...},"error":...}`
+
+use crate::lyrics::LyricDoc;
+use crate::network::NetworkState;
+use crate::playback::{Effect, PlaybackState};
+use crate::storage::{mv_available, resolve_cover, AppStore};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::ffi::{CStr, CString};
+use std::os::raw::c_char;
+use std::sync::{Mutex, OnceLock};
+
+pub struct MusicCore {
+    pub playback: PlaybackState,
+    pub network: NetworkState,
+    pub storage: AppStore,
+    pub lyrics_docs: HashMap<String, LyricDoc>,
+    pub last_lyric_id: String,
+    pub effects: Vec<Effect>,
+    pub next_effect_id: u64,
+    pub command_count: u64,
+}
+
+impl Default for MusicCore {
+    fn default() -> Self {
+        Self {
+            playback: PlaybackState::default(),
+            network: NetworkState::default(),
+            storage: AppStore::default(),
+            lyrics_docs: HashMap::new(),
+            last_lyric_id: String::new(),
+            effects: Vec::new(),
+            next_effect_id: 1,
+            command_count: 0,
+        }
+    }
+}
+
+impl MusicCore {
+    fn push_effect(&mut self, kind: String, payload: Value) {
+        let id = self.next_effect_id;
+        self.next_effect_id += 1;
+        self.effects.push(Effect {
+            id,
+            kind,
+            payload,
+            acknowledged: false,
+        });
+    }
+
+    pub fn snapshot(&self) -> Value {
+        let lyric = self
+            .lyrics_docs
+            .get(&self.last_lyric_id)
+            .map(|d| {
+                json!({
+                    "id": self.last_lyric_id,
+                    "lineCount": d.lines.len(),
+                    "hasWordTiming": d.has_word_timing,
+                    "offsetMs": d.offset_ms,
+                })
+            })
+            .unwrap_or(Value::Null);
+        json!({
+            "playback": self.playback.snapshot(),
+            "network": self.network.snapshot(),
+            "storage": self.storage.snapshot_value(),
+            "lyrics": lyric,
+            "effects": self.effects,
+            "commandCount": self.command_count,
+            "schemaVersion": 2,
+        })
+    }
+
+    pub fn command(&mut self, cmd: &Value) -> Value {
+        self.command_count += 1;
+        let module = cmd.get("module").and_then(|v| v.as_str()).unwrap_or("");
+        let action = cmd.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        let payload = cmd.get("payload").cloned().unwrap_or(json!({}));
+        let result = match module {
+            "playback" => {
+                let mut fx = Vec::new();
+                let r = self.playback.apply_command_public(action, &payload, &mut fx);
+                for e in fx {
+                    self.push_effect(e.kind, e.payload);
+                }
+                r
+            }
+            "network" => {
+                let r = self.network.handle(action, &payload);
+                if let Some(e) = r.get("effect") {
+                    if let Some(kind) = e.get("type").and_then(|v| v.as_str()) {
+                        self.push_effect(kind.to_string(), e.get("payload").cloned().unwrap_or(json!({})));
+                    }
+                }
+                r
+            }
+            "storage" => {
+                let r = self.storage.handle(action, &payload);
+                if let Some(e) = r.get("effect") {
+                    if let Some(kind) = e.get("type").and_then(|v| v.as_str()) {
+                        self.push_effect(kind.to_string(), e.get("payload").cloned().unwrap_or(json!({})));
+                    }
+                }
+                if let Some(arr) = r.get("removed").and_then(|v| v.as_array()) {
+                    for e in arr {
+                        if let Some(kind) = e.get("type").and_then(|v| v.as_str()) {
+                            self.push_effect(kind.to_string(), e.get("payload").cloned().unwrap_or(json!({})));
+                        }
+                    }
+                }
+                r
+            }
+            "lyrics" => self.handle_lyrics(action, &payload),
+            "media" => match action {
+                "resolveCover" => {
+                    let cands = payload.get("candidates").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    let locals = payload
+                        .get("localFiles")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    resolve_cover(&cands, &locals)
+                }
+                "mvAvailable" => json!({"available": mv_available(payload.get("detail").unwrap_or(&payload))}),
+                _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
+            },
+            "effects" => match action {
+                "ack" => {
+                    let id = payload.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let mut found = false;
+                    for e in &mut self.effects {
+                        if e.id == id {
+                            e.acknowledged = true;
+                            found = true;
+                        }
+                    }
+                    json!({"ok": found})
+                }
+                "ackAll" => {
+                    for e in &mut self.effects {
+                        e.acknowledged = true;
+                    }
+                    json!({"ok": true})
+                }
+                "clear" => {
+                    self.effects.clear();
+                    json!({"ok": true})
+                }
+                "pending" => json!({"effects": self.effects.iter().filter(|e| !e.acknowledged).cloned().collect::<Vec<_>>()}),
+                _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
+            },
+            "core" => match action {
+                "snapshot" => json!({"ok": true}),
+                "reset" => {
+                    *self = MusicCore::default();
+                    json!({"ok": true})
+                }
+                "version" => json!({"ok": true, "api": 2, "features": [
+                    "playback", "network", "lyrics", "storage", "downloads", "cache",
+                    "replay_gain", "update", "effects", "media"
+                ]}),
+                _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
+            },
+            _ => json!({"ok": false, "error": {"code": "unknown_module", "message": module}}),
+        };
+        let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or_else(|| {
+            !result.get("error").is_some() && result.get("error").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true)
+        });
+        json!({
+            "ok": ok,
+            "module": module,
+            "action": action,
+            "result": result,
+            "snapshot": self.snapshot(),
+            "effects": self.effects.iter().filter(|e| !e.acknowledged).cloned().collect::<Vec<_>>(),
+        })
+    }
+
+    fn handle_lyrics(&mut self, action: &str, p: &Value) -> Value {
+        let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("default");
+        match action {
+            "parse" | "load" => {
+                let raw = p.get("raw").and_then(|v| v.as_str()).unwrap_or("");
+                let mut doc = crate::lyrics::parse(raw);
+                if let Some(t) = p.get("translation").and_then(|v| v.as_str()) {
+                    crate::lyrics::merge_translation(&mut doc, t);
+                }
+                if let Some(r) = p.get("romaji").and_then(|v| v.as_str()) {
+                    crate::lyrics::merge_romaji(&mut doc, r);
+                }
+                if let Some(off) = p.get("offsetMs").and_then(|v| v.as_i64()) {
+                    doc.offset_ms = off;
+                }
+                let snap = crate::lyrics::snapshot(&doc, p.get("positionMs").and_then(|v| v.as_i64()).unwrap_or(0));
+                self.lyrics_docs.insert(id.to_string(), doc);
+                self.last_lyric_id = id.to_string();
+                snap
+            }
+            "setOffset" => {
+                let off = p.get("offsetMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                if let Some(doc) = self.lyrics_docs.get_mut(id) {
+                    doc.offset_ms = off;
+                } else if let Some(raw) = p.get("raw").and_then(|v| v.as_str()) {
+                    let mut doc = crate::lyrics::parse(raw);
+                    doc.offset_ms = off;
+                    self.lyrics_docs.insert(id.to_string(), doc);
+                }
+                if let Some(doc) = self.lyrics_docs.get(id) {
+                    crate::lyrics::snapshot(doc, p.get("positionMs").and_then(|v| v.as_i64()).unwrap_or(0))
+                } else {
+                    json!({"lines": []})
+                }
+            }
+            "query" | "active" => {
+                let pos = p.get("positionMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                if let Some(doc) = self.lyrics_docs.get(id) {
+                    crate::lyrics::snapshot(doc, pos)
+                } else {
+                    json!({"lines": [], "activeLine": -1, "activeWord": -1})
+                }
+            }
+            "clear" => {
+                self.lyrics_docs.remove(id);
+                json!({"ok": true})
+            }
+            _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
+        }
+    }
+}
+
+static CORE: OnceLock<Mutex<MusicCore>> = OnceLock::new();
+
+fn core() -> &'static Mutex<MusicCore> {
+    CORE.get_or_init(|| Mutex::new(MusicCore::default()))
+}
+
+fn string_to_c(s: String) -> *mut c_char {
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => CString::new("{\"ok\":false,\"error\":\"interior nul byte\"}")
+            .unwrap()
+            .into_raw(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn music_core_command(command_json: *const c_char) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| {
+        if command_json.is_null() {
+            return string_to_c(
+                json!({"ok": false, "error": {"code": "null_command", "message": "command_json is null"}})
+                    .to_string(),
+            );
+        }
+        let raw = unsafe { CStr::from_ptr(command_json) }
+            .to_string_lossy()
+            .to_string();
+        let parsed: Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                return string_to_c(
+                    json!({"ok": false, "error": {"code": "invalid_json", "message": e.to_string()}})
+                        .to_string(),
+                );
+            }
+        };
+        let out = match core().lock() {
+            Ok(mut c) => c.command(&parsed),
+            Err(_) => json!({"ok": false, "error": {"code": "lock_poisoned"}}),
+        };
+        string_to_c(out.to_string())
+    });
+    result.unwrap_or_else(|_| string_to_c(json!({"ok": false, "error": {"code": "panic"}}).to_string()))
+}
+
+#[no_mangle]
+pub extern "C" fn music_core_snapshot() -> *mut c_char {
+    let result = std::panic::catch_unwind(|| match core().lock() {
+        Ok(c) => string_to_c(c.snapshot().to_string()),
+        Err(_) => string_to_c(json!({"ok": false, "error": {"code": "lock_poisoned"}}).to_string()),
+    });
+    result.unwrap_or_else(|_| string_to_c(json!({"ok": false, "error": {"code": "panic"}}).to_string()))
+}
+
+#[no_mangle]
+pub extern "C" fn music_core_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        unsafe {
+            let _ = CString::from_raw(ptr);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unified_command_snapshot_and_effects_queue() {
+        let mut c = MusicCore::default();
+        let r = c.command(&json!({"module":"playback","action":"setQueue","payload":{"songs":[{"id":"1","sourceId":"ncm"},{"id":"2","sourceId":"ncm"}],"start":0}}));
+        assert_eq!(r["ok"], true);
+        assert!(!r["effects"].as_array().unwrap().is_empty());
+        let ids: Vec<u64> = r["effects"].as_array().unwrap().iter().map(|e| e["id"].as_u64().unwrap()).collect();
+        let a = c.command(&json!({"module":"effects","action":"ack","payload":{"id":ids[0]}}));
+        assert_eq!(a["ok"], true);
+        let snap = c.snapshot();
+        assert_eq!(snap["playback"]["index"], 0);
+        assert!(c.command(&json!({"module":"nope","action":"x"})).get("error").is_some() || c.command(&json!({"module":"nope","action":"x"}))["ok"] == false);
+    }
+
+    #[test]
+    fn unified_lyrics_and_storage_and_network_routing() {
+        let mut c = MusicCore::default();
+        let l = c.command(&json!({"module":"lyrics","action":"parse","payload":{"id":"s1","raw":"[00:01.00]hello","positionMs":1000}}));
+        assert_eq!(l["result"]["activeLine"], 0);
+        let s = c.command(&json!({"module":"storage","action":"setSetting","payload":{"key":"k","value":7}}));
+        assert_eq!(s["snapshot"]["storage"]["settings"]["k"], 7);
+        let n = c.command(&json!({"module":"network","action":"request","payload":{"endpoint":"song.urls","url":"https://music.163.com/api","requestId":"r1"}}));
+        assert_eq!(n["ok"], true);
+        assert_eq!(n["effects"][0]["type"], "http_request");
+    }
+}

@@ -79,6 +79,12 @@ typedef _SleepTimerSnapshotNative = Pointer<Utf8> Function();
 typedef _SleepTimerSnapshotDart = Pointer<Utf8> Function();
 typedef _SleepTimerFreeNative = Void Function(Pointer<Utf8>);
 typedef _SleepTimerFreeDart = void Function(Pointer<Utf8>);
+typedef _CoreCommandNative = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _CoreCommandDart = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _CoreSnapshotNative = Pointer<Utf8> Function();
+typedef _CoreSnapshotDart = Pointer<Utf8> Function();
+typedef _CoreFreeNative = Void Function(Pointer<Utf8>);
+typedef _CoreFreeDart = void Function(Pointer<Utf8>);
 
 // 桌面壳层（单实例 / 托盘 / 关闭到托盘）
 typedef _ShellI32Native = Int32 Function(Int32);
@@ -135,6 +141,9 @@ class RustCore {
   static _SleepTimerCommandDart? _sleepTimerCommand;
   static _SleepTimerSnapshotDart? _sleepTimerSnapshot;
   static _SleepTimerFreeDart? _sleepTimerFree;
+  static _CoreCommandDart? _coreCommand;
+  static _CoreSnapshotDart? _coreSnapshot;
+  static _CoreFreeDart? _coreFree;
   static String? _loadError;
   static bool _tried = false;
   static String? _sysFontFace;
@@ -144,6 +153,95 @@ class RustCore {
     'sleep_timer_snapshot',
     'sleep_timer_free_string',
   ];
+
+  static const List<String> coreSymbols = [
+    'music_core_command',
+    'music_core_snapshot',
+    'music_core_free_string',
+  ];
+
+  static bool get coreAvailable {
+    _ensure();
+    return _coreCommand != null &&
+        _coreSnapshot != null &&
+        _coreFree != null &&
+        _sleepTimerCommand != null &&
+        _sleepTimerSnapshot != null &&
+        _sleepTimerFree != null;
+  }
+
+  /// 启动自检：统一业务核心与睡眠定时符号缺一不可，缺失直接致命失败。
+  static void ensureCoreAvailable() {
+    _ensure();
+    if (coreAvailable) return;
+    final missing = <String>[
+      if (_coreCommand == null) 'music_core_command',
+      if (_coreSnapshot == null) 'music_core_snapshot',
+      if (_coreFree == null) 'music_core_free_string',
+      if (_sleepTimerCommand == null) 'sleep_timer_command',
+      if (_sleepTimerSnapshot == null) 'sleep_timer_snapshot',
+      if (_sleepTimerFree == null) 'sleep_timer_free_string',
+    ];
+    final reason = _loadError ?? '未找到符号: ${missing.join(", ")}';
+    final message = '[music_core] FATAL Rust 业务核心 FFI 不可用：$reason';
+    stderr.writeln(message);
+    throw StateError(message);
+  }
+
+  static Map<String, dynamic> _decodeCoreJson(Pointer<Utf8> out, String symbol) {
+    if (out == nullptr) throw StateError('[music_core] $symbol 返回空指针');
+    final raw = out.toDartString();
+    if (raw.isEmpty) throw StateError('[music_core] $symbol 返回空字符串');
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw StateError('[music_core] $symbol 返回非 JSON 对象：$raw');
+    }
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  /// 统一业务命令入口：module/action/payload JSON -> Rust 快照与结果。
+  /// 不提供任何 Dart 兜底，符号缺失或返回非法 JSON 一律抛 [StateError]。
+  static Map<String, dynamic> coreCommand(
+      String module, String action, [Map<String, dynamic>? payload]) {
+    _ensure();
+    final fn = _coreCommand;
+    final free = _coreFree;
+    if (fn == null || free == null || _coreSnapshot == null) {
+      throw StateError('[music_core] Rust 业务核心 FFI 不可用：'
+          '${_loadError ?? coreSymbols.join(", ")}');
+    }
+    final ptr = jsonEncode({
+      'module': module,
+      'action': action,
+      'payload': payload ?? const <String, dynamic>{},
+    }).toNativeUtf8();
+    Pointer<Utf8> out = nullptr;
+    try {
+      out = fn(ptr);
+      return _decodeCoreJson(out, 'music_core_command');
+    } finally {
+      if (out != nullptr) free(out);
+      malloc.free(ptr);
+    }
+  }
+
+  /// 读取统一业务快照与待执行效果队列。
+  static Map<String, dynamic> coreSnapshot() {
+    _ensure();
+    final fn = _coreSnapshot;
+    final free = _coreFree;
+    if (fn == null || free == null || _coreCommand == null) {
+      throw StateError('[music_core] Rust 业务核心 FFI 不可用：'
+          '${_loadError ?? coreSymbols.join(", ")}');
+    }
+    Pointer<Utf8> out = nullptr;
+    try {
+      out = fn();
+      return _decodeCoreJson(out, 'music_core_snapshot');
+    } finally {
+      if (out != nullptr) free(out);
+    }
+  }
 
   static bool get available {
     _ensure();
@@ -392,6 +490,21 @@ class RustCore {
       _sleepTimerCommand = null;
       _sleepTimerSnapshot = null;
       _sleepTimerFree = null;
+    }
+    try {
+      final lib = _open();
+      _coreCommand =
+          lib.lookupFunction<_CoreCommandNative, _CoreCommandDart>(
+              'music_core_command');
+      _coreSnapshot =
+          lib.lookupFunction<_CoreSnapshotNative, _CoreSnapshotDart>(
+              'music_core_snapshot');
+      _coreFree = lib.lookupFunction<_CoreFreeNative, _CoreFreeDart>(
+          'music_core_free_string');
+    } catch (_) {
+      _coreCommand = null;
+      _coreSnapshot = null;
+      _coreFree = null;
     }
   }
 

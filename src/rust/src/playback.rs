@@ -1,0 +1,779 @@
+//! 播放核心：队列、播放模式、随机历史、倍速、A-B 复读、音量、
+//! 预加载/曲末交叠状态、失败换源与音质降级。所有状态转换以 Rust 为唯一事实源，
+//! 通过效果列表把音频引擎动作交给 Flutter 薄桥接执行。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Effect {
+    pub id: u64,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub payload: Value,
+    #[serde(default)]
+    pub acknowledged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaybackState {
+    pub queue: Vec<Value>,
+    pub index: i64,
+    pub mode: String,
+    pub shuffle_history: Vec<i64>,
+    pub shuffle_cursor: i64,
+    pub forced_next_key: Option<String>,
+    pub speed: f64,
+    pub ab_start_ms: Option<i64>,
+    pub ab_end_ms: Option<i64>,
+    pub volume: f64,
+    pub muted: bool,
+    pub status: String,
+    pub error: Option<String>,
+    pub quality_br: i64,
+    pub auto_source_attempted: bool,
+    pub cross_source_active: bool,
+    pub preload_index: Option<i64>,
+    pub crossfade_enabled: bool,
+    pub fade_gain: f64,
+    pub fade_in_out: bool,
+    pub smart_fade: bool,
+    pub played_count: u64,
+    pub history: Vec<String>,
+    pub current_source_id: Option<String>,
+}
+
+impl Default for PlaybackState {
+    fn default() -> Self {
+        Self {
+            queue: Vec::new(),
+            index: -1,
+            mode: "sequence".into(),
+            shuffle_history: Vec::new(),
+            shuffle_cursor: -1,
+            forced_next_key: None,
+            speed: 1.0,
+            ab_start_ms: None,
+            ab_end_ms: None,
+            volume: 1.0,
+            muted: false,
+            status: "idle".into(),
+            error: None,
+            quality_br: 320000,
+            auto_source_attempted: false,
+            cross_source_active: false,
+            preload_index: None,
+            crossfade_enabled: true,
+            fade_gain: 1.0,
+            fade_in_out: false,
+            smart_fade: false,
+            played_count: 0,
+            history: Vec::new(),
+            current_source_id: None,
+        }
+    }
+}
+
+fn song_key(song: &Value) -> String {
+    let id = song.get("id").map(|v| v.to_string()).unwrap_or_default();
+    let fp = song
+        .get("filePath")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    format!("{}|{}", id.trim_matches('"'), fp)
+}
+
+fn song_source_id(song: &Value) -> String {
+    song.get("sourceId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+impl PlaybackState {
+    fn emit(out: &mut Vec<Effect>, kind: &str, payload: Value) {
+        let id = 0;
+        out.push(Effect {
+            id,
+            kind: kind.into(),
+            payload,
+            acknowledged: false,
+        });
+    }
+
+    pub fn current(&self) -> Option<&Value> {
+        if self.index < 0 || self.index as usize >= self.queue.len() {
+            None
+        } else {
+            self.queue.get(self.index as usize)
+        }
+    }
+
+    fn record_shuffle(&mut self, from: usize, to: usize) {
+        self.shuffle_history.truncate((self.shuffle_cursor + 1).max(0) as usize);
+        self.shuffle_history.push(from as i64);
+        self.shuffle_history.push(to as i64);
+        self.shuffle_cursor = self.shuffle_history.len() as i64 - 1;
+    }
+
+    fn next_index(&self, auto: bool, consume_history: bool) -> usize {
+        if self.queue.is_empty() {
+            return self.index.max(0) as usize;
+        }
+        let cur = self.index.max(0) as usize;
+        if let Some(key) = &self.forced_next_key {
+            if self.mode != "loopOne" {
+                if let Some((i, _)) = self
+                    .queue
+                    .iter()
+                    .enumerate()
+                    .find(|(i, s)| *i != cur && &song_key(s) == key)
+                {
+                    return i;
+                }
+            }
+        }
+        match self.mode.as_str() {
+            "loopOne" => cur,
+            "shuffle" => {
+                if consume_history {
+                    // 历史游标的前进由 next 命令本身处理，这里返回当前游标后一项。
+                    let next_cursor = self.shuffle_cursor + 1;
+                    if next_cursor >= 0 && (next_cursor as usize) < self.shuffle_history.len() {
+                        return self.shuffle_history[next_cursor as usize] as usize;
+                    }
+                }
+                // 确定性伪随机：保证不重复当前曲且可复现。
+                let len = self.queue.len();
+                if len <= 1 {
+                    return cur;
+                }
+                let seed = (self.played_count as usize)
+                    .wrapping_mul(6364136223846793005usize)
+                    .wrapping_add(1442695040888963407usize);
+                let mut r = seed % (len - 1);
+                if r >= cur {
+                    r += 1;
+                }
+                r
+            }
+            _ => {
+                if cur + 1 < self.queue.len() {
+                    cur + 1
+                } else if auto {
+                    cur
+                } else {
+                    0
+                }
+            }
+        }
+    }
+
+    pub fn snapshot(&self) -> Value {
+        json!({
+            "queue": self.queue,
+            "index": self.index,
+            "current": self.current(),
+            "mode": self.mode,
+            "speed": self.speed,
+            "abStartMs": self.ab_start_ms,
+            "abEndMs": self.ab_end_ms,
+            "abRepeatActive": self.ab_start_ms.is_some() && self.ab_end_ms.is_some(),
+            "volume": self.volume,
+            "muted": self.muted,
+            "status": self.status,
+            "error": self.error,
+            "qualityBr": self.quality_br,
+            "autoSourceAttempted": self.auto_source_attempted,
+            "crossSourceActive": self.cross_source_active,
+            "preloadIndex": self.preload_index,
+            "crossfadeEnabled": self.crossfade_enabled,
+            "fadeGain": self.fade_gain,
+            "fadeInOut": self.fade_in_out,
+            "smartFade": self.smart_fade,
+            "playedCount": self.played_count,
+            "history": self.history,
+            "currentSourceId": self.current_source_id,
+            "shuffleDepth": self.shuffle_history.len(),
+        })
+    }
+
+    pub fn apply_command_public(&mut self, action: &str, p: &Value, effects: &mut Vec<Effect>) -> Value {
+        self.apply_command(action, p, effects)
+    }
+
+    fn apply_command(&mut self, action: &str, p: &Value, effects: &mut Vec<Effect>) -> Value {
+        match action {
+            "setQueue" | "playQueue" => {
+                let songs = p
+                    .get("songs")
+                    .or_else(|| p.get("queue"))
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if songs.is_empty() {
+                    return json!({"ok": false, "error": "empty_queue"});
+                }
+                let start = p.get("start").and_then(|v| v.as_i64()).unwrap_or(0);
+                self.queue = songs;
+                self.index = start.clamp(0, self.queue.len() as i64 - 1);
+                self.error = None;
+                self.status = "loading".into();
+                self.preload_index = None;
+                self.auto_source_attempted = false;
+                self.cross_source_active = false;
+                self.forced_next_key = None;
+                self.shuffle_history.clear();
+                self.shuffle_cursor = -1;
+                self.ab_start_ms = None;
+                self.ab_end_ms = None;
+                let cur = self.current().cloned().unwrap_or(Value::Null);
+                Self::emit(effects, "stop_audio", json!({}));
+                Self::emit(
+                    effects,
+                    "load_track",
+                    json!({"song": cur, "qualityBr": self.quality_br, "speed": self.speed}),
+                );
+                json!({"ok": true, "index": self.index})
+            }
+            "playAt" => {
+                let idx = p.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if idx < 0 || idx as usize >= self.queue.len() {
+                    return json!({"ok": false, "error": "index_out_of_range"});
+                }
+                if self.index != idx {
+                    if self.mode == "shuffle" {
+                        self.record_shuffle(self.index.max(0) as usize, idx as usize);
+                    }
+                    self.index = idx;
+                }
+                self.forced_next_key = None;
+                self.error = None;
+                self.status = "loading".into();
+                self.preload_index = None;
+                self.ab_start_ms = None;
+                self.ab_end_ms = None;
+                let cur = self.current().cloned().unwrap_or(Value::Null);
+                Self::emit(effects, "stop_audio", json!({}));
+                Self::emit(
+                    effects,
+                    "load_track",
+                    json!({"song": cur, "qualityBr": self.quality_br, "speed": self.speed}),
+                );
+                json!({"ok": true, "index": self.index})
+            }
+            "next" => {
+                if self.queue.is_empty() {
+                    return json!({"ok": false, "error": "empty_queue"});
+                }
+                let auto = p.get("auto").and_then(|v| v.as_bool()).unwrap_or(false);
+                let consume = p.get("consumeHistory").and_then(|v| v.as_bool()).unwrap_or(true);
+                let from = self.index.max(0) as usize;
+                if self.mode == "shuffle" && consume {
+                    let nc = self.shuffle_cursor + 1;
+                    if nc >= 0 && (nc as usize) < self.shuffle_history.len() {
+                        self.shuffle_cursor = nc;
+                        let to = self.shuffle_history[nc as usize] as usize;
+                        if to < self.queue.len() {
+                            self.index = to as i64;
+                        }
+                    } else {
+                        let to = self.next_index(auto, false);
+                        self.record_shuffle(from, to);
+                        self.index = to as i64;
+                    }
+                } else {
+                    let to = self.next_index(auto, consume);
+                    if self.mode == "shuffle" {
+                        self.record_shuffle(from, to);
+                    }
+                    self.index = to as i64;
+                }
+                self.forced_next_key = None;
+                self.status = "loading".into();
+                self.error = None;
+                let cur = self.current().cloned().unwrap_or(Value::Null);
+                Self::emit(effects, "stop_audio", json!({}));
+                Self::emit(
+                    effects,
+                    "load_track",
+                    json!({"song": cur, "qualityBr": self.quality_br, "speed": self.speed}),
+                );
+                json!({"ok": true, "index": self.index})
+            }
+            "previous" => {
+                if self.queue.is_empty() {
+                    return json!({"ok": false, "error": "empty_queue"});
+                }
+                let mut target = if self.mode == "shuffle" && self.shuffle_cursor >= 2 {
+                    self.shuffle_cursor -= 2;
+                    self.shuffle_history[self.shuffle_cursor as usize] as i64
+                } else {
+                    (self.index - 1 + self.queue.len() as i64) % self.queue.len() as i64
+                };
+                if target < 0 || target as usize >= self.queue.len() {
+                    target = 0;
+                }
+                self.index = target;
+                self.status = "loading".into();
+                self.error = None;
+                let cur = self.current().cloned().unwrap_or(Value::Null);
+                Self::emit(effects, "stop_audio", json!({}));
+                Self::emit(
+                    effects,
+                    "load_track",
+                    json!({"song": cur, "qualityBr": self.quality_br, "speed": self.speed}),
+                );
+                json!({"ok": true, "index": self.index})
+            }
+            "setMode" => {
+                let mode = p.get("mode").and_then(|v| v.as_str()).unwrap_or("sequence");
+                if !matches!(mode, "sequence" | "shuffle" | "loopOne" | "loopAll") {
+                    return json!({"ok": false, "error": "invalid_mode"});
+                }
+                self.mode = if mode == "loopAll" { "sequence" } else { mode }.into();
+                Self::emit(effects, "update_mode", json!({"mode": self.mode}));
+                json!({"ok": true, "mode": self.mode})
+            }
+            "cycleMode" => {
+                let next = match self.mode.as_str() {
+                    "sequence" => "loopOne",
+                    "loopOne" => "shuffle",
+                    _ => "sequence",
+                };
+                self.mode = next.into();
+                Self::emit(effects, "update_mode", json!({"mode": self.mode}));
+                json!({"ok": true, "mode": self.mode})
+            }
+            "setSpeed" => {
+                let speed = p.get("speed").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                self.speed = speed.clamp(0.5, 3.0);
+                Self::emit(effects, "set_speed", json!({"speed": self.speed}));
+                json!({"ok": true, "speed": self.speed})
+            }
+            "abSetStart" => {
+                let ms = p.get("ms").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                self.ab_start_ms = Some(ms);
+                if let Some(end) = self.ab_end_ms {
+                    if end <= ms {
+                        self.ab_end_ms = None;
+                    }
+                }
+                json!({"ok": true, "abStartMs": self.ab_start_ms, "abEndMs": self.ab_end_ms})
+            }
+            "abSetEnd" => {
+                let ms = p.get("ms").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                if self.ab_start_ms.is_none() {
+                    return json!({"ok": false, "error": "ab_start_missing"});
+                }
+                if ms <= self.ab_start_ms.unwrap() {
+                    return json!({"ok": false, "error": "ab_end_not_after_start"});
+                }
+                self.ab_end_ms = Some(ms);
+                json!({"ok": true, "abStartMs": self.ab_start_ms, "abEndMs": self.ab_end_ms})
+            }
+            "abClear" => {
+                self.ab_start_ms = None;
+                self.ab_end_ms = None;
+                json!({"ok": true})
+            }
+            "abTick" => {
+                let pos = p.get("positionMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                if let (Some(a), Some(b)) = (self.ab_start_ms, self.ab_end_ms) {
+                    if pos >= b {
+                        Self::emit(effects, "seek", json!({"positionMs": a}));
+                        Self::emit(effects, "play", json!({}));
+                        return json!({"ok": true, "looped": true, "seekToMs": a});
+                    }
+                }
+                json!({"ok": true, "looped": false})
+            }
+            "seek" => {
+                let ms = p.get("positionMs").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                if let (Some(a), Some(b)) = (self.ab_start_ms, self.ab_end_ms) {
+                    if ms < a || ms >= b {
+                        self.ab_start_ms = None;
+                        self.ab_end_ms = None;
+                    }
+                }
+                self.auto_source_attempted = false;
+                Self::emit(effects, "seek", json!({"positionMs": ms}));
+                json!({"ok": true, "positionMs": ms})
+            }
+            "setVolume" => {
+                let v = p.get("volume").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                self.volume = v.clamp(0.0, 1.0);
+                self.muted = false;
+                Self::emit(effects, "set_volume", json!({"volume": self.volume, "muted": self.muted}));
+                json!({"ok": true, "volume": self.volume, "muted": self.muted})
+            }
+            "setMuted" | "toggleMuted" => {
+                let next = if action == "toggleMuted" {
+                    !self.muted
+                } else {
+                    p.get("muted").and_then(|v| v.as_bool()).unwrap_or(false)
+                };
+                self.muted = next;
+                Self::emit(effects, "set_volume", json!({"volume": self.volume, "muted": self.muted}));
+                json!({"ok": true, "muted": self.muted})
+            }
+            "play" | "resume" => {
+                if self.current().is_none() {
+                    return json!({"ok": false, "error": "empty_queue"});
+                }
+                self.status = "playing".into();
+                self.error = None;
+                Self::emit(effects, "play", json!({}));
+                json!({"ok": true, "status": self.status})
+            }
+            "pause" => {
+                self.status = "paused".into();
+                Self::emit(effects, "pause", json!({}));
+                json!({"ok": true, "status": self.status})
+            }
+            "toggle" => {
+                if self.current().is_none() {
+                    return json!({"ok": false, "error": "empty_queue"});
+                }
+                if self.status == "playing" {
+                    self.status = "paused".into();
+                    Self::emit(effects, "pause", json!({}));
+                } else {
+                    self.status = "playing".into();
+                    Self::emit(effects, "play", json!({}));
+                }
+                json!({"ok": true, "status": self.status})
+            }
+            "hardPause" => {
+                self.status = "paused".into();
+                Self::emit(effects, "hard_pause", json!({}));
+                json!({"ok": true, "status": self.status})
+            }
+            "loadSucceeded" => {
+                let br = p.get("qualityBr").and_then(|v| v.as_i64());
+                if let Some(br) = br {
+                    self.quality_br = br;
+                }
+                self.status = "playing".into();
+                self.error = None;
+                self.played_count += 1;
+                let cur_info = self.current().map(|cur| {
+                    let id = cur
+                        .get("id")
+                        .map(|v| v.to_string().trim_matches('"').to_string())
+                        .unwrap_or_default();
+                    format!("{}|{}", song_source_id(cur), id)
+                });
+                let cur_source = self.current().map(song_source_id);
+                if let Some(key) = cur_info {
+                    if self.history.last() != Some(&key) {
+                        self.history.insert(0, key);
+                        self.history.truncate(200);
+                    }
+                }
+                if let Some(src) = cur_source {
+                    self.current_source_id = Some(src);
+                }
+                // 预加载下一首，供 Dart 音频桥接提前装载。
+                if !self.queue.is_empty() {
+                    let next = self.next_index(false, false);
+                    if next != self.index as usize {
+                        self.preload_index = Some(next as i64);
+                        let song = self.queue.get(next).cloned().unwrap_or(Value::Null);
+                        Self::emit(
+                            effects,
+                            "preload_track",
+                            json!({"index": next, "song": song, "crossfade": self.crossfade_enabled}),
+                        );
+                    } else {
+                        self.preload_index = None;
+                    }
+                }
+                Self::emit(effects, "start_fade_in", json!({"gain": self.fade_gain}));
+                json!({"ok": true, "preloadIndex": self.preload_index})
+            }
+            "trackCompleted" => {
+                if p.get("intercepted").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    return json!({"ok": true, "intercepted": true});
+                }
+                if let (Some(a), Some(b)) = (self.ab_start_ms, self.ab_end_ms) {
+                    if b > a {
+                        Self::emit(effects, "seek", json!({"positionMs": a}));
+                        Self::emit(effects, "play", json!({}));
+                        return json!({"ok": true, "abLoop": true, "seekToMs": a});
+                    }
+                }
+                if self.mode == "loopOne" {
+                    Self::emit(effects, "seek", json!({"positionMs": 0}));
+                    Self::emit(effects, "play", json!({}));
+                    return json!({"ok": true, "loopOne": true});
+                }
+                let auto = p.get("auto").and_then(|v| v.as_bool()).unwrap_or(true);
+                let from = self.index.max(0) as usize;
+                let next = self.next_index(auto, true);
+                if next == from && auto {
+                    self.status = "paused".into();
+                    Self::emit(effects, "pause", json!({"endOfQueue": true}));
+                    return json!({"ok": true, "endOfQueue": true});
+                }
+                if next != from {
+                    self.index = next as i64;
+                    if self.mode == "shuffle" {
+                        self.record_shuffle(from, next);
+                    }
+                    self.status = "loading".into();
+                    let cur = self.current().cloned().unwrap_or(Value::Null);
+                    Self::emit(effects, "stop_audio", json!({}));
+                    Self::emit(
+                        effects,
+                        "load_track",
+                        json!({"song": cur, "qualityBr": self.quality_br, "speed": self.speed}),
+                    );
+                }
+                json!({"ok": true, "index": self.index})
+            }
+            "playbackError" => {
+                let kind = p.get("kind").and_then(|v| v.as_str()).unwrap_or("unknown");
+                let message = p.get("message").and_then(|v| v.as_str()).unwrap_or("");
+                let auto_source = p.get("autoSourceEnabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                match kind {
+                    "business_rejected" | "no_playable_url" if auto_source && !self.auto_source_attempted => {
+                        self.auto_source_attempted = true;
+                        self.cross_source_active = true;
+                        self.status = "loading".into();
+                        let song = self.current().cloned().unwrap_or(Value::Null);
+                        Self::emit(effects, "auto_switch_source", json!({"song": song, "reason": kind}));
+                        json!({"ok": true, "action": "auto_switch_source"})
+                    }
+                    "load_failed" => {
+                        // 音质逐档静默降级：320 -> 192 -> 128 -> 96。
+                        let order = [320000i64, 192000, 128000, 96000];
+                        let pos = order.iter().position(|x| *x == self.quality_br).unwrap_or(0);
+                        if pos + 1 < order.len() {
+                            self.quality_br = order[pos + 1];
+                            self.status = "loading".into();
+                            let song = self.current().cloned().unwrap_or(Value::Null);
+                            Self::emit(
+                                effects,
+                                "load_track",
+                                json!({"song": song, "qualityBr": self.quality_br, "speed": self.speed}),
+                            );
+                            json!({"ok": true, "action": "downgrade_quality", "qualityBr": self.quality_br})
+                        } else {
+                            self.status = "error".into();
+                            self.error = Some(format!("播放失败：{}", message));
+                            json!({"ok": true, "action": "error"})
+                        }
+                    }
+                    _ => {
+                        self.status = "error".into();
+                        self.error = Some(if message.is_empty() {
+                            "播放失败".into()
+                        } else {
+                            format!("播放失败：{}", message)
+                        });
+                        json!({"ok": true, "action": "error"})
+                    }
+                }
+            }
+            "clearQueue" => {
+                self.queue.clear();
+                self.index = -1;
+                self.status = "idle".into();
+                self.error = None;
+                self.preload_index = None;
+                self.history.clear();
+                self.ab_start_ms = None;
+                self.ab_end_ms = None;
+                self.forced_next_key = None;
+                Self::emit(effects, "stop_audio", json!({}));
+                json!({"ok": true})
+            }
+            "removeFromQueue" => {
+                let idx = p.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if idx < 0 || idx as usize >= self.queue.len() {
+                    return json!({"ok": false, "error": "index_out_of_range"});
+                }
+                let removing_current = idx == self.index;
+                self.queue.remove(idx as usize);
+                self.preload_index = None;
+                if self.queue.is_empty() {
+                    self.index = -1;
+                    self.status = "idle".into();
+                    Self::emit(effects, "stop_audio", json!({}));
+                } else if removing_current {
+                    let next = (idx as usize).min(self.queue.len() - 1);
+                    self.index = next as i64;
+                    self.status = "loading".into();
+                    let cur = self.current().cloned().unwrap_or(Value::Null);
+                    Self::emit(effects, "stop_audio", json!({}));
+                    Self::emit(
+                        effects,
+                        "load_track",
+                        json!({"song": cur, "qualityBr": self.quality_br, "speed": self.speed}),
+                    );
+                } else if idx < self.index {
+                    self.index -= 1;
+                }
+                json!({"ok": true, "index": self.index})
+            }
+            "addToQueue" => {
+                let songs = p.get("songs").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let mut added = 0usize;
+                let was_empty = self.queue.is_empty();
+                for s in songs {
+                    let k = song_key(&s);
+                    if !self.queue.iter().any(|q| song_key(q) == k) {
+                        self.queue.push(s);
+                        added += 1;
+                    }
+                }
+                if was_empty && !self.queue.is_empty() {
+                    self.index = 0;
+                    self.status = "loading".into();
+                    let cur = self.current().cloned().unwrap_or(Value::Null);
+                    Self::emit(
+                        effects,
+                        "load_track",
+                        json!({"song": cur, "qualityBr": self.quality_br, "speed": self.speed}),
+                    );
+                }
+                json!({"ok": true, "added": added})
+            }
+            "playNext" => {
+                let songs = p.get("songs").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                if songs.is_empty() {
+                    return json!({"ok": false});
+                }
+                let cur_key = self.current().map(song_key);
+                if cur_key.is_some() && songs.iter().all(|s| Some(song_key(s)) == cur_key) {
+                    return json!({"ok": false, "reason": "only_current"});
+                }
+                let first = songs[0].clone();
+                let key = song_key(&first);
+                self.queue.retain(|s| song_key(s) != key);
+                let pos = (self.index.max(-1) + 1) as usize;
+                let pos = pos.min(self.queue.len());
+                self.queue.insert(pos, first);
+                self.forced_next_key = Some(key);
+                if self.index >= pos as i64 {
+                    self.index += 1;
+                }
+                self.preload_index = None;
+                json!({"ok": true, "forcedNextIndex": pos})
+            }
+            "setCrossfade" => {
+                self.crossfade_enabled = p.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                json!({"ok": true, "crossfadeEnabled": self.crossfade_enabled})
+            }
+            "setFadeSettings" => {
+                if let Some(v) = p.get("fadeInOut").and_then(|v| v.as_bool()) {
+                    self.fade_in_out = v;
+                }
+                if let Some(v) = p.get("smartFade").and_then(|v| v.as_bool()) {
+                    self.smart_fade = v;
+                }
+                json!({"ok": true, "fadeInOut": self.fade_in_out, "smartFade": self.smart_fade})
+            }
+            "setQualitySetting" => {
+                let br = p.get("qualityBr").and_then(|v| v.as_i64()).unwrap_or(320000);
+                self.quality_br = br;
+                json!({"ok": true, "qualityBr": self.quality_br})
+            }
+            "returnFromCrossSource" => {
+                self.cross_source_active = false;
+                self.auto_source_attempted = true;
+                json!({"ok": true})
+            }
+            _ => json!({"ok": false, "error": format!("unknown playback action: {}", action)}),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(id: &str) -> Value {
+        json!({"id": id, "name": format!("Song {}", id), "sourceId": "ncm"})
+    }
+
+    fn cmd(state: &mut PlaybackState, action: &str, p: Value) -> (Value, Vec<Effect>) {
+        let mut fx = Vec::new();
+        let v = state.apply_command(action, &p, &mut fx);
+        (v, fx)
+    }
+
+    #[test]
+    fn queue_modes_and_shuffle_history_are_rust_owned() {
+        let mut s = PlaybackState::default();
+        cmd(&mut s, "setQueue", json!({"songs": [song("1"), song("2"), song("3")], "start": 0}));
+        assert_eq!(s.index, 0);
+        cmd(&mut s, "setMode", json!({"mode": "loopOne"}));
+        cmd(&mut s, "next", json!({}));
+        assert_eq!(s.index, 0);
+        cmd(&mut s, "setMode", json!({"mode": "sequence"}));
+        cmd(&mut s, "next", json!({}));
+        assert_eq!(s.index, 1);
+        cmd(&mut s, "setMode", json!({"mode": "shuffle"}));
+        cmd(&mut s, "next", json!({"consumeHistory": false}));
+        assert_ne!(s.index, 1);
+        let picked = s.index;
+        cmd(&mut s, "previous", json!({}));
+        assert_eq!(s.index, 1);
+        cmd(&mut s, "next", json!({"consumeHistory": true}));
+        assert_eq!(s.index, picked);
+    }
+
+    #[test]
+    fn speed_volume_ab_repeat_and_seek_clear() {
+        let mut s = PlaybackState::default();
+        cmd(&mut s, "setQueue", json!({"songs": [song("1")], "start": 0}));
+        cmd(&mut s, "setSpeed", json!({"speed": 9.0}));
+        assert_eq!(s.speed, 3.0);
+        cmd(&mut s, "abSetStart", json!({"ms": 1000}));
+        let (v, _) = cmd(&mut s, "abSetEnd", json!({"ms": 5000}));
+        assert_eq!(v["ok"], true);
+        let (v, fx) = cmd(&mut s, "abTick", json!({"positionMs": 5001}));
+        assert_eq!(v["looped"], true);
+        assert_eq!(fx[0].kind, "seek");
+        cmd(&mut s, "seek", json!({"positionMs": 6000}));
+        assert!(s.ab_start_ms.is_none());
+        cmd(&mut s, "toggleMuted", json!({}));
+        assert!(s.muted);
+    }
+
+    #[test]
+    fn track_completed_preloads_and_loops_one() {
+        let mut s = PlaybackState::default();
+        cmd(&mut s, "setQueue", json!({"songs": [song("1"), song("2")], "start": 0}));
+        let (_, fx) = cmd(&mut s, "loadSucceeded", json!({"qualityBr": 320000}));
+        assert_eq!(s.preload_index, Some(1));
+        assert!(fx.iter().any(|e| e.kind == "preload_track"));
+        cmd(&mut s, "trackCompleted", json!({"auto": true}));
+        assert_eq!(s.index, 1);
+        let (_, fx) = cmd(&mut s, "loadSucceeded", json!({}));
+        assert_eq!(s.preload_index, Some(0));
+        assert!(fx.iter().any(|e| e.kind == "preload_track"));
+        cmd(&mut s, "setMode", json!({"mode": "loopOne"}));
+        let (v, fx) = cmd(&mut s, "trackCompleted", json!({}));
+        assert_eq!(v["loopOne"], true);
+        assert!(fx.iter().any(|e| e.kind == "seek"));
+    }
+
+    #[test]
+    fn playback_failure_switches_source_then_downgrades_quality() {
+        let mut s = PlaybackState::default();
+        cmd(&mut s, "setQueue", json!({"songs": [song("1")], "start": 0}));
+        let (v, fx) = cmd(&mut s, "playbackError", json!({"kind": "no_playable_url"}));
+        assert_eq!(v["action"], "auto_switch_source");
+        assert!(fx.iter().any(|e| e.kind == "auto_switch_source"));
+        let (v, _) = cmd(&mut s, "playbackError", json!({"kind": "no_playable_url"}));
+        assert_eq!(v["action"], "error");
+        let (v, fx) = cmd(&mut s, "playbackError", json!({"kind": "load_failed", "message": "timeout"}));
+        assert_eq!(v["action"], "downgrade_quality");
+        assert_eq!(s.quality_br, 192000);
+        assert!(fx.iter().any(|e| e.kind == "load_track"));
+    }
+}

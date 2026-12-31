@@ -1,0 +1,323 @@
+//! 歌词核心：LRC / QRC / YRC 解析、翻译与罗马音合并、逐词时间与整句高亮判定、偏移。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LyricWord {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LyricLine {
+    pub time_ms: i64,
+    pub duration_ms: i64,
+    pub text: String,
+    pub translation: Option<String>,
+    pub romaji: Option<String>,
+    pub words: Vec<LyricWord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LyricDoc {
+    pub lines: Vec<LyricLine>,
+    pub offset_ms: i64,
+    pub has_word_timing: bool,
+}
+
+fn parse_ts(tag: &str) -> Option<i64> {
+    // mm:ss.xxx / mm:ss:xxx / mm:ss
+    let mut parts = tag.trim().split(':');
+    let m: i64 = parts.next()?.trim().parse().ok()?;
+    let rest = parts.next()?;
+    let (s, frac) = if let Some(i) = rest.find('.').or_else(|| rest.find(':')) {
+        (&rest[..i], &rest[i + 1..])
+    } else {
+        (rest, "")
+    };
+    let sec: i64 = s.trim().parse().ok()?;
+    let mut ms = 0i64;
+    if !frac.is_empty() {
+        let digits: String = frac.chars().filter(|c| c.is_ascii_digit()).take(3).collect();
+        let val: i64 = digits.parse().unwrap_or(0);
+        ms = match digits.len() {
+            1 => val * 100,
+            2 => val * 10,
+            _ => val,
+        };
+    }
+    Some(m * 60_000 + sec * 1000 + ms)
+}
+
+fn parse_lrc_lines(raw: &str) -> (Vec<(i64, String)>, i64) {
+    let mut out = Vec::new();
+    let mut offset = 0i64;
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(v) = line.strip_prefix("[offset:") {
+            if let Some(num) = v.split(']').next() {
+                offset = num.trim().parse().unwrap_or(0);
+            }
+            continue;
+        }
+        let mut rest = line;
+        let mut tags = Vec::new();
+        while rest.starts_with('[') {
+            if let Some(end) = rest.find(']') {
+                let tag = &rest[1..end];
+                if let Some(ms) = parse_ts(tag) {
+                    tags.push(ms);
+                    rest = &rest[end + 1..];
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        for t in tags {
+            out.push((t, rest.trim().to_string()));
+        }
+    }
+    out.sort_by_key(|(t, _)| *t);
+    (out, offset)
+}
+
+fn parse_word_line_safe(text: &str) -> Vec<LyricWord> {
+    let mut words = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = text[pos..].find('(') {
+        let start_idx = pos + rel;
+        let Some(close_rel) = text[start_idx + 1..].find(')') else {
+            break;
+        };
+        let end_idx = start_idx + 1 + close_rel;
+        let body = &text[start_idx + 1..end_idx];
+        let mut it = body.splitn(3, ',');
+        let st: Option<i64> = it.next().and_then(|v| v.trim().parse().ok());
+        let du: Option<i64> = it.next().and_then(|v| v.trim().parse().ok());
+        let word = it.next().unwrap_or("").to_string();
+        if let (Some(st), Some(du)) = (st, du) {
+            words.push(LyricWord {
+                start_ms: st,
+                end_ms: st + du.max(0),
+                text: word,
+            });
+        }
+        pos = end_idx + 1;
+    }
+    words
+}
+
+fn parse_timed_doc(raw: &str) -> Option<LyricDoc> {
+    let mut lines = Vec::new();
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if !line.starts_with('[') {
+            continue;
+        }
+        let close = line.find(']')?;
+        let head = &line[1..close];
+        let mut hp = head.split(',');
+        let start: i64 = hp.next()?.trim().parse().ok()?;
+        let dur: i64 = hp.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let body = &line[close + 1..];
+        let words = parse_word_line_safe(body);
+        if words.is_empty() {
+            continue;
+        }
+        let plain: String = words.iter().map(|w| w.text.as_str()).collect();
+        lines.push(LyricLine {
+            time_ms: start,
+            duration_ms: dur,
+            text: plain,
+            translation: None,
+            romaji: None,
+            words,
+        });
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    lines.sort_by_key(|l| l.time_ms);
+    Some(LyricDoc {
+        lines,
+        offset_ms: 0,
+        has_word_timing: true,
+    })
+}
+
+pub fn parse(raw: &str) -> LyricDoc {
+    if let Some(doc) = parse_timed_doc(raw) {
+        return doc;
+    }
+    let (pairs, offset) = parse_lrc_lines(raw);
+    let mut lines: Vec<LyricLine> = pairs
+        .into_iter()
+        .map(|(t, text)| LyricLine {
+            time_ms: t,
+            duration_ms: 0,
+            text,
+            translation: None,
+            romaji: None,
+            words: Vec::new(),
+        })
+        .collect();
+    for i in 0..lines.len() {
+        if i + 1 < lines.len() && lines[i].duration_ms == 0 {
+            lines[i].duration_ms = (lines[i + 1].time_ms - lines[i].time_ms).max(0);
+        }
+    }
+    LyricDoc {
+        lines,
+        offset_ms: offset,
+        has_word_timing: false,
+    }
+}
+
+fn merge_by_time(doc: &mut LyricDoc, raw: &str, romaji: bool) {
+    let (pairs, _) = parse_lrc_lines(raw);
+    let mut map: HashMap<i64, String> = HashMap::new();
+    for (t, text) in pairs {
+        if !text.is_empty() {
+            map.insert(t, text);
+        }
+    }
+    for l in &mut doc.lines {
+        if let Some(v) = map.get(&l.time_ms) {
+            if romaji {
+                l.romaji = Some(v.clone());
+            } else {
+                l.translation = Some(v.clone());
+            }
+        }
+    }
+}
+
+pub fn merge_translation(doc: &mut LyricDoc, raw: &str) {
+    merge_by_time(doc, raw, false)
+}
+
+pub fn merge_romaji(doc: &mut LyricDoc, raw: &str) {
+    merge_by_time(doc, raw, true)
+}
+
+pub fn active_line(doc: &LyricDoc, position_ms: i64) -> i64 {
+    let pos = position_ms - doc.offset_ms;
+    let mut active = -1i64;
+    for (i, l) in doc.lines.iter().enumerate() {
+        if l.time_ms <= pos {
+            active = i as i64;
+        } else {
+            break;
+        }
+    }
+    active
+}
+
+pub fn active_word(doc: &LyricDoc, line_index: i64, position_ms: i64) -> i64 {
+    if line_index < 0 {
+        return -1;
+    }
+    let pos = position_ms - doc.offset_ms;
+    let Some(line) = doc.lines.get(line_index as usize) else {
+        return -1;
+    };
+    if line.words.is_empty() {
+        return -1;
+    }
+    let mut active = -1i64;
+    for (i, w) in line.words.iter().enumerate() {
+        if w.start_ms <= pos {
+            active = i as i64;
+        } else {
+            break;
+        }
+    }
+    active
+}
+
+pub fn snapshot(doc: &LyricDoc, position_ms: i64) -> Value {
+    let line_idx = active_line(doc, position_ms);
+    let word_idx = active_word(doc, line_idx, position_ms);
+    json!({
+        "lines": doc.lines,
+        "offsetMs": doc.offset_ms,
+        "hasWordTiming": doc.has_word_timing,
+        "positionMs": position_ms,
+        "activeLine": line_idx,
+        "activeWord": word_idx,
+        "activeText": if line_idx >= 0 { doc.lines[line_idx as usize].text.clone() } else { String::new() },
+        "activeTranslation": if line_idx >= 0 { doc.lines[line_idx as usize].translation.clone() } else { None },
+        "activeRomaji": if line_idx >= 0 { doc.lines[line_idx as usize].romaji.clone() } else { None },
+    })
+}
+
+pub fn handle(action: &str, payload: &Value) -> Value {
+    let raw = payload.get("raw").and_then(|v| v.as_str()).unwrap_or("");
+    match action {
+        "parse" => {
+            let mut doc = parse(raw);
+            if let Some(t) = payload.get("translation").and_then(|v| v.as_str()) {
+                merge_translation(&mut doc, t);
+            }
+            if let Some(r) = payload.get("romaji").and_then(|v| v.as_str()) {
+                merge_romaji(&mut doc, r);
+            }
+            if let Some(off) = payload.get("offsetMs").and_then(|v| v.as_i64()) {
+                doc.offset_ms = off;
+            }
+            snapshot(&doc, payload.get("positionMs").and_then(|v| v.as_i64()).unwrap_or(0))
+        }
+        "setOffset" => {
+            let mut doc = parse(raw);
+            doc.offset_ms = payload.get("offsetMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            snapshot(&doc, 0)
+        }
+        _ => json!({"error": "unknown lyrics action"}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lrc_parse_translation_romaji_and_active_line() {
+        let raw = "[offset:100]\n[00:01.00]Hello\n[00:03.50]World\n";
+        let mut doc = parse(raw);
+        assert_eq!(doc.lines.len(), 2);
+        assert_eq!(doc.lines[0].time_ms, 1000);
+        assert_eq!(doc.lines[1].time_ms, 3500);
+        assert_eq!(doc.lines[0].duration_ms, 2500);
+        merge_translation(&mut doc, "[00:01.00]你好\n[00:03.50]世界\n");
+        merge_romaji(&mut doc, "[00:01.00]haro\n");
+        assert_eq!(doc.lines[0].translation.as_deref(), Some("你好"));
+        assert_eq!(doc.lines[0].romaji.as_deref(), Some("haro"));
+        // offset 100：位置 1100 -> 实际 1000 命中第一句
+        assert_eq!(active_line(&doc, 1100), 0);
+        assert_eq!(active_line(&doc, 3599), 0);
+        assert_eq!(active_line(&doc, 3600), 1);
+    }
+
+    #[test]
+    fn qrc_yrc_word_timing_and_active_word() {
+        let raw = "[1000,2000](0,500,你)(500,700,好)\n[3000,1500](0,300,世)(300,500,界)\n";
+        let doc = parse(raw);
+        assert!(doc.has_word_timing);
+        assert_eq!(doc.lines.len(), 2);
+        assert_eq!(doc.lines[0].words.len(), 2);
+        assert_eq!(doc.lines[0].text, "你好");
+        assert_eq!(active_word(&doc, 0, 1600), 1);
+        assert_eq!(active_line(&doc, 3200), 1);
+        let snap = snapshot(&doc, 3300);
+        assert_eq!(snap["activeLine"], 1);
+        assert_eq!(snap["activeWord"], 1);
+    }
+}

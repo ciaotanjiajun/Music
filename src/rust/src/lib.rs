@@ -15,7 +15,12 @@ use std::ffi::CStr;
 use std::os::raw::c_char;
 
 mod audio_loudness;
+mod core;
+mod lyrics;
+mod network;
+mod playback;
 mod sleep_timer;
+mod storage;
 #[cfg(windows)]
 mod msvc_math;
 
@@ -63,6 +68,15 @@ fn rsa_encrypt_hex(secret: &[u8; 16]) -> String {
     let n = BigUint::parse_bytes(MODULUS.as_bytes(), 16).unwrap();
     let c = m.modpow(&e, &n);
     format!("{:0>256}", c.to_str_radix(16))
+}
+
+/// 供 Rust 网络模块直接调用的 weapi 加密，返回 `(params, encSecKey)`。
+pub fn weapi_encrypt_json(json: &str) -> (String, String) {
+    let key2 = random_key();
+    let enc1 = aes_encrypt_b64(json.as_bytes(), NONCE);
+    let params = aes_encrypt_b64(enc1.as_bytes(), &key2);
+    let sec = rsa_encrypt_hex(&key2);
+    (params, sec)
 }
 
 /// weapi 加密入口。
