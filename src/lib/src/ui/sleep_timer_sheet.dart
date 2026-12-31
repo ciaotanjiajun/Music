@@ -2,7 +2,6 @@ import 'adaptive.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../framework/platform/platform_shell.dart';
 import '../state/sleep_timer_controller.dart';
 import 'touch_feedback.dart';
 
@@ -45,7 +44,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
     if (_seeded) return;
     _seeded = true;
     final t = context.read<SleepTimerController>();
-    if (t.mode == SleepMode.countdown && t.countdownTotal > Duration.zero) {
+    if (t.countdownActive && t.countdownTotal > Duration.zero) {
       final m = t.countdownTotal.inMinutes;
       if (m > 0) {
         _selectedMinutes = m;
@@ -66,10 +65,11 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final maxH = MediaQuery.sizeOf(context).height * 0.9;
 
-    final countdownOn = timer.mode == SleepMode.countdown;
+    final countdownOn = timer.countdownActive;
     final pendingFinish = timer.pendingFinishCurrentTrack;
-    final sleepSoundMode = PlatformShell.instance.hasSleepSound;
-    final smartActive = timer.autoSleepEnabled && sleepSoundMode;
+    final sleepSoundMode = timer.usesSleepSound;
+    // 智能关闭开启后接管整个面板：隐藏手动时长卡片与底部勾选项。
+    final smartActive = timer.autoSleepEnabled;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -217,7 +217,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                       child: Center(
                                         child: Text(
                                           _customSelected
-                                              ? '自定义 | ${_selectedMinutes} 分钟'
+                                              ? '自定义 | $_selectedMinutes 分钟'
                                               : '自定义',
                                           style: TextStyle(
                                             fontSize: 15,
@@ -299,9 +299,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                     height: 17,
                                     child: Text(
                                       timer.autoSleepEnabled
-                                          ? (sleepSoundMode
-                                              ? timer.smartStatusText
-                                              : '无操作 ${_idleMinutes.round()} 分钟后自动暂停')
+                                          ? timer.smartStatusText
                                           : (sleepSoundMode
                                               ? '根据睡眠状况动态调整定时'
                                               : '根据无操作状态动态调整定时'),
@@ -326,6 +324,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                               value: timer.autoSleepEnabled,
                               onChanged: (on) async {
                                 final t = context.read<SleepTimerController>();
+                                final messenger = ScaffoldMessenger.of(context);
                                 final ok = await t.setAutoSleep(
                                   on,
                                   threshold:
@@ -333,7 +332,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                 );
                                 if (!mounted) return;
                                 if (on && !ok) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
+                                  messenger.showSnackBar(
                                     SnackBar(
                                       content: Text(
                                           t.lastAction ?? '需要麦克风权限才能使用智能关闭'),
@@ -362,10 +361,6 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                 min: 10,
                                 max: 60,
                                 divisions: 10,
-                                onChanged: timer.autoSleepEnabled
-                                    ? (v) => setState(
-                                        () => _idleMinutes = v.roundToDouble())
-                                    : null,
                                 onChangeEnd: timer.autoSleepEnabled
                                     ? (v) => context
                                         .read<SleepTimerController>()
@@ -374,6 +369,10 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                           threshold:
                                               Duration(minutes: v.round()),
                                         )
+                                    : null,
+                                onChanged: timer.autoSleepEnabled
+                                    ? (v) => setState(
+                                        () => _idleMinutes = v.roundToDouble())
                                     : null,
                               ),
                             ),

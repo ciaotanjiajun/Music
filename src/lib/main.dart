@@ -24,6 +24,7 @@ import 'src/services/download_manager.dart';
 import 'src/services/idle_detector.dart';
 import 'src/services/float_lyric_service.dart';
 import 'src/services/profile_store.dart';
+import 'src/services/rust_core.dart';
 import 'src/services/source_hub.dart';
 import 'src/state/auth_controller.dart';
 import 'src/state/liked_controller.dart';
@@ -112,6 +113,15 @@ Future<void> main(List<String> args) async {
 
   // 文件关联诊断日志：记录启动时收到的命令行参数与解析结果（%TEMP%\音乐_open.log）。
   _openLog('start argc=${args.length} args=${args.join(' | ')}');
+  // 睡眠定时唯一事实源在 Rust music_core：启动自检要求三端原生库及 FFI 符号
+  // 完整可用，缺失时明确失败并写启动日志，禁止静默回退 Dart 状态机。
+  try {
+    RustCore.ensureSleepTimerAvailable();
+    _openLog('sleep_timer: rust core ffi ready');
+  } catch (e) {
+    _openLog('sleep_timer: FATAL $e');
+    rethrow;
+  }
 
   // 在线源插件：扫描 %LOCALAPPDATA%\音乐\plugins 并拉起已启用的插件进程。
   // 主程序不内置任何在线实现;没有插件就只有本地播放器。

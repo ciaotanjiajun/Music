@@ -51,7 +51,10 @@ void main() {
 
   testWidgets('顶部胶囊：倒计时、待暂停、智能关闭三种状态文案正确且无旧文案', (tester) async {
     final player = PlayerController(_FakeSource());
-    final timer = SleepTimerController(player);
+    final timer = SleepTimerController(
+      player,
+      nowMs: () => tester.binding.clock.now().millisecondsSinceEpoch,
+    );
     addTearDown(() {
       timer.dispose();
       player.dispose();

@@ -15,6 +15,7 @@ use std::ffi::CStr;
 use std::os::raw::c_char;
 
 mod audio_loudness;
+mod sleep_timer;
 #[cfg(windows)]
 mod msvc_math;
 

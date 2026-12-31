@@ -1,392 +1,414 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
 import '../framework/platform/platform_shell.dart';
 import '../services/idle_detector.dart';
+import '../services/rust_core.dart';
 import 'player_controller.dart';
 
-enum SleepMode { off, countdown }
+/// 睡眠定时 FFI 传输桥：生产实现调用 Rust 核心统一命令入口；测试可注入记录/桩实现。
+abstract class SleepTimerBridge {
+  Map<String, dynamic> command(Map<String, dynamic> command, int nowMs);
+}
 
-/// 定时关闭 + 智能关闭。
-///
-/// - 手动倒计时：选择时长开启，到点自动暂停；进入最后 5 秒时开始淡出；
-/// - 「播完整首歌再停止播放」：手动倒计的附加勾选项，到点后等待当前歌曲
-///   自然播完再暂停，不单独构成模式；
-/// - 智能关闭：Android 用麦克风监听睡眠声音，桌面端退回系统空闲检测，
-///   根据睡眠/活动状态动态调整关闭时间。
+/// 生产桥接：只经由 `sleep_timer_command` C ABI 转发命令，绝不回退 Dart 状态机。
+class RustSleepTimerBridge implements SleepTimerBridge {
+  const RustSleepTimerBridge();
+
+  @override
+  Map<String, dynamic> command(Map<String, dynamic> command, int nowMs) =>
+      RustCore.sleepTimerCommand(command, nowMs);
+}
+
+/// Rust 返回的效果列表项：由薄桥接层转成播放器/平台动作。
+class SleepTimerEffect {
+  const SleepTimerEffect({
+    required this.type,
+    this.gain = 1.0,
+    this.active = true,
+  });
+
+  final String type;
+  final double gain;
+  final bool active;
+
+  static SleepTimerEffect fromMap(Map<String, dynamic> map) {
+    final rawGain = map['gain'];
+    return SleepTimerEffect(
+      type: (map['type'] ?? '').toString(),
+      gain: rawGain is num ? rawGain.toDouble() : 1.0,
+      active: map['active'] is bool ? map['active'] as bool : true,
+    );
+  }
+}
+
+/// Rust 睡眠定时快照（Dart 只读镜像，不在这里做任何计时/状态推导）。
+class SleepTimerSnapshot {
+  const SleepTimerSnapshot({
+    required this.mode,
+    required this.countdownTotalMs,
+    required this.remainingMs,
+    required this.finishCurrentTrack,
+    required this.pendingFinishCurrentTrack,
+    required this.autoSleepEnabled,
+    required this.micMonitorActive,
+    required this.useSleepSound,
+    required this.idleThresholdMs,
+    required this.idleTriggered,
+    required this.smartRemainingMs,
+    required this.smartCalmSeconds,
+    required this.noiseBaseline,
+    required this.smartStatusText,
+    required this.statusCapsuleText,
+    required this.lastAction,
+    required this.fadeActive,
+    required this.fadeGain,
+    required this.active,
+    required this.effects,
+  });
+
+  final String mode;
+  final int countdownTotalMs;
+  final int remainingMs;
+  final bool finishCurrentTrack;
+  final bool pendingFinishCurrentTrack;
+  final bool autoSleepEnabled;
+  final bool micMonitorActive;
+  final bool useSleepSound;
+  final int idleThresholdMs;
+  final bool idleTriggered;
+  final int smartRemainingMs;
+  final int smartCalmSeconds;
+  final double noiseBaseline;
+  final String smartStatusText;
+  final String statusCapsuleText;
+  final String? lastAction;
+  final bool fadeActive;
+  final double fadeGain;
+  final bool active;
+  final List<SleepTimerEffect> effects;
+
+  bool get countdownActive => mode == 'countdown';
+  bool get ok => true;
+
+  static int _int(dynamic v, [int fallback = 0]) =>
+      v is num ? v.toInt() : fallback;
+  static double _double(dynamic v, [double fallback = 0.0]) =>
+      v is num ? v.toDouble() : fallback;
+  static bool _bool(dynamic v, [bool fallback = false]) =>
+      v is bool ? v : fallback;
+  static String _string(dynamic v) => v == null ? '' : v.toString();
+
+  factory SleepTimerSnapshot.fromMap(Map<String, dynamic> map) {
+    if (map['ok'] == false) {
+      final error = map['error'] ?? 'unknown error';
+      throw StateError('[sleep_timer] Rust 核心返回失败：$error');
+    }
+    final rawEffects = map['effects'];
+    final effects = <SleepTimerEffect>[];
+    if (rawEffects is List) {
+      for (final item in rawEffects) {
+        if (item is Map) {
+          effects.add(
+              SleepTimerEffect.fromMap(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    final rawLast = map['lastAction'];
+    return SleepTimerSnapshot(
+      mode: _string(map['mode']),
+      countdownTotalMs: _int(map['countdownTotalMs']),
+      remainingMs: _int(map['remainingMs']),
+      finishCurrentTrack: _bool(map['finishCurrentTrack']),
+      pendingFinishCurrentTrack: _bool(map['pendingFinishCurrentTrack']),
+      autoSleepEnabled: _bool(map['autoSleepEnabled']),
+      micMonitorActive: _bool(map['micMonitorActive']),
+      useSleepSound: _bool(map['useSleepSound']),
+      idleThresholdMs: _int(map['idleThresholdMs'], 20 * 60 * 1000),
+      idleTriggered: _bool(map['idleTriggered']),
+      smartRemainingMs: _int(map['smartRemainingMs']),
+      smartCalmSeconds: _int(map['smartCalmSeconds']),
+      noiseBaseline: _double(map['noiseBaseline']),
+      smartStatusText: _string(map['smartStatusText']),
+      statusCapsuleText: _string(map['statusCapsuleText']),
+      lastAction: rawLast?.toString(),
+      fadeActive: _bool(map['fadeActive']),
+      fadeGain: _double(map['fadeGain'], 1.0),
+      active: _bool(map['active']),
+      effects: effects,
+    );
+  }
+}
+
+/// 睡眠定时的薄桥接层：所有状态、时间判断、文案与效果都在 Rust
+/// `music_core::sleep_timer`；Dart 仅把命令转发给 Rust，并把 Rust 返回的
+/// 快照缓存交给 UI、把快照里的效果应用到现有播放器/平台壳。
 class SleepTimerController extends ChangeNotifier {
   final PlayerController player;
+  final SleepTimerBridge bridge;
+  final int Function() _nowMs;
 
-  SleepTimerController(this.player) {
+  late SleepTimerSnapshot _snapshot;
+  Timer? _ticker;
+  Timer? _idleChecker;
+  Timer? _fadeTicker;
+  bool _disposed = false;
+  bool _lastReportedPlaying = false;
+  bool _lastReportedHasTrack = false;
+  bool _hasReportedPlayback = false;
+  Future<void> _effectChain = Future<void>.value();
+
+  SleepTimerController(
+    this.player, {
+    SleepTimerBridge? bridge,
+    int Function()? nowMs,
+  })  : bridge = bridge ?? const RustSleepTimerBridge(),
+        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch) {
+    _snapshot = _encodeSnapshot(this.bridge.command({'type': 'reset'}, _nowMs()));
+    _reportPlayback(notify: false);
+    _syncFadeTicker();
     player.interceptTrackEnd = _onTrackEnd;
-    player.willInterceptTrackEnd = () => _pendingFinishCurrentTrack;
+    player.willInterceptTrackEnd = () => _snapshot.pendingFinishCurrentTrack;
     player.onUserTransportAction = _onUserTransportAction;
+    player.onSleepFadeInterrupted = _onSleepFadeInterrupted;
+    player.addListener(_onPlayerChanged);
     _idleChecker =
         Timer.periodic(const Duration(seconds: 30), (_) => _checkIdle());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
-  SleepMode mode = SleepMode.off;
-  Duration countdownTotal = Duration.zero;
-  Duration remaining = Duration.zero;
+  SleepTimerSnapshot get snapshot => _snapshot;
 
-  /// 手动倒计时底部的「播完整首歌再停止播放」勾选项。
-  ///
-  /// 只作为手动倒计时的修饰项：定时未开启时可以保持勾选，但不会安排暂停；
-  /// 点击它只切换此布尔值，不取消倒计时也不进入独立模式。
-  bool finishCurrentTrack = false;
+  /// 只读镜像字段；任何计算都由 Rust 结果直接给出。
+  String get mode => _snapshot.mode;
+  bool get countdownActive => _snapshot.countdownActive;
+  Duration get countdownTotal => Duration(milliseconds: _snapshot.countdownTotalMs);
+  Duration get remaining => Duration(milliseconds: _snapshot.remainingMs);
+  bool get finishCurrentTrack => _snapshot.finishCurrentTrack;
+  bool get pendingFinishCurrentTrack => _snapshot.pendingFinishCurrentTrack;
+  bool get autoSleepEnabled => _snapshot.autoSleepEnabled;
+  Duration get idleThreshold => Duration(milliseconds: _snapshot.idleThresholdMs);
+  String? get lastAction => _snapshot.lastAction;
+  bool get active => _snapshot.active;
+  String get smartStatusText => _snapshot.smartStatusText;
+  String get statusCapsuleText => _snapshot.statusCapsuleText;
+  bool get fadeActive => _snapshot.fadeActive;
+  double get fadeGain => _snapshot.fadeGain;
 
-  bool autoSleepEnabled = false;
-  Duration idleThreshold = const Duration(minutes: 20);
-  String? lastAction;
-
-  Timer? _ticker;
-  Timer? _idleChecker;
-  bool _idleTriggered = false;
-
-  /// 固定 5 秒淡出：倒计时进入最后 5 秒、智能关闭与空闲自动暂停统一走这里。
-  static const Duration fadeDuration = Duration(seconds: 5);
-
-  /// 本轮倒计时是否已经触发过淡出，保证同一轮只触发一次淡出与暂停。
-  bool _countdownFadeStarted = false;
-
-  /// 手动倒计时到点后，因勾选「播完整首歌再停止播放」而等待当前曲自然播完。
-  bool _pendingFinishCurrentTrack = false;
-
-  /// 是否处于「播完整首歌后暂停」的待暂停状态。
-  bool get pendingFinishCurrentTrack => _pendingFinishCurrentTrack;
-
-  /// 当前是否有由本控制器发起的睡眠淡出在进行，以及用于区分轮次的令牌。
-  bool _sleepFadeOwned = false;
-  int _sleepFadeToken = 0;
-
-  // 智能关闭（睡眠声音）状态。
-  static const Duration _smartInitial = Duration(minutes: 30);
-  static const Duration _smartMax = Duration(minutes: 60);
-  bool _micMonitorActive = false;
-  Duration _smartRemaining = _smartInitial;
-  int _smartCalmSeconds = 0;
-  double _noiseBaseline = 0;
-
-  bool get active =>
-      mode == SleepMode.countdown || _pendingFinishCurrentTrack || autoSleepEnabled;
-
+  /// 平台能力（是否使用 Android 睡眠声音监听）；属于允许的系统桥接事实。
   bool get usesSleepSound => PlatformShell.instance.hasSleepSound;
 
-  /// 智能关闭面板/状态行文案（仅开启时有意义）。
-  String get smartStatusText {
-    if (!autoSleepEnabled) return '';
-    if (!usesSleepSound) return '无操作 ${idleThreshold.inMinutes} 分钟后自动暂停';
-    if (!_micMonitorActive) return '正在准备睡眠监测…';
-    if (!player.playing) return '播放时自动检测睡眠状态';
-    if (_smartCalmSeconds >= 480) return '已进入安稳睡眠，即将暂停播放';
-    if (_smartCalmSeconds >= 180) return '检测到已入睡，正在动态缩短定时';
-    return '正在监测睡眠声音…';
+  SleepTimerSnapshot _encodeSnapshot(Map<String, dynamic> raw) =>
+      SleepTimerSnapshot.fromMap(raw);
+
+  SleepTimerSnapshot _dispatch(
+    Map<String, dynamic> command, {
+    bool notify = true,
+  }) {
+    final next = _encodeSnapshot(bridge.command(command, _nowMs()));
+    _snapshot = next;
+    _applyEffects(next.effects);
+    _syncFadeTicker();
+    if (notify && !_disposed) notifyListeners();
+    return next;
   }
 
-  /// 顶部状态胶囊统一文案。
-  String get statusCapsuleText {
-    if (autoSleepEnabled) return smartStatusText;
-    if (_pendingFinishCurrentTrack) return '播完整首歌后暂停';
-    if (mode == SleepMode.countdown) {
-      return '${_formatRemaining(remaining)} 后自动暂停';
-    }
-    return '';
-  }
-
-  String _formatRemaining(Duration d) {
-    final total = d.inSeconds < 0 ? 0 : d.inSeconds;
-    final h = total ~/ 3600;
-    final m = (total % 3600) ~/ 60;
-    final s = total % 60;
-    final mm = m.toString().padLeft(2, '0');
-    final ss = s.toString().padLeft(2, '0');
-    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
-  }
-
-  // ------------------------------------------------------------ 定时关闭
-
-  void startCountdown(Duration total) {
-    // 取消或重新设置倒计时：正在淡出时立即取消并恢复音量；待暂停状态一并清除。
-    _cancelOwnedSleepFade();
-    _pendingFinishCurrentTrack = false;
-    _countdownFadeStarted = false;
-    countdownTotal = total;
-    remaining = total;
-    mode = SleepMode.countdown;
-    lastAction = null;
-    notifyListeners();
-  }
-
-  /// 切换「播完整首歌再停止播放」勾选项。
-  ///
-  /// 只切换布尔值，不取消倒计时、不启动独立模式；取消勾选时若正处于待暂停
-  /// 状态，则同步解除等待，恢复正常切歌。
-  void setFinishCurrentTrack(bool value) {
-    if (finishCurrentTrack == value) return;
-    finishCurrentTrack = value;
-    if (!value && _pendingFinishCurrentTrack) {
-      _pendingFinishCurrentTrack = false;
-      if (lastAction == '定时关闭：将播完整首歌后暂停') lastAction = null;
-    }
-    notifyListeners();
-  }
-
-  void toggleFinishCurrentTrack() => setFinishCurrentTrack(!finishCurrentTrack);
-
-  void cancel() {
-    _cancelOwnedSleepFade();
-    _countdownFadeStarted = false;
-    _pendingFinishCurrentTrack = false;
-    mode = SleepMode.off;
-    remaining = Duration.zero;
-    // 智能关闭仍在运行时只关闭定时选项，不显示「已取消定时关闭」，
-    // 避免底部状态与仍在工作的睡眠监测相矛盾。
-    lastAction = autoSleepEnabled ? null : '已取消定时关闭';
-    notifyListeners();
-  }
-
-  void _cancelOwnedSleepFade() {
-    _sleepFadeToken++;
-    _sleepFadeOwned = false;
-    player.cancelSleepFade();
-  }
-
-  void _beginSleepFade(Duration duration) {
-    final token = ++_sleepFadeToken;
-    _sleepFadeOwned = true;
-    unawaited(player.fadeOutAndPause(duration: duration).then((completed) {
-      if (token != _sleepFadeToken) return;
-      _sleepFadeOwned = false;
-      if (!completed && mode == SleepMode.countdown && _countdownFadeStarted) {
-        // 淡出被用户手动播放 / 暂停 / 切歌 / 调音量取消：本轮定时一并结束。
-        _countdownFadeStarted = false;
-        mode = SleepMode.off;
-        remaining = Duration.zero;
-        lastAction = '已取消定时关闭';
-        notifyListeners();
+  void _applyEffects(List<SleepTimerEffect> effects) {
+    for (final effect in effects) {
+      switch (effect.type) {
+        case 'sleep_fade_apply':
+          player.setSleepFadeGain(effect.gain, active: effect.active);
+          break;
+        case 'sleep_fade_cancel':
+          player.cancelSleepFade();
+          break;
+        case 'hard_pause':
+          _effectChain = _effectChain.then((_) => player.hardPause());
+          break;
+        case 'seek_zero':
+          _effectChain = _effectChain
+              .then((_) => player.seek(Duration.zero))
+              .catchError((Object _) {});
+          break;
+        case 'stop_sleep_sound':
+          unawaited(PlatformShell.instance.stopSleepSound());
+          break;
       }
-    }));
+    }
+  }
+
+  void _syncFadeTicker() {
+    if (_disposed) return;
+    if (_snapshot.fadeActive) {
+      _fadeTicker ??= Timer.periodic(
+        const Duration(milliseconds: 16),
+        (_) => _tickFade(),
+      );
+    } else {
+      _fadeTicker?.cancel();
+      _fadeTicker = null;
+    }
+  }
+
+  void _tickFade() {
+    if (_disposed || !_snapshot.fadeActive) {
+      _syncFadeTicker();
+      return;
+    }
+    final previous = _snapshot;
+    final next = _dispatch({'type': 'tick'}, notify: false);
+    if (!_disposed && _displayChanged(previous, next)) {
+      notifyListeners();
+    }
+  }
+
+  bool _displayChanged(SleepTimerSnapshot a, SleepTimerSnapshot b) =>
+      a.mode != b.mode ||
+      a.countdownTotalMs != b.countdownTotalMs ||
+      a.finishCurrentTrack != b.finishCurrentTrack ||
+      a.pendingFinishCurrentTrack != b.pendingFinishCurrentTrack ||
+      a.autoSleepEnabled != b.autoSleepEnabled ||
+      a.statusCapsuleText != b.statusCapsuleText ||
+      a.smartStatusText != b.smartStatusText ||
+      a.lastAction != b.lastAction ||
+      a.active != b.active ||
+      a.fadeActive != b.fadeActive;
+
+  void _reportPlayback({bool notify = false}) {
+    final playing = player.playing;
+    final hasTrack = player.current != null;
+    if (_hasReportedPlayback &&
+        playing == _lastReportedPlaying &&
+        hasTrack == _lastReportedHasTrack) {
+      return;
+    }
+    _hasReportedPlayback = true;
+    _lastReportedPlaying = playing;
+    _lastReportedHasTrack = hasTrack;
+    _dispatch(
+      {
+        'type': 'playback_state',
+        'playing': playing,
+        'hasTrack': hasTrack,
+      },
+      notify: notify,
+    );
+  }
+
+  void _onPlayerChanged() {
+    if (_disposed) return;
+    _reportPlayback(notify: true);
   }
 
   void _tick() {
-    if (mode == SleepMode.countdown) {
-      if (remaining > Duration.zero) {
-        remaining = countdownTotal == Duration.zero
-            ? Duration.zero
-            : remaining - const Duration(seconds: 1);
+    if (_disposed) return;
+    _reportPlayback(notify: false);
+    if (_snapshot.autoSleepEnabled &&
+        _snapshot.micMonitorActive &&
+        _snapshot.useSleepSound) {
+      final level = PlatformShell.instance.takeSleepSoundLevel();
+      if (level != null) {
+        _dispatch({'type': 'sound_level', 'level': level}, notify: false);
       }
-      if (finishCurrentTrack) {
-        // 勾选「播完整首歌再停止播放」：不提前淡出，到点后按播放状态进入
-        // 待暂停或直接结束定时。
-        if (remaining <= Duration.zero) {
-          _finishCountdownAtExpiry();
-        } else {
-          notifyListeners();
-        }
-        return;
-      }
-      // 剩余时间进入最后 5 秒：开始淡出；不足 5 秒的定时按剩余时长淡出。
-      if (!_countdownFadeStarted && remaining <= fadeDuration) {
-        _countdownFadeStarted = true;
-        final d = remaining <= Duration.zero
-            ? Duration.zero
-            : (remaining < fadeDuration ? remaining : fadeDuration);
-        _beginSleepFade(d);
-      }
-      if (remaining <= Duration.zero) {
-        mode = SleepMode.off;
-        remaining = Duration.zero;
-        // 淡出已在本轮触发：到点由淡出完成暂停，不再重复调用 hardPause。
-        lastAction = '定时关闭：时间到，已暂停播放';
-      }
-      notifyListeners();
-      return;
     }
-    if (_pendingFinishCurrentTrack) return;
-    if (autoSleepEnabled && _micMonitorActive) _tickSmartSleep();
-  }
-
-  void _finishCountdownAtExpiry() {
-    mode = SleepMode.off;
-    remaining = Duration.zero;
-    _countdownFadeStarted = false;
-    if (finishCurrentTrack && player.current != null && player.playing) {
-      _pendingFinishCurrentTrack = true;
-      lastAction = '定时关闭：将播完整首歌后暂停';
-    } else {
-      // 没有正在播放的歌曲：直接结束定时，不调用暂停和淡出。
-      _pendingFinishCurrentTrack = false;
-      lastAction = '定时关闭：时间到，已结束定时';
-    }
-    notifyListeners();
-  }
-
-  /// 曲目自然播完时的拦截：仅待暂停状态生效，暂停并回到当前曲开头。
-  bool _onTrackEnd() {
-    if (!_pendingFinishCurrentTrack) return false;
-    _pendingFinishCurrentTrack = false;
-    mode = SleepMode.off;
-    remaining = Duration.zero;
-    lastAction = '定时关闭：已播完当前歌曲，暂停播放';
-    notifyListeners();
-    unawaited(_pauseAfterCurrentTrack());
-    return true;
-  }
-
-  Future<void> _pauseAfterCurrentTrack() async {
-    try {
-      // hardPause：同时停掉交叠/预载残留；随后回到开头位置。
-      await player.hardPause();
-      await player.seek(Duration.zero);
-    } catch (_) {}
-  }
-
-  /// 用户在待暂停期间手动播放/暂停、切歌或拖动进度：清除待暂停状态，
-  /// 让播放器恢复正常的自动切歌与交叠逻辑。
-  void _onUserTransportAction() {
-    if (!_pendingFinishCurrentTrack) return;
-    _pendingFinishCurrentTrack = false;
-    if (lastAction == '定时关闭：将播完整首歌后暂停') lastAction = null;
-    notifyListeners();
-  }
-
-  // -------------------------------------------------------- 智能关闭（麦克风）
-
-  void _tickSmartSleep() {
-    if (!autoSleepEnabled || !_micMonitorActive) return;
-    if (!player.playing) {
-      _noiseBaseline = 0;
-      return;
-    }
-    final level = PlatformShell.instance.takeSleepSoundLevel();
-    if (level == null) return;
-
-    final phaseBefore = _smartPhase;
-    if (_noiseBaseline <= 0) {
-      _noiseBaseline = math.max(level, 0.012);
-    }
-    // 用户翻身/说话/床品摩擦会明显高于当前音乐底噪；否则视为安稳入睡。
-    final spike = level > _noiseBaseline * 2.4 + 0.035;
-    _noiseBaseline = _noiseBaseline * 0.985 + level * 0.015;
-
-    if (spike) {
-      _smartCalmSeconds = 0;
-      _smartRemaining += const Duration(seconds: 60);
-      if (_smartRemaining > _smartMax) _smartRemaining = _smartMax;
-    } else {
-      _smartCalmSeconds += 1;
-      var step = 1;
-      if (_smartCalmSeconds >= 180) step += 1;
-      if (_smartCalmSeconds >= 480) step += 1;
-      _smartRemaining -= Duration(seconds: step);
-    }
-
-    if (_smartRemaining <= Duration.zero) {
-      autoSleepEnabled = false;
-      _micMonitorActive = false;
-      _smartRemaining = Duration.zero;
-      unawaited(PlatformShell.instance.stopSleepSound());
-      _beginSleepFade(fadeDuration);
-      lastAction = '智能关闭：检测到已入睡，已暂停播放';
-      notifyListeners();
-      return;
-    }
-    if (_smartPhase != phaseBefore) notifyListeners();
-  }
-
-  /// 测试使用：直接设定智能关闭剩余时长，避免真实等待数十分钟。
-  @visibleForTesting
-  void debugSetSmartRemaining(Duration remaining) {
-    _smartRemaining = remaining;
-    _smartCalmSeconds = 0;
-    _noiseBaseline = 0;
-  }
-
-  int get _smartPhase {
-    if (_smartCalmSeconds >= 480) return 2;
-    if (_smartCalmSeconds >= 180) return 1;
-    return 0;
-  }
-
-  // -------------------------------------------------------- 睡眠自动暂停
-
-  /// 开启/关闭智能关闭。Android 走睡眠声音监测（需要麦克风权限），
-  /// 桌面端保留无操作时长判定。返回是否成功进入开启状态。
-  Future<bool> setAutoSleep(bool enabled, {Duration? threshold}) async {
-    if (threshold != null) idleThreshold = threshold;
-    if (!enabled) {
-      if (_sleepFadeOwned) _cancelOwnedSleepFade();
-      autoSleepEnabled = false;
-      _micMonitorActive = false;
-      _smartRemaining = Duration.zero;
-      _smartCalmSeconds = 0;
-      if (usesSleepSound) unawaited(PlatformShell.instance.stopSleepSound());
-      lastAction = '智能关闭已关闭';
-      notifyListeners();
-      return true;
-    }
-
-    // 智能关闭接管面板：关闭手动倒计时，清空待暂停状态与勾选项生效状态。
-    _cancelOwnedSleepFade();
-    _countdownFadeStarted = false;
-    _pendingFinishCurrentTrack = false;
-    finishCurrentTrack = false;
-    mode = SleepMode.off;
-    remaining = Duration.zero;
-
-    if (usesSleepSound) {
-      final ok = await PlatformShell.instance.startSleepSound();
-      if (!ok) {
-        autoSleepEnabled = false;
-        _micMonitorActive = false;
-        lastAction = '需要麦克风权限才能使用智能关闭';
-        notifyListeners();
-        return false;
-      }
-      autoSleepEnabled = true;
-      _micMonitorActive = true;
-      _smartRemaining = _smartInitial;
-      _smartCalmSeconds = 0;
-      _noiseBaseline = 0;
-      _idleTriggered = false;
-      lastAction = '智能关闭已开启，请把手机放在枕边';
-      notifyListeners();
-      return true;
-    }
-
-    autoSleepEnabled = true;
-    _idleTriggered = false;
-    lastAction = '智能关闭已开启：${idleThreshold.inMinutes} 分钟无操作将自动暂停';
-    notifyListeners();
-    return true;
+    _dispatch({'type': 'tick'});
   }
 
   void _checkIdle() {
-    if (!autoSleepEnabled || usesSleepSound || !player.playing) return;
+    if (_disposed) return;
+    if (!_snapshot.autoSleepEnabled ||
+        _snapshot.useSleepSound ||
+        !player.playing) {
+      return;
+    }
     final idle = IdleDetector.idle;
     if (idle == null) return;
-    if (idle >= idleThreshold) {
-      if (_idleTriggered) return; // 空闲期间只触发一次
-      _idleTriggered = true;
-      _beginSleepFade(fadeDuration);
-      lastAction = '智能关闭：检测到已 ${idle.inMinutes} 分钟无操作，已自动暂停播放';
-      notifyListeners();
-    } else {
-      _idleTriggered = false;
+    _dispatch({'type': 'idle_ms', 'idleMs': idle.inMilliseconds});
+  }
+
+  // ------------------------------------------------------------ 命令转发
+
+  void startCountdown(Duration total) {
+    _dispatch({
+      'type': 'start_countdown',
+      'totalMs': total.inMilliseconds,
+    });
+  }
+
+  void setFinishCurrentTrack(bool value) {
+    if (_snapshot.finishCurrentTrack == value) return;
+    _dispatch({'type': 'set_finish_current_track', 'value': value});
+  }
+
+  void toggleFinishCurrentTrack() {
+    _dispatch({'type': 'toggle_finish_current_track'});
+  }
+
+  void cancel() {
+    _dispatch({'type': 'cancel'});
+  }
+
+  /// 曲目自然播完时的拦截：只有 Rust 快照的待暂停状态才拦截并转发报告。
+  bool _onTrackEnd() {
+    if (!_snapshot.pendingFinishCurrentTrack) return false;
+    _dispatch({'type': 'track_completed'});
+    return true;
+  }
+
+  void _onUserTransportAction() {
+    if (_disposed) return;
+    _dispatch({'type': 'user_transport_action'});
+  }
+
+  void _onSleepFadeInterrupted() {
+    if (_disposed) return;
+    _dispatch({'type': 'fade_interrupted'});
+  }
+
+  /// 开启/关闭智能关闭。Android 麦克风权限与录音启停是允许的系统桥接，
+  /// 是否进入智能关闭、状态文案和淡出逻辑仍由 Rust 命令结果决定。
+  Future<bool> setAutoSleep(bool enabled, {Duration? threshold}) async {
+    final useSleepSound = usesSleepSound;
+    var micOk = false;
+    if (enabled && useSleepSound) {
+      micOk = await PlatformShell.instance.startSleepSound();
     }
+    final command = <String, dynamic>{
+      'type': 'set_auto_sleep',
+      'enabled': enabled,
+      'useSleepSound': useSleepSound,
+      'micOk': micOk,
+    };
+    if (threshold != null) {
+      command['thresholdMs'] = threshold.inMilliseconds;
+    }
+    final snap = _dispatch(command);
+    return enabled ? snap.autoSleepEnabled : true;
+  }
+
+  @visibleForTesting
+  void debugSetSmartRemaining(Duration remaining) {
+    _dispatch({
+      'type': 'debug_set_smart_remaining',
+      'remainingMs': remaining.inMilliseconds,
+    });
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _ticker?.cancel();
     _idleChecker?.cancel();
-    if (_micMonitorActive) unawaited(PlatformShell.instance.stopSleepSound());
+    _fadeTicker?.cancel();
+    if (_snapshot.micMonitorActive) {
+      unawaited(PlatformShell.instance.stopSleepSound());
+    }
+    player.removeListener(_onPlayerChanged);
     player.interceptTrackEnd = null;
     player.willInterceptTrackEnd = null;
     player.onUserTransportAction = null;
+    player.onSleepFadeInterrupted = null;
     super.dispose();
   }
 }

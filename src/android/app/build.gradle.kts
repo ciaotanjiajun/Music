@@ -84,3 +84,28 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// 睡眠定时唯一事实源在 Rust 核心库：Android arm64 必须携带 libmusic_core.so，
+// 缺失文件或缺少 FFI 导出符号时在构建检查阶段直接失败，不能静默回退 Dart 逻辑。
+val musicCoreArm64 = file("src/main/jniLibs/arm64-v8a/libmusic_core.so")
+val verifyMusicCore by tasks.registering {
+    doLast {
+        if (!musicCoreArm64.isFile) {
+            throw GradleException(
+                "缺少 Android arm64 Rust 核心库：${musicCoreArm64.absolutePath}；" +
+                    "请先在 src/rust 构建 aarch64-linux-android release 并复制到 jniLibs/arm64-v8a"
+            )
+        }
+        val ascii = String(musicCoreArm64.readBytes(), Charsets.ISO_8859_1)
+        listOf("sleep_timer_command", "sleep_timer_free_string").forEach { sym ->
+            if (!ascii.contains(sym)) {
+                throw GradleException(
+                    "Android arm64 Rust 核心库缺少必需导出符号 ${sym}：${musicCoreArm64.absolutePath}"
+                )
+            }
+        }
+    }
+}
+tasks.named("preBuild") {
+    dependsOn(verifyMusicCore)
+}

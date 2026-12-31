@@ -2,7 +2,7 @@
 
 **跨平台音乐播放器「Music」**：支持插件扩展 | **Windows、Android 与 Linux 三端支持** | 内置本地曲库、歌单与完整播放能力。
 
-基于 **Flutter**「Dart 负责界面与业务逻辑」与 **Rust**「Windows 原生系统集成」构建，两者以 FFI 直连；桌面音频播放经 `just_audio_media_kit` 落到 **media_kit | libmpv**，Android 使用 `just_audio` 原生后端；插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**「按封面生成主题色」。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展在线音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Windows、Android「arm64」与 Linux「amd64」**，手机与桌面共用同一套业务与插件生态。
+基于 **Flutter**「Dart 负责界面与系统桥接」与 **Rust**「跨平台核心：睡眠定时唯一事实源、Windows 原生系统集成」构建，两者以 C ABI + UTF-8 JSON FFI 直连；桌面音频播放经 `just_audio_media_kit` 落到 **media_kit | libmpv**，Android 使用 `just_audio` 原生后端；插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**「按封面生成主题色」。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展在线音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Windows、Android「arm64」与 Linux「amd64」**，手机与桌面共用同一套业务与插件生态。
 
 > [!IMPORTANT]
 > ### 免责与分发来源声明
@@ -42,7 +42,7 @@
 - **登录与账号**：登录页尊重顶部安全区与底部手势区，Android 15 edge-to-edge 下品牌标识与表单不进入状态栏或挖孔区域，扫码、短信、密码与 Cookie 四种登录方式统一生效；按插件能力提供扫码、短信、密码与 Cookie 登录；扫码登录的提示与通道完全由插件 `auth.qr.create` 返回：优先显示 `hint`，未返回时回退通用文案，返回多项 `channels` 时在二维码上方显示插件提供 `label` 的切换控件，切换后按新 `channel` 重新创建二维码并丢弃旧轮询结果，刷新沿用当前通道，只返回 `key`、`url` 的旧插件保持原界面与行为，宿主不写死任何音源；扫码失败时显示服务端返回的具体原因并停止轮询，提供刷新二维码入口，版本限制或风控提示不会误报为网络异常；宿主通过 `auth.cookie.help` 动态渲染每个音源的 Cookie 字段、说明与获取步骤，登录框支持粘贴整串 Cookie 与多行粘贴且只清理首尾空白；登录成功后经 `auth.cookie.export` 按音源保存 Cookie；已有登录态启动或打开账号页时检测到当前账号缺少有效已保存 Cookie 会自动补保存且不重复覆盖，失败原因与重试入口在账号页可见；账号页可脱敏查看、复制完整 Cookie 与清除，Cookie 登录页可直接使用已保存 Cookie 登录；账号态由插件持久化保存。
 - **歌单与收藏**：在线歌单查看 | 订阅 | 新建 | 编辑 | 排序 | 增删曲目，喜欢歌曲、收藏歌单与每日推荐；插件显式声明 `playlist.readOnly` 时按只读音源处理，隐藏新建、编辑、删除、收藏歌单、增删歌曲、排序等歌单写入口，保留歌单浏览、歌单详情和歌曲播放，并在歌单页提示「当前音源仅支持浏览歌单」；喜欢能力独立由可选 `like` 能力判断：声明 `like` 的只读插件仍显示红心并可调用 `like.set`，未声明 `like` 的旧只读插件保持原有隐藏逻辑；未声明 `playlist.readOnly` 的旧插件与 QQ 音乐等可写插件保持原有入口；跨音源换源在在线歌曲取流失败提示附近与歌曲更多菜单提供「在其他音源查找」，并行查询其他已启用且运行正常的音源，用户确认候选后按候选来源播放并可返回原歌曲，不修改当前 active 音源、歌单、喜欢与下载记录；本地歌单同样支持新建 | 重命名 | 删除 | 排序 | 加入其他歌单 | 移除 | 自定义封面，并支持撤销；「添加到歌单」为单页入口，可直接选已有歌单或右上角新建。
 - **下拉刷新**：歌单、发现、榜单、账号、搜索、专辑、歌手、歌单详情、插件、插件子页与本地曲库等数据页统一支持下拉刷新；短内容、空态与错误态同样可下拉，连续下拉不会重复发请求，刷新失败保留旧数据并提示错误；设置页、登录页、播放器页与评论弹层不参与下拉刷新。
-- **播放体验**：播放队列、随机 | 单曲循环 | 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡「预加载下一首无缝切歌」与淡入淡出「两者互斥」、定时关闭「预设 | 自定义分钟 | 播完当前曲 | 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定」、听歌打卡、下载管理与下载任务「`.part` 原子落盘」。
+- **播放体验**：播放队列、随机 | 单曲循环 | 列表循环、倍速、A-B 复读、均衡器、音量记忆、智能过渡「预加载下一首无缝切歌」与淡入淡出「两者互斥」、定时关闭「预设 | 自定义分钟 | 播完整首歌再停止播放 | 智能关闭：Android 按睡眠声音动态调整定时，桌面按无操作时长判定；完整状态机与淡出曲线由 Rust `music_core` 睡眠定时模块唯一驱动」、听歌打卡、下载管理与下载任务「`.part` 原子落盘」。
 - **三端支持**：Windows、Android 与 Linux 使用同一套 Material 3 Expressive 界面与响应式布局；手机竖屏、桌面宽屏与 Linux 桌面版均有自适应的播放页、播放队列、评论面板、发现页歌单网格与底部导航「桌面为侧栏 | 导航 rail」；紧凑布局仅在插件音源页顶部显示音源切换胶囊，本地页与设置页不显示也不占位。
 - **本地曲库**：递归扫描音乐目录，读取 ID3 | FLAC | Vorbis 标签，提取内嵌封面，读取同目录 `.lrc`；支持从在线音源按标题与歌手匹配候选，确认后把歌词保存到应用数据并建立持久绑定、把封面写入宿主封面缓存并建立本地绑定，默认不改原音频文件且已有手动绑定覆盖前会确认；支持编辑标题、歌手、专辑、专辑艺人、年份与曲目号，写入前展示原值与新值，采用临时文件原子替换并保留可恢复备份，失败不损坏原文件；按歌曲 | 专辑 | 艺人聚合浏览，支持缺失曲目检测与重新定位；高级搜索语法「字段限定」与搜索历史，曲库批量多选，可「加入队列」「下一首播放」「加入歌单…」。
 - **曲目标签**：以小圆角 badge 展示 `原曲`、`VIP`、`SQ`、`Hi-Res`、`独家`、`付费`、`翻唱`「由插件在曲目元数据中输出」，每行最多 3 个；接入播放页「手机 | PC 标题」、播放队列与歌单详情列表；标签文字在 16dp 高的官方 `Chip` / `ActionChip` 胶囊内垂直居中并与歌名中线对齐。
@@ -154,7 +154,7 @@
 ### 环境要求
 
 - **Flutter** 3.50+「Dart 3.0+」
-- **Rust** 1.80+「`cargo`；仅 Windows 原生集成模块需要」
+- **Rust** 1.80+「`cargo`；Windows、Linux amd64 与 Android arm64 三端都需编译 `music_core`」
 - **Windows**：Visual Studio Build Tools「C++ 工作负载」
 - **Android**：Android SDK「compileSdk 36，minSdk 24」+ JDK 17「`JAVA_HOME`」，并按 `src\android\key.properties.example` 填好 release keystore 配置
 - **Linux**：`clang`、`cmake`、`ninja-build`、`pkg-config`、`libgtk-3-dev`；需要 StatusNotifierItem 托盘时可安装 `libayatana-appindicator3-dev`，缺失时回退 `GtkStatusIcon`；运行与打包依赖以 `.deb` 的 `Depends` 为准
@@ -166,19 +166,37 @@
 #### Windows 端
 
 ```powershell
-# 1. Rust 原生集成模块（输出 music_core.dll）
-cd src\rust
-cargo build --release
+# 1. Rust 核心库（输出 src\rust\target\release\music_core.dll）
+#    构建脚本同时执行 DLL 导出符号自检（含 sleep_timer_command / sleep_timer_free_string）
+powershell.exe -File _setup\build_rust.ps1 -Deploy
 
-# 2. 应用
-cd ..
+# 2. 应用（CMake 会强制检查并复制 music_core.dll 到 exe 同目录）
+cd src
 flutter pub get
 flutter build windows --release   # 产物在 build\windows\x64\runner\Release\
 ```
 
-把 Rust 动态库 `src\rust\target\release\music_core.dll` 放到 exe 同目录即可。
+`src\windows\runner\CMakeLists.txt` 在配置阶段检查 `src\rust\target\release\music_core.dll` 是否存在，缺失时直接失败；Windows 安装包、便携包与 `程序\music_core.dll` 使用同一份刚构建的动态库。
 
 #### Android 端
+
+Android arm64 需要交叉编译 Rust 核心库 `libmusic_core.so` 并放入 `src/android/app/src/main/jniLibs/arm64-v8a/`。需要 Rust 的 `aarch64-linux-android` target 与 Android NDK（设置 `ANDROID_NDK_HOME` 指向 NDK 根目录）：
+
+```bash
+rustup target add aarch64-linux-android
+
+cd src/rust
+# 将 <NDK> 替换为实际 NDK 路径，工具链前缀按主机选择（Linux 用 linux-x86_64，Windows 用 windows-x86_64）
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="<NDK>/toolchains/llvm/prebuilt/<host>/bin/aarch64-linux-android24-clang" \
+  cargo build --release --target aarch64-linux-android
+nm -D --defined-only target/aarch64-linux-android/release/libmusic_core.so \
+  | grep -E ' sleep_timer_(command|free_string)$'
+mkdir -p ../android/app/src/main/jniLibs/arm64-v8a
+cp target/aarch64-linux-android/release/libmusic_core.so \
+  ../android/app/src/main/jniLibs/arm64-v8a/
+```
+
+Gradle 的 `verifyMusicCore` 任务在 `preBuild` 前检查 `jniLibs/arm64-v8a/libmusic_core.so` 及 `sleep_timer_command`、`sleep_timer_free_string` 符号，缺失时构建失败，不静默回退 Dart 旧逻辑。
 
 ```powershell
 # release APK（arm64-v8a）；需 JAVA_HOME（JDK 17）与 src\android\key.properties 就位
@@ -197,29 +215,41 @@ sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev lib
 ```
 
 ```bash
-cd src
+cd src/rust
+cargo build --release          # 输出 src/rust/target/release/libmusic_core.so（Linux amd64）
+cd ..
 flutter pub get
-flutter build linux --release
+flutter build linux --release  # CMake 检查 libmusic_core.so 与导出符号并安装到 bundle/lib/
 # 产物：build/linux/x64/release/bundle/
 ```
+
+`src/linux/CMakeLists.txt` 强制检查 `src/rust/target/release/libmusic_core.so` 存在且导出 `sleep_timer_command`、`sleep_timer_free_string`，随后安装到 bundle 的 `lib/`；`_setup/package_deb.sh` 在打包 `.deb` 与便携 `.tar.gz` 前再次验证 `bundle/lib/libmusic_core.so` 与符号，缺失时直接失败。三端发布包都必须携带带睡眠定时 FFI 符号的 `music_core` 原生库。
 
 Linux 打包输出统一命名为 `Music-Linux-<version>-amd64.deb` 与 `Music-Linux-Portable-<version>-amd64.tar.gz`；便携包把 `build/linux/x64/release/bundle/` 完整打包并保留可执行权限，解压后为单一顶层目录，进入后直接运行 `./music`。Windows 端安装包输出 `Music-Setup-<version>-x64.exe`，便携包输出 `Music-Portable-<version>-x64.zip`；Android 只输出 `Music-Android-<version>-arm64.apk`。发布时五个包与 `SHA256SUMS.txt` 必须齐全，发布脚本在创建 Release 前校验清单与哈希，缺任意一个直接失败。
 
 #### 自检
 
 ```bash
-cd src
+# Rust 核心（睡眠定时状态机、智能关闭算法与 FFI 单元测试）
+cd src/rust
+cargo test --locked
+cargo build --release
+
+# Flutter / Dart 层（需先存在可供测试加载的 music_core 动态库）
+cd ..
 flutter analyze --no-pub --no-fatal-infos lib test
 flutter test --no-pub
 dart run tool/verify_update_order.dart
 dart run tool/verify_plugin_release.dart
 ```
 
+Windows 端可额外执行 `dart run tool\check_dll_exports.dart <music_core.dll 路径>` 检查完整导出符号面；Linux 端可用 `nm -D --defined-only target/release/libmusic_core.so | grep -E ' sleep_timer_(command|free_string)$'` 检查睡眠定时 FFI 符号。应用启动时 `RustCore.ensureSleepTimerAvailable()` 自检失败会写启动日志并终止，不会退回 Dart 状态机。
+
 ### 源码结构
 
 ```
 src/lib/                  Dart 层：UI、状态、插件宿主 / QuickJS 运行时、Rust FFI 绑定
-src/rust/                 Rust 原生模块：Windows 悬浮歌词窗口、托盘 / 单实例、SMTC 媒体卡、系统字体与无障碍
+src/rust/                 Rust 跨平台核心：睡眠定时唯一事实源、音频响度分析与 Windows 原生系统集成
 src/android|windows|linux/    平台壳与原生插件（Kotlin / C++ / GTK）
 src/test/                 widget / golden / 协议与工具自检
 src/tool/                 纯 Dart 自检与端到端脚本
@@ -253,7 +283,7 @@ Flutter 只解决 UI 与业务逻辑的跨平台；单实例、托盘、媒体�
 ## 开源引用
 
 - [Flutter](https://flutter.dev) - Google 推出的跨平台 UI 框架
-- [Rust](https://www.rust-lang.org) - 系统级语言，负责 Windows 悬浮歌词窗口、托盘 / 单实例、SMTC 媒体卡、系统字体与无障碍集成
+- [Rust](https://www.rust-lang.org) - 系统级语言，负责跨平台睡眠定时核心，以及 Windows 悬浮歌词窗口、托盘 / 单实例、SMTC 媒体卡、系统字体与无障碍集成
 - [media_kit](https://github.com/media-kit/media-kit) | libmpv - 桌面音频播放内核「Windows | Linux」
 - [just_audio](https://github.com/ryanheise/just_audio) - 跨平台音频播放抽象「Android 使用原生后端，Windows | Linux 经 `just_audio_media_kit` 落到 libmpv」
 - [quickjs_engine](https://pub.dev/packages/quickjs_engine) | QuickJS - JavaScript 插件运行时「Windows、Android 与 Linux 三端同构」

@@ -318,7 +318,7 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.startCountdown(const Duration(seconds: 11));
     });
     async.elapse(const Duration(seconds: 5));
@@ -338,7 +338,7 @@ void main() {
     async.elapse(const Duration(seconds: 3));
     await settle(async);
     expect(player.sleepFadeActive, isFalse);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(host.activePauseCalls, 1);
     // 暂停后逻辑电平已恢复到正常值，不会停在 0。
     expect(host.activeVolume, closeTo(baseline, 0.001));
@@ -364,7 +364,7 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.startCountdown(const Duration(seconds: 7));
     });
     async.elapse(const Duration(seconds: 2)); // 剩余 5 秒，开始淡出
@@ -378,7 +378,7 @@ void main() {
     async.run((_) => timer.cancel());
     await settle(async);
     expect(player.sleepFadeActive, isFalse);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(host.activeVolume, closeTo(baseline, 0.001));
 
     async.elapse(const Duration(seconds: 10));
@@ -393,9 +393,14 @@ void main() {
     final baseline = host.activeVolume;
     final async = FakeAsync();
     activeFake = async;
+    late SleepTimerController timer;
     async.run((_) {
-      unawaited(player.fadeOutAndPause());
+      timer = SleepTimerController(player,
+          nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
+      timer.startCountdown(const Duration(seconds: 7));
     });
+    async.elapse(const Duration(seconds: 2)); // 剩余 5 秒，Rust 核心开始淡出
+    await settle(async);
     async.elapse(const Duration(seconds: 2));
     await settle(async);
     final mid = host.activeVolume;
@@ -420,6 +425,7 @@ void main() {
     async.elapse(const Duration(seconds: 8));
     await settle(async);
     expect(host.activePauseCalls, 1);
+    timer.dispose();
   });
 
   test('淡出期间调整音量取消淡出并应用新音量', () async {
@@ -427,8 +433,11 @@ void main() {
     addTearDown(player.dispose);
     final async = FakeAsync();
     activeFake = async;
+    late SleepTimerController timer;
     async.run((_) {
-      unawaited(player.fadeOutAndPause());
+      timer = SleepTimerController(player,
+          nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
+      timer.startCountdown(const Duration(seconds: 7));
     });
     async.elapse(const Duration(seconds: 2));
     await settle(async);
@@ -444,6 +453,7 @@ void main() {
     async.elapse(const Duration(seconds: 5));
     await settle(async);
     expect(host.activePauseCalls, 0);
+    timer.dispose();
   });
 
   test('淡出期间收到曲末完成事件也不会自动切下一首', () async {
@@ -452,9 +462,15 @@ void main() {
     expect(player.current?.id, 1);
     final async = FakeAsync();
     activeFake = async;
+    late SleepTimerController timer;
     async.run((_) {
-      unawaited(player.fadeOutAndPause());
+      timer = SleepTimerController(player,
+          nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
+      timer.startCountdown(const Duration(seconds: 7));
     });
+    async.elapse(const Duration(seconds: 2));
+    await settle(async);
+    expect(player.sleepFadeActive, isTrue);
     async.elapse(const Duration(seconds: 1));
     host.emitCompleted();
     await settle(async);
@@ -467,6 +483,7 @@ void main() {
     expect(player.current?.id, 1);
     expect(player.index, 0);
     expect(host.activePauseCalls, 1);
+    timer.dispose();
   });
 
   test('智能关闭触发时走 5 秒淡出后暂停，不再直接 hardPause', () async {
@@ -479,7 +496,7 @@ void main() {
     late SleepTimerController timer;
     async.run((_) {
       PlatformShell.debugOverride(shell);
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       unawaited(timer.setAutoSleep(true));
     });
     await settle(async);
@@ -516,7 +533,7 @@ void main() {
     late SleepTimerController timer;
     async.run((_) {
       IdleDetector.noteAppActivity();
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       unawaited(timer.setAutoSleep(true, threshold: Duration.zero));
     });
     await settle(async);
@@ -545,14 +562,14 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });
 
     async.elapse(const Duration(seconds: 4));
     await settle(async);
-    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownActive, isTrue);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(player.sleepFadeActive, isFalse);
     expect(host.activePauseCalls, 0);
@@ -560,7 +577,7 @@ void main() {
 
     async.elapse(const Duration(seconds: 1));
     await settle(async);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.pendingFinishCurrentTrack, isTrue);
     expect(timer.active, isTrue);
     expect(timer.statusCapsuleText, '播完整首歌后暂停');
@@ -582,7 +599,7 @@ void main() {
     expect(player.sleepFadeActive, isFalse);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.active, isFalse);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(host.activeVolume, closeTo(baseline, 0.001));
     timer.dispose();
   });
@@ -593,7 +610,7 @@ void main() {
     final timer = SleepTimerController(player);
     timer.setFinishCurrentTrack(true);
     expect(timer.finishCurrentTrack, isTrue);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.active, isFalse);
     expect(player.willInterceptTrackEnd?.call(), isFalse);
@@ -620,13 +637,13 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });
     async.elapse(const Duration(seconds: 5));
     await settle(async);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.active, isFalse);
     expect(timer.lastAction, '定时关闭：时间到，已结束定时');
@@ -642,7 +659,7 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });
@@ -652,7 +669,7 @@ void main() {
 
     async.run((_) => timer.cancel());
     await settle(async);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.active, isFalse);
     expect(timer.lastAction, '已取消定时关闭');
@@ -670,7 +687,7 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });
@@ -680,7 +697,7 @@ void main() {
 
     async.run((_) => timer.startCountdown(const Duration(minutes: 10)));
     await settle(async);
-    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownActive, isTrue);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.active, isTrue);
     expect(timer.statusCapsuleText, '10:00 后自动暂停');
@@ -697,7 +714,7 @@ void main() {
     late SleepTimerController timer;
     async.run((_) {
       PlatformShell.debugOverride(shell);
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });
@@ -710,7 +727,7 @@ void main() {
     });
     await settle(async);
     expect(timer.autoSleepEnabled, isTrue);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.finishCurrentTrack, isFalse);
     expect(timer.active, isTrue);
@@ -738,7 +755,7 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });
@@ -767,7 +784,7 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });
@@ -803,7 +820,7 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });
@@ -831,7 +848,7 @@ void main() {
     activeFake = async;
     late SleepTimerController timer;
     async.run((_) {
-      timer = SleepTimerController(player);
+      timer = SleepTimerController(player, nowMs: () => 1700000000000 + async.elapsed.inMilliseconds);
       timer.setFinishCurrentTrack(true);
       timer.startCountdown(const Duration(seconds: 5));
     });

@@ -560,7 +560,10 @@ class PlayerController extends ChangeNotifier {
     final rg = gain ??
         (AppSettings.instance.replayGainEnabled ? _replayGainLinear : 1.0);
     final safeGain = rg.isFinite && rg > 0 ? rg : 1.0;
-    return (level.clamp(0.0, 1.0) * effectiveVolume * safeGain)
+    final sleep = _sleepFadeGain.isFinite
+        ? _sleepFadeGain.clamp(0.0, 1.0).toDouble()
+        : 1.0;
+    return (level.clamp(0.0, 1.0) * effectiveVolume * safeGain * sleep)
         .clamp(0.0, 1.0)
         .toDouble();
   }
@@ -588,8 +591,8 @@ class PlayerController extends ChangeNotifier {
 
   /// 修改主音量：按 5% 归一化，并自动取消静音；立即作用于活动/预载播放器并持久化。
   Future<void> setVolume(double v) async {
-    // 用户调整音量：立即取消睡眠淡出并恢复正常逻辑电平，再按新音量应用。
-    cancelSleepFade();
+    // 用户调整音量：通知睡眠定时桥接取消淡出（由 Rust 决定状态），再应用新音量。
+    _notifySleepFadeInterrupted();
     final next = normalizeVolume(v);
     if (next == _volume && !_muted) return;
     _volume = next;
@@ -601,7 +604,7 @@ class PlayerController extends ChangeNotifier {
 
   /// 设置/取消静音；不改主音量数值。
   Future<void> setMuted(bool muted) async {
-    cancelSleepFade();
+    _notifySleepFadeInterrupted();
     if (_muted == muted) return;
     _muted = muted;
     notifyListeners();
@@ -931,13 +934,11 @@ class PlayerController extends ChangeNotifier {
   bool _crossfading = false;
   Timer? _crossfadeTimer;
 
-  // 睡眠定时 / 智能关闭 / 空闲关闭的统一淡出暂停状态。
-  Timer? _sleepFadeTimer;
-  Timer? _sleepFadeEndTimer;
+  // 睡眠定时淡出由 Rust 核心驱动：Dart 只接收增益并应用到音频输出链路。
+  // `_sleepFading` 阻止曲末自动切歌/交叠/预载，`_sleepFadeGain` 参与 `_scaled` 缩放。
   bool _sleepFading = false;
   bool _sleepPauseInProgress = false;
-  int _sleepFadeGen = 0;
-  Completer<bool>? _sleepFadeDone;
+  double _sleepFadeGain = 1.0;
 
   /// 是否正处于睡眠淡出（UI / 外部可查询，状态文案不新增设置）。
   bool get sleepFadeActive => _sleepFading;
@@ -1423,10 +1424,22 @@ class PlayerController extends ChangeNotifier {
   bool Function()? willInterceptTrackEnd;
 
   /// 用户主动播放控制（播放/暂停、手动切歌、拖动进度）前触发；
-  /// 睡眠定时用它清除待暂停状态，恢复正常切歌与交叠。
+  /// 睡眠定时桥接用它把用户传输操作转发给 Rust 清除待暂停状态。
   void Function()? onUserTransportAction;
 
+  /// 淡出期间用户调节音量/静音：通知睡眠定时桥接让 Rust 取消淡出状态。
+  void Function()? onSleepFadeInterrupted;
+
   void _notifyUserTransportAction() => onUserTransportAction?.call();
+
+  void _notifySleepFadeInterrupted() {
+    final cb = onSleepFadeInterrupted;
+    if (cb != null) {
+      cb();
+    } else {
+      cancelSleepFade();
+    }
+  }
 
   Stream<Duration> get positionStream => _posCtrl.stream;
   Stream<Duration?> get durationStream => _durCtrl.stream;
@@ -1444,7 +1457,6 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> playQueue(List<Song> songs, int start) async {
     _notifyUserTransportAction();
-    cancelSleepFade();
     _resetAutoSourceCycle();
     _pendingAutoSourceNotice = null;
     await _playQueueCore(songs, start);
@@ -1469,7 +1481,6 @@ class PlayerController extends ChangeNotifier {
   Future<void> playCrossSourceCandidate(Song candidate) async {
     if (candidate.sourceId.trim().isEmpty) return;
     _notifyUserTransportAction();
-    cancelSleepFade();
     _resetAutoSourceCycle();
     _pendingAutoSourceNotice = null;
     if (_crossSourceReturn == null && queue.isNotEmpty && current != null) {
@@ -1523,9 +1534,8 @@ class PlayerController extends ChangeNotifier {
   Future<void> playAt(int i,
       {bool record = true, bool resetAutoSource = true}) async {
     if (i < 0 || i >= queue.length) return;
-    // 用户手动切歌：清除睡眠定时待暂停状态、取消睡眠淡出并恢复电平，按新歌正常起播。
+    // 用户手动切歌：通知桥接清除睡眠定时待暂停状态并取消淡出，按新歌正常起播。
     _notifyUserTransportAction();
-    cancelSleepFade();
     if (resetAutoSource) {
       _resetAutoSourceCycle();
     } else {
@@ -2359,9 +2369,8 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> toggle() async {
     if (current == null) return;
-    // 用户手动播放 / 暂停：清除睡眠定时待暂停状态并取消睡眠淡出；暂停路径在
-    // pause 之后再恢复逻辑电平，避免淡出中途瞬间拉满音量造成爆音，又保证下次
-    // 播放音量正常。
+    // 用户手动播放 / 暂停：先通过桥接把操作转发给 Rust 清除待暂停并取消淡出；
+    // 若淡出取消效果尚未把电平恢复，暂停后这里再幂等恢复一次避免残留低音量。
     _notifyUserTransportAction();
     final wasSleepFading = _sleepFading;
     if (wasSleepFading) cancelSleepFade(restore: false);
@@ -2461,9 +2470,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> seek(Duration position) {
-    // 用户拖动进度属于手动干扰：清除待暂停状态、取消睡眠淡出并恢复电平。
+    // 用户拖动进度属于手动干扰：转发桥接清除待暂停状态并取消睡眠淡出。
     _notifyUserTransportAction();
-    cancelSleepFade();
     // 用户拖拽进度后重置「同一首歌仅自动换源一次」的限制，供下一次实际播放失败再尝试。
     _autoSourceAttemptedKey = null;
     // 手动拖出 [A, B) 片段范围：自动解除 A-B 循环，避免拖完又被弹回去。
@@ -2843,17 +2851,15 @@ class PlayerController extends ChangeNotifier {
   /// 睡眠淡出与预载残留，保证没有下一首歌在背后继续出声、
   /// 造成「界面显示 A 已暂停、实际却在放 B」。
   Future<void> hardPause() async {
-    _sleepFadeGen++;
-    _sleepFadeTimer?.cancel();
-    _sleepFadeTimer = null;
-    _sleepFadeEndTimer?.cancel();
-    _sleepFadeEndTimer = null;
     _sleepFading = false;
-    _sleepPauseInProgress = false;
-    final done = _sleepFadeDone;
-    _sleepFadeDone = null;
-    if (done != null && !done.isCompleted) done.complete(false);
-    await _hardPauseCore();
+    _sleepFadeGain = 1.0;
+    _sleepPauseInProgress = true;
+    try {
+      await _hardPauseCore();
+    } finally {
+      _sleepPauseInProgress = false;
+    }
+    _log('sleep-fade: paused level=$_activeLevel');
   }
 
   /// 硬停声清理核心：暂停后把逻辑电平恢复到 1.0，保证下次手动播放音量正常。
@@ -2869,129 +2875,55 @@ class PlayerController extends ChangeNotifier {
     await _killOrphanPreload();
     await _player.pause();
     _activeLevel = 1.0;
+    _sleepFadeGain = 1.0;
     await _writeActiveLevel(1.0);
     notifyListeners();
   }
 
-  /// 从当前实际播放电平平滑淡出到 0 后暂停。
+  /// 应用 Rust 睡眠定时核心计算出的淡出增益（0..1）。
   ///
-  /// 使用现有淡入淡出包络与 `_activeLevel` 逻辑电平，仍经 `_scaled` 乘以用户
-  /// 主音量并遵守静音状态。淡出期间阻止自动切歌、曲末交叠、预载接棒与背景
-  /// 预载出声；结束后调用 `_hardPauseCore` 停声清理并恢复逻辑电平为 1.0。
-  /// 返回 true 表示完成淡出并暂停，false 表示被用户操作或新的定时取消。
-  Future<bool> fadeOutAndPause({
-    Duration duration = const Duration(seconds: 5),
-  }) {
-    _sleepFadeGen++;
-    _sleepFadeTimer?.cancel();
-    _sleepFadeTimer = null;
-    _sleepFadeEndTimer?.cancel();
-    _sleepFadeEndTimer = null;
-    final previous = _sleepFadeDone;
-    _sleepFadeDone = null;
-    if (previous != null && !previous.isCompleted) previous.complete(false);
-
-    final gen = _sleepFadeGen;
-    final done = Completer<bool>();
-    _sleepFadeDone = done;
-    _sleepFading = true;
-    _sleepPauseInProgress = false;
-
-    // 先停掉歌曲渐变 / 交叠和预载残留，确保淡出期间只有当前曲在出声。
-    _fadeTimer?.cancel();
-    _fadeTimer = null;
-    _fadeInSongId = -1;
-    _fadeOutSongId = -1;
-    final wasCrossfading = _crossfading;
-    _crossfadeTimer?.cancel();
-    _crossfadeTimer = null;
-    _crossfading = false;
-    _preloadLevel = 0;
-    if (wasCrossfading || _preload.playing) {
-      unawaited(_killOrphanPreload());
-    }
-
-    final from = _activeLevel.clamp(0.0, 1.0).toDouble();
-    final totalMs = duration.inMilliseconds;
-    _log('sleep-fade: start from=${from.toStringAsFixed(3)} '
-        'duration=${totalMs}ms playing=${_player.playing}');
-    if (totalMs <= 0) {
-      _activeLevel = 0;
-      _pushActiveLevel();
-      unawaited(_completeSleepFade(gen));
-      return done.future;
-    }
-    final sw = _stopwatchFactory()..start();
-    _sleepFadeEndTimer = Timer(duration, () {
-      if (gen != _sleepFadeGen || !_sleepFading) return;
-      _sleepFadeEndTimer = null;
-      _sleepFadeTimer?.cancel();
-      _sleepFadeTimer = null;
-      sw.stop();
-      _activeLevel = 0;
-      _pushActiveLevel();
-      unawaited(_completeSleepFade(gen));
-    });
-    _sleepFadeTimer = Timer.periodic(
-      const Duration(milliseconds: 16),
-      (t) {
-        if (!identical(t, _sleepFadeTimer) ||
-            !_sleepFading ||
-            gen != _sleepFadeGen) {
-          t.cancel();
-          return;
-        }
-        final elapsed = sw.elapsedMilliseconds;
-        final p = fadeProgress(elapsed, totalMs);
-        _activeLevel = fadeGain(
-          from: from,
-          to: 0.0,
-          progress: p,
-          curve: FadeCurve.equalPower,
-        );
-        _pushActiveLevel();
-      },
-    );
-    return done.future;
-  }
-
-  Future<void> _completeSleepFade(int gen) async {
-    if (gen != _sleepFadeGen || !_sleepFading) return;
-    _sleepFadeTimer?.cancel();
-    _sleepFadeTimer = null;
-    _sleepFadeEndTimer?.cancel();
-    _sleepFadeEndTimer = null;
-    _sleepFading = false;
-    _sleepPauseInProgress = true;
-    final done = _sleepFadeDone;
-    _sleepFadeDone = null;
-    try {
-      await _hardPauseCore();
-    } finally {
-      _sleepPauseInProgress = false;
-    }
-    _log('sleep-fade: paused level=$_activeLevel');
-    if (done != null && !done.isCompleted) done.complete(true);
-  }
-
-  /// 取消正在进行的睡眠淡出并立即恢复逻辑电平到正常值。
-  ///
-  /// 用户手动播放、切歌、暂停、拖动进度或调整音量/静音，以及定时取消、
-  /// 重新设置倒计时时调用。
-  void cancelSleepFade({bool restore = true}) {
-    if (!_sleepFading && _sleepFadeTimer == null && _sleepFadeDone == null) {
+  /// 增益乘在 `_scaled` 的输出链上，仍经过用户主音量、静音、ReplayGain 与
+  /// 歌曲淡入淡出/交叠逻辑电平，不绕过任何已有音量控制。`active` 为 true 时
+  /// 阻止自动切歌/交叠/预载出声，与进入淡出前清理渐变和预载残留保持一致。
+  void setSleepFadeGain(double gain, {bool active = true}) {
+    if (!active) {
+      cancelSleepFade();
       return;
     }
-    _sleepFadeGen++;
-    _sleepFadeTimer?.cancel();
-    _sleepFadeTimer = null;
-    _sleepFadeEndTimer?.cancel();
-    _sleepFadeEndTimer = null;
+    final next = gain.isFinite ? gain.clamp(0.0, 1.0).toDouble() : 1.0;
+    final wasFading = _sleepFading;
+    if (!wasFading) {
+      _sleepFading = true;
+      _sleepPauseInProgress = false;
+      // 先停掉歌曲渐变 / 交叠和预载残留，确保淡出期间只有当前曲在出声。
+      _fadeTimer?.cancel();
+      _fadeTimer = null;
+      _fadeInSongId = -1;
+      _fadeOutSongId = -1;
+      final wasCrossfading = _crossfading;
+      _crossfadeTimer?.cancel();
+      _crossfadeTimer = null;
+      _crossfading = false;
+      _preloadLevel = 0;
+      if (wasCrossfading || _preload.playing) {
+        unawaited(_killOrphanPreload());
+      }
+      _log('sleep-fade: start level=$_activeLevel gain='
+          '${next.toStringAsFixed(3)}');
+    }
+    _sleepFadeGain = next;
+    _pushActiveLevel();
+  }
+
+  /// 取消睡眠淡出并恢复逻辑电平到正常值（由 Rust `sleep_fade_cancel` 效果或
+  /// 未挂载睡眠定时控制器的独立播放器测试调用）。
+  void cancelSleepFade({bool restore = true}) {
+    if (!_sleepFading && _sleepFadeGain == 1.0) {
+      return;
+    }
     final wasFading = _sleepFading;
     _sleepFading = false;
-    final done = _sleepFadeDone;
-    _sleepFadeDone = null;
-    if (done != null && !done.isCompleted) done.complete(false);
+    _sleepFadeGain = 1.0;
     _preloadLevel = 0;
     if (restore) {
       _activeLevel = 1.0;

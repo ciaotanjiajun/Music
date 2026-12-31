@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io' show Directory, Platform, stderr;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -72,6 +73,10 @@ typedef _WinFontNameNative = IntPtr Function(Pointer<Uint8>, IntPtr);
 typedef _WinFontNameDart = int Function(Pointer<Uint8>, int);
 typedef _AudioAnalyzeNative = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, IntPtr);
 typedef _AudioAnalyzeDart = int Function(Pointer<Utf8>, Pointer<Utf8>, int);
+typedef _SleepTimerCommandNative = Pointer<Utf8> Function(Pointer<Utf8>, Int64);
+typedef _SleepTimerCommandDart = Pointer<Utf8> Function(Pointer<Utf8>, int);
+typedef _SleepTimerFreeNative = Void Function(Pointer<Utf8>);
+typedef _SleepTimerFreeDart = void Function(Pointer<Utf8>);
 
 // 桌面壳层（单实例 / 托盘 / 关闭到托盘）
 typedef _ShellI32Native = Int32 Function(Int32);
@@ -87,8 +92,10 @@ typedef _SmtcHwndDart = int Function();
 
 /// Rust 核心库（music_core）封装。
 ///
-/// 加载失败或调用失败时返回 null，由调用方回退纯 Dart 实现，
-/// 保证未编译 Rust 库的平台（如移动端）也能正常运行。
+/// 普通辅助能力（weapi / 托盘 / SMTC 等）加载失败时返回 null，由调用方按平台能力
+/// 安全降级；睡眠定时是强制能力：三端安装包必须携带带 `sleep_timer_command` 与
+/// `sleep_timer_free_string` 符号的 `music_core`，缺失时明确抛错并在启动自检记录
+/// 日志，禁止退回 Dart 状态机。
 class RustCore {
   static _WeapiEncryptDart? _weapiEncrypt;
   static _FloatStartDart? _floatStart;
@@ -123,12 +130,71 @@ class RustCore {
   static _WinFontNameDart? _winFontFace;
   static _WinFontNameDart? _winFontFile;
   static _AudioAnalyzeDart? _audioAnalyze;
+  static _SleepTimerCommandDart? _sleepTimerCommand;
+  static _SleepTimerFreeDart? _sleepTimerFree;
+  static String? _loadError;
   static bool _tried = false;
   static String? _sysFontFace;
+
+  static const List<String> sleepTimerSymbols = [
+    'sleep_timer_command',
+    'sleep_timer_free_string',
+  ];
 
   static bool get available {
     _ensure();
     return _weapiEncrypt != null;
+  }
+
+  /// 睡眠定时 Rust FFI 是否完整可用（两个符号都必须存在）。
+  static bool get sleepTimerAvailable {
+    _ensure();
+    return _sleepTimerCommand != null && _sleepTimerFree != null;
+  }
+
+  /// 启动自检：缺少原生核心库或睡眠定时符号时明确失败并输出诊断。
+  static void ensureSleepTimerAvailable() {
+    _ensure();
+    if (sleepTimerAvailable) return;
+    final reason = _loadError ?? '未找到符号: ${sleepTimerSymbols.join(", ")}';
+    final message = '[sleep_timer] FATAL music_core FFI 不可用：$reason';
+    stderr.writeln(message);
+    throw StateError(message);
+  }
+
+  /// 睡眠定时统一命令入口：发送命令 JSON 与当前毫秒时间，返回 Rust 快照 Map。
+  ///
+  /// 该入口不允许失败时回退 Dart 逻辑：符号缺失、返回空指针或非法 JSON 都抛
+  /// [StateError]，确保构建/启动自检能第一时间暴露问题。
+  static Map<String, dynamic> sleepTimerCommand(
+      Map<String, dynamic> command, int nowMs) {
+    _ensure();
+    final fn = _sleepTimerCommand;
+    final free = _sleepTimerFree;
+    if (fn == null || free == null) {
+      final reason = _loadError ?? '未找到符号: ${sleepTimerSymbols.join(", ")}';
+      throw StateError('[sleep_timer] music_core FFI 不可用：$reason');
+    }
+    final commandPtr = jsonEncode(command).toNativeUtf8();
+    Pointer<Utf8> out = nullptr;
+    try {
+      out = fn(commandPtr, nowMs);
+      if (out == nullptr) {
+        throw StateError('[sleep_timer] sleep_timer_command 返回空指针');
+      }
+      final raw = out.toDartString();
+      if (raw.isEmpty) {
+        throw StateError('[sleep_timer] sleep_timer_command 返回空字符串');
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        throw StateError('[sleep_timer] 快照不是 JSON 对象：$raw');
+      }
+      return Map<String, dynamic>.from(decoded);
+    } finally {
+      if (out != nullptr) free(out);
+      malloc.free(commandPtr);
+    }
   }
 
   /// 悬浮歌词窗是否可用（Windows + 新版核心库）。
@@ -282,6 +348,18 @@ class RustCore {
     } catch (_) {
       _audioAnalyze = null;
     }
+    try {
+      final lib = _open();
+      _sleepTimerCommand =
+          lib.lookupFunction<_SleepTimerCommandNative, _SleepTimerCommandDart>(
+              'sleep_timer_command');
+      _sleepTimerFree =
+          lib.lookupFunction<_SleepTimerFreeNative, _SleepTimerFreeDart>(
+              'sleep_timer_free_string');
+    } catch (_) {
+      _sleepTimerCommand = null;
+      _sleepTimerFree = null;
+    }
   }
 
   /// 本地音频响度分析（Rust EBU R128）。库不可用或调用失败返回 null；
@@ -312,12 +390,32 @@ class RustCore {
     // 库文件名由 PlatformFacts 统一给（S2.3）：Windows `music_core.dll`、
     // Linux/Android `libmusic_core.so`、macOS/iOS `libmusic_core.dylib`。
     final name = PlatformFacts.current().nativeLibFileName;
+    final candidates = <String>[name];
+    // 开发/测试环境：flutter test 常从 src/ 运行，cargo build 产物位于
+    // src/rust/target/release/<lib>；仅作为未安装时的开发回退，打包环境仍优先按
+    // 标准加载路径查找，并在缺失时由启动自检明确失败。
+    final sep = Platform.pathSeparator;
     try {
-      return DynamicLibrary.open(name);
-    } on ArgumentError {
+      candidates.add('${Directory.current.path}${sep}rust${sep}target${sep}release$sep$name');
+      if (Platform.isWindows) {
+        candidates.add(
+            '${Directory.current.path}${sep}..${sep}程序$sep$name');
+      }
+    } catch (_) {}
+    Object? lastError;
+    for (final candidate in candidates) {
+      try {
+        return DynamicLibrary.open(candidate);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    _loadError = '$name 加载失败: $lastError';
+    if (lastError is ArgumentError) {
       // 未知系统：保持原来的显式报错口径，不要退化成「随便找个库」。
       throw UnsupportedError('unsupported platform: $name');
     }
+    throw lastError ?? StateError('无法加载 $name');
   }
 
   /// weapi 加密；库不可用或调用失败返回 null。

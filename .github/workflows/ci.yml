@@ -54,6 +54,15 @@ jobs:
         working-directory: src
         run: flutter pub get
 
+      # 睡眠定时唯一事实源在 Rust 核心库：Flutter 测试前先构建 Linux 原生库并校验 FFI 符号。
+      - name: Build Rust core for Flutter tests
+        working-directory: src/rust
+        run: |
+          cargo build --locked --release
+          SYMBOLS="$(nm -D --defined-only target/release/libmusic_core.so)"
+          printf '%s\n' "$SYMBOLS" | grep -q '[[:space:]]sleep_timer_command$'
+          printf '%s\n' "$SYMBOLS" | grep -q '[[:space:]]sleep_timer_free_string$'
+
       - name: Flutter analyze
         working-directory: src
         run: flutter analyze --no-pub --no-fatal-infos lib test

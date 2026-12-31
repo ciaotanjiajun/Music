@@ -292,7 +292,7 @@ void main() {
     timer.setFinishCurrentTrack(true);
     timer.startCountdown(const Duration(minutes: 5));
     timer.cancel();
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.remaining, Duration.zero);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.lastAction, '已取消定时关闭');
@@ -303,7 +303,7 @@ void main() {
     expect(await timer.setAutoSleep(true), isTrue);
     expect(timer.autoSleepEnabled, isTrue);
     expect(timer.finishCurrentTrack, isFalse);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.lastAction, '智能关闭已开启，请把手机放在枕边');
     expect(timer.active, isTrue);
 
@@ -311,7 +311,7 @@ void main() {
     timer.startCountdown(const Duration(minutes: 15));
     expect(timer.lastAction, isNull);
     timer.cancel();
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.remaining, Duration.zero);
     expect(timer.autoSleepEnabled, isTrue);
     expect(timer.lastAction, isNull);
@@ -367,7 +367,7 @@ void main() {
     await tester.tap(finishCurrent);
     await tester.pump();
     expect(timer.finishCurrentTrack, isTrue);
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.active, isFalse);
     await tester.tap(finishCurrent);
@@ -377,12 +377,12 @@ void main() {
     // 开启倒计时后点击勾选项只切换布尔值，不能取消倒计时。
     await tester.tap(find.byKey(const ValueKey('sleep-minute-20')));
     await tester.pump();
-    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownActive, isTrue);
     expect(timer.countdownTotal, const Duration(minutes: 20));
     await tester.tap(finishCurrent);
     await tester.pump();
     expect(timer.finishCurrentTrack, isTrue);
-    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownActive, isTrue);
     expect(timer.countdownTotal, const Duration(minutes: 20));
     expect(timer.lastAction, isNull);
     expect(find.text('已取消定时关闭'), findsNothing);
@@ -390,7 +390,7 @@ void main() {
     // 关闭倒计时开关才真正取消并显示提示。
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
-    expect(timer.mode, SleepMode.off);
+    expect(timer.countdownActive, isFalse);
     expect(timer.lastAction, '已取消定时关闭');
     expect(find.text('已取消定时关闭'), findsOneWidget);
     expect(tester.takeException(), isNull);

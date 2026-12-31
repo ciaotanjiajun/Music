@@ -1659,7 +1659,7 @@ class SleepTimerButton extends StatelessWidget {
     return Consumer<SleepTimerController>(
       builder: (context, timer, _) {
         final active = timer.active;
-        final label = timer.mode == SleepMode.countdown
+        final label = timer.countdownActive
             ? formatDuration(timer.remaining)
             : timer.autoSleepEnabled
                 ? '智能'

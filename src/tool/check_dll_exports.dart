@@ -72,6 +72,9 @@ const List<String> kExports = [
   'win_system_font_file',
   // win_a11y.rs
   'win_quiet_a11y',
+  // sleep_timer.rs
+  'sleep_timer_command',
+  'sleep_timer_free_string',
 ];
 
 int _pass = 0;

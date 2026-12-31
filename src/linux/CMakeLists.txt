@@ -100,6 +100,29 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
+# Rust 核心库 libmusic_core.so 必须随 Linux bundle 发布，睡眠定时唯一事实源在其中。
+set(MUSIC_CORE_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../rust/target/release/libmusic_core.so")
+if(NOT EXISTS "${MUSIC_CORE_LIB}")
+  message(FATAL_ERROR "缺少 Rust 核心库：${MUSIC_CORE_LIB}；请先在 src/rust 执行 cargo build --release（需导出 sleep_timer_command / sleep_timer_free_string）")
+endif()
+find_program(MUSIC_CORE_NM nm REQUIRED)
+execute_process(
+  COMMAND "${MUSIC_CORE_NM}" -D --defined-only "${MUSIC_CORE_LIB}"
+  OUTPUT_VARIABLE MUSIC_CORE_SYMBOLS
+  RESULT_VARIABLE MUSIC_CORE_NM_RC
+  ERROR_VARIABLE MUSIC_CORE_NM_ERR)
+if(NOT MUSIC_CORE_NM_RC EQUAL 0)
+  message(FATAL_ERROR "读取 ${MUSIC_CORE_LIB} 导出符号失败：${MUSIC_CORE_NM_ERR}")
+endif()
+foreach(_sym sleep_timer_command sleep_timer_free_string)
+  string(FIND "${MUSIC_CORE_SYMBOLS}" "${_sym}" _sym_pos)
+  if(_sym_pos EQUAL -1)
+    message(FATAL_ERROR "Rust 核心库 ${MUSIC_CORE_LIB} 缺少必需符号 ${_sym}")
+  endif()
+endforeach()
+install(FILES "${MUSIC_CORE_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
   install(FILES "${bundled_library}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"

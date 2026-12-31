@@ -220,7 +220,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('sleep-minute-20')));
     await tester.pump();
-    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownActive, isTrue);
     expect(timer.countdownTotal, const Duration(minutes: 20));
     expect(
       tester
@@ -250,14 +250,14 @@ void main() {
     await tester.tap(finishCurrent);
     await tester.pump();
     expect(timer.finishCurrentTrack, isTrue);
-    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownActive, isTrue);
     expect(timer.countdownTotal, const Duration(minutes: 45));
     expect(tester.widget<ChoiceChip>(finishCurrent).selected, isTrue);
 
     await tester.tap(finishCurrent);
     await tester.pump();
     expect(timer.finishCurrentTrack, isFalse);
-    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownActive, isTrue);
     expect(timer.countdownTotal, const Duration(minutes: 45));
     expect(tester.widget<ChoiceChip>(finishCurrent).selected, isFalse);
     expect(tester.takeException(), isNull);
@@ -396,7 +396,7 @@ void main() {
         await tester.tap(finishCurrent);
         await tester.pump();
         expect(timer.finishCurrentTrack, isTrue);
-        expect(timer.mode, SleepMode.countdown);
+        expect(timer.countdownActive, isTrue);
         expect(tester.takeException(), isNull);
 
         await tester.pumpWidget(const SizedBox());

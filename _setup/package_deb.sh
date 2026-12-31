@@ -43,6 +43,19 @@ if [ ! -x "$DART_BIN" ]; then
   echo "缺少 dart，无法执行图标字体审计：$DART_BIN" >&2
   exit 1
 fi
+# 睡眠定时唯一事实源在 Rust 核心库：打包前强制检查 libmusic_core.so 与必需符号。
+CORE_LIB="$BUNDLE/lib/libmusic_core.so"
+if [ ! -f "$CORE_LIB" ]; then
+  echo "缺少 Rust 核心库：$CORE_LIB；请先在 src/rust 构建 Linux amd64 版并复制到 bundle/lib" >&2
+  exit 1
+fi
+CORE_SYMBOLS="$(nm -D --defined-only "$CORE_LIB" 2>/dev/null || true)"
+for sym in sleep_timer_command sleep_timer_free_string; do
+  if ! printf '%s\n' "$CORE_SYMBOLS" | grep -q "[[:space:]]${sym}$"; then
+    echo "Rust 核心库缺少必需导出符号：${sym}（$CORE_LIB）" >&2
+    exit 1
+  fi
+done
 FLUTTER_ROOT="$FLUTTER_ROOT" "$DART_BIN" run tool/icon_font_audit.dart \
   --font "$BUNDLE/data/flutter_assets/fonts/MaterialIcons-Regular.otf"
 cp -a "$BUNDLE/." "$STAGE/opt/music/"
