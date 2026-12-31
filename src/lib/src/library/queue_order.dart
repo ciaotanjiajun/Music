@@ -16,39 +16,28 @@ library;
 /// **不一致**：那边给的 `newIndex` 是「移除前」的插入位，调用方要先
 /// `if (oldIndex < newIndex) newIndex -= 1`。这里只接受**调整后**的值，
 /// 免得两套口径在函数里再纠缠一次。
-int indexAfterMove(int current, int from, int to) {
-  if (current < 0 || from < 0 || to < 0) return current;
-  if (from == to) return current;
-  if (current == from) return to;
-  // 先「抽出」：[from] 之后的元素整体左移一位。
-  var c = current > from ? current - 1 : current;
-  // 再「插入」：[to] 及其之后的元素整体右移一位。
-  if (c >= to) c += 1;
-  return c;
+import '../services/business_core.dart';
+
+Map<String, dynamic> _call(String action, Map<String, dynamic> payload) {
+  final env = BusinessCore.instance.command('playback', action, payload);
+  if (env['ok'] != true) {
+    throw StateError('playback.$action 失败：${env['error']}');
+  }
+  return Map<String, dynamic>.from(env['result'] as Map);
 }
 
-/// 从队列里删掉 [at] 之后，当前曲目（[current]）的新下标。
-///
-/// 语义：删的是当前曲 → 下标**原地不动**，那个位置现在站着下一首
-/// （调用方据此决定「要不要重新起播」）；删的是当前曲且它是最后一首 →
-/// 落到新的末位。删完队列为空返回 -1。
-int indexAfterRemove(int current, int at, int lengthBefore) {
-  if (lengthBefore <= 0) return -1;
-  if (at < 0 || at >= lengthBefore) return current;
-  final after = lengthBefore - 1;
-  if (after <= 0) return -1;
-  var c = current;
-  if (current < 0) return 0;
-  if (at < current) {
-    c--;
-  } else if (at == current) {
-    // 原地接住下一首；如果删的是最后一首，只能落到新的末位。
-    // 下面的夹紧会把它压到 after-1。
-  }
-  if (c > after - 1) c = after - 1;
-  if (c < 0) c = 0;
-  return c;
-}
+int indexAfterMove(int current, int from, int to) =>
+    (_call('queueIndexAfterMove',
+            {'current': current, 'from': from, 'to': to})['index'] as num)
+        .toInt();
+
+int indexAfterRemove(int current, int at, int lengthBefore) =>
+    (_call('queueIndexAfterRemove', {
+      'current': current,
+      'at': at,
+      'lengthBefore': lengthBefore,
+    })['index'] as num)
+        .toInt();
 
 /// 把一次协调好的 (队列, 下标) 当成值来传，便于自检里断言。
 class QueueView<T> {

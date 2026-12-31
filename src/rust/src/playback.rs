@@ -367,6 +367,18 @@ impl PlaybackState {
                     json!({ "changed": true, "index": 0, "removed": current as i64 })
                 }
             }
+            "queueIndexAfterMove" => {
+                let c = p.get("current").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let from = p.get("from").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let to = p.get("to").and_then(|v| v.as_i64()).unwrap_or(-1);
+                json!({ "index": index_after_move(c, from, to) })
+            }
+            "queueIndexAfterRemove" => {
+                let c = p.get("current").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let at = p.get("at").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let len = p.get("lengthBefore").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "index": index_after_remove(c, at, len) })
+            }
             "captureClear" => {
                 let len = p.get("length").and_then(|v| v.as_i64()).unwrap_or(0);
                 let index = p.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -970,6 +982,46 @@ pub fn preview_next(index: i64, len: i64, mode: i64, redo: Option<i64>, auto: bo
     }
 }
 
+/// 队列重排后当前曲新下标（to 为已移除后的插入位）。
+pub fn index_after_move(current: i64, from: i64, to: i64) -> i64 {
+    if current < 0 || from < 0 || to < 0 || from == to {
+        return current;
+    }
+    if current == from {
+        return to;
+    }
+    let mut c = if current > from { current - 1 } else { current };
+    if c >= to {
+        c += 1;
+    }
+    c
+}
+
+/// 队列移除后当前曲新下标；删空返回 -1。
+pub fn index_after_remove(current: i64, at: i64, length_before: i64) -> i64 {
+    if length_before <= 0 {
+        return -1;
+    }
+    if at < 0 || at >= length_before {
+        return current;
+    }
+    let after = length_before - 1;
+    if after <= 0 {
+        return -1;
+    }
+    if current < 0 {
+        return 0;
+    }
+    let mut c = if at < current { current - 1 } else { current };
+    if c > after - 1 {
+        c = after - 1;
+    }
+    if c < 0 {
+        c = 0;
+    }
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1003,6 +1055,22 @@ mod tests {
         assert_eq!(s.index, 1);
         cmd(&mut s, "next", json!({"consumeHistory": true}));
         assert_eq!(s.index, picked);
+    }
+
+    #[test]
+    fn queue_index_after_move_and_remove() {
+        assert_eq!(index_after_move(2, 0, 3), 1);
+        assert_eq!(index_after_move(0, 2, 0), 1);
+        assert_eq!(index_after_move(1, 1, 3), 3);
+        assert_eq!(index_after_move(1, 1, 1), 1);
+        assert_eq!(index_after_move(1, 0, 3), 0);
+        assert_eq!(index_after_move(1, 2, 0), 2);
+        assert_eq!(index_after_remove(2, 0, 4), 1);
+        assert_eq!(index_after_remove(2, 2, 4), 2);
+        assert_eq!(index_after_remove(3, 3, 4), 2);
+        assert_eq!(index_after_remove(0, 0, 1), -1);
+        assert_eq!(index_after_remove(-1, 1, 2), 0);
+        assert_eq!(index_after_remove(2, 9, 4), 2);
     }
 
     #[test]
