@@ -1,6 +1,4 @@
-import 'dart:convert';
-
-import 'profile_store.dart';
+import 'rust_core.dart';
 
 /// 插件未实现 `auth.cookie.help` 或调用失败时的通用回退文案。
 const String kCookieHelpFallbackSummary = '请粘贴完整 Cookie，必须包含登录凭证字段';
@@ -12,7 +10,7 @@ const String kCookieHelpFallbackSteps =
     '单字段音源可打开 应用 / Application → Cookies\n'
     '复制 / Copy 对应字段';
 
-/// 已登录账号保存下来的 Cookie 快照，按音源分别保存。
+/// 已登录账号保存下来的 Cookie 快照，仅作为 Rust 存储快照的只读 DTO。
 class SavedCookie {
   const SavedCookie({
     required this.sourceId,
@@ -51,10 +49,8 @@ class SavedCookie {
   }
 }
 
-/// 按音源保存已登录账号 Cookie。
-///
-/// 只写入 [ProfileStore] 的本地配置；不写日志、不上传。退出登录不调用清除，
-/// 账号页提供显式清除入口。
+/// 按音源保存 Cookie。解析、校验、持久化与脱敏全部由 Rust music_core 负责，
+/// Dart 只转发命令并渲染返回的 Rust 快照。
 class SavedCookieStore {
   SavedCookieStore._();
 
@@ -62,85 +58,48 @@ class SavedCookieStore {
 
   static SavedCookie? load(String sourceId) {
     if (sourceId.isEmpty) return null;
-    try {
-      final raw = ProfileStore.instance.getString(keyFor(sourceId));
-      if (raw == null || raw.trim().isEmpty) return null;
-      return SavedCookie.fromJson(sourceId, jsonDecode(raw));
-    } catch (_) {
-      return null;
-    }
+    final out = RustCore.coreCommand(
+        'storage', 'savedCookieLoad', {'sourceId': sourceId});
+    final result = out['result'];
+    final saved = result is Map ? result['saved'] : null;
+    return SavedCookie.fromJson(sourceId, saved);
   }
 
   static Future<void> save(SavedCookie saved) async {
     final trimmedCookie = saved.cookie.trim();
     if (saved.sourceId.isEmpty || trimmedCookie.isEmpty) return;
-    final normalized = SavedCookie(
-      sourceId: saved.sourceId,
-      accountId: saved.accountId,
-      nickname: saved.nickname,
-      cookie: trimmedCookie,
-      savedAt: saved.savedAt,
-    );
-    await ProfileStore.instance.setString(
-      keyFor(saved.sourceId),
-      jsonEncode(normalized.toJson()),
-    );
-    await ProfileStore.instance.flush();
+    RustCore.coreCommand('storage', 'savedCookieSave', {
+      'sourceId': saved.sourceId,
+      'accountId': saved.accountId,
+      'nickname': saved.nickname,
+      'cookie': trimmedCookie,
+      'savedAt': saved.savedAt.toIso8601String(),
+    });
   }
 
   static Future<void> clear(String sourceId) async {
     if (sourceId.isEmpty) return;
-    await ProfileStore.instance.remove(keyFor(sourceId));
-    await ProfileStore.instance.flush();
+    RustCore.coreCommand('storage', 'savedCookieClear', {'sourceId': sourceId});
   }
 }
 
-/// Cookie 脱敏展示：保留字段名，值最多露出末 4 位；不得用于日志输出。
+/// Cookie 脱敏展示：由 Rust 解析并掩码，Dart 不保留正则解析逻辑。
 String maskCookie(String raw) {
   final text = raw.trim();
   if (text.isEmpty) return '';
-
-  String maskValue(String value) {
-    if (value.length <= 6) return '••••';
-    if (value.length <= 10) return '••••${value.substring(value.length - 2)}';
-    return '••••${value.substring(value.length - 4)}';
-  }
-
-  final parts = <String>[];
-  for (final segment in text.split(';')) {
-    final item = segment.trim();
-    if (item.isEmpty) continue;
-    final eq = item.indexOf('=');
-    if (eq <= 0) {
-      parts.add(maskValue(item));
-    } else {
-      final name = item.substring(0, eq).trim();
-      final value = item.substring(eq + 1).trim();
-      parts.add('$name=${maskValue(value)}');
-    }
-  }
-  if (parts.isEmpty) return maskValue(text);
-  // 字段过多时只展示前 4 个字段，避免卡片被撑长。
-  if (parts.length > 4) {
-    return '${parts.take(4).join('; ')}; …';
-  }
-  return parts.join('; ');
+  final out = RustCore.coreCommand('network', 'maskCookie', {'cookie': text});
+  final result = out['result'];
+  return result is Map ? (result['masked'] ?? '').toString() : '';
 }
 
-final RegExp _cookiePairRe = RegExp(
-  r'((?:^|[;\s])(?:uin|qm_keyst|qqmusic_key|MUSIC_U|SESSDATA|KuGoo|__Secure-3PAPISID)\s*=\s*)([^;\s,]+)',
-  caseSensitive: false,
-);
-
-/// 对外展示/写入状态的错误文案脱敏：不输出完整 Cookie 或常见凭据字段值。
+/// 错误文案脱敏：由 Rust 统一替换完整 Cookie 与常见凭据字段值。
 String redactCookieText(String text, {String? rawCookie}) {
-  var out = text;
-  final raw = rawCookie?.trim() ?? '';
-  if (raw.length >= 4) {
-    out = out.replaceAll(raw, '••••');
-  }
-  out = out.replaceAllMapped(_cookiePairRe, (m) => '${m[1]}••••');
-  return out;
+  final out = RustCore.coreCommand('network', 'redact', {
+    'text': text,
+    'rawCookie': rawCookie ?? '',
+  });
+  final result = out['result'];
+  return result is Map ? (result['text'] ?? text).toString() : text;
 }
 
 /// 保存时间展示，固定 `yyyy-MM-dd HH:mm`，不用圆括号。

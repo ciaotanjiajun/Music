@@ -199,6 +199,41 @@ impl AppStore {
             }
             "allSettings" => json!({"ok": true, "settings": self.settings}),
             "getProfile" => json!({"ok": true, "profile": self.profile}),
+            "savedCookieSave" => {
+                let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                let cookie = p.get("cookie").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if source.is_empty() || cookie.is_empty() {
+                    return json!({"ok": false, "error": "empty_source_or_cookie"});
+                }
+                let value = json!({
+                    "sourceId": source,
+                    "accountId": p.get("accountId").cloned().unwrap_or(json!("")),
+                    "nickname": p.get("nickname").cloned().unwrap_or(json!("")),
+                    "cookie": cookie,
+                    "savedAt": p.get("savedAt").cloned().unwrap_or(Value::Null)
+                });
+                self.settings.insert(format!("saved_cookie.{}", source), value.clone());
+                let _ = self.persist();
+                json!({"ok": true, "saved": value})
+            }
+            "savedCookieLoad" => {
+                let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                if source.is_empty() {
+                    return json!({"ok": true, "saved": null});
+                }
+                let key = format!("saved_cookie.{}", source);
+                let saved = self.settings.get(&key).cloned().and_then(|v| {
+                    let cookie = v.get("cookie").and_then(|c| c.as_str()).unwrap_or("").trim().to_string();
+                    if cookie.is_empty() { None } else { Some(v) }
+                });
+                json!({"ok": true, "saved": saved})
+            }
+            "savedCookieClear" => {
+                let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                self.settings.remove(&format!("saved_cookie.{}", source));
+                let _ = self.persist();
+                json!({"ok": true})
+            }
             "setProfile" => {
                 self.profile = p.get("profile").cloned().unwrap_or(json!({}));
                 let _ = self.persist();

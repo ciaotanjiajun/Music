@@ -133,6 +133,27 @@ pub fn build_headers(
     h
 }
 
+fn redact_field(text: &str, name: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let needle = format!("{}=", name.to_ascii_lowercase());
+    let mut out = String::new();
+    let mut rest = text;
+    let mut lowered = lower;
+    while let Some(pos) = lowered.find(&needle) {
+        let value_start = pos + needle.len();
+        let value_end = rest[value_start..]
+            .find(|c: char| c == ';' || c == ',' || c.is_whitespace())
+            .map(|i| value_start + i)
+            .unwrap_or(rest.len());
+        out.push_str(&rest[..value_start]);
+        out.push_str("••••");
+        rest = &rest[value_end..];
+        lowered = rest.to_ascii_lowercase();
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn classify_error(status: i64, message: &str) -> &'static str {
     let m = message.to_lowercase();
     if status == 401 || status == 403 || m.contains("未登录") || m.contains("login") {
@@ -333,6 +354,27 @@ impl NetworkState {
                         }
                     }
                 })
+            }
+            "maskCookie" => {
+                let raw = p.get("cookie").and_then(|v| v.as_str()).unwrap_or("");
+                json!({"ok": true, "masked": mask_cookie(raw)})
+            }
+            "validateCookie" => {
+                let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("ncm");
+                let raw = p.get("cookie").and_then(|v| v.as_str()).unwrap_or("");
+                json!({"ok": true, "loggedIn": cookie_has_login(raw, source), "masked": mask_cookie(raw)})
+            }
+            "redact" => {
+                let text = p.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                let raw_cookie = p.get("rawCookie").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let mut out = text.to_string();
+                if raw_cookie.chars().count() >= 4 {
+                    out = out.replace(raw_cookie, "••••");
+                }
+                for name in ["uin", "qm_keyst", "qqmusic_key", "MUSIC_U", "SESSDATA", "KuGoo", "__Secure-3PAPISID"] {
+                    out = redact_field(&out, name);
+                }
+                json!({"ok": true, "text": out})
             }
             "classifyError" => {
                 let status = p.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
