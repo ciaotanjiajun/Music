@@ -181,7 +181,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('睡眠定时：官方 ChoiceChip 选择分钟与播完当前歌曲并更新控制器', (tester) async {
+  testWidgets('睡眠定时：官方 ChoiceChip 选择分钟与播完整首歌勾选项并更新控制器', (tester) async {
     _setView(tester, const Size(360, 800));
     addTearDown(() => _resetView(tester));
     final api = _FakeSource();
@@ -245,12 +245,21 @@ void main() {
       isTrue,
     );
 
-    final afterCurrent = find.byKey(const ValueKey('sleep-after-current'));
-    await tester.ensureVisible(afterCurrent);
-    await tester.tap(afterCurrent);
+    final finishCurrent = find.byKey(const ValueKey('sleep-after-current'));
+    await tester.ensureVisible(finishCurrent);
+    await tester.tap(finishCurrent);
     await tester.pump();
-    expect(timer.mode, SleepMode.afterCurrent);
-    expect(tester.widget<ChoiceChip>(afterCurrent).selected, isTrue);
+    expect(timer.finishCurrentTrack, isTrue);
+    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownTotal, const Duration(minutes: 45));
+    expect(tester.widget<ChoiceChip>(finishCurrent).selected, isTrue);
+
+    await tester.tap(finishCurrent);
+    await tester.pump();
+    expect(timer.finishCurrentTrack, isFalse);
+    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownTotal, const Duration(minutes: 45));
+    expect(tester.widget<ChoiceChip>(finishCurrent).selected, isFalse);
     expect(tester.takeException(), isNull);
   });
 
@@ -382,11 +391,12 @@ void main() {
         expect(tester.takeException(), isNull,
             reason: '睡眠定时 $brightness ${size.width.toInt()}dp 1.3 字体无溢出');
 
-        final afterCurrent = find.byKey(const ValueKey('sleep-after-current'));
-        await tester.ensureVisible(afterCurrent);
-        await tester.tap(afterCurrent);
+        final finishCurrent = find.byKey(const ValueKey('sleep-after-current'));
+        await tester.ensureVisible(finishCurrent);
+        await tester.tap(finishCurrent);
         await tester.pump();
-        expect(timer.mode, SleepMode.afterCurrent);
+        expect(timer.finishCurrentTrack, isTrue);
+        expect(timer.mode, SleepMode.countdown);
         expect(tester.takeException(), isNull);
 
         await tester.pumpWidget(const SizedBox());

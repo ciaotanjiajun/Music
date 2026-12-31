@@ -1282,44 +1282,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                               6,
                           left: 16,
                           right: 16,
-                          child: Consumer<SleepTimerController>(
-                            builder: (context, timer, _) {
-                              if (!timer.active) return const SizedBox.shrink();
-                              return IgnorePointer(
-                                child: Center(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 16, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      color: scheme.primaryContainer,
-                                      borderRadius: BorderRadius.circular(999),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.18),
-                                          blurRadius: 12,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Text(
-                                      timer.mode == SleepMode.countdown
-                                          ? '${formatDuration(timer.remaining)} 后自动暂停'
-                                          : timer.mode == SleepMode.afterCurrent
-                                              ? '播完当前歌曲后自动暂停'
-                                              : timer.smartStatusText,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          color: scheme.onPrimaryContainer,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
+                          child: const SleepTimerCapsule(),
                         ),
                       ],
                     ),
@@ -2073,53 +2036,13 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                   top: 50,
                   left: 0,
                   right: 0,
-                  child: _sleepTimerCapsule(scheme),
+                  child: const SleepTimerCapsule(),
                 ),
               ],
             ),
           ),
         ),
       ),
-    );
-  }
-
-  /// 顶部居中的定时状态胶囊（播放页/歌词页共用；不参与布局、不压播控）。
-  Widget _sleepTimerCapsule(ColorScheme scheme) {
-    return Consumer<SleepTimerController>(
-      builder: (context, timer, _) {
-        if (!timer.active) return const SizedBox.shrink();
-        return IgnorePointer(
-          child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              decoration: BoxDecoration(
-                color: scheme.primaryContainer,
-                borderRadius: BorderRadius.circular(999),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.18),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Text(
-                timer.mode == SleepMode.countdown
-                    ? '${formatDuration(timer.remaining)} 后自动暂停'
-                    : timer.mode == SleepMode.afterCurrent
-                        ? '播完当前歌曲后自动暂停'
-                        : timer.smartStatusText,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    color: scheme.onPrimaryContainer,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 

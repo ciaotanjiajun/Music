@@ -67,7 +67,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
     final maxH = MediaQuery.sizeOf(context).height * 0.9;
 
     final countdownOn = timer.mode == SleepMode.countdown;
-    final afterCurrent = timer.mode == SleepMode.afterCurrent;
+    final pendingFinish = timer.pendingFinishCurrentTrack;
     final sleepSoundMode = PlatformShell.instance.hasSleepSound;
     final smartActive = timer.autoSleepEnabled && sleepSoundMode;
 
@@ -234,15 +234,15 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                                   Text(
                                     countdownOn
                                         ? '剩余 ${_fmt(timer.remaining)} 后自动暂停播放'
-                                        : afterCurrent
-                                            ? '当前歌曲播完后自动暂停播放'
+                                        : pendingFinish
+                                            ? '播完整首歌后暂停'
                                             : '选择时长立即开始计时，到点自动暂停',
                                     textAlign: TextAlign.center,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: countdownOn || afterCurrent
+                                      color: countdownOn || pendingFinish
                                           ? scheme.primary
                                           : scheme.onSurfaceVariant,
                                       fontWeight: FontWeight.w500,
@@ -385,42 +385,42 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                   const SizedBox(height: 6),
 
                   // —— 底部：播完整首歌再停止（官方 ChoiceChip）——
-                  Center(
-                    child: ChoiceChip(
-                      key: const ValueKey('sleep-after-current'),
-                      label: const Text('播完整首歌再停止播放'),
-                      selected: afterCurrent,
-                      onSelected: (_) {
-                        TouchFeedback.fire(TouchHaptic.selection);
-                        final t = context.read<SleepTimerController>();
-                        if (afterCurrent) {
-                          t.cancel();
-                        } else {
-                          t.startAfterCurrent();
-                        }
-                        setState(() {});
-                      },
-                      showCheckmark: true,
-                      shape: const StadiumBorder(),
-                      selectedColor: scheme.primaryContainer,
-                      backgroundColor: scheme.surfaceContainerHigh,
-                      side: BorderSide.none,
-                      checkmarkColor: scheme.onPrimaryContainer,
-                      labelStyle: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight:
-                            afterCurrent ? FontWeight.w700 : FontWeight.w500,
-                        color: afterCurrent
-                            ? scheme.onPrimaryContainer
-                            : scheme.onSurface,
+                  // 只是手动倒计时的附加勾选项；智能关闭接管面板时隐藏。
+                  if (!timer.autoSleepEnabled)
+                    Center(
+                      child: ChoiceChip(
+                        key: const ValueKey('sleep-after-current'),
+                        label: const Text('播完整首歌再停止播放'),
+                        selected: timer.finishCurrentTrack,
+                        onSelected: (_) {
+                          TouchFeedback.fire(TouchHaptic.selection);
+                          context
+                              .read<SleepTimerController>()
+                              .toggleFinishCurrentTrack();
+                        },
+                        showCheckmark: true,
+                        shape: const StadiumBorder(),
+                        selectedColor: scheme.primaryContainer,
+                        backgroundColor: scheme.surfaceContainerHigh,
+                        side: BorderSide.none,
+                        checkmarkColor: scheme.onPrimaryContainer,
+                        labelStyle: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: timer.finishCurrentTrack
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: timer.finishCurrentTrack
+                              ? scheme.onPrimaryContainer
+                              : scheme.onSurface,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        materialTapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
                       ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                  ),
                   const SizedBox(height: 2),
                   SizedBox(
                     height: 16,
@@ -598,6 +598,54 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+  }
+}
+
+/// 播放页与歌词页共用的顶部定时状态胶囊。
+///
+/// 文案统一来自 [SleepTimerController.statusCapsuleText]：手动倒计时显示
+/// 剩余时间，等待当前曲播完显示「播完整首歌后暂停」，智能关闭显示
+/// [SleepTimerController.smartStatusText]。
+class SleepTimerCapsule extends StatelessWidget {
+  const SleepTimerCapsule({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final timer = context.watch<SleepTimerController>();
+    if (!timer.active) return const SizedBox.shrink();
+    final label = timer.statusCapsuleText;
+    if (label.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      key: const ValueKey('sleep-timer-capsule'),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer,
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.18),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Text(
+            label,
+            key: const ValueKey('sleep-timer-capsule-text'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: scheme.onPrimaryContainer,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

@@ -1413,7 +1413,7 @@ class PlayerController extends ChangeNotifier {
   ProcessingState get processingState =>
       _debugProcessingState ?? _player.processingState;
 
-  /// 曲目自然播完时拦截（供“播完当前歌曲后停止”使用）。
+  /// 曲目自然播完时拦截（供睡眠定时「播完整首歌后暂停」的待暂停状态使用）。
   /// 返回 true 表示已处理，不再自动切下一首。
   bool Function()? interceptTrackEnd;
 
@@ -1421,6 +1421,12 @@ class PlayerController extends ChangeNotifier {
   /// 交叠淡入淡出会在曲末提前换手、绕过 _onCompleted 的拦截时机，
   /// 所以要交叠前先确认：会被拦截就不交叠，让拦截器说了算。
   bool Function()? willInterceptTrackEnd;
+
+  /// 用户主动播放控制（播放/暂停、手动切歌、拖动进度）前触发；
+  /// 睡眠定时用它清除待暂停状态，恢复正常切歌与交叠。
+  void Function()? onUserTransportAction;
+
+  void _notifyUserTransportAction() => onUserTransportAction?.call();
 
   Stream<Duration> get positionStream => _posCtrl.stream;
   Stream<Duration?> get durationStream => _durCtrl.stream;
@@ -1437,6 +1443,7 @@ class PlayerController extends ChangeNotifier {
   int get shuffleDepth => _history.depth;
 
   Future<void> playQueue(List<Song> songs, int start) async {
+    _notifyUserTransportAction();
     cancelSleepFade();
     _resetAutoSourceCycle();
     _pendingAutoSourceNotice = null;
@@ -1461,6 +1468,7 @@ class PlayerController extends ChangeNotifier {
   /// 调用前必须由用户明确选择候选，本方法不会在搜索后自动触发。
   Future<void> playCrossSourceCandidate(Song candidate) async {
     if (candidate.sourceId.trim().isEmpty) return;
+    _notifyUserTransportAction();
     cancelSleepFade();
     _resetAutoSourceCycle();
     _pendingAutoSourceNotice = null;
@@ -1515,7 +1523,8 @@ class PlayerController extends ChangeNotifier {
   Future<void> playAt(int i,
       {bool record = true, bool resetAutoSource = true}) async {
     if (i < 0 || i >= queue.length) return;
-    // 用户手动切歌：取消睡眠淡出并恢复电平，按新歌正常起播。
+    // 用户手动切歌：清除睡眠定时待暂停状态、取消睡眠淡出并恢复电平，按新歌正常起播。
+    _notifyUserTransportAction();
     cancelSleepFade();
     if (resetAutoSource) {
       _resetAutoSourceCycle();
@@ -2350,8 +2359,10 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> toggle() async {
     if (current == null) return;
-    // 用户手动播放 / 暂停：先取消睡眠淡出；暂停路径在 pause 之后再恢复逻辑
-    // 电平，避免淡出中途瞬间拉满音量造成爆音，又保证下次播放音量正常。
+    // 用户手动播放 / 暂停：清除睡眠定时待暂停状态并取消睡眠淡出；暂停路径在
+    // pause 之后再恢复逻辑电平，避免淡出中途瞬间拉满音量造成爆音，又保证下次
+    // 播放音量正常。
+    _notifyUserTransportAction();
     final wasSleepFading = _sleepFading;
     if (wasSleepFading) cancelSleepFade(restore: false);
     if (_crossfading || _player.playing) {
@@ -2419,6 +2430,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> next() async {
+    _notifyUserTransportAction();
     // 随机模式：先走「刚才退回去的那首」（redo 分支），没有再抽新的。
     if (playMode == PlayMode.shuffle) {
       final fwd = _history.forward();
@@ -2433,6 +2445,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> previous() async {
+    _notifyUserTransportAction();
     if (queue.isEmpty) return;
     // 随机模式：回到历史里的上一首。没有历史才退化为「下标 -1」——
     // 退化成「再随机抽一首」是以前的行为，等于把「上一首」变成「下一首」。
@@ -2448,7 +2461,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> seek(Duration position) {
-    // 用户拖动进度属于手动干扰：取消睡眠淡出并恢复电平。
+    // 用户拖动进度属于手动干扰：清除待暂停状态、取消睡眠淡出并恢复电平。
+    _notifyUserTransportAction();
     cancelSleepFade();
     // 用户拖拽进度后重置「同一首歌仅自动换源一次」的限制，供下一次实际播放失败再尝试。
     _autoSourceAttemptedKey = null;
@@ -2556,9 +2570,10 @@ class PlayerController extends ChangeNotifier {
     }
     _log('completed: accepted pos=${pos.inMilliseconds} '
         'dur=${dur.inMilliseconds} elapsed=${elapsed.inMilliseconds}');
+    final intercept = willInterceptTrackEnd?.call() == true;
     _log('completed: mode=${playMode.name} index=$index '
-        'queue=${queue.length} intercept=${interceptTrackEnd?.call()}');
-    if (interceptTrackEnd?.call() == true) return;
+        'queue=${queue.length} intercept=$intercept');
+    if (intercept && interceptTrackEnd?.call() == true) return;
     if (abRepeatActive) {
       // B 点正好在曲尾时 completed 可能先到：同样从 A 点重新开始。
       _lastAbLoopTick = _abClock.elapsedMilliseconds;

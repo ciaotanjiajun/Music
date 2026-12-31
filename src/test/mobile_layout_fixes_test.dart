@@ -241,8 +241,7 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('sleep-main-card')));
     final smartBefore =
         tester.getRect(find.byKey(const ValueKey('sleep-smart-card')));
-    final afterBefore =
-        tester.getRect(find.byKey(const ValueKey('sleep-after-current')));
+    expect(find.byKey(const ValueKey('sleep-after-current')), findsOneWidget);
 
     await tester.tap(find.byType(Switch).last);
     await tester.pumpAndSettle();
@@ -264,7 +263,10 @@ void main() {
       isTrue,
     );
     expect(find.text('播放时自动检测睡眠状态'), findsOneWidget);
-    // 开关切换只换卡 1 的内部内容，不改变卡 1/卡 2/底部选项的矩形，
+    // 智能关闭接管面板：底部勾选项隐藏，不能与智能关闭同时显示。
+    expect(find.byKey(const ValueKey('sleep-after-current')), findsNothing);
+    expect(find.text('播完整首歌再停止播放'), findsNothing);
+    // 开关切换只换卡 1 的内部内容，不改变卡 1/卡 2 的矩形，
     // 否则底部弹层会整体长高，用户看到间距跳动。
     expect(
       tester.getRect(find.byKey(const ValueKey('sleep-main-card'))),
@@ -273,10 +275,6 @@ void main() {
     expect(
       tester.getRect(find.byKey(const ValueKey('sleep-smart-card'))),
       smartBefore,
-    );
-    expect(
-      tester.getRect(find.byKey(const ValueKey('sleep-after-current'))),
-      afterBefore,
     );
     expect(tester.takeException(), isNull);
   });
@@ -291,16 +289,21 @@ void main() {
     addTearDown(player.dispose);
 
     // 智能关闭关闭时，取消倒计时仍提示已取消定时关闭。
+    timer.setFinishCurrentTrack(true);
     timer.startCountdown(const Duration(minutes: 5));
     timer.cancel();
     expect(timer.mode, SleepMode.off);
     expect(timer.remaining, Duration.zero);
+    expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.lastAction, '已取消定时关闭');
     expect(timer.autoSleepEnabled, isFalse);
+    expect(timer.finishCurrentTrack, isTrue);
 
-    // 开启智能关闭后旧状态被替换，不残留「已取消定时关闭」。
+    // 开启智能关闭后旧状态被替换，不残留「已取消定时关闭」，勾选项生效状态清空。
     expect(await timer.setAutoSleep(true), isTrue);
     expect(timer.autoSleepEnabled, isTrue);
+    expect(timer.finishCurrentTrack, isFalse);
+    expect(timer.mode, SleepMode.off);
     expect(timer.lastAction, '智能关闭已开启，请把手机放在枕边');
     expect(timer.active, isTrue);
 
@@ -314,14 +317,6 @@ void main() {
     expect(timer.lastAction, isNull);
     expect(timer.active, isTrue);
 
-    // 取消播完当前歌曲同样不显示已取消定时关闭。
-    timer.startAfterCurrent();
-    expect(timer.lastAction, isNull);
-    timer.cancel();
-    expect(timer.mode, SleepMode.off);
-    expect(timer.autoSleepEnabled, isTrue);
-    expect(timer.lastAction, isNull);
-
     // 关闭智能关闭后，取消倒计时恢复「已取消定时关闭」。
     await timer.setAutoSleep(false);
     expect(timer.autoSleepEnabled, isFalse);
@@ -334,7 +329,7 @@ void main() {
     expect(timer.active, isFalse);
   });
 
-  testWidgets('智能关闭开启时面板底部不出现已取消定时关闭', (tester) async {
+  testWidgets('智能关闭开启时面板底部隐藏勾选项，关闭后恢复且勾选不取消倒计时', (tester) async {
     final mic = _MicShell();
     PlatformShell.debugOverride(mic);
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -355,28 +350,45 @@ void main() {
     await tester.tap(find.byType(Switch).last);
     await tester.pumpAndSettle();
     expect(timer.autoSleepEnabled, isTrue);
-
-    final afterCurrent = find.byKey(const ValueKey('sleep-after-current'));
-    await tester.tap(afterCurrent);
-    await tester.pumpAndSettle();
-    expect(timer.mode, SleepMode.afterCurrent);
+    expect(find.byKey(const ValueKey('sleep-after-current')), findsNothing);
+    expect(find.text('播完整首歌再停止播放'), findsNothing);
     expect(find.text('已取消定时关闭'), findsNothing);
 
-    await tester.tap(afterCurrent);
+    // 关闭智能关闭：恢复显示底部勾选项，且默认未勾选。
+    await tester.tap(find.byType(Switch).last);
     await tester.pumpAndSettle();
+    expect(timer.autoSleepEnabled, isFalse);
+    final finishCurrent = find.byKey(const ValueKey('sleep-after-current'));
+    expect(finishCurrent, findsOneWidget);
+    expect(tester.widget<ChoiceChip>(finishCurrent).selected, isFalse);
+
+    // 未开启倒计时时勾选只切换布尔值，不安排倒计时/待暂停。
+    await tester.ensureVisible(finishCurrent);
+    await tester.tap(finishCurrent);
+    await tester.pump();
+    expect(timer.finishCurrentTrack, isTrue);
     expect(timer.mode, SleepMode.off);
-    expect(timer.autoSleepEnabled, isTrue);
+    expect(timer.pendingFinishCurrentTrack, isFalse);
+    expect(timer.active, isFalse);
+    await tester.tap(finishCurrent);
+    await tester.pump();
+    expect(timer.finishCurrentTrack, isFalse);
+
+    // 开启倒计时后点击勾选项只切换布尔值，不能取消倒计时。
+    await tester.tap(find.byKey(const ValueKey('sleep-minute-20')));
+    await tester.pump();
+    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownTotal, const Duration(minutes: 20));
+    await tester.tap(finishCurrent);
+    await tester.pump();
+    expect(timer.finishCurrentTrack, isTrue);
+    expect(timer.mode, SleepMode.countdown);
+    expect(timer.countdownTotal, const Duration(minutes: 20));
     expect(timer.lastAction, isNull);
     expect(find.text('已取消定时关闭'), findsNothing);
-    expect(find.text('播放时自动检测睡眠状态'), findsOneWidget);
 
-    // 关闭智能关闭后，通过底部选项取消定时仍显示提示。
-    await timer.setAutoSleep(false);
-    await tester.pumpAndSettle();
-    await tester.tap(afterCurrent);
-    await tester.pumpAndSettle();
-    expect(timer.mode, SleepMode.afterCurrent);
-    await tester.tap(afterCurrent);
+    // 关闭倒计时开关才真正取消并显示提示。
+    await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
     expect(timer.mode, SleepMode.off);
     expect(timer.lastAction, '已取消定时关闭');
