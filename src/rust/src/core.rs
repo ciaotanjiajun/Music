@@ -19,6 +19,7 @@ pub struct MusicCore {
     pub storage: AppStore,
     pub lyrics_docs: HashMap<String, LyricDoc>,
     pub last_lyric_id: String,
+    pub mv_entries: HashMap<String, Value>,
     pub effects: Vec<Effect>,
     pub next_effect_id: u64,
     pub command_count: u64,
@@ -32,6 +33,7 @@ impl Default for MusicCore {
             storage: AppStore::default(),
             lyrics_docs: HashMap::new(),
             last_lyric_id: String::new(),
+            mv_entries: HashMap::new(),
             effects: Vec::new(),
             next_effect_id: 1,
             command_count: 0,
@@ -126,6 +128,53 @@ impl MusicCore {
                     resolve_cover(&cands, &locals)
                 }
                 "mvAvailable" => json!({"available": mv_available(payload.get("detail").unwrap_or(&payload))}),
+                "mvQuery" => {
+                    let source = payload.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                    let mv_id = payload.get("mvId").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let key = format!("{}#{}", source, mv_id);
+                    if source.is_empty() || mv_id <= 0 {
+                        return json!({"playable": false, "detail": null, "known": false});
+                    }
+                    if let Some(e) = self.mv_entries.get(&key) {
+                        let playable = e.get("playable").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let checked = e.get("checkedAtMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let ttl = if playable { 6 * 60 * 60 * 1000 } else { 2 * 60 * 1000 };
+                        let fresh = now > 0 && checked > 0 && now - checked <= ttl;
+                        let usable = playable && fresh;
+                        json!({
+                            "playable": usable,
+                            "detail": if usable { e.get("detail").cloned().unwrap_or(Value::Null) } else { Value::Null },
+                            "known": fresh
+                        })
+                    } else {
+                        json!({"playable": false, "detail": null, "known": false})
+                    }
+                }
+                "mvRecord" => {
+                    let source = payload.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                    let mv_id = payload.get("mvId").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if source.is_empty() || mv_id <= 0 {
+                        return json!({"ok": false, "error": "invalid_mv_key"});
+                    }
+                    let key = format!("{}#{}", source, mv_id);
+                    self.mv_entries.insert(key, json!({
+                        "playable": payload.get("playable").and_then(|v| v.as_bool()).unwrap_or(false),
+                        "detail": payload.get("detail").cloned().unwrap_or(Value::Null),
+                        "checkedAtMs": payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0),
+                    }));
+                    json!({"ok": true})
+                }
+                "mvInvalidate" => {
+                    let source = payload.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                    let mv_id = payload.get("mvId").and_then(|v| v.as_i64()).unwrap_or(0);
+                    self.mv_entries.remove(&format!("{}#{}", source, mv_id));
+                    json!({"ok": true})
+                }
+                "mvClear" => {
+                    self.mv_entries.clear();
+                    json!({"ok": true})
+                }
                 _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
             },
             "effects" => match action {
