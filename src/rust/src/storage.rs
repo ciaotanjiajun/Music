@@ -172,6 +172,41 @@ impl AppStore {
 
     pub fn handle(&mut self, action: &str, p: &Value) -> Value {
         match action {
+            "downloadAudioExtension" => {
+                let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "extension": audio_extension_from_url(url) })
+            }
+            "downloadSafeStem" => {
+                let raw = p.get("raw").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "stem": safe_download_stem(raw) })
+            }
+            "downloadFileName" => {
+                let stem = p.get("stem").and_then(|v| v.as_str()).unwrap_or("");
+                let ext = p.get("extension").and_then(|v| v.as_str()).unwrap_or("");
+                if !SUPPORTED_AUDIO_EXTENSIONS.contains(&ext) {
+                    json!({ "ok": false, "error": "不受支持的音频扩展名" })
+                } else {
+                    json!({ "ok": true, "name": format!("{}{}", safe_download_stem(stem), ext) })
+                }
+            }
+            "downloadPartialPath" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "path": format!("{}.part", path) })
+            }
+            "downloadMetaPath" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "path": format!("{}.part.meta", path) })
+            }
+            "downloadContentLengthError" => {
+                let len = p.get("contentLength").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let got = p.get("receivedBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "error": content_length_error(len, got) })
+            }
+            "downloadRuleProgress" => {
+                let got = p.get("receivedBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+                let total = p.get("totalBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "progress": if total <= 0 { 0.0 } else if got <= 0 { 0.0 } else { (got as f64 / total as f64).min(1.0) } })
+            }
             "releaseNormalizeTag" => {
                 let raw = p.get("tag").and_then(|v| v.as_str()).unwrap_or("");
                 json!({ "tag": normalize_app_tag(raw) })
@@ -829,6 +864,83 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+const SUPPORTED_AUDIO_EXTENSIONS: [&str; 7] =
+    [".mp3", ".flac", ".m4a", ".aac", ".ogg", ".wav", ".opus"];
+
+fn audio_extension_from_url(url: &str) -> Value {
+    let t = url.trim();
+    let Some((scheme, rest)) = t.split_once("://") else { return Value::Null };
+    if scheme.is_empty() {
+        return Value::Null;
+    }
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let authority = rest[..authority_end].split(['?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Value::Null;
+    }
+    let tail = &rest[authority_end..];
+    let path = tail.split(['?', '#']).next().unwrap_or("").to_lowercase();
+    let slash = path.rfind('/').map(|i| i as i64).unwrap_or(-1);
+    let Some(dot) = path.rfind('.') else { return Value::Null };
+    if (dot as i64) <= slash + 1 || dot + 1 == path.len() {
+        return Value::Null;
+    }
+    let ext = &path[dot..];
+    if SUPPORTED_AUDIO_EXTENSIONS.contains(&ext) {
+        Value::String(ext.to_string())
+    } else {
+        Value::Null
+    }
+}
+
+fn trim_trailing_dots_spaces(mut s: String) -> String {
+    while s.ends_with('.') || s.ends_with(' ') {
+        s.pop();
+    }
+    s
+}
+
+fn safe_download_stem(raw: &str) -> String {
+    let mut cleaned = String::new();
+    for c in raw.chars() {
+        let illegal = (c as u32) <= 0x1F || "\\/:*?\"<>|".contains(c);
+        cleaned.push(if illegal { '_' } else { c });
+    }
+    let mut s = trim_trailing_dots_spaces(cleaned.trim().to_string());
+    if s.chars().count() > 120 {
+        s = s.chars().take(120).collect();
+        s = trim_trailing_dots_spaces(s);
+    }
+    if s.is_empty() {
+        return "未命名".into();
+    }
+    let upper = s.to_uppercase();
+    let base = upper.split('.').next().unwrap_or(&upper);
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
+        "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7",
+        "LPT8", "LPT9",
+    ];
+    if RESERVED.contains(&base) {
+        format!("_{}", s)
+    } else {
+        s
+    }
+}
+
+fn content_length_error(content_length: i64, received: i64) -> Value {
+    let msg = if received <= 0 || content_length == 0 {
+        "下载内容为空".to_string()
+    } else if content_length > 0 && received < content_length {
+        format!("下载不完整 | {}/{} 字节", received, content_length)
+    } else if content_length > 0 && received > content_length {
+        format!("响应长度异常 | {}/{} 字节", received, content_length)
+    } else {
+        return Value::Null;
+    };
+    Value::String(msg)
+}
+
 fn update_asset_size_text(size: i64) -> String {
     if size <= 0 {
         return String::new();
@@ -1292,6 +1404,26 @@ mod tests {
         assert_eq!(r["hasUpdate"], true);
         assert_eq!(compare_update("2026.12.31.8", &m)["hasUpdate"], false);
         assert_eq!(compare_versions("2026.12.31.9", "2026.12.31.10"), 1);
+    }
+
+    #[test]
+    fn download_rules_extension_name_and_length() {
+        let ext = audio_extension_from_url("https://cdn.example.com/a/song.FLAC?auth=x");
+        assert_eq!(ext, ".flac");
+        assert!(audio_extension_from_url("https://cdn.example.com/a/song.mp3x").is_null());
+        assert!(audio_extension_from_url("not a url").is_null());
+        assert!(audio_extension_from_url("https://cdn.example.com/.mp3").is_null());
+        assert_eq!(safe_download_stem(" a/b:c*? "), "a_b_c__");
+        assert_eq!(safe_download_stem("   "), "未命名");
+        assert_eq!(safe_download_stem("CON"), "_CON");
+        assert_eq!(safe_download_stem("nul.txt"), "_nul.txt");
+        let long: String = std::iter::repeat('音').take(130).collect();
+        assert_eq!(safe_download_stem(&long).chars().count(), 120);
+        assert_eq!(content_length_error(10, 5), "下载不完整 | 5/10 字节");
+        assert_eq!(content_length_error(5, 10), "响应长度异常 | 10/5 字节");
+        assert_eq!(content_length_error(10, 0), "下载内容为空");
+        assert!(content_length_error(-1, 7).is_null());
+        assert_eq!(content_length_error(5, 5), Value::Null);
     }
 
     #[test]
