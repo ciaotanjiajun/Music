@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'network_router.dart';
+import 'rust_core.dart';
 
 /// 本机回环转发：给无法自定义请求头的系统播放器 / 浏览器补上 MV 请求头。
 ///
@@ -19,11 +20,8 @@ class MvHeaderRelay {
 
   static final MvHeaderRelay instance = MvHeaderRelay._();
 
-  static const int _maxTargets = 64;
-
   HttpServer? _server;
   Future<HttpServer>? _starting;
-  final Map<String, _RelayTarget> _targets = <String, _RelayTarget>{};
   final Random _rand = Random.secure();
 
   /// 登记一个带请求头的视频地址，返回可交给系统播放器的本机地址；失败返回 null。
@@ -33,11 +31,12 @@ class MvHeaderRelay {
     final server = await _ensureServer();
     if (server == null) return null;
     final token = _newToken();
-    if (_targets.length >= _maxTargets) {
-      _targets.remove(_targets.keys.first);
-    }
-    _targets[token] =
-        _RelayTarget(target, Map<String, String>.unmodifiable(headers));
+    final out = RustCore.coreCommand('network', 'relayRegister', {
+      'token': token,
+      'url': target,
+      'headers': headers,
+    });
+    if (out['ok'] != true) return null;
     return 'http://127.0.0.1:${server.port}/mv/$token.mp4';
   }
 
@@ -49,7 +48,7 @@ class MvHeaderRelay {
     final server = _server;
     _server = null;
     _starting = null;
-    _targets.clear();
+    RustCore.coreCommand('network', 'relayClear');
     await server?.close(force: true);
   }
 
@@ -104,12 +103,20 @@ class MvHeaderRelay {
             ? seg[1].substring(0, seg[1].length - 4)
             : seg[1];
       }
-      final target = _targets[token];
-      if (target == null) {
+      final lookup = RustCore.coreCommand('network', 'relayLookup', {'token': token});
+      final lr = lookup['result'];
+      final targetMap = lr is Map && lr['target'] is Map
+          ? Map<String, dynamic>.from(lr['target'] as Map)
+          : null;
+      final targetUrl = (targetMap?['url'] ?? '').toString();
+      if (targetMap == null || targetUrl.isEmpty) {
         res.statusCode = HttpStatus.notFound;
         await res.close();
         return;
       }
+      final targetHeaders = targetMap['headers'] is Map
+          ? Map<String, dynamic>.from(targetMap['headers'] as Map)
+          : const <String, dynamic>{};
       final method = req.method.toUpperCase();
       if (method != 'GET' && method != 'HEAD') {
         res.statusCode = HttpStatus.methodNotAllowed;
@@ -117,18 +124,19 @@ class MvHeaderRelay {
         return;
       }
       await NetworkRouter.instance.ensureDetected();
-      final purpose = NetworkRouter.instance.purposeForUrl(target.url);
+      final purpose = NetworkRouter.instance.purposeForUrl(targetUrl);
       client = NetworkRouter.instance.createHttpClient(purpose)
         ..connectionTimeout = const Duration(seconds: 15);
-      final upReq = await client.openUrl(method, Uri.parse(target.url));
+      final upReq = await client.openUrl(method, Uri.parse(targetUrl));
       upReq.followRedirects = true;
       upReq.maxRedirects = 5;
       // 不要自动压缩：保持字节区间与长度原样透传给播放器。
       upReq.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      target.headers.forEach((k, v) {
+      targetHeaders.forEach((k, v) {
         final key = k.trim();
-        if (key.isEmpty || v.isEmpty) return;
-        upReq.headers.set(key, v);
+        final value = v.toString();
+        if (key.isEmpty || value.isEmpty) return;
+        upReq.headers.set(key, value);
       });
       final range = req.headers.value(HttpHeaders.rangeHeader);
       if (range != null && range.isNotEmpty) {
@@ -168,10 +176,4 @@ class MvHeaderRelay {
       } catch (_) {}
     }
   }
-}
-
-class _RelayTarget {
-  const _RelayTarget(this.url, this.headers);
-  final String url;
-  final Map<String, String> headers;
 }

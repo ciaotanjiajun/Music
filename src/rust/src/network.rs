@@ -15,6 +15,10 @@ pub struct NetworkState {
     pub saved_cookies: BTreeMap<String, Value>,
     pub last_route: Option<Value>,
     pub requests_sent: u64,
+    #[serde(default)]
+    pub relay_targets: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub relay_order: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -354,6 +358,31 @@ impl NetworkState {
                         }
                     }
                 })
+            }
+            "relayRegister" => {
+                let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let token = p.get("token").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if url.is_empty() || token.is_empty() {
+                    return json!({"ok": false, "error": "empty_url_or_token"});
+                }
+                let headers = p.get("headers").cloned().unwrap_or(json!({}));
+                while self.relay_order.len() >= 64 {
+                    let oldest = self.relay_order.remove(0);
+                    self.relay_targets.remove(&oldest);
+                }
+                self.relay_order.retain(|t| t != &token);
+                self.relay_order.push(token.clone());
+                self.relay_targets.insert(token.clone(), json!({"url": url, "headers": headers}));
+                json!({"ok": true, "token": token})
+            }
+            "relayLookup" => {
+                let token = p.get("token").and_then(|v| v.as_str()).unwrap_or("");
+                json!({"ok": true, "target": self.relay_targets.get(token).cloned().unwrap_or(Value::Null)})
+            }
+            "relayClear" => {
+                self.relay_targets.clear();
+                self.relay_order.clear();
+                json!({"ok": true})
             }
             "maskCookie" => {
                 let raw = p.get("cookie").and_then(|v| v.as_str()).unwrap_or("");
