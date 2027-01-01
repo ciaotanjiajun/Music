@@ -499,8 +499,81 @@ fn cleanup_unused_covers(cover_dir: &str, used: &std::collections::HashSet<Strin
     json!({"ok": true, "deleted": deleted})
 }
 
+fn file_stem_path(path: &str) -> Option<String> {
+    let name = path.rsplit(|c| c == '\\' || c == '/').next().unwrap_or(path);
+    let dot = name.rfind('.')?;
+    if dot == 0 {
+        return None;
+    }
+    Some(path[..path.len() - (name.len() - dot)].to_string())
+}
+
+fn delete_local_track(p: &Value) -> Value {
+    let path = s(p, "path");
+    if path.is_empty() {
+        return json!({"ok": false, "message": "empty_path"});
+    }
+    if std::fs::remove_file(path).is_err() && std::path::Path::new(path).exists() {
+        return json!({"ok": false, "message": "delete_failed"});
+    }
+    let mut sidecar_removed = 0usize;
+    if let Some(stem) = file_stem_path(path) {
+        let keep: std::collections::HashSet<String> = p
+            .get("keepPaths")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str())
+                    .filter_map(file_stem_path)
+                    .map(|s| s.to_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !keep.contains(&stem.to_lowercase()) {
+            for suffix in [".lrc", ".t.lrc", ".r.lrc", ".jpg", ".jpeg", ".png", ".webp", ".music.json"] {
+                let side = format!("{}{}", stem, suffix);
+                if std::fs::remove_file(&side).is_ok() {
+                    sidecar_removed += 1;
+                }
+            }
+        }
+    }
+    let cover = s(p, "coverPath").trim();
+    if !cover.is_empty() {
+        let cover_dir = s(p, "coverDir").to_lowercase();
+        let dir_norm = cover_dir.trim_end_matches(|c| c == '/' || c == '\\');
+        if let Some(parent) = std::path::Path::new(cover).parent() {
+            let parent_norm = parent.to_string_lossy().to_lowercase();
+            let parent_norm = parent_norm.trim_end_matches(|c| c == '/' || c == '\\');
+            if !dir_norm.is_empty() && parent_norm == dir_norm {
+                let _ = std::fs::remove_file(cover);
+            }
+        }
+    }
+    json!({"ok": true, "deleted": path, "sidecarRemoved": sidecar_removed})
+}
+
+fn local_file_stat(p: &Value) -> Value {
+    let path = s(p, "path");
+    let meta = std::fs::metadata(path);
+    match meta {
+        Ok(m) => {
+            let modified = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            json!({"exists": true, "sizeBytes": m.len() as i64, "modifiedMs": modified})
+        }
+        Err(_) => json!({"exists": false, "sizeBytes": 0, "modifiedMs": 0}),
+    }
+}
+
 pub fn handle(action: &str, p: &Value) -> Value {
     match action {
+        "deleteLocalTrack" => delete_local_track(p),
+        "localFileStat" => local_file_stat(p),
         "scanListFiles" => {
             let roots = p
                 .get("roots")

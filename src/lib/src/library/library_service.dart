@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart';
 import '../framework/platform/platform_facts.dart';
 import '../services/business_core.dart';
 import '../services/profile_store.dart';
+import '../services/rust_platform_io.dart';
 import 'library_index.dart';
 import 'local_search.dart';
 import 'local_tag_writer.dart';
@@ -475,9 +476,7 @@ class LibraryService extends ChangeNotifier {
   /// 能证明「监听活着且真的扫了」的东西（release 里 `debugPrint` 什么都不输出）。
   void _watchLog(String msg) {
     try {
-      final line = '${DateTime.now().toIso8601String()}\t$msg\n';
-      File(watchLogPath)
-          .writeAsStringSync(line, mode: FileMode.append, flush: true);
+      rustAppendLogLine(watchLogPath, msg);
     } catch (_) {}
   }
 
@@ -850,51 +849,30 @@ class LibraryService extends ChangeNotifier {
       return const LocalDeleteOutcome(deleted: [], failed: []);
     }
     final targetKeys = targets.map((t) => t.key).toSet();
-    final keepStems = <String>{
+    final keepPaths = <String>[
       for (final t in _tracks.values)
-        if (!targetKeys.contains(t.key) && _pathStem(t.path) != null)
-          _pathStem(t.path)!.toLowerCase(),
-    };
+        if (!targetKeys.contains(t.key)) t.path,
+    ];
     final deleted = <String>[];
     final failed = <String>[];
-    for (final t in targets) {
-      try {
-        final audio = File(t.path);
-        if (await audio.exists()) await audio.delete();
-      } catch (_) {
-        failed.add(t.path);
+    for (final track in targets) {
+      if (track.path.isEmpty) {
+        failed.add(track.path);
         continue;
       }
-      final stem = _pathStem(t.path);
-      if (stem != null && !keepStems.contains(stem.toLowerCase())) {
-        for (final suffix in const [
-          '.lrc',
-          '.t.lrc',
-          '.r.lrc',
-          '.jpg',
-          '.jpeg',
-          '.png',
-          '.webp',
-          '.music.json',
-        ]) {
-          try {
-            final side = File('$stem$suffix');
-            if (await side.exists()) await side.delete();
-          } catch (_) {}
-        }
+      final env = BusinessCore.instance.command('library', 'deleteLocalTrack', {
+        'path': track.path,
+        'keepPaths': keepPaths,
+        'coverDir': coverDir,
+        'coverPath': track.coverPath,
+      });
+      final result = env['result'];
+      if (env['ok'] != true || result is! Map || result['ok'] != true) {
+        failed.add(track.path);
+        continue;
       }
-      final cover = t.coverPath.trim();
-      if (cover.isNotEmpty) {
-        try {
-          final f = File(cover);
-          final parent = f.parent.path.toLowerCase();
-          if (parent == coverDir.toLowerCase() && await f.exists()) {
-            await f.delete();
-          }
-        } catch (_) {}
-      }
-      _tracks.remove(t.key);
-      deleted.add(t.path);
+      _tracks.remove(track.key);
+      deleted.add(track.path);
     }
     if (deleted.isNotEmpty) {
       _rev++;
@@ -914,22 +892,19 @@ class LibraryService extends ChangeNotifier {
   Future<LocalTrack?> readOne(String path) async {
     final facts = PlatformFacts.current();
     final canonical = facts.canonicalStoragePath(path);
-    final f = File(canonical);
-    if (!f.existsSync()) return null;
+    final env = BusinessCore.instance.command('library', 'localFileStat', {
+      'path': canonical,
+    });
+    final stat = env['result'] is Map ? Map<String, dynamic>.from(env['result'] as Map) : const <String, dynamic>{};
+    if (stat['exists'] != true) return null;
+    final size = (stat['sizeBytes'] as num?)?.toInt() ?? 0;
+    final modified = (stat['modifiedMs'] as num?)?.toInt() ?? 0;
     final hit = trackOf(canonical);
-    if (hit != null) {
-      try {
-        final st = f.statSync();
-        if (st.size == hit.sizeBytes &&
-            st.modified.millisecondsSinceEpoch == hit.modifiedMs) {
-          return _applyCoverBinding(hit);
-        }
-      } catch (_) {}
+    if (hit != null && hit.sizeBytes == size && hit.modifiedMs == modified) {
+      return _applyCoverBinding(hit);
     }
-    Directory(openCoverDir).createSync(recursive: true);
-    final st = f.statSync();
-    final json = await _buildTrack(canonical, st.size,
-        st.modified.millisecondsSinceEpoch, openCoverDir, <String>{},
+    final json = await _buildTrack(canonical, size, modified, openCoverDir,
+        <String>{},
         decodeDir: decodeCacheDir, kgmMaskPath: kgmMaskPath);
     final built = LocalTrack.fromJson(json);
     return built == null ? null : _applyCoverBinding(built);
@@ -1109,14 +1084,6 @@ Future<Map<String, Object?>> _buildTrack(
   final track = result['track'];
   if (track is! Map) throw StateError('tags.buildLocalTrack 返回空曲目');
   return Map<String, Object?>.from(track);
-}
-
-/// 去掉扩展名的完整路径；没有扩展名或隐藏文件返回 null。
-String? _pathStem(String path) {
-  final name = path.split(RegExp(r'[\\/]')).last;
-  final dot = name.lastIndexOf('.');
-  if (dot <= 0) return null;
-  return path.substring(0, path.length - (name.length - dot));
 }
 
 String _extOf(String path) {
