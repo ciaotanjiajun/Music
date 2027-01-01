@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:io';
+import '../framework/platform/platform_facts.dart';
+import 'rust_platform_io.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -151,7 +152,7 @@ class DownloadManager extends ChangeNotifier {
 
   /// 当前平台默认下载目录：系统用户的 Music 文件夹。
   static String defaultDir() => _storage(
-      'downloadDefaultDir', {'isAndroid': Platform.isAndroid})['dir']
+      'downloadDefaultDir', {'isAndroid': PlatformFacts.current().isAndroid})['dir']
       .toString();
 
   static String legacyDefaultDir() =>
@@ -160,7 +161,7 @@ class DownloadManager extends ChangeNotifier {
   static bool isLegacyDefaultPath(String saved) =>
       _storage('downloadIsLegacyDefaultPath', {
         'saved': saved,
-        'isAndroid': Platform.isAndroid,
+        'isAndroid': PlatformFacts.current().isAndroid,
       })['legacy'] == true;
 
   /// 当前平台默认下载目录（Android 为公共 Music 文件夹）。
@@ -169,7 +170,7 @@ class DownloadManager extends ChangeNotifier {
   /// Android 写公共 Music 目录前确认「所有文件访问权限」；需要时拉起系统
   /// 授权页并返回最终结果。其它平台或应用专属目录直接放行。
   Future<bool> ensureWritableAccess() async {
-    if (!Platform.isAndroid) return true;
+    if (!PlatformFacts.current().isAndroid) return true;
     final needsAllFiles = _storage(
         'downloadNeedsAllFiles', {'dir': _dir})['needs'] == true;
     if (!needsAllFiles) return true;
@@ -221,7 +222,7 @@ class DownloadManager extends ChangeNotifier {
   Future<void> setDir(String v) async {
     final validated = _storage('downloadValidateDir', {
       'path': v,
-      'isWindows': Platform.isWindows,
+      'isWindows': PlatformFacts.current().isWindows,
     });
     if (validated['ok'] != true) {
       throw DownloadException(validated['error'].toString());
@@ -427,13 +428,12 @@ class DownloadManager extends ChangeNotifier {
       }
       final ext = audioExtensionFromUrl(stream.url);
       if (ext != null) {
-        final sep = Platform.pathSeparator;
         final dir = _dir.replaceAll(RegExp(r'[\\/]+$'), '');
         final fileName = downloadFileName(
           stem: '${t.song.artistText} - ${t.song.name}',
           extension: ext,
         );
-        final finalPath = dir.isEmpty ? fileName : '$dir$sep$fileName';
+        final finalPath = dir.isEmpty ? fileName : rustJoinPath(dir, fileName);
         if (t.path != finalPath) {
           // 目录变化不迁移旧 `.part`，按新目录重新开始。
           t.path = finalPath;

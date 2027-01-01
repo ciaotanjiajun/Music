@@ -1,4 +1,4 @@
-import 'dart:io';
+import '../services/rust_platform_io.dart';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -20,7 +20,8 @@ Future<Color?> extractAccentFromCover(String url) async {
   final local = isLocalImagePath(url);
   try {
     if (local) {
-      final bytes = await File(url).readAsBytes();
+      final bytes = rustReadFileBytes(url);
+      if (bytes == null || bytes.isEmpty) return null;
       return bytes.isEmpty ? null : await _accentFromBytes(bytes);
     }
     final uri = Uri.parse(sourceImgUrl(url));

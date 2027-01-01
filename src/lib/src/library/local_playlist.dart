@@ -7,6 +7,7 @@ library;
 import 'dart:io';
 
 import '../services/business_core.dart';
+import '../services/rust_platform_io.dart';
 
 const kPlaylistSchema = 3;
 
@@ -164,7 +165,7 @@ class LocalPlaylistFile {
 
   final String dir;
 
-  File get file => File(_join(dir, 'playlists.json'));
+  File get file => File(rustJoinPath(dir, 'playlists.json'));
 
   Future<List<LocalPlaylist>> load() async {
     try {
@@ -652,6 +653,8 @@ Future<PlaylistCoverInstallResult> installPlaylistCover({
   );
 }
 
+String playlistFilePath(String dir) => rustJoinPath(dir, 'playlists.json');
+
 Future<bool> removePlaylistCoverFile(String path, {required String dataDir}) async {
   try {
     return _call('removeCoverFile', {
@@ -677,10 +680,4 @@ Future<List<String>> pruneOrphanPlaylistCovers({
   } catch (_) {
     return const <String>[];
   }
-}
-
-String _join(String a, String b) {
-  final sep = Platform.pathSeparator;
-  if (a.endsWith(sep) || a.endsWith('/')) return '$a$b';
-  return '$a$sep$b';
 }

@@ -2,9 +2,10 @@
 /// 索引文件的读取、校验、JSON 解析与原子写入由 Rust `library` 唯一实现。
 library;
 
-import 'dart:io' show File, Platform;
+import 'dart:io' show File;
 
 import '../services/business_core.dart';
+import '../services/rust_platform_io.dart';
 import 'local_track.dart';
 
 const kLibrarySchema = 1;
@@ -28,10 +29,7 @@ class LibraryIndex {
   LibraryIndex(this.dir);
   final String dir;
 
-  String get _path {
-    final sep = Platform.pathSeparator;
-    return dir.endsWith(sep) || dir.endsWith('/') ? '$dir${'index.json'}' : '$dir$sep${'index.json'}';
-  }
+  String get _path => rustJoinPath(dir, 'index.json');
 
   File get file => File(_path);
 

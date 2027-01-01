@@ -7,6 +7,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../framework/platform/platform_facts.dart';
 import 'business_core.dart';
 
 void rustAppendLogLine(String path, String message) {
@@ -40,6 +41,19 @@ Uint8List? rustReadFileBytes(String path) {
   } catch (_) {
     return null;
   }
+}
+
+String rustJoinPath(String a, String b) {
+  final env = BusinessCore.instance.command('platform', 'join', {
+    'a': a,
+    'b': b,
+    'pathSeparator': PlatformFacts.current().pathSeparator,
+  });
+  final result = env['result'];
+  if (env['ok'] == true && result is Map) {
+    return result['path']?.toString() ?? '';
+  }
+  return b;
 }
 
 String rustNormalizeCoverUrl(String url) {
