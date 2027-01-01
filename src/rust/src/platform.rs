@@ -325,6 +325,107 @@ fn unzip_command(p: &Value) -> Option<Vec<String>> {
     None
 }
 
+fn diag_two(n: i64) -> String {
+    format!("{:02}", n)
+}
+
+fn diag_parts(d: &Value) -> (i64, i64, i64, i64, i64, i64) {
+    let g = |k: &str| d.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+    (g("year"), g("month"), g("day"), g("hour"), g("minute"), g("second"))
+}
+
+fn diag_timestamp(d: &Value) -> String {
+    let (y, mo, da, h, mi, s) = diag_parts(d);
+    format!("{}-{}-{} {}:{}:{}", y, diag_two(mo), diag_two(da), diag_two(h), diag_two(mi), diag_two(s))
+}
+
+fn diag_file_name(d: &Value) -> String {
+    let (y, mo, da, h, mi, s) = diag_parts(d);
+    format!("music-media-diag-{}{}{}-{}{}{}.txt", y, diag_two(mo), diag_two(da), diag_two(h), diag_two(mi), diag_two(s))
+}
+
+fn diag_tail(lines: &[String], max: i64) -> Vec<String> {
+    if max <= 0 {
+        return Vec::new();
+    }
+    let m = max as usize;
+    if lines.len() <= m {
+        lines.to_vec()
+    } else {
+        lines[lines.len() - m..].to_vec()
+    }
+}
+
+fn diag_yes_no(b: bool) -> &'static str {
+    if b { "是" } else { "否" }
+}
+
+fn build_diag_report(p: &Value) -> String {
+    let now = p.get("now").cloned().unwrap_or(json!({}));
+    let s = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let b = |k: &str| p.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let diag = p.get("diag").cloned().unwrap_or(json!({}));
+    let dint = |k: &str| diag.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+    let ready = dint("ready") == 1;
+    let last_hr = dint("lastHr");
+    let ok = dint("ok");
+    let fail = dint("fail");
+    let buttons = dint("buttons");
+    let hwnd = p.get("hwnd").and_then(|v| v.as_i64()).unwrap_or(0);
+    let max = p.get("maxLogLines").and_then(|v| v.as_i64()).unwrap_or(40);
+    let log_lines: Vec<String> = p
+        .get("logLines")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
+        .unwrap_or_default();
+    let tail = diag_tail(&log_lines, max);
+    let mut out = String::new();
+    out.push_str("音乐 媒体会话诊断报告\n");
+    out.push_str(&format!("生成时间: {}\n", diag_timestamp(&now)));
+    out.push_str(&format!("应用版本: {}\n", s("appVersion")));
+    out.push_str(&format!("平台壳: {}\n", s("shellId")));
+    out.push_str(&format!("原生核: {}\n", diag_yes_no(b("hasNativeCore"))));
+    out.push_str(&format!("媒体会话能力: {}\n", diag_yes_no(b("hasMediaSession"))));
+    out.push_str(&format!("托盘能力: {}\n", diag_yes_no(b("hasTray"))));
+    out.push_str(&format!("悬浮歌词能力: {}\n", diag_yes_no(b("hasFloatLyric"))));
+    out.push_str(&format!("系统空闲能力: {}\n", diag_yes_no(b("hasSystemIdle"))));
+    out.push('\n');
+    out.push_str("[会话状态]\n");
+    out.push_str(&format!("会话就绪: {} | ready={}\n", diag_yes_no(ready), if ready { 1 } else { 0 }));
+    out.push_str(&format!("主窗句柄: 0x{:08X}\n", hwnd as u32));
+    out.push_str(&format!("最近 HRESULT: 0x{:08X}\n", last_hr as u32));
+    out.push_str(&format!("上报成功/失败: {} / {}\n", ok, fail));
+    out.push_str(&format!("媒体键事件: {}\n", buttons));
+    out.push_str(&format!("托盘存活: {}\n", diag_yes_no(b("trayAlive"))));
+    out.push_str(&format!("主窗可见: {}\n", diag_yes_no(b("mainVisible"))));
+    out.push('\n');
+    out.push_str("[当前曲目]\n");
+    let opt_song = |k: &str| {
+        let v = s(k);
+        if v.is_empty() { "无".to_string() } else { v }
+    };
+    out.push_str(&format!("歌名: {}\n", opt_song("songName")));
+    out.push_str(&format!("歌手: {}\n", opt_song("songArtist")));
+    out.push_str(&format!("专辑: {}\n", opt_song("songAlbum")));
+    let dur_text = match p.get("durationMs").and_then(|v| v.as_f64()) {
+        Some(ms) => format!("{} s", (ms / 1000.0).round() as i64),
+        None => "无".to_string(),
+    };
+    out.push_str(&format!("时长: {}\n", dur_text));
+    out.push_str(&format!("封面地址: {}\n", opt_song("coverUrl")));
+    out.push('\n');
+    out.push_str(&format!("[smtc.log 尾部 {} 行]\n", tail.len()));
+    if tail.is_empty() {
+        out.push_str("无日志\n");
+    } else {
+        for line in tail {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 pub fn handle(action: &str, p: &Value) -> Value {
     let os = str_of(p, "os");
     let sep = str_of(p, "pathSeparator");
@@ -367,6 +468,28 @@ pub fn handle(action: &str, p: &Value) -> Value {
             json!({"exists": !path.is_empty() && std::path::Path::new(path).exists()})
         }
         "join" => json!({"path": join(str_of(p, "a"), str_of(p, "b"), sep)}),
+        "diagTimestamp" => {
+            let d = p.get("date").cloned().unwrap_or(json!({}));
+            json!({"text": diag_timestamp(&d)})
+        }
+        "diagFileName" => {
+            let d = p.get("date").cloned().unwrap_or(json!({}));
+            json!({"name": diag_file_name(&d)})
+        }
+        "diagTail" => {
+            let lines: Vec<String> = p
+                .get("lines")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
+                .unwrap_or_default();
+            let max = p.get("max").and_then(|v| v.as_i64()).unwrap_or(40);
+            json!({"lines": diag_tail(&lines, max)})
+        }
+        "diagHex" => {
+            let v = p.get("value").and_then(|v| v.as_i64()).unwrap_or(0);
+            json!({"text": format!("0x{:08X}", (v as u32))})
+        }
+        "diagReport" => json!({"report": build_diag_report(p)}),
         _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
     }
 }

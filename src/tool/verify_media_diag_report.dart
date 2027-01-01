@@ -4,6 +4,7 @@ library;
 import 'dart:io';
 
 import 'package:music/src/library/media_diag_report.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _pass = 0;
 int _fail = 0;
@@ -19,6 +20,7 @@ void check(String name, bool ok, [String extra = '']) {
 }
 
 void main() {
+  RustCore.ensureCoreAvailable();
   final t = DateTime(2026, 12, 16, 15, 3, 5);
 
   // ------------------------------------------------ 时间与文件名
@@ -84,7 +86,7 @@ void main() {
       full.contains('托盘能力: 是') &&
       full.contains('悬浮歌词能力: 是') &&
       full.contains('系统空闲能力: 是'));
-  check('report.ready', full.contains('会话就绪: 是 (ready=1)'));
+  check('report.ready', full.contains('会话就绪: 是 | ready=1'));
   check('report.hwnd', full.contains('主窗句柄: 0x00001A2B'));
   check('report.hr', full.contains('最近 HRESULT: 0x80070005'));
   check('report.counts', full.contains('上报成功/失败: 12 / 1'));
@@ -115,7 +117,7 @@ void main() {
     mainVisible: true,
   );
   check('empty.shell', empty.contains('平台壳: none'));
-  check('empty.notReady', empty.contains('会话就绪: 否 (ready=0)'));
+  check('empty.notReady', empty.contains('会话就绪: 否 | ready=0'));
   check('empty.hrZero', empty.contains('最近 HRESULT: 0x00000000'));
   check('empty.countsZero', empty.contains('上报成功/失败: 0 / 0'));
   check('empty.songNone', empty.contains('歌名: 无') &&

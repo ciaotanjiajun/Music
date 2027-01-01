@@ -1463,6 +1463,17 @@ impl AppStore {
             "replayGainCacheGet" => {
                 let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
                 let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                let cache_dir = p.get("cacheDir").and_then(|v| v.as_str()).unwrap_or("");
+                if !cache_dir.is_empty() && !self.replay_gain_cache.contains_key(path) {
+                    let file = std::path::Path::new(cache_dir).join("replay_gain_cache.json");
+                    if let Ok(raw) = std::fs::read_to_string(&file) {
+                        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) {
+                            for (k, v) in map {
+                                self.replay_gain_cache.entry(k).or_insert(v);
+                            }
+                        }
+                    }
+                }
                 match self.replay_gain_cache.get(path) {
                     Some(e) if e.get("key").and_then(|v| v.as_str()) == Some(key) => {
                         let lufs = e.get("lufs").and_then(|v| v.as_f64()).unwrap_or(-14.0);
@@ -1491,14 +1502,107 @@ impl AppStore {
                     "updatedAt": now_ms_from(p)
                 });
                 self.replay_gain_cache.insert(path, entry);
+                let cache_dir = p.get("cacheDir").and_then(|v| v.as_str()).unwrap_or("");
+                if !cache_dir.is_empty() {
+                    let dir = std::path::Path::new(cache_dir);
+                    let _ = std::fs::create_dir_all(dir);
+                    let file = dir.join("replay_gain_cache.json");
+                    if let Ok(raw) = serde_json::to_string_pretty(&self.replay_gain_cache) {
+                        let _ = atomic_write(&file, &raw);
+                    }
+                }
                 let _ = self.persist();
                 let db = replay_gain_db(lufs, peak);
                 json!({"ok": true, "gainDb": db, "gainLinear": db_to_linear(db)})
             }
             "replayGainCacheClear" => {
                 self.replay_gain_cache.clear();
+                let cache_dir = p.get("cacheDir").and_then(|v| v.as_str()).unwrap_or("");
+                if !cache_dir.is_empty() {
+                    let file = std::path::Path::new(cache_dir).join("replay_gain_cache.json");
+                    let _ = std::fs::remove_file(file);
+                }
                 let _ = self.persist();
                 json!({"ok": true})
+            }
+            "replayGainGainDb" => {
+                let lufs = p.get("lufs").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                let peak = p.get("peak").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                json!({"ok": true, "gainDb": replay_gain_db(lufs, peak)})
+            }
+            "replayGainTagGainDb" => {
+                let gain_val = p.get("gainDb").and_then(|v| v.as_f64());
+                let peak_val = p.get("peak").and_then(|v| v.as_f64());
+                let out = match gain_val {
+                    Some(g) if g.is_finite() && g.abs() <= 100.0 => {
+                        let peak_ok = match peak_val {
+                            None => true,
+                            Some(pk) => pk.is_finite() && (0.0..=100.0).contains(&pk),
+                        };
+                        if !peak_ok {
+                            None
+                        } else {
+                            let mut gain = g.clamp(-12.0, 12.0);
+                            if let Some(pk) = peak_val {
+                                if pk > 0.0 && gain > 0.0 {
+                                    let allowed = 20.0 * (db_to_linear(-1.0) / pk).log10();
+                                    if gain > allowed {
+                                        gain = allowed;
+                                    }
+                                }
+                            }
+                            Some(gain.clamp(-12.0, 12.0))
+                        }
+                    }
+                    _ => None,
+                };
+                json!({"ok": true, "gainDb": out})
+            }
+            "replayGainLinearFromDb" => {
+                let db = p.get("db").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                json!({"ok": true, "linear": db_to_linear(db)})
+            }
+            "replayGainLinearToDb" => {
+                let linear = p.get("linear").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                let db = if !linear.is_finite() || linear <= 0.0 {
+                    -12.0
+                } else {
+                    20.0 * linear.ln() / 10f64.ln()
+                };
+                json!({"ok": true, "db": db})
+            }
+            "replayGainGainLinear" => {
+                let lufs = p.get("lufs").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                let peak = p.get("peak").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                json!({"ok": true, "linear": db_to_linear(replay_gain_db(lufs, peak))})
+            }
+            "replayGainCacheKey" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let size = p.get("size").and_then(|v| v.as_i64()).unwrap_or(0);
+                let modified_ms = p.get("modifiedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({"ok": true, "key": format!("{path}|{size}|{modified_ms}")})
+            }
+            "replayGainStat" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                match std::fs::metadata(path) {
+                    Ok(m) => {
+                        let size = m.len() as i64;
+                        let modified_ms = m
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        json!({
+                            "ok": true,
+                            "exists": true,
+                            "size": size,
+                            "modifiedMs": modified_ms,
+                            "key": format!("{path}|{size}|{modified_ms}"),
+                        })
+                    }
+                    Err(_) => json!({"ok": true, "exists": false}),
+                }
             }
             // ---------------- 更新检查 ----------------
             "checkUpdate" => {
