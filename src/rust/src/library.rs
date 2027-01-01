@@ -1053,4 +1053,48 @@ mod tests {
         assert_eq!(merged2["track"]["coverPath"], "/scan.jpg");
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn local_scan_delete_cleanup_and_stat() {
+        let root = std::env::temp_dir().join(format!("music_library_io_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let music = root.join("Music");
+        let covers = root.join("covers");
+        let target = music.join("target");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&covers).unwrap();
+        let a = music.join("A - Song.flac");
+        let b = music.join("B.mp3");
+        fs::write(&a, b"flac").unwrap();
+        fs::write(&b, b"mp3").unwrap();
+        fs::write(music.join("A - Song.lrc"), b"[00:00.00]x").unwrap();
+        fs::write(music.join("A - Song.jpg"), b"jpg").unwrap();
+        fs::write(music.join("A - Song.music.json"), b"{}").unwrap();
+        fs::write(target.join("ignored.flac"), b"x").unwrap();
+        let listed = handle("scanListFiles", &json!({"roots": [music.to_string_lossy()], "isAndroid": false}));
+        let files = listed["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|f| !f["key"].as_str().unwrap().contains("ignored")));
+        let stat = handle("localFileStat", &json!({"path": a.to_string_lossy()}));
+        assert_eq!(stat["exists"], true);
+        assert_eq!(stat["sizeBytes"], 4);
+        let kept = handle("deleteLocalTrack", &json!({
+            "path": a.to_string_lossy(), "keepPaths": [], "coverDir": covers.to_string_lossy(), "coverPath": ""
+        }));
+        assert_eq!(kept["deleted"].as_str().unwrap(), a.to_string_lossy());
+        assert_eq!(kept["sidecarRemoved"], 3);
+        assert!(!a.exists());
+        assert!(!music.join("A - Song.lrc").exists());
+        assert!(!music.join("A - Song.jpg").exists());
+        assert!(!music.join("A - Song.music.json").exists());
+        let c1 = covers.join("one.jpg");
+        let c2 = covers.join("two.jpg");
+        fs::write(&c1, b"1").unwrap();
+        fs::write(&c2, b"2").unwrap();
+        let cleaned = handle("cleanupUnusedCovers", &json!({"coverDir": covers.to_string_lossy(), "usedCovers": ["one.jpg"]}));
+        assert!(cleaned["ok"].as_bool().unwrap_or(true));
+        assert!(c1.exists());
+        assert!(!c2.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

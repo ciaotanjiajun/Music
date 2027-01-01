@@ -155,7 +155,7 @@
 
 - **Flutter** 3.50+「Dart 3.0+」
 - **Rust** 1.80+「`cargo`；Windows、Linux amd64 与 Android arm64 三端都需编译 `music_core`」
-- **Windows**：Visual Studio Build Tools「C++ 工作负载」
+- **Windows**：Visual Studio Build Tools「C++ 工作负载」；Rust `ureq` / `rustls` / `ring` 在 Windows（MSVC）下需要 NDK 的 `clang-cl.exe`、`llvm-lib.exe` 与 `ring_headers` 头文件目录，构建前设置 `CC`、`CXX`、`AR`、`CFLAGS` 并让 `RUSTFLAGS` 指向 `lld-link.exe` 与 `src\rust\vendor\msvc_stub_libs`
 - **Android**：Android SDK「compileSdk 36，minSdk 24」+ JDK 17「`JAVA_HOME`」，并按 `src\android\key.properties.example` 填好 release keystore 配置
 - **Linux**：`clang`、`cmake`、`ninja-build`、`pkg-config`、`libgtk-3-dev`；需要 StatusNotifierItem 托盘时可安装 `libayatana-appindicator3-dev`，缺失时回退 `GtkStatusIcon`；运行与打包依赖以 `.deb` 的 `Depends` 为准
 
@@ -187,16 +187,20 @@ rustup target add aarch64-linux-android
 
 cd src/rust
 # 将 <NDK> 替换为实际 NDK 路径，工具链前缀按主机选择（Linux 用 linux-x86_64，Windows 用 windows-x86_64）
-CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="<NDK>/toolchains/llvm/prebuilt/<host>/bin/aarch64-linux-android24-clang" \
-  cargo build --release --target aarch64-linux-android
+export NDK="<NDK 根目录>"
+export TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/<linux-x86_64 或 windows-x86_64>"
+export CC_aarch64_linux_android="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
+export AR_aarch64_linux_android="$TOOLCHAIN/bin/llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
+cargo build --release --locked --target aarch64-linux-android
 nm -D --defined-only target/aarch64-linux-android/release/libmusic_core.so \
-  | grep -E ' sleep_timer_(command|snapshot|free_string)$'
+  | grep -E ' (music_core_(command|snapshot|free_string)|sleep_timer_(command|snapshot|free_string))$'
 mkdir -p ../android/app/src/main/jniLibs/arm64-v8a
 cp target/aarch64-linux-android/release/libmusic_core.so \
   ../android/app/src/main/jniLibs/arm64-v8a/
 ```
 
-Gradle 的 `verifyMusicCore` 任务在 `preBuild` 前检查 `jniLibs/arm64-v8a/libmusic_core.so` 及 `sleep_timer_command`、`sleep_timer_snapshot`、`sleep_timer_free_string` 符号，缺失时构建失败，不静默回退 Dart 旧逻辑。
+Gradle 的 `verifyMusicCore` 任务在 `preBuild` 前检查 `jniLibs/arm64-v8a/libmusic_core.so` 及 `music_core_command`、`music_core_snapshot`、`music_core_free_string`、`sleep_timer_command`、`sleep_timer_snapshot`、`sleep_timer_free_string` 符号，缺失时构建失败，不静默回退 Dart 旧逻辑。
 
 ```powershell
 # release APK（arm64-v8a）；需 JAVA_HOME（JDK 17）与 src\android\key.properties 就位
@@ -230,7 +234,7 @@ Linux 打包输出统一命名为 `Music-Linux-<version>-amd64.deb` 与 `Music-L
 #### 自检
 
 ```bash
-# Rust 核心（睡眠定时状态机、智能关闭算法与 FFI 单元测试）
+# Rust 核心（播放、网络、歌词、下载缓存、存储迁移、睡眠定时与平台规则测试）
 cd src/rust
 cargo test --locked
 cargo build --release
@@ -242,6 +246,8 @@ flutter test --no-pub
 dart run tool/verify_update_order.dart
 dart run tool/verify_plugin_release.dart
 ```
+
+Rust 核心以 `music_core_command`、`music_core_snapshot`、`music_core_free_string` 统一 C ABI 和 UTF-8 JSON 信封对外提供模块化命令与效果队列，模块包含 `playback`、`network`、`lyrics`、`http`、`relay`、`storage`、`library`、`tags`、`search`、`matching`、`platform`、`encrypted`、`sleep_timer` 等；网络运行时、下载断点续传、缓存、文件读写、路径选择和标签解析均在 Rust 后台线程或任务中完成。Flutter 仅保留界面渲染、手势、动画、页面状态与必要系统桥接；插件宿主、QuickJS、JSON-RPC 与插件页面保持原有实现。`src\rust\Cargo.lock` 固定网络与 TLS 依赖版本，三端构建必须使用同一份锁文件。
 
 Windows 端可额外执行 `dart run tool\check_dll_exports.dart <music_core.dll 路径>` 检查完整导出符号面；Linux 端可用 `nm -D --defined-only target/release/libmusic_core.so | grep -E ' sleep_timer_(command|snapshot|free_string)$'` 检查睡眠定时 FFI 符号。应用启动时 `RustCore.ensureSleepTimerAvailable()` 自检失败会写启动日志并终止，不会退回 Dart 状态机。
 
