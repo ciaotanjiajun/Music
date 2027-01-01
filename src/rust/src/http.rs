@@ -45,7 +45,7 @@ fn timeout_ms(p: &Value, key: &str, default_ms: u64) -> u64 {
         .unwrap_or(default_ms)
 }
 
-fn build_agent(p: &Value, default_timeout_ms: u64) -> Result<ureq::Agent, (String, String)> {
+pub(crate) fn build_agent(p: &Value, default_timeout_ms: u64) -> Result<ureq::Agent, (String, String)> {
     install_crypto_provider();
     let total = timeout_ms(p, "timeoutMs", default_timeout_ms);
     let connect = timeout_ms(p, "connectMs", total.min(15_000));

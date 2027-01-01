@@ -19,6 +19,7 @@ mod core;
 mod encrypted;
 mod equalizer;
 mod http;
+mod relay;
 mod lyrics;
 mod matching;
 mod network;
