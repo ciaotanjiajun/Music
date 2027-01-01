@@ -55,7 +55,7 @@ String? contentLengthError({
     _call('downloadContentLengthError', {
       'contentLength': contentLength,
       'receivedBytes': receivedBytes,
-    })['error'] as String?;
+    })['message'] as String?;
 
 double downloadProgress(int receivedBytes, int totalBytes) =>
     (_call('downloadRuleProgress', {

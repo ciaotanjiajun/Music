@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'download_rules.dart';
+import '../services/business_core.dart';
 import '../services/network_router.dart';
 
 /// 下载失败（面向用户的中文消息，`toString()` 直接可展示）。
@@ -76,11 +77,19 @@ class DownloadOutcome {
   final bool skippedExisting;
 }
 
-/// 超时文案：不足 1 秒显示毫秒，避免出现「0 秒」。
-String _formatTimeout(Duration d) {
-  if (d.inMilliseconds < 1000) return '${d.inMilliseconds} 毫秒';
-  return '${d.inSeconds} 秒';
+Map<String, dynamic> _downloadRule(String action, Map<String, dynamic> p) {
+  final env = BusinessCore.instance.command('storage', action, p);
+  if (env['ok'] != true) {
+    throw StateError('storage.$action 失败：${env['error']}');
+  }
+  return Map<String, dynamic>.from(env['result'] as Map);
 }
+
+/// 超时文案：不足 1 秒显示毫秒，避免出现「0 秒」。
+String _formatTimeout(Duration d) => _downloadRule(
+      'downloadTimeoutLabel',
+      {'ms': d.inMilliseconds},
+    )['text'] as String;
 
 /// 下载取消令牌
 class DownloadCancelToken {
@@ -113,35 +122,25 @@ class _ContentRange {
   final int? end;
   final int? total;
 
-  static final RegExp _range =
-      RegExp(r'^bytes\s+(\d+)-(\d+)/(\d+|\*)$', caseSensitive: false);
-  static final RegExp _unsatisfied =
-      RegExp(r'^bytes\s+\*/(\d+|\*)$', caseSensitive: false);
+  static _ContentRange? _fromRule(Map<String, dynamic> r) {
+    if (r['valid'] != true) return null;
+    return _ContentRange(
+      start: r['start'] as int?,
+      end: r['end'] as int?,
+      total: r['total'] as int?,
+    );
+  }
 
   /// 解析 206 的 `bytes start-end/total`；格式不合法返回 null。
-  static _ContentRange? parseRange(String? raw) {
-    if (raw == null) return null;
-    final m = _range.firstMatch(raw.trim());
-    if (m == null) return null;
-    final start = int.tryParse(m.group(1)!);
-    final end = int.tryParse(m.group(2)!);
-    if (start == null || end == null) return null;
-    final totalRaw = m.group(3)!;
-    final total = totalRaw == '*' ? null : int.tryParse(totalRaw);
-    if (totalRaw != '*' && total == null) return null;
-    return _ContentRange(start: start, end: end, total: total);
-  }
+  static _ContentRange? parseRange(String? raw) =>
+      _fromRule(_downloadRule('downloadParseRange', {'raw': raw}));
 
   /// 解析 416 的 `bytes */total`；格式不合法返回 null。
-  static _ContentRange? parseUnsatisfied(String? raw) {
-    if (raw == null) return null;
-    final m = _unsatisfied.firstMatch(raw.trim());
-    if (m == null) return null;
-    final totalRaw = m.group(1)!;
-    final total = totalRaw == '*' ? null : int.tryParse(totalRaw);
-    if (totalRaw != '*' && total == null) return null;
-    return _ContentRange(total: total);
-  }
+  static _ContentRange? parseUnsatisfied(String? raw) =>
+      _fromRule(_downloadRule('downloadParseUnsatisfied', {'raw': raw}));
+
+  Map<String, dynamic> toRule() =>
+      {'start': start, 'end': end, 'total': total};
 }
 
 class _PartMeta {
@@ -149,12 +148,10 @@ class _PartMeta {
   final String? etag;
   final String? lastModified;
 
-  String? get validator {
-    final e = etag?.trim() ?? '';
-    if (e.isNotEmpty) return e;
-    final l = lastModified?.trim() ?? '';
-    return l.isEmpty ? null : l;
-  }
+  String? get validator => _downloadRule('downloadMetaValidator', {
+        'etag': etag,
+        'lastModified': lastModified,
+      })['validator'] as String?;
 }
 
 /// 单文件下载器：一个实例可复用，无内部可变状态。
@@ -324,11 +321,11 @@ class HttpFileDownloader {
               response.headers.value(HttpHeaders.contentRangeHeader));
           final validRange = existing > 0 &&
               cr != null &&
-              cr.start == existing &&
-              cr.end != null &&
-              cr.total != null &&
-              cr.end! >= cr.start! &&
-              cr.end! < cr.total!;
+              _downloadRule('downloadRangeValid', {
+                'existing': existing,
+                'range': cr.toRule(),
+              })['valid'] ==
+                  true;
           if (!validRange) {
             await _discardResponse(response);
             await _resetPart(partFile, metaFile);

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'font_paths.dart';
 import 'package:music/src/library/lyric_file.dart';
+import 'package:music/src/services/rust_core.dart';
 import 'package:music/src/ui/lyric_file_sheet.dart';
 
 Future<void> _loadFont(String family, String path) async {
@@ -34,6 +35,7 @@ Widget _host(Widget child) => MaterialApp(
     );
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   setUpAll(() async {
     await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());

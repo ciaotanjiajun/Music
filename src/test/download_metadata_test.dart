@@ -8,6 +8,7 @@ import 'package:music/src/framework/source/music_source.dart';
 import 'package:music/src/library/download_metadata.dart';
 import 'package:music/src/library/local_lyrics.dart';
 import 'package:music/src/models/models.dart';
+import 'package:music/src/services/rust_core.dart';
 
 class _MetaSource implements MusicSource {
   _MetaSource({this.failLyric = false});
@@ -35,6 +36,7 @@ class _MetaSource implements MusicSource {
 }
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   late Directory tmp;
   late HttpServer server;
   late String base;

@@ -200,6 +200,65 @@ impl AppStore {
                 if !sid.is_empty() { obj.insert("sourceId".into(), json!(sid)); }
                 json!({ "json": Value::Object(obj).to_string() })
             }
+            "downloadParseRange" => {
+                let raw = p.get("raw").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let rest = strip_bytes_unit(raw).unwrap_or("");
+                let mut parsed = json!({ "valid": false });
+                if let Some((span, total_raw)) = rest.split_once('/') {
+                    let mut parts = span.splitn(2, '-');
+                    let start = parts.next().and_then(|s| s.parse::<i64>().ok());
+                    let end = parts.next().and_then(|s| s.parse::<i64>().ok());
+                    let total_ok = total_raw == "*" || total_raw.parse::<i64>().is_ok();
+                    if let (Some(start), Some(end)) = (start, end) {
+                        if total_ok {
+                            let total = if total_raw == "*" { None } else { total_raw.parse::<i64>().ok() };
+                            parsed = json!({ "valid": true, "start": start, "end": end, "total": total });
+                        }
+                    }
+                }
+                parsed
+            }
+            "downloadParseUnsatisfied" => {
+                let raw = p.get("raw").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let rest = strip_bytes_unit(raw).unwrap_or("");
+                let mut parsed = json!({ "valid": false });
+                if let Some(total_raw) = rest.strip_prefix("*/") {
+                    let total_ok = total_raw == "*" || total_raw.parse::<i64>().is_ok();
+                    if total_ok {
+                        let total = if total_raw == "*" { None } else { total_raw.parse::<i64>().ok() };
+                        parsed = json!({ "valid": true, "total": total });
+                    }
+                }
+                parsed
+            }
+            "downloadRangeValid" => {
+                let existing = p.get("existing").and_then(|v| v.as_i64()).unwrap_or(0);
+                let range = p.get("range");
+                let valid = existing > 0 && match range {
+                    Some(r) if r.is_object() => {
+                        let start = r.get("start").and_then(|v| v.as_i64());
+                        let end = r.get("end").and_then(|v| v.as_i64());
+                        let total = r.get("total").and_then(|v| v.as_i64());
+                        matches!((start, end, total), (Some(s), Some(e), Some(t)) if s == existing && e >= s && e < t)
+                    }
+                    _ => false,
+                };
+                json!({ "valid": valid })
+            }
+            "downloadMetaValidator" => {
+                let etag = p.get("etag").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if !etag.is_empty() {
+                    json!({ "validator": etag })
+                } else {
+                    let lm = p.get("lastModified").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    json!({ "validator": if lm.is_empty() { Value::Null } else { json!(lm) } })
+                }
+            }
+            "downloadTimeoutLabel" => {
+                let ms = p.get("ms").and_then(|v| v.as_i64()).unwrap_or(0);
+                let text = if ms < 1000 { format!("{} 毫秒", ms) } else { format!("{} 秒", ms / 1000) };
+                json!({ "text": text })
+            }
             "downloadAudioExtension" => {
                 let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
                 json!({ "extension": audio_extension_from_url(url) })
@@ -228,7 +287,7 @@ impl AppStore {
             "downloadContentLengthError" => {
                 let len = p.get("contentLength").and_then(|v| v.as_i64()).unwrap_or(-1);
                 let got = p.get("receivedBytes").and_then(|v| v.as_i64()).unwrap_or(0);
-                json!({ "error": content_length_error(len, got) })
+                json!({ "message": content_length_error(len, got) })
             }
             "downloadRuleProgress" => {
                 let got = p.get("receivedBytes").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -892,6 +951,19 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+fn strip_bytes_unit(raw: &str) -> Option<&str> {
+    if raw.len() < 6 || !raw[..5].eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let tail = &raw[5..];
+    let mut chars = tail.chars();
+    let first = chars.next()?;
+    if !first.is_whitespace() {
+        return None;
+    }
+    Some(tail.trim_start())
+}
+
 fn sniff_image_ext(b: &[u8]) -> Value {
     if b.len() >= 8 && b[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
         return json!(".png");
@@ -1448,6 +1520,30 @@ mod tests {
         assert_eq!(r["hasUpdate"], true);
         assert_eq!(compare_update("2026.12.31.8", &m)["hasUpdate"], false);
         assert_eq!(compare_versions("2026.12.31.9", "2026.12.31.10"), 1);
+    }
+
+    #[test]
+    fn download_range_meta_and_timeout_rules() {
+        let mut s = AppStore::default();
+        let r = s.handle("downloadParseRange", &json!({"raw":" Bytes 10-19/100 "}));
+        assert_eq!(r["valid"], true);
+        assert_eq!(r["start"], 10);
+        assert_eq!(r["end"], 19);
+        assert_eq!(r["total"], 100);
+        let r = s.handle("downloadParseRange", &json!({"raw":"bytes 0-9/*"}));
+        assert!(r["valid"].as_bool().unwrap());
+        assert!(r["total"].is_null());
+        assert_eq!(s.handle("downloadParseRange", &json!({"raw":"items 0-1/2"}))["valid"], false);
+        assert_eq!(s.handle("downloadParseRange", &json!({"raw":"bytes 0-1"}))["valid"], false);
+        assert_eq!(s.handle("downloadParseUnsatisfied", &json!({"raw":"bytes */99"}))["total"], 99);
+        assert_eq!(s.handle("downloadRangeValid", &json!({"existing":10,"range":{"start":10,"end":19,"total":100}}))["valid"], true);
+        assert_eq!(s.handle("downloadRangeValid", &json!({"existing":10,"range":{"start":11,"end":19,"total":100}}))["valid"], false);
+        assert_eq!(s.handle("downloadRangeValid", &json!({"existing":10,"range":{"start":10,"end":100,"total":100}}))["valid"], false);
+        assert_eq!(s.handle("downloadMetaValidator", &json!({"etag":" \"abc\" ","lastModified":"x"}))["validator"], "\"abc\"");
+        assert_eq!(s.handle("downloadMetaValidator", &json!({"etag":" ","lastModified":" x "}))["validator"], "x");
+        assert!(s.handle("downloadMetaValidator", &json!({}))["validator"].is_null());
+        assert_eq!(s.handle("downloadTimeoutLabel", &json!({"ms":500}))["text"], "500 毫秒");
+        assert_eq!(s.handle("downloadTimeoutLabel", &json!({"ms":10000}))["text"], "10 秒");
     }
 
     #[test]

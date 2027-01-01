@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:music/src/library/download_http.dart';
 import 'package:music/src/library/download_rules.dart';
+import 'package:music/src/services/rust_core.dart';
 
 class _TestServer {
   _TestServer._(this.server, this.handler);
@@ -47,6 +48,7 @@ String _fileName() =>
     downloadFileName(stem: '歌手 - 歌名', extension: '.mp3');
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   const downloader = HttpFileDownloader(
     timeouts: DownloadTimeouts(
       connect: Duration(seconds: 2),

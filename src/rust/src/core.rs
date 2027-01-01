@@ -329,7 +329,7 @@ impl MusicCore {
                 self.lyrics_docs.remove(id);
                 json!({"ok": true})
             }
-            _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
+            _ => crate::lyrics::handle(action, p),
         }
     }
 }
