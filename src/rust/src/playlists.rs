@@ -113,8 +113,185 @@ fn cover_issue_message(issue: &str) -> &'static str {
     }
 }
 
+fn value_to_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn normalize_playlist_model(raw: &Value) -> Option<Value> {
+    let o = raw.as_object()?;
+    let id = o.get("id").map(value_to_string).unwrap_or_default();
+    if id.is_empty() { return None; }
+    let mut name = o.get("name").map(value_to_string).unwrap_or_default();
+    if name.is_empty() { name = "未命名歌单".into(); }
+    let tracks: Vec<String> = o.get("tracks").and_then(|v| v.as_array()).map(|a| {
+        a.iter().map(|x| if x.is_null() { String::new() } else { value_to_string(x) }).filter(|s| !s.is_empty()).collect()
+    }).unwrap_or_default();
+    let mut snaps = Map::new();
+    if let Some(map) = o.get("snapshots").and_then(|v| v.as_object()) {
+        for (key, val) in map {
+            let k = key.to_lowercase();
+            if k.is_empty() { continue; }
+            if let Some(so) = val.as_object() {
+                let size = so.get("sizeBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+                let dur = so.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let title = so.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if size == 0 && dur == 0 && title.is_empty() { continue; }
+                let mut m = Map::new();
+                if size != 0 { m.insert("sizeBytes".into(), json!(size)); }
+                if dur != 0 { m.insert("durationMs".into(), json!(dur)); }
+                if !title.is_empty() { m.insert("title".into(), json!(title)); }
+                snaps.insert(k, Value::Object(m));
+            }
+        }
+    }
+    let cover = o.get("cover").map(value_to_string).unwrap_or_default().trim().to_string();
+    let created = o.get("createdAtMs").and_then(|v| v.as_i64()).unwrap_or(0);
+    let updated = o.get("updatedAtMs").and_then(|v| v.as_i64()).unwrap_or(0);
+    let mut m = Map::new();
+    m.insert("id".into(), json!(id));
+    m.insert("name".into(), json!(name));
+    m.insert("tracks".into(), json!(tracks));
+    if !snaps.is_empty() { m.insert("snapshots".into(), Value::Object(snaps)); }
+    if !cover.is_empty() { m.insert("cover".into(), json!(cover)); }
+    m.insert("createdAtMs".into(), json!(created));
+    m.insert("updatedAtMs".into(), json!(updated));
+    Some(Value::Object(m))
+}
+
+fn cover_dir(data_dir: &str) -> std::path::PathBuf {
+    std::path::Path::new(data_dir).join("playlist_covers")
+}
+
 pub fn handle(action: &str, payload: &Value) -> Value {
     match action {
+        "loadFile" => {
+            let dir = payload.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+            let path = std::path::Path::new(dir).join("playlists.json");
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(_) => return json!({"playlists": []}),
+            };
+            let root: Value = match serde_json::from_str(&raw) { Ok(v) => v, Err(_) => return json!({"playlists": []}) };
+            let obj = match root.as_object() { Some(o) => o, None => return json!({"playlists": []}) };
+            let schema = obj.get("schema").and_then(|v| v.as_i64()).unwrap_or(0);
+            if schema != 1 && schema != 2 && schema != 3 {
+                return json!({"playlists": []});
+            }
+            let mut out = Vec::new();
+            if let Some(list) = obj.get("playlists").and_then(|v| v.as_array()) {
+                for item in list {
+                    if let Some(p) = normalize_playlist_model(item) { out.push(p); }
+                }
+            }
+            json!({"playlists": out})
+        }
+        "saveFile" => {
+            let dir = payload.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+            let list = payload.get("playlists").cloned().unwrap_or(json!([]));
+            let body = json!({"schema": 3, "playlists": list});
+            let text = match serde_json::to_string(&body) { Ok(s) => s, Err(_) => return json!({"saved": false, "message": "encode failed"}) };
+            let d = std::path::Path::new(dir);
+            if let Err(e) = std::fs::create_dir_all(d) {
+                return json!({"saved": false, "message": e.to_string()});
+            }
+            let target = d.join("playlists.json");
+            let tmp = d.join("playlists.json.tmp");
+            if let Err(e) = std::fs::write(&tmp, text) {
+                return json!({"saved": false, "message": e.to_string()});
+            }
+            if target.exists() {
+                let _ = std::fs::remove_file(&target);
+            }
+            match std::fs::rename(&tmp, &target) {
+                Ok(_) => json!({"saved": true}),
+                Err(e) => { let _ = std::fs::remove_file(&tmp); json!({"saved": false, "message": e.to_string()}) }
+            }
+        }
+        "installCover" => {
+            let src = payload.get("sourcePath").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let data_dir = payload.get("dataDir").and_then(|v| v.as_str()).unwrap_or("");
+            let playlist_id = payload.get("playlistId").and_then(|v| v.as_str()).unwrap_or("");
+            let lower = src.to_lowercase();
+            let ext = lower.rfind('.').map(|d| &lower[d + 1..]).unwrap_or("");
+            if src.is_empty() {
+                return json!({"issue": "emptyPath", "path": ""});
+            }
+            if !matches!(ext, "png" | "jpg" | "jpeg" | "webp") {
+                return json!({"issue": "unsupportedFormat", "path": ""});
+            }
+            let meta = match std::fs::metadata(&src) {
+                Ok(m) if m.is_file() => m,
+                _ => return json!({"issue": "missingSource", "path": ""}),
+            };
+            let size = meta.len();
+            if size == 0 { return json!({"issue": "emptyFile", "path": ""}); }
+            if size > 20 * 1024 * 1024 { return json!({"issue": "tooLarge", "path": ""}); }
+            let stamp = payload.get("stampMicros").and_then(|v| v.as_i64()).unwrap_or_else(|| {
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0)
+            });
+            let dir = cover_dir(data_dir);
+            let target = dir.join(format!("{}_{}.img", cover_file_base(playlist_id), stamp));
+            let tmp = dir.join(format!("{}_{}.img.tmp", cover_file_base(playlist_id), stamp));
+            let failed = |tmp: &std::path::Path| { let _ = std::fs::remove_file(tmp); json!({"issue": "copyFailed", "path": ""}) };
+            if std::fs::create_dir_all(&dir).is_err() { return failed(&tmp); }
+            let bytes = match std::fs::read(&src) { Ok(b) => b, Err(_) => return failed(&tmp) };
+            if std::fs::write(&tmp, bytes).is_err() { return failed(&tmp); }
+            if target.exists() { let _ = std::fs::remove_file(&target); }
+            if std::fs::rename(&tmp, &target).is_err() { return failed(&tmp); }
+            json!({"issue": "none", "path": target.to_string_lossy()})
+        }
+        "removeCoverFile" => {
+            let p = payload.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if p.is_empty() { return json!({"removed": false}); }
+            let data_dir = payload.get("dataDir").and_then(|v| v.as_str()).unwrap_or("");
+            let dir = cover_dir(data_dir);
+            let parent = std::path::Path::new(&p).parent().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if parent != dir.to_string_lossy().to_lowercase() { return json!({"removed": false}); }
+            let path = std::path::Path::new(&p);
+            if !path.is_file() { return json!({"removed": false}); }
+            match std::fs::remove_file(path) {
+                Ok(_) => json!({"removed": true}),
+                Err(_) => json!({"removed": false}),
+            }
+        }
+        "pruneCovers" => {
+            let data_dir = payload.get("dataDir").and_then(|v| v.as_str()).unwrap_or("");
+            let dir = cover_dir(data_dir);
+            if !dir.is_dir() { return json!({"deleted": []}); }
+            let dir_lower = dir.to_string_lossy().to_lowercase();
+            let mut keep = std::collections::BTreeSet::new();
+            if let Some(refs) = payload.get("referencedPaths").and_then(|v| v.as_array()) {
+                for raw in refs {
+                    let p = raw.as_str().unwrap_or("").trim();
+                    if p.is_empty() { continue; }
+                    let path = std::path::Path::new(p);
+                    let parent = path.parent().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    if parent == dir_lower {
+                        if let Some(name) = path.file_name() { keep.insert(name.to_string_lossy().to_lowercase()); }
+                    }
+                }
+            }
+            let mut deleted = Vec::new();
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for entry in rd.flatten() {
+                    let path = entry.path();
+                    if !path.is_file() { continue; }
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    let lower = name.to_lowercase();
+                    let is_tmp = lower.ends_with(".tmp");
+                    let is_img = lower.ends_with(".img");
+                    if !is_tmp && !(is_img && !keep.contains(&lower)) { continue; }
+                    if std::fs::remove_file(&path).is_ok() { deleted.push(name); }
+                }
+            }
+            deleted.sort();
+            json!({"deleted": deleted})
+        }
         "contains" => {
             let path = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
             json!({"contains": contains(&tracks(payload.get("playlist").unwrap_or(&Value::Null)), path)})
@@ -809,5 +986,32 @@ mod tests {
         assert_eq!(handle("coverFileBase", &json!({"playlistId": "p 1/x"}))["base"], "pl_p_1_x");
         assert_eq!(handle("validateCover", &json!({"sourcePath": "a.gif", "exists": true, "sizeBytes": 1}))["issue"], "unsupportedFormat");
         assert_eq!(handle("coverIssueMessage", &json!({"issue": "tooLarge"}))["message"], "图片超过 20 MB，换一张小一点的吧");
+    }
+
+    #[test]
+    fn playlist_file_load_save_and_cover_install_prune() {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("music_playlists_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir_s = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("playlists.json"), r#"{"schema":1,"playlists":[{"id":"p1","name":"","tracks":["A.mp3","", "B.mp3"],"snapshots":{"A.MP3":{"sizeBytes":12}}}]}"#).unwrap();
+        let loaded = handle("loadFile", &json!({"dir": dir_s}));
+        assert_eq!(loaded["playlists"][0]["name"], "未命名歌单");
+        assert_eq!(loaded["playlists"][0]["tracks"], json!(["A.mp3", "B.mp3"]));
+        assert_eq!(loaded["playlists"][0]["snapshots"]["a.mp3"]["sizeBytes"], 12);
+        let saved = handle("saveFile", &json!({"dir": dir_s, "playlists": loaded["playlists"]}));
+        assert_eq!(saved["saved"], true);
+        let root: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("playlists.json")).unwrap()).unwrap();
+        assert_eq!(root["schema"], 3);
+        let src = dir.join("cover.png");
+        std::fs::write(&src, b"pngdata").unwrap();
+        let r = handle("installCover", &json!({"playlistId": "p 1", "sourcePath": src.to_string_lossy(), "dataDir": dir_s, "stampMicros": 9}));
+        assert_eq!(r["issue"], "none");
+        let installed = r["path"].as_str().unwrap().to_string();
+        assert!(installed.ends_with("pl_p_1_9.img"));
+        let pruned = handle("pruneCovers", &json!({"dataDir": dir_s, "referencedPaths": []}));
+        assert_eq!(pruned["deleted"], json!(["pl_p_1_9.img"]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

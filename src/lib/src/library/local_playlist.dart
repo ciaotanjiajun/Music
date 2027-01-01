@@ -4,8 +4,6 @@
 /// 本文件只保留数据对象、JSON 编解码与文件读写。
 library;
 
-import 'dart:collection';
-import 'dart:convert';
 import 'dart:io';
 
 import '../services/business_core.dart';
@@ -170,20 +168,11 @@ class LocalPlaylistFile {
 
   Future<List<LocalPlaylist>> load() async {
     try {
-      if (!await file.exists()) return <LocalPlaylist>[];
-      final raw = jsonDecode(await file.readAsString());
-      if (raw is! Map) return <LocalPlaylist>[];
-      final schema = (raw['schema'] as num?)?.toInt() ?? 0;
-      if (schema != 1 && schema != 2 && schema != kPlaylistSchema) {
-        return <LocalPlaylist>[];
-      }
+      final r = _call('loadFile', {'dir': dir});
       final out = <LocalPlaylist>[];
-      final list = raw['playlists'];
-      if (list is List) {
-        for (final e in list) {
-          final p = LocalPlaylist.fromJson(e);
-          if (p != null) out.add(p);
-        }
+      for (final e in r['playlists'] as List) {
+        final p = LocalPlaylist.fromJson(e);
+        if (p != null) out.add(p);
       }
       return out;
     } catch (_) {
@@ -192,24 +181,14 @@ class LocalPlaylistFile {
   }
 
   Future<void> save(List<LocalPlaylist> playlists) async {
-    final d = Directory(dir);
-    if (!await d.exists()) await d.create(recursive: true);
-    final tmp = File(_join(dir, 'playlists.json.tmp'));
-    await tmp.writeAsString(
-      jsonEncode({
-        'schema': kPlaylistSchema,
-        'playlists': [for (final p in playlists) p.toJson()],
-      }),
-      flush: true,
-    );
-    if (await file.exists()) {
-      try {
-        await file.delete();
-      } catch (_) {}
+    final r = _call('saveFile', {
+      'dir': dir,
+      'playlists': [for (final p in playlists) p.toJson()],
+    });
+    if (r['saved'] != true) {
+      throw FileSystemException(r['message']?.toString() ?? 'save failed', file.path);
     }
-    await tmp.rename(file.path);
-  }
-}
+  }}
 
 List<String> addTracksDetailed(
   LocalPlaylist p,
@@ -499,7 +478,7 @@ Map<String, String> matchRelinkTargets(
     'picked': picked,
     'existing': existing,
   });
-  final out = LinkedHashMap<String, String>();
+  final out = <String, String>{};
   for (final pair in (r['pairs'] as List).cast<Map>()) {
     out[pair['old'].toString()] = pair['new'].toString();
   }
@@ -660,55 +639,26 @@ Future<PlaylistCoverInstallResult> installPlaylistCover({
   required String dataDir,
   int? stampMicros,
 }) async {
-  final src = sourcePath.trim();
-  var exists = false;
-  var size = 0;
-  if (src.isNotEmpty) {
-    try {
-      final f = File(src);
-      exists = await f.exists();
-      if (exists) size = await f.length();
-    } catch (_) {}
-  }
-  final issue = validatePlaylistCoverSource(src, exists: exists, sizeBytes: size);
-  if (issue != PlaylistCoverIssue.none) {
-    return PlaylistCoverInstallResult(issue: issue, path: '');
-  }
-  final stamp = stampMicros ?? DateTime.now().microsecondsSinceEpoch;
-  final dir = Directory(playlistCoverDirPath(dataDir));
-  final targetPath = playlistCoverTargetPath(
-    dataDir: dataDir,
-    playlistId: playlistId,
-    stampMicros: stamp,
+  final r = _call('installCover', {
+    'playlistId': playlistId,
+    'sourcePath': sourcePath,
+    'dataDir': dataDir,
+    'stampMicros': stampMicros ?? DateTime.now().microsecondsSinceEpoch,
+  });
+  final issueName = r['issue'].toString();
+  return PlaylistCoverInstallResult(
+    issue: PlaylistCoverIssue.values.firstWhere((e) => e.name == issueName),
+    path: r['path']?.toString() ?? '',
   );
-  final tmp = File('$targetPath.tmp');
-  final target = File(targetPath);
-  try {
-    if (!await dir.exists()) await dir.create(recursive: true);
-    final bytes = await File(src).readAsBytes();
-    await tmp.writeAsBytes(bytes, flush: true);
-    if (await target.exists()) await target.delete();
-    await tmp.rename(target.path);
-    return PlaylistCoverInstallResult(issue: PlaylistCoverIssue.none, path: target.path);
-  } catch (_) {
-    try {
-      if (await tmp.exists()) await tmp.delete();
-    } catch (_) {}
-    return PlaylistCoverInstallResult(issue: PlaylistCoverIssue.copyFailed, path: '');
-  }
 }
 
 Future<bool> removePlaylistCoverFile(String path, {required String dataDir}) async {
-  final p = path.trim();
-  if (p.isEmpty) return false;
-  final dir = playlistCoverDirPath(dataDir);
-  final parent = File(p).parent.path;
-  if (parent.toLowerCase() != dir.toLowerCase()) return false;
   try {
-    final f = File(p);
-    if (!await f.exists()) return false;
-    await f.delete();
-    return true;
+    return _call('removeCoverFile', {
+          'path': path,
+          'dataDir': dataDir,
+        })['removed'] ==
+        true;
   } catch (_) {
     return false;
   }
@@ -718,38 +668,15 @@ Future<List<String>> pruneOrphanPlaylistCovers({
   required String dataDir,
   required Iterable<String> referencedPaths,
 }) async {
-  final dir = Directory(playlistCoverDirPath(dataDir));
-  if (!await dir.exists()) return const <String>[];
-  final keep = <String>{};
-  for (final raw in referencedPaths) {
-    final p = raw.trim();
-    if (p.isEmpty) continue;
-    if (File(p).parent.path.toLowerCase() == dir.path.toLowerCase()) {
-      keep.add(_baseName(p).toLowerCase());
-    }
-  }
-  final deleted = <String>[];
   try {
-    await for (final e in dir.list()) {
-      if (e is! File) continue;
-      final name = _baseName(e.path);
-      final lower = name.toLowerCase();
-      final isTmp = lower.endsWith('.tmp');
-      final isImg = lower.endsWith('.img');
-      if (!isTmp && !(isImg && !keep.contains(lower))) continue;
-      try {
-        await e.delete();
-        deleted.add(name);
-      } catch (_) {}
-    }
-  } catch (_) {}
-  deleted.sort();
-  return deleted;
-}
-
-String _baseName(String path) {
-  final i = path.lastIndexOf(RegExp(r'[\\/]'));
-  return i < 0 ? path : path.substring(i + 1);
+    final r = _call('pruneCovers', {
+      'dataDir': dataDir,
+      'referencedPaths': referencedPaths.toList(),
+    });
+    return [for (final e in r['deleted'] as List) e.toString()];
+  } catch (_) {
+    return const <String>[];
+  }
 }
 
 String _join(String a, String b) {
