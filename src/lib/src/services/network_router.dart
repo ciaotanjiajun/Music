@@ -274,24 +274,13 @@ class NetworkRouter extends ChangeNotifier {
 
   // ------------------------------------------------------------ 系统代理读取
 
-  String? _readEnvProxy() {
-    // 大小写不敏感匹配，优先 HTTPS_PROXY。
-    final lower = <String, String>{};
-    _environment.forEach((k, v) {
-      lower[k.toLowerCase()] = v;
-    });
-    for (final key in const [
-      'https_proxy',
-      'http_proxy',
-      'all_proxy',
-    ]) {
-      final normalized = normalizeProxy(lower[key]);
-      if (normalized != null) return normalized;
-    }
-    return null;
-  }
+  String? _rustSystemProxy() => _netCall('readSystemProxy', {
+        'env': _environment,
+        'isWindows': _isWindows,
+        'skipWindowsProcess': _skipWindowsProcess,
+      })['proxy'] as String?;
 
-  /// 读取系统代理：显式注入读取器 > 环境变量 > Windows IE/WinHTTP 设置。
+  /// 读取系统代理：显式注入读取器 > Rust 环境变量与 Windows 注册表 / netsh 规则。
   Future<String?> readSystemProxy() async {
     final reader = _injectedSystemProxyReader;
     if (reader != null) {
@@ -301,98 +290,14 @@ class NetworkRouter extends ChangeNotifier {
         if (injected != null) return injected;
       } catch (_) {}
     }
-    final env = _readEnvProxy();
-    if (env != null) return env;
-    if (!_isWindows || _skipWindowsProcess) return null;
-    final reg = await _readWindowsRegistryProxy();
-    if (reg != null) return reg;
-    return _readNetshWinHttpProxy();
+    return _rustSystemProxy();
   }
 
   String? _quickSystemProxySync() {
     if (_snapshot != null) return _snapshot!.systemProxy;
     if (_quickProxy != null) return _quickProxy;
     if (_injectedSystemProxyReader != null) return null;
-    final env = _readEnvProxy();
-    if (env != null) return _quickProxy = env;
-    if (_isWindows) {
-      try {
-        final result = Process.runSync(
-          'reg',
-          [
-            'query',
-            r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings',
-            '/v',
-            'ProxyServer',
-          ],
-          runInShell: false,
-        );
-        if (result.exitCode == 0) {
-          final p = normalizeProxy(
-              _regValue(result.stdout.toString(), 'ProxyServer'));
-          if (p != null) return _quickProxy = p;
-        }
-      } catch (_) {}
-    }
-    return null;
-  }
-
-  Future<String?> _readWindowsRegistryProxy() async {
-    try {
-      final enable = await Process.run(
-        'reg',
-        [
-          'query',
-          r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings',
-          '/v',
-          'ProxyEnable',
-        ],
-        runInShell: false,
-      ).timeout(const Duration(seconds: 2));
-      final enableText = enable.stdout.toString();
-      if (enable.exitCode == 0) {
-        final enabled = _regValue(enableText, 'ProxyEnable');
-        if (enabled != null && enabled.trim() == '0x0') return null;
-      }
-      final server = await Process.run(
-        'reg',
-        [
-          'query',
-          r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings',
-          '/v',
-          'ProxyServer',
-        ],
-        runInShell: false,
-      ).timeout(const Duration(seconds: 2));
-      if (server.exitCode != 0) return null;
-      return normalizeProxy(_regValue(server.stdout.toString(), 'ProxyServer'));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static String? _regValue(String output, String name) {
-    final re = RegExp('$name\\s+REG_\\w+\\s+(.+)', caseSensitive: false);
-    final m = re.firstMatch(output);
-    return m?.group(1)?.trim();
-  }
-
-  Future<String?> _readNetshWinHttpProxy() async {
-    try {
-      final result = await Process.run(
-        'netsh',
-        ['winhttp', 'show', 'proxy'],
-        runInShell: false,
-      ).timeout(const Duration(seconds: 2));
-      if (result.exitCode != 0) return null;
-      final text = result.stdout.toString();
-      final m = RegExp(r'Proxy Server[^:：]*[:：]\s*(\S+)', caseSensitive: false)
-              .firstMatch(text) ??
-          RegExp(r'\u4ee3\u7406\u670d\u52a1\u5668[^:：]*[:：]\s*(\S+)')
-              .firstMatch(text);
-      if (m != null) return normalizeProxy(m.group(1));
-    } catch (_) {}
-    return null;
+    return _quickProxy = _rustSystemProxy();
   }
 
   // ------------------------------------------------------------ 自动探测

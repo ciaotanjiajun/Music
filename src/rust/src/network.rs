@@ -282,6 +282,121 @@ fn normalize_proxy(raw: Option<&str>) -> Option<String> {
     }
 }
 
+fn reg_value(output: &str, name: &str) -> Option<String> {
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let mut parts = trimmed.split_whitespace();
+        let key = parts.next().unwrap_or("");
+        if !key.eq_ignore_ascii_case(name) {
+            continue;
+        }
+        let kind = parts.next().unwrap_or("");
+        if !kind.to_uppercase().starts_with("REG_") {
+            continue;
+        }
+        let value = parts.collect::<Vec<_>>().join(" ");
+        if value.is_empty() {
+            return None;
+        }
+        return Some(value);
+    }
+    None
+}
+
+fn netsh_proxy_value(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let lower = line.to_lowercase();
+        if lower.contains("proxy server") || line.contains("代理服务器") {
+            let idx = line.char_indices().find(|(_, c)| *c == ':' || *c == '：').map(|(i, c)| i + c.len_utf8())?;
+            let rest = line[idx..].trim();
+            if let Some(token) = rest.split_whitespace().next() {
+                if let Some(proxy) = normalize_proxy(Some(token)) {
+                    return Some(proxy);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn hidden_command(program: &str, args: &[&str]) -> Option<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new(program)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+}
+
+#[cfg(not(windows))]
+fn hidden_command(_program: &str, _args: &[&str]) -> Option<std::process::Output> {
+    None
+}
+
+fn read_system_proxy(env: &Value, is_windows: bool, skip_windows_process: bool) -> Option<String> {
+    if let Some(map) = env.as_object() {
+        let mut lower = BTreeMap::new();
+        for (k, v) in map {
+            if let Some(s) = v.as_str() {
+                lower.insert(k.to_lowercase(), s.to_string());
+            }
+        }
+        for key in ["https_proxy", "http_proxy", "all_proxy"] {
+            if let Some(proxy) = normalize_proxy(lower.get(key).map(|s| s.as_str())) {
+                return Some(proxy);
+            }
+        }
+    }
+    if !is_windows || skip_windows_process {
+        return None;
+    }
+    if let Some(out) = hidden_command(
+        "reg",
+        &[
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            "/v",
+            "ProxyEnable",
+        ],
+    ) {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(enabled) = reg_value(&text, "ProxyEnable") {
+                if enabled.trim().eq_ignore_ascii_case("0x0") {
+                    return None;
+                }
+            }
+        }
+    }
+    if let Some(out) = hidden_command(
+        "reg",
+        &[
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            "/v",
+            "ProxyServer",
+        ],
+    ) {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(proxy) = normalize_proxy(reg_value(&text, "ProxyServer").as_deref()) {
+                return Some(proxy);
+            }
+        }
+    }
+    if let Some(out) = hidden_command("netsh", &["winhttp", "show", "proxy"]) {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(proxy) = netsh_proxy_value(&text) {
+                return Some(proxy);
+            }
+        }
+    }
+    None
+}
+
 fn split_url(url: &str) -> Option<(String, String)> {
     let (_, rest) = url.split_once("://")?;
     let end = rest.find(|c| c == '/' || c == '?' || c == '#').unwrap_or(rest.len());
@@ -610,6 +725,12 @@ pub fn handle(&mut self, action: &str, p: &Value) -> Value {
                 let raw = p.get("raw").and_then(|v| v.as_str());
                 json!({"proxy": normalize_proxy(raw)})
             }
+            "readSystemProxy" => {
+                let env = p.get("env").cloned().unwrap_or(json!({}));
+                let is_windows = p.get("isWindows").and_then(|v| v.as_bool()).unwrap_or(false);
+                let skip = p.get("skipWindowsProcess").and_then(|v| v.as_bool()).unwrap_or(false);
+                json!({"ok": true, "proxy": read_system_proxy(&env, is_windows, skip)})
+            }
             "isDirectHost" => {
                 let host = p.get("host").and_then(|v| v.as_str()).unwrap_or("");
                 json!({"direct": is_direct_host(host)})
@@ -730,5 +851,25 @@ mod tests {
         assert_eq!(routes[0]["id"], "direct");
         assert_eq!(routes[1]["uri"], "https://gh-proxy.com/https://raw.githubusercontent.com/o/r/main/a.json");
         assert_eq!(routes[2]["uri"], "https://cdn.jsdelivr.net/gh/o/r@main/a.json");
+    }
+
+    #[test]
+    fn system_proxy_env_precedence_and_windows_output_parsers() {
+        let mut s = NetworkState::default();
+        let env = json!({"HTTPS_PROXY": "http=1.2.3.4:7890;https=5.6.7.8:8443", "HTTP_PROXY": "9.9.9.9:80"});
+        let r = s.handle("readSystemProxy", &json!({"env": env, "isWindows": false, "skipWindowsProcess": true}));
+        assert_eq!(r["proxy"], "5.6.7.8:8443");
+        let direct = s.handle("readSystemProxy", &json!({"env": {"all_proxy": "socks5://[::1]:1080"}, "isWindows": false, "skipWindowsProcess": true}));
+        assert_eq!(direct["proxy"], "[::1]:1080");
+        let skip = s.handle("readSystemProxy", &json!({"env": {}, "isWindows": true, "skipWindowsProcess": true}));
+        assert_eq!(skip["proxy"], Value::Null);
+        let reg = "    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    127.0.0.1:7890\r\n";
+        assert_eq!(reg_value(reg, "ProxyEnable").as_deref(), Some("0x1"));
+        assert_eq!(reg_value(reg, "ProxyServer").as_deref(), Some("127.0.0.1:7890"));
+        assert!(reg_value(reg, "Missing").is_none());
+        let netsh_en = "Current WinHTTP proxy settings:\n\n    Proxy Server(s) :  http=127.0.0.1:7890\n";
+        assert_eq!(netsh_proxy_value(netsh_en).as_deref(), Some("127.0.0.1:7890"));
+        let netsh_zh = "当前的 WinHTTP 代理服务器设置:\n\n    代理服务器: 10.0.0.2:3128\n";
+        assert_eq!(netsh_proxy_value(netsh_zh).as_deref(), Some("10.0.0.2:3128"));
     }
 }
