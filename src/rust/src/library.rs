@@ -769,7 +769,7 @@ pub fn handle(action: &str, p: &Value) -> Value {
     }
 }
 
-fn fnv1a_utf16(s: &str) -> u32 {
+pub(crate) fn fnv1a_utf16(s: &str) -> u32 {
     let mut hash: u32 = 0x811C9DC5;
     for unit in s.encode_utf16() {
         hash ^= unit as u32;

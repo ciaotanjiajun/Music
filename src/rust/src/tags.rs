@@ -1480,9 +1480,268 @@ fn extensions() -> Vec<String> {
     exts
 }
 
+fn path_stem(path: &str) -> Option<String> {
+    let name = path.rsplit(|c| c == '\\' || c == '/').next().unwrap_or(path);
+    let dot = name.rfind('.')?;
+    if dot == 0 {
+        return None;
+    }
+    Some(path[..path.len() - (name.len() - dot)].to_string())
+}
+
+fn base_name(path: &str) -> String {
+    let name = path.rsplit(|c| c == '\\' || c == '/').next().unwrap_or(path);
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name[..dot].to_string(),
+        _ => name.to_string(),
+    }
+}
+
+fn sidecar_cover_path(path: &str) -> Option<String> {
+    let stem = path_stem(path)?;
+    for ext in [".jpg", ".jpeg", ".png", ".webp"] {
+        let p = format!("{}{}", stem, ext);
+        if std::path::Path::new(&p).exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn has_sidecar_lrc(path: &str) -> bool {
+    path_stem(path)
+        .map(|stem| std::path::Path::new(&format!("{}.lrc", stem)).exists())
+        .unwrap_or(false)
+}
+
+fn read_sidecar_meta(path: &str) -> Option<Value> {
+    let stem = path_stem(path)?;
+    let raw = std::fs::read_to_string(format!("{}.music.json", stem)).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    if value.is_object() {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn build_local_track(
+    path: &str,
+    size: i64,
+    mtime: i64,
+    cover_dir: &str,
+    decode_dir: Option<&str>,
+    mask_path: Option<&str>,
+    decode_encrypted: bool,
+) -> Value {
+    let tag = read_tag(path, decode_dir, mask_path, decode_encrypted);
+    let tag_json = tag.to_json();
+    let encrypted = encrypted::is_encrypted_path(path);
+    let title_empty = tag.title.trim().is_empty();
+    let tag_pending = encrypted && !decode_encrypted && title_empty && tag.artists.is_empty();
+    let mut title = tag.title.trim().to_string();
+    let mut artists: Vec<String> = tag
+        .artists
+        .iter()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .collect();
+    let mut album = tag.album.trim().to_string();
+    let mut album_artist = tag.album_artist.trim().to_string();
+    let mut source_id = String::new();
+    if let Some(meta) = read_sidecar_meta(path) {
+        if let Some(t) = meta.get("title").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            title = t.to_string();
+        }
+        if let Some(arr) = meta.get("artists").and_then(|v| v.as_array()) {
+            let parsed: Vec<String> = arr
+                .iter()
+                .map(|v| v.as_str().unwrap_or("").trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !parsed.is_empty() {
+                artists = parsed;
+            }
+        }
+        if let Some(v) = meta.get("album").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            album = v.to_string();
+        }
+        if let Some(v) = meta.get("albumArtist").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            album_artist = v.to_string();
+        }
+        if let Some(v) = meta.get("sourceId").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            source_id = v.to_string();
+        }
+    }
+    if title.is_empty() {
+        let base = base_name(path);
+        let parts: Vec<&str> = base.split(" - ").collect();
+        if parts.len() > 1 {
+            if artists.is_empty() {
+                let first = parts[0].trim();
+                if !first.is_empty() {
+                    artists = vec![first.to_string()];
+                }
+            }
+            title = parts[1..].join(" - ").trim().to_string();
+        } else {
+            title = base.trim().to_string();
+        }
+    }
+    if title.is_empty() {
+        title = base_name(path);
+    }
+    let mut cover_path = String::new();
+    let mut cover_cache_name = String::new();
+    if let Some(raw) = tag_json.get("coverBase64").and_then(|v| v.as_str()) {
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(raw) {
+            let mime = tag_json.get("coverMime").and_then(|v| v.as_str()).unwrap_or("");
+            let ext = if mime.contains("png") { ".png" } else if mime.contains("webp") { ".webp" } else { ".jpg" };
+            let name = format!("{:x}{}", crate::library::fnv1a_utf16(&path.to_lowercase()), ext);
+            let out = std::path::Path::new(cover_dir).join(&name);
+            if std::fs::write(&out, &bytes).is_ok() {
+                cover_path = out.to_string_lossy().to_string();
+                cover_cache_name = name;
+            }
+        }
+    }
+    if cover_path.is_empty() {
+        if let Some(side) = sidecar_cover_path(path) {
+            cover_path = side;
+        }
+    }
+    let duration_ms = tag.duration_ms;
+    let mut bitrate = tag.bitrate;
+    if bitrate == 0 && duration_ms > 0 && size > 0 {
+        bitrate = ((size as f64) * 8.0 * 1000.0 / duration_ms as f64).round() as i64;
+    }
+    let has_lyrics = !tag.lyrics.trim().is_empty() || has_sidecar_lrc(path);
+    let out = serde_json::Map::new();
+    let mut out = out;
+    out.insert("ok".into(), json!(true));
+    if !cover_cache_name.is_empty() {
+        out.insert("coverCacheName".into(), json!(cover_cache_name));
+    }
+    let mut track = serde_json::Map::new();
+    track.insert("path".into(), json!(path));
+    track.insert("title".into(), json!(title));
+    if !artists.is_empty() {
+        track.insert("artists".into(), json!(artists));
+    }
+    if !album.is_empty() {
+        track.insert("album".into(), json!(album));
+    }
+    if !album_artist.is_empty() {
+        track.insert("albumArtist".into(), json!(album_artist));
+    }
+    let genre = tag.genre.trim();
+    if !genre.is_empty() {
+        track.insert("genre".into(), json!(genre));
+    }
+    if tag.track_no != 0 {
+        track.insert("trackNo".into(), json!(tag.track_no));
+    }
+    if tag.disc_no != 0 {
+        track.insert("discNo".into(), json!(tag.disc_no));
+    }
+    if tag.year != 0 {
+        track.insert("year".into(), json!(tag.year));
+    }
+    track.insert("durationMs".into(), json!(duration_ms));
+    if bitrate != 0 {
+        track.insert("bitrate".into(), json!(bitrate));
+    }
+    if tag.sample_rate != 0 {
+        track.insert("sampleRate".into(), json!(tag.sample_rate));
+    }
+    if tag.channels != 0 {
+        track.insert("channels".into(), json!(tag.channels));
+    }
+    track.insert("sizeBytes".into(), json!(size));
+    track.insert("modifiedMs".into(), json!(mtime));
+    if !cover_path.is_empty() {
+        track.insert("coverPath".into(), json!(cover_path));
+    }
+    if has_lyrics {
+        track.insert("hasLyrics".into(), json!(true));
+    }
+    if tag_pending {
+        track.insert("tagPending".into(), json!(true));
+    }
+    if !source_id.is_empty() {
+        track.insert("sourceId".into(), json!(source_id));
+    }
+    out.insert("track".into(), Value::Object(track));
+    Value::Object(out)
+}
+
+pub(crate) fn reuse_local_track(old: Option<&Value>, key: &str, size: i64, mtime: i64) -> Value {
+    let Some(old) = old else {
+        return json!({"ok": true, "reused": false});
+    };
+    if !old.is_object() {
+        return json!({"ok": true, "reused": false});
+    }
+    let s = old.get("sizeBytes").and_then(|v| v.as_i64()).unwrap_or(-1);
+    let m = old.get("modifiedMs").and_then(|v| v.as_i64()).unwrap_or(-1);
+    if s != size || m != mtime {
+        return json!({"ok": true, "reused": false});
+    }
+    let path = old.get("path").and_then(|v| v.as_str()).unwrap_or(key);
+    let cover = old.get("coverPath").and_then(|v| v.as_str()).unwrap_or("");
+    let mut cover_cache_name = String::new();
+    if !cover.is_empty() {
+        if !std::path::Path::new(cover).exists() {
+            return json!({"ok": true, "reused": false});
+        }
+        cover_cache_name = std::path::Path::new(cover)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+    } else if sidecar_cover_path(path).is_some() {
+        return json!({"ok": true, "reused": false});
+    }
+    if old.get("hasLyrics").and_then(|v| v.as_bool()) != Some(true) && has_sidecar_lrc(path) {
+        return json!({"ok": true, "reused": false});
+    }
+    let album_empty = old
+        .get("album")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    if album_empty && read_sidecar_meta(path).is_some() {
+        return json!({"ok": true, "reused": false});
+    }
+    json!({
+        "ok": true,
+        "reused": true,
+        "track": old,
+        "coverCacheName": cover_cache_name,
+    })
+}
+
 pub fn handle(action: &str, p: &Value) -> Value {
     match action {
         "tagExtensions" => json!({"ok": true, "extensions": extensions()}),
+        "reuseLocalTrack" => {
+            let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let size = p.get("sizeBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+            let mtime = p.get("modifiedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            reuse_local_track(p.get("old"), key, size, mtime)
+        }
+        "buildLocalTrack" => {
+            let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            if path.is_empty() {
+                return json!({"ok": false, "error": "empty_path"});
+            }
+            let size = p.get("sizeBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+            let mtime = p.get("modifiedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let cover_dir = p.get("coverDir").and_then(|v| v.as_str()).unwrap_or("");
+            let decode_dir = p.get("decodeDir").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+            let mask_path = p.get("kgmMaskPath").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+            let decode = p.get("decodeEncrypted").and_then(|v| v.as_bool()).unwrap_or(true);
+            build_local_track(path, size, mtime, cover_dir, decode_dir, mask_path, decode)
+        }
         "readTag" => {
             let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
             let cache_dir = p.get("decodeCacheDir").and_then(|v| v.as_str());

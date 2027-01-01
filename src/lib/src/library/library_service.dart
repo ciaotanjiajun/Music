@@ -18,7 +18,6 @@ import 'package:flutter/foundation.dart';
 import '../framework/platform/platform_facts.dart';
 import '../services/business_core.dart';
 import '../services/profile_store.dart';
-import 'encrypted_audio.dart';
 import 'library_index.dart';
 import 'local_search.dart';
 import 'local_tag_writer.dart';
@@ -1084,29 +1083,19 @@ Map<String, Object?>? _reuse(
   Set<String> usedCovers,
 ) {
   if (old is! Map) return null;
-  final s = (old['sizeBytes'] as num?)?.toInt() ?? -1;
-  final m = (old['modifiedMs'] as num?)?.toInt() ?? -1;
-  if (s != size || m != mtime) return null;
-  final cover = old['coverPath']?.toString() ?? '';
-  if (cover.isNotEmpty) {
-    if (!File(cover).existsSync()) return null; // 缓存被清过，重解析
-    usedCovers.add(cover.split(RegExp(r'[\\/]')).last);
-  } else if (_sidecarCoverPath(old['path']?.toString() ?? key) != null) {
-    // 下载完成后补写了同名封面：文件本身没变，也要重新解析一次把封面带出来。
-    return null;
-  }
-  if (old['hasLyrics'] != true &&
-      _hasSidecarLrc(old['path']?.toString() ?? key)) {
-    return null;
-  }
-  if ((old['album']?.toString().trim() ?? '').isEmpty &&
-      _readSidecarMeta(old['path']?.toString() ?? key) != null) {
-    // 下载完成后补写了同名元数据：旧索引缺少专辑/歌手时重新解析补全。
-    return null;
-  }
-  final t = LocalTrack.fromJson(old);
-  if (t == null) return null;
-  return t.toJson();
+  final env = BusinessCore.instance.command('tags', 'reuseLocalTrack', {
+    'old': old,
+    'key': key,
+    'sizeBytes': size,
+    'modifiedMs': mtime,
+  });
+  if (env['ok'] != true) return null;
+  final result = env['result'];
+  if (result is! Map || result['reused'] != true) return null;
+  final coverName = (result['coverCacheName'] ?? '').toString();
+  if (coverName.isNotEmpty) usedCovers.add(coverName);
+  final raw = result['track'];
+  return raw is Map ? Map<String, Object?>.from(raw) : null;
 }
 
 Future<Map<String, Object?>> _buildTrack(
@@ -1119,143 +1108,24 @@ Future<Map<String, Object?>> _buildTrack(
   String kgmMaskPath = '',
   bool decodeEncrypted = true,
 }) async {
-  final tag = await AudioTagReader.read(
-    path,
-    decodeCacheDir: decodeDir.isEmpty ? null : decodeDir,
-    kgmMaskPath: kgmMaskPath.isEmpty ? null : kgmMaskPath,
-    allowEncryptedDecode: decodeEncrypted,
-  );
-  final encrypted = EncryptedAudio.isEncryptedExtension(path);
-  final tagPending = encrypted &&
-      !decodeEncrypted &&
-      tag.title.trim().isEmpty &&
-      tag.artists.isEmpty;
-
-  var title = tag.title.trim();
-  var artists = List<String>.from(tag.artists);
-  var album = tag.album.trim();
-  var albumArtist = tag.albumArtist.trim();
-  var sourceId = '';
-  final sideMeta = _readSidecarMeta(path);
-  if (sideMeta != null) {
-    final t = sideMeta['title']?.toString().trim() ?? '';
-    if (t.isNotEmpty) title = t;
-    final rawArtists = sideMeta['artists'];
-    if (rawArtists is List) {
-      final parsed = [
-        for (final a in rawArtists)
-          if (a.toString().trim().isNotEmpty) a.toString().trim(),
-      ];
-      if (parsed.isNotEmpty) artists = parsed;
-    }
-    final al = sideMeta['album']?.toString().trim() ?? '';
-    if (al.isNotEmpty) album = al;
-    final aa = sideMeta['albumArtist']?.toString().trim() ?? '';
-    if (aa.isNotEmpty) albumArtist = aa;
-    final sid = sideMeta['sourceId']?.toString().trim() ?? '';
-    if (sid.isNotEmpty) sourceId = sid;
+  final env = BusinessCore.instance.command('tags', 'buildLocalTrack', {
+    'path': path,
+    'sizeBytes': size,
+    'modifiedMs': mtime,
+    'coverDir': coverDir,
+    'decodeDir': decodeDir,
+    'kgmMaskPath': kgmMaskPath,
+    'decodeEncrypted': decodeEncrypted,
+  });
+  if (env['ok'] != true) {
+    throw StateError('tags.buildLocalTrack 失败：${env['error']}');
   }
-  if (title.isEmpty) {
-    final base = _baseName(path);
-    final parts = base.split(' - ');
-    if (parts.length > 1) {
-      if (artists.isEmpty) artists = [parts.first.trim()];
-      title = parts.sublist(1).join(' - ').trim();
-    } else {
-      title = base.trim();
-    }
-  }
-  if (title.isEmpty) title = _baseName(path);
-
-  var coverPath = '';
-  final cover = tag.cover;
-  if (cover != null && cover.isNotEmpty) {
-    final ext = tag.coverMime.contains('png')
-        ? '.png'
-        : (tag.coverMime.contains('webp') ? '.webp' : '.jpg');
-    final name = '${fnv1a(path.toLowerCase()).toRadixString(16)}$ext';
-    final out = File('$coverDir${Platform.pathSeparator}$name');
-    try {
-      out.writeAsBytesSync(cover, flush: true);
-      coverPath = out.path;
-      usedCovers.add(name);
-    } catch (_) {
-      coverPath = '';
-    }
-  }
-  // 无内嵌封面时，认同名旁挂封面（下载时写入的 `<歌名>.jpg`，或用户自备）。
-  if (coverPath.isEmpty) {
-    final side = _sidecarCoverPath(path);
-    if (side != null) coverPath = side;
-  }
-
-  var durationMs = tag.durationMs;
-  var bitrate = tag.bitrate;
-  // FLAC / MP4 没给码率时按大小与时长估算（界面上够用，且不谎报精确值）。
-  if (bitrate == 0 && durationMs > 0 && size > 0) {
-    bitrate = (size * 8 * 1000 / durationMs).round();
-  }
-
-  final track = LocalTrack(
-    path: path,
-    title: title,
-    artists: artists,
-    album: album,
-    albumArtist: albumArtist,
-    genre: tag.genre.trim(),
-    trackNo: tag.trackNo,
-    discNo: tag.discNo,
-    year: tag.year,
-    durationMs: durationMs,
-    bitrate: bitrate,
-    sampleRate: tag.sampleRate,
-    channels: tag.channels,
-    sizeBytes: size,
-    modifiedMs: mtime,
-    coverPath: coverPath,
-    hasLyrics: tag.lyrics.trim().isNotEmpty || _hasSidecarLrc(path),
-    tagPending: tagPending,
-    sourceId: sourceId,
-  );
-  return track.toJson();
-}
-
-/// 下载时写入的同名元数据（`<歌名>.music.json`），解析失败按无处理。
-Map<String, dynamic>? _readSidecarMeta(String path) {
-  final stem = _pathStem(path);
-  if (stem == null) return null;
-  try {
-    final f = File('$stem.music.json');
-    if (!f.existsSync()) return null;
-    final decoded = jsonDecode(f.readAsStringSync());
-    return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-/// 同名 `.lrc` 是否存在（只 stat，不读内容）。
-bool _hasSidecarLrc(String path) {
-  final stem = _pathStem(path);
-  if (stem == null) return false;
-  try {
-    return File('$stem.lrc').existsSync();
-  } catch (_) {
-    return false;
-  }
-}
-
-/// 与音频同名的旁挂封面：`<stem>.jpg/.jpeg/.png/.webp`。
-String? _sidecarCoverPath(String path) {
-  final stem = _pathStem(path);
-  if (stem == null) return null;
-  for (final ext in const ['.jpg', '.jpeg', '.png', '.webp']) {
-    final p = '$stem$ext';
-    try {
-      if (File(p).existsSync()) return p;
-    } catch (_) {}
-  }
-  return null;
+  final result = Map<String, dynamic>.from(env['result'] as Map);
+  final coverName = (result['coverCacheName'] ?? '').toString();
+  if (coverName.isNotEmpty) usedCovers.add(coverName);
+  final track = result['track'];
+  if (track is! Map) throw StateError('tags.buildLocalTrack 返回空曲目');
+  return Map<String, Object?>.from(track);
 }
 
 /// 去掉扩展名的完整路径；没有扩展名或隐藏文件返回 null。
@@ -1269,11 +1139,4 @@ String? _pathStem(String path) {
 String _extOf(String path) {
   final dot = path.lastIndexOf('.');
   return dot < 0 ? '' : path.substring(dot).toLowerCase();
-}
-
-String _baseName(String path) {
-  final i = path.lastIndexOf(RegExp(r'[\\/]'));
-  final name = i < 0 ? path : path.substring(i + 1);
-  final dot = name.lastIndexOf('.');
-  return dot <= 0 ? name : name.substring(0, dot);
 }
