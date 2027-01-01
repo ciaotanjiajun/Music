@@ -6,8 +6,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:music/src/services/network_router.dart';
+import 'package:music/src/services/rust_core.dart';
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   test('GitHub 线路包含直连与多个内置镜像，raw 静态文件追加 jsDelivr', () {
     final router = NetworkRouter(environment: const {}, isWindows: false);
     final apiRoutes = router.githubRoutesFor(

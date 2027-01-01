@@ -273,25 +273,20 @@ int totalPlays(PlayStats stats) =>
     (_playCall('playStatsTotals', {'stats': _statsJson(stats)})['plays'] as num)
         .toInt();
 
-String _two(int v) => v.toString().padLeft(2, '0');
-
-String _dayKeyOfDate(DateTime t) =>
-    '${t.year.toString().padLeft(4, '0')}-${_two(t.month)}-${_two(t.day)}';
+int _offsetMinutes(int ms) =>
+    DateTime.fromMillisecondsSinceEpoch(ms).timeZoneOffset.inMinutes;
 
 /// 毫秒时间戳 → **本地**日期键 `yyyy-MM-dd`；`ms <= 0` 返回空串。
 String dayKeyOf(int ms) {
   if (ms <= 0) return '';
-  return _dayKeyOfDate(DateTime.fromMillisecondsSinceEpoch(ms));
+  return _playCall('playDayKeyOf', {
+    'ms': ms,
+    'offsetMinutes': _offsetMinutes(ms),
+  })['key'] as String;
 }
 
-/// 解析 `yyyy-MM-dd`；非法（格式不对、2 月 30 日这种会被 DateTime 归一）返回 null。
-DateTime? _parseDayKey(String key) {
-  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(key)) return null;
-  final t = DateTime.tryParse(key);
-  if (t == null) return null;
-  if (_dayKeyOfDate(t) != key) return null;
-  return t;
-}
+bool _dayKeyValid(String key) =>
+    _playCall('playDayKeyValid', {'key': key})['valid'] == true;
 
 /// 记一次「开始播」到当天。**返回新表，不改入参**。
 PlayDays bumpDay(PlayDays days, int nowMs) {
@@ -339,21 +334,15 @@ PlayDays pruneDays(PlayDays days,
     {String today = '', int keepDays = kDefaultKeepDays}) {
   if (days.isEmpty) return days;
   if (keepDays <= 0) return const <String, PlayDay>{};
-  final t = today.isNotEmpty ? _parseDayKey(today) : null;
-  final anchor = t ?? DateTime.now();
-  final cutoff =
-      DateTime(anchor.year, anchor.month, anchor.day - (keepDays - 1));
-  final out = <String, PlayDay>{};
-  var changed = false;
-  for (final e in days.entries) {
-    final d = _parseDayKey(e.key);
-    if (d == null || d.isBefore(cutoff)) {
-      changed = true;
-      continue;
-    }
-    out[e.key] = e.value;
-  }
-  return changed ? out : days;
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final r = _playCall('playDaysPrune', {
+    'days': _daysJson(days),
+    'today': today,
+    'keepDays': keepDays,
+    'nowMs': now,
+    'offsetMinutes': _offsetMinutes(now),
+  });
+  return r['changed'] == true ? _daysFrom(r['days']) : days;
 }
 
 /// 连续打卡天数：从今天往回数「plays > 0」的连续天数。
@@ -362,56 +351,26 @@ PlayDays pruneDays(PlayDays days,
 /// 只累计 `listenedMs` 但 `plays == 0` 的日子不算打过卡。
 int streakDays(PlayDays days, {String today = ''}) {
   if (days.isEmpty) return 0;
-  final t = today.isNotEmpty ? _parseDayKey(today) : null;
-  final anchor = t ?? DateTime.now();
-  var cursor = DateTime(anchor.year, anchor.month, anchor.day);
-  bool punched(DateTime d) => (days[_dayKeyOfDate(d)]?.plays ?? 0) > 0;
-  if (!punched(cursor)) {
-    cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
-    if (!punched(cursor)) return 0;
-  }
-  var n = 0;
-  while (punched(cursor)) {
-    n++;
-    cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
-  }
-  return n;
+  final now = DateTime.now().millisecondsSinceEpoch;
+  return (_playCall('playDaysStreak', {
+    'days': _daysJson(days),
+    'today': today,
+    'nowMs': now,
+    'offsetMinutes': _offsetMinutes(now),
+  })['streak'] as num)
+      .toInt();
 }
 
 /// 「听歌打卡」整行文案（最近页签顶部）。没有任何每日记录返回空串。
-///
-/// 例：`听歌打卡 · 今日已听 3 首 · 共听 12 分钟 · 已连续打卡 5 天`
-/// 今天还没听：`听歌打卡 · 今日还没听 · 已连续打卡 5 天`（昨天也没听则不带打卡段）。
 String checkInLine(PlayDays days, {String today = ''}) {
   if (days.isEmpty) return '';
-  final t = today.isNotEmpty ? _parseDayKey(today) : null;
-  final key = t != null
-      ? today
-      : dayKeyOf(DateTime.now().millisecondsSinceEpoch);
-  final d = days[key];
-  final parts = <String>['听歌打卡'];
-  if (d == null || d.plays <= 0) {
-    parts.add('今日还没听');
-  } else {
-    parts.add('今日已听 ${d.plays} 首');
-    if (d.listenedMs > 0) parts.add(formatListenSummary(d.listenedMs));
-  }
-  final streak = streakDays(days, today: key);
-  if (streak > 0) parts.add('已连续打卡 $streak 天');
-  return parts.join(' | ');
-}
-
-String _normPath(String p) => p.replaceAll(r'\', '/').toLowerCase();
-
-bool _underRoot(String key, List<String> roots) {
-  final k = _normPath(key);
-  for (final r in roots) {
-    final root = _normPath(r.trim());
-    if (root.isEmpty) continue;
-    if (k == root) return true;
-    if (k.startsWith(root.endsWith('/') ? root : '$root/')) return true;
-  }
-  return false;
+  final now = DateTime.now().millisecondsSinceEpoch;
+  return _playCall('playCheckInLine', {
+    'days': _daysJson(days),
+    'today': today,
+    'nowMs': now,
+    'offsetMinutes': _offsetMinutes(now),
+  })['line'] as String;
 }
 
 /// 扫描后剪枝：**只**丢掉「在本次扫描范围内、但已经不在曲库里的」条目。
@@ -456,24 +415,12 @@ PlayStats mergeStats(PlayStats a, PlayStats b) => _statsFrom(_playCall(
 String relativePlayedAt(int ms, {int nowMs = 0}) {
   if (ms <= 0) return '';
   final now = nowMs > 0 ? nowMs : DateTime.now().millisecondsSinceEpoch;
-  final t = DateTime.fromMillisecondsSinceEpoch(ms);
-  final n = DateTime.fromMillisecondsSinceEpoch(now);
-  final diff = now - ms;
-
-  String two(int v) => v.toString().padLeft(2, '0');
-  String hm() => '${two(t.hour)}:${two(t.minute)}';
-
-  if (diff < 0) return hm(); // 时钟回拨：不显示「-3 分钟前」
-  if (diff < 60 * 1000) return '刚刚';
-  if (diff < 60 * 60 * 1000) return '${diff ~/ 60000} 分钟前';
-
-  final dayDiff = DateTime(n.year, n.month, n.day)
-      .difference(DateTime(t.year, t.month, t.day))
-      .inDays;
-  if (dayDiff <= 0) return '今天 ${hm()}';
-  if (dayDiff == 1) return '昨天 ${hm()}';
-  if (dayDiff < 7) return '${dayDiff} 天前';
-  return '${t.year}-${two(t.month)}-${two(t.day)}';
+  return _playCall('playRelativePlayedAt', {
+    'ms': ms,
+    'nowMs': now,
+    'offsetMinutes': _offsetMinutes(ms),
+    'nowOffsetMinutes': _offsetMinutes(now),
+  })['text'] as String;
 }
 
 /// 解析 `play_stats.json`。任何脏数据都只丢那一条，不整体失败。
@@ -501,7 +448,7 @@ PlayDays daysFromJson(Object? raw) {
   if (body is! Map) return out;
   for (final e in body.entries) {
     final key = e.key.toString();
-    if (_parseDayKey(key) == null) continue;
+    if (!_dayKeyValid(key)) continue;
     final d = PlayDay.fromJson(e.value);
     if (d == null || d.isEmpty) continue;
     out[key] = d;

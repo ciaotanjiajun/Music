@@ -6,6 +6,15 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import '../framework/plugin/plugin_manifest.dart';
+import 'business_core.dart';
+
+Map<String, dynamic> _netCall(String action, Map<String, dynamic> payload) {
+  final env = BusinessCore.instance.command('network', action, payload);
+  if (env['ok'] != true) {
+    throw StateError('network.$action 失败：${env['error']}');
+  }
+  return Map<String, dynamic>.from(env['result'] as Map);
+}
 
 /// 网络请求用途：国内音源固定直连，海外音源自动判断系统代理，
 /// GitHub 请求使用内置多线路自动回退（不依赖用户配置代理）。
@@ -222,163 +231,17 @@ class NetworkRouter extends ChangeNotifier {
   // ------------------------------------------------------------ 代理规范化
 
   /// 把环境变量 / 系统代理规范成 `host:port`；无效或 DIRECT 返回 null。
-  static String? normalizeProxy(String? raw) {
-    if (raw == null) return null;
-    var text = raw.trim();
-    if (text.isEmpty) return null;
-    final lower = text.toLowerCase();
-    if (lower == 'direct' ||
-        lower == 'none' ||
-        lower == 'off' ||
-        lower == 'direct://' ||
-        lower == 'proxy' ||
-        lower == 'false') {
-      return null;
-    }
-    // 去掉可能的前缀 `PROXY `。
-    text = text.replaceFirst(
-        RegExp(r'^(?:proxy|direct)\s+', caseSensitive: false), '');
-    // IE 的 `http=host:port;https=host:port`：优先 https，其次 http。
-    if (text.contains('=') && !text.contains('://')) {
-      final parts = text
-          .split(RegExp(r'[;,]+'))
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .toList();
-      String? https;
-      String? http;
-      for (final p in parts) {
-        final i = p.indexOf('=');
-        if (i <= 0) continue;
-        final key = p.substring(0, i).trim().toLowerCase();
-        final value = p.substring(i + 1).trim();
-        if (key == 'https' || key == 'socks' || key == 'socks5') {
-          https ??= value;
-        } else if (key == 'http') {
-          http ??= value;
-        }
-      }
-      text = https ?? http ?? '';
-      if (text.isEmpty) return null;
-    }
-    if (text.startsWith('//')) text = 'http:$text';
-    if (text.contains('://')) {
-      final uri = Uri.tryParse(text);
-      if (uri == null || uri.host.isEmpty) return null;
-      final port = uri.hasPort
-          ? uri.port
-          : (uri.scheme.toLowerCase() == 'https' ? 443 : 80);
-      if (port <= 0 || port > 65535) return null;
-      return _hostPort(uri.host, port);
-    }
-    text = text.split('/').first.trim();
-    if (text.isEmpty || text.contains(' ')) return null;
-    if (text.startsWith('[')) {
-      final end = text.indexOf(']');
-      if (end <= 1) return null;
-      final host = text.substring(1, end);
-      final rest = text.substring(end + 1);
-      final portText = rest.startsWith(':') ? rest.substring(1) : '80';
-      final port = int.tryParse(portText);
-      if (port == null || port <= 0 || port > 65535) return null;
-      return '[$host]:$port';
-    }
-    final colon = text.lastIndexOf(':');
-    if (colon <= 0) return _hostPort(text, 80);
-    final host = text.substring(0, colon).trim();
-    final port = int.tryParse(text.substring(colon + 1).trim());
-    if (host.isEmpty || port == null || port <= 0 || port > 65535) {
-      return null;
-    }
-    return _hostPort(host, port);
-  }
-
-  static String _hostPort(String host, int port) =>
-      host.contains(':') ? '[$host]:$port' : '$host:$port';
-
-  static String _normalizeHost(String? host) {
-    var h = (host ?? '').trim().toLowerCase();
-    if (h.startsWith('[') && h.endsWith(']')) {
-      h = h.substring(1, h.length - 1);
-    }
-    return h;
-  }
+  static String? normalizeProxy(String? raw) =>
+      _netCall('normalizeProxy', {'raw': raw})['proxy'] as String?;
 
   /// localhost、127.0.0.1、内网地址与常见局域网段永远 DIRECT。
-  static bool isDirectHost(String host) {
-    final h = _normalizeHost(host);
-    if (h.isEmpty) return true;
-    if (h == 'localhost' ||
-        h.endsWith('.localhost') ||
-        h.endsWith('.local') ||
-        h == '::1' ||
-        h == '0:0:0:0:0:0:0:1') {
-      return true;
-    }
-    // IPv6 ULA / link-local。
-    if (h.contains(':')) {
-      if (h.startsWith('fe80:') ||
-          h.startsWith('fc') ||
-          h.startsWith('fd') ||
-          h.startsWith('::ffff:127.')) {
-        return true;
-      }
-      return false;
-    }
-    final parts = h.split('.');
-    if (parts.length != 4) {
-      // 没有点的主机名属于局域网短主机名。
-      return !h.contains('.');
-    }
-    final nums = <int>[];
-    for (final p in parts) {
-      final n = int.tryParse(p);
-      if (n == null || n < 0 || n > 255) return false;
-      nums.add(n);
-    }
-    final a = nums[0];
-    final b = nums[1];
-    if (a == 127 || a == 10 || a == 0) return true;
-    if (a == 172 && b >= 16 && b <= 31) return true;
-    if (a == 192 && b == 168) return true;
-    if (a == 169 && b == 254) return true;
-    if (a == 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
+  static bool isDirectHost(String host) =>
+      _netCall('isDirectHost', {'host': host})['direct'] == true;
 
   static bool isDirectUri(Uri uri) =>
-      uri.host.isEmpty || isDirectHost(uri.host);
+      _netCall('isDirectUri', {'url': uri.toString()})['direct'] == true;
 
   // ------------------------------------------------------------ 音源归类
-
-  static const List<String> _overseasSourceMarkers = [
-    'ytmusic',
-    'yt-music',
-    'youtube',
-    'youtubemusic',
-  ];
-
-  static const List<String> _overseasHostMarkers = [
-    'youtube.com',
-    'youtu.be',
-    'googlevideo.com',
-    'googleapis.com',
-    'gstatic.com',
-    'ytimg.com',
-    'ggpht.com',
-    'google.com',
-  ];
-
-  static bool _looksOverseas(String text) {
-    final s = text.toLowerCase();
-    return _overseasSourceMarkers.any(s.contains);
-  }
-
-  static bool _looksOverseasHost(String host) {
-    final h = _normalizeHost(host);
-    if (h.isEmpty) return false;
-    return _overseasHostMarkers.any((m) => h == m || h.endsWith('.$m'));
-  }
 
   /// 插件业务请求按插件来源归类：YouTube Music 等海外源走海外路由，其余按国内源。
   NetworkPurpose purposeForSource(
@@ -386,12 +249,14 @@ class NetworkRouter extends ChangeNotifier {
     String? sourceName,
     Uri? url,
   }) {
-    final label = '${sourceId ?? ''} ${sourceName ?? ''}'.trim();
-    if (_looksOverseas(label)) return NetworkPurpose.overseasSource;
-    if (url != null && _looksOverseasHost(url.host)) {
-      return NetworkPurpose.overseasSource;
-    }
-    return NetworkPurpose.domesticSource;
+    final name = _netCall('purposeForSource', {
+      'sourceId': sourceId,
+      'sourceName': sourceName,
+      'url': url?.toString(),
+    })['purpose'] as String;
+    return name == 'overseasSource'
+        ? NetworkPurpose.overseasSource
+        : NetworkPurpose.domesticSource;
   }
 
   NetworkPurpose purposeForPlugin(PluginManifest manifest, Uri url) =>
@@ -730,13 +595,9 @@ class NetworkRouter extends ChangeNotifier {
   }
 
   /// 403/408/425/429/5xx 视为可换线路重试；404/410/400/401 等明确结果不重试。
-  static bool isRetryableStatus(int statusCode) {
-    return statusCode == 403 ||
-        statusCode == 408 ||
-        statusCode == 425 ||
-        statusCode == 429 ||
-        statusCode >= 500;
-  }
+  static bool isRetryableStatus(int statusCode) =>
+      _netCall('isRetryableStatus', {'statusCode': statusCode})['retryable'] ==
+      true;
 
   // ------------------------------------------------------------ GitHub 多线路
 
@@ -745,49 +606,19 @@ class NetworkRouter extends ChangeNotifier {
   /// 为 GitHub 请求生成候选线路：直连优先，其次多个内置镜像；
   /// raw.githubusercontent.com 静态文件再追加 jsDelivr 备用节点。
   List<GitHubRouteCandidate> githubRoutesFor(Uri original) {
-    final routes = <GitHubRouteCandidate>[
-      GitHubRouteCandidate(id: 'direct', uri: original),
+    final r = _netCall('githubRoutes', {
+      'url': original.toString(),
+      'prefixes': _githubProxyPrefixes,
+      'staticCdnHosts': _githubStaticCdnHosts,
+    });
+    return [
+      for (final m in (r['routes'] as List).cast<Map>())
+        GitHubRouteCandidate(
+          id: m['id'].toString(),
+          uri: Uri.parse(m['uri'].toString()),
+          isMirror: m['isMirror'] == true,
+        ),
     ];
-    final host = original.host.toLowerCase();
-    final canMirror = host == 'api.github.com' ||
-        host == 'github.com' ||
-        host == 'raw.githubusercontent.com' ||
-        host == 'objects.githubusercontent.com' ||
-        host == 'codeload.github.com';
-    if (canMirror) {
-      final seen = <String>{'direct'};
-      for (final rawPrefix in _githubProxyPrefixes) {
-        final prefix = rawPrefix.endsWith('/') ? rawPrefix : '$rawPrefix/';
-        final mirror = Uri.tryParse('$prefix${original.toString()}');
-        if (mirror == null || mirror.host.isEmpty) continue;
-        final id = 'mirror:${mirror.host.toLowerCase()}';
-        if (!seen.add(id)) continue;
-        routes.add(GitHubRouteCandidate(
-          id: id,
-          uri: mirror,
-          isMirror: true,
-        ));
-      }
-    }
-    if (host == 'raw.githubusercontent.com') {
-      final segs = original.pathSegments;
-      if (segs.length >= 4) {
-        final owner = segs[0];
-        final repo = segs[1];
-        final ref = segs[2];
-        final path = segs.sublist(3).join('/');
-        for (final cdnHost in _githubStaticCdnHosts) {
-          final cdn = Uri.tryParse('https://$cdnHost/gh/$owner/$repo@$ref/$path');
-          if (cdn == null) continue;
-          routes.add(GitHubRouteCandidate(
-            id: 'static:$cdnHost',
-            uri: cdn,
-            isMirror: true,
-          ));
-        }
-      }
-    }
-    return routes;
   }
 
   String? _cachedGithubRouteId(Uri uri) {

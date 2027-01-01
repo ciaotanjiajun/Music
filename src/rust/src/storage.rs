@@ -331,6 +331,116 @@ impl AppStore {
                 for (_, (c, _, m)) in &stats { listened += *m; plays += *c; }
                 json!({ "listenedMs": listened, "plays": plays })
             }
+            "playDayKeyOf" => {
+                let ms = p.get("ms").and_then(|v| v.as_i64()).unwrap_or(0);
+                let off = p.get("offsetMinutes").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({ "key": day_key_of(ms, off) })
+            }
+            "playDayKeyValid" => {
+                let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                json!({ "valid": parse_day_key(key).is_some() })
+            }
+            "playDaysPrune" => {
+                let empty = serde_json::Map::new();
+                let days = p.get("days").and_then(|v| v.as_object()).unwrap_or(&empty);
+                let keep = p.get("keepDays").and_then(|v| v.as_i64()).unwrap_or(30);
+                if days.is_empty() { return json!({"days": Value::Object(empty), "changed": false}); }
+                if keep <= 0 { return json!({"days": {}, "changed": true}); }
+                let today = p.get("today").and_then(|v| v.as_str()).unwrap_or("");
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let off = p.get("offsetMinutes").and_then(|v| v.as_i64()).unwrap_or(0);
+                let anchor = parse_day_key(today).map(|(y, m, d)| days_from_civil(y, m, d))
+                    .unwrap_or_else(|| { let (days, _, _, _, _) = local_parts(now, off); days });
+                let cutoff = anchor - (keep - 1);
+                let mut out = serde_json::Map::new();
+                let mut changed = false;
+                for (k, v) in days {
+                    match parse_day_key(k) {
+                        Some((y, m, d)) if days_from_civil(y, m, d) >= cutoff => { out.insert(k.clone(), v.clone()); }
+                        _ => { changed = true; }
+                    }
+                }
+                json!({"days": Value::Object(out), "changed": changed})
+            }
+            "playDaysStreak" => {
+                let empty = serde_json::Map::new();
+                let days = p.get("days").and_then(|v| v.as_object()).unwrap_or(&empty);
+                let today = p.get("today").and_then(|v| v.as_str()).unwrap_or("");
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let off = p.get("offsetMinutes").and_then(|v| v.as_i64()).unwrap_or(0);
+                let anchor = parse_day_key(today).map(|(y, m, d)| days_from_civil(y, m, d))
+                    .unwrap_or_else(|| { let (days, _, _, _, _) = local_parts(now, off); days });
+                let punched = |day: i64| days.get(&day_key_from_days(day))
+                    .and_then(|v| v.get("p")).and_then(|v| v.as_i64()).unwrap_or(0) > 0;
+                let mut cursor = anchor;
+                if !punched(cursor) {
+                    cursor -= 1;
+                    if !punched(cursor) { return json!({"streak": 0}); }
+                }
+                let mut n = 0;
+                while punched(cursor) { n += 1; cursor -= 1; }
+                json!({"streak": n})
+            }
+            "playCheckInLine" => {
+                let empty = serde_json::Map::new();
+                let days = p.get("days").and_then(|v| v.as_object()).unwrap_or(&empty);
+                if days.is_empty() { return json!({"line": ""}); }
+                let today = p.get("today").and_then(|v| v.as_str()).unwrap_or("");
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let off = p.get("offsetMinutes").and_then(|v| v.as_i64()).unwrap_or(0);
+                let key = if parse_day_key(today).is_some() { today.to_string() } else { day_key_of(now, off) };
+                let plays = days.get(&key).and_then(|v| v.get("p")).and_then(|v| v.as_i64()).unwrap_or(0);
+                let listened = days.get(&key).and_then(|v| v.get("m")).and_then(|v| v.as_i64()).unwrap_or(0);
+                let mut parts: Vec<String> = vec!["听歌打卡".into()];
+                if plays <= 0 {
+                    parts.push("今日还没听".into());
+                } else {
+                    parts.push(format!("今日已听 {} 首", plays));
+                    if listened > 0 {
+                        let time = format_listen_time(listened);
+                        parts.push(if time.starts_with("不到") { format!("共听{}", time) } else { format!("共听 {}", time) });
+                    }
+                }
+                let anchor = parse_day_key(&key).map(|(y, m, d)| days_from_civil(y, m, d))
+                    .unwrap_or_else(|| { let (days, _, _, _, _) = local_parts(now, off); days });
+                let punched = |day: i64| days.get(&day_key_from_days(day))
+                    .and_then(|v| v.get("p")).and_then(|v| v.as_i64()).unwrap_or(0) > 0;
+                let mut cursor = anchor;
+                let mut streak = 0i64;
+                if !punched(cursor) { cursor -= 1; }
+                if punched(cursor) {
+                    while punched(cursor) { streak += 1; cursor -= 1; }
+                }
+                if streak > 0 { parts.push(format!("已连续打卡 {} 天", streak)); }
+                json!({"line": parts.join(" | ")})
+            }
+            "playRelativePlayedAt" => {
+                let ms = p.get("ms").and_then(|v| v.as_i64()).unwrap_or(0);
+                if ms <= 0 { return json!({"text": ""}); }
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let off = p.get("offsetMinutes").and_then(|v| v.as_i64()).unwrap_or(0);
+                let now_off = p.get("nowOffsetMinutes").and_then(|v| v.as_i64()).unwrap_or(off);
+                let (_, _, _, _, mins) = local_parts(ms, off);
+                let hm = format!("{:02}:{:02}", mins / 60, mins % 60);
+                let diff = now - ms;
+                if diff < 0 { return json!({"text": hm}); }
+                if diff < 60_000 { return json!({"text": "刚刚"}); }
+                if diff < 3_600_000 { return json!({"text": format!("{} 分钟前", diff / 60_000)}); }
+                let (tdays, _, _, _, _) = local_parts(ms, off);
+                let (ndays, _, _, _, _) = local_parts(now, now_off);
+                let day_diff = ndays - tdays;
+                let text = if day_diff <= 0 {
+                    format!("今天 {}", hm)
+                } else if day_diff == 1 {
+                    format!("昨天 {}", hm)
+                } else if day_diff < 7 {
+                    format!("{} 天前", day_diff)
+                } else {
+                    let (y, m, d) = civil_from_days(tdays);
+                    format!("{:04}-{:02}-{:02}", y, m, d)
+                };
+                json!({"text": text})
+            }
             "playListenFormat" => {
                 let ms = p.get("ms").and_then(|v| v.as_i64()).unwrap_or(0);
                 let time = format_listen_time(ms);
@@ -1195,6 +1305,65 @@ fn encode_play_days(days: &std::collections::BTreeMap<String, (i64, i64)>) -> Va
     Value::Object(out)
 }
 
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = (if y >= 0 { y } else { y - 399 }) / 400;
+    let yoe = y - era * 400;
+    let mp = m + if m > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    (y + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+fn parse_day_key(key: &str) -> Option<(i64, i64, i64)> {
+    let b = key.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' { return None; }
+    let digits = |s: &str| -> Option<i64> {
+        if s.bytes().all(|c| c.is_ascii_digit()) { s.parse().ok() } else { None }
+    };
+    let y = digits(&key[0..4])?;
+    let m = digits(&key[5..7])?;
+    let d = digits(&key[8..10])?;
+    if !(1..=12).contains(&m) || d < 1 { return None; }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let mdays = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if d > mdays[(m - 1) as usize] { return None; }
+    Some((y, m, d))
+}
+
+fn day_key_from_days(days: i64) -> String {
+    let (y, m, d) = civil_from_days(days);
+    format!("{:04}-{:02}-{:02}", y, m, d)
+}
+
+fn local_parts(ms: i64, offset_min: i64) -> (i64, i64, i64, i64, i64) {
+    let local = ms + offset_min * 60_000;
+    let total_min = local.div_euclid(60_000);
+    let days = total_min.div_euclid(1440);
+    let mins = total_min.rem_euclid(1440);
+    let (y, m, d) = civil_from_days(days);
+    (days, y, m, d, mins)
+}
+
+fn day_key_of(ms: i64, offset_min: i64) -> String {
+    if ms <= 0 { return String::new(); }
+    let (days, _, _, _, _) = local_parts(ms, offset_min);
+    day_key_from_days(days)
+}
+
 fn format_listen_time(ms: i64) -> String {
     if ms <= 0 { return String::new(); }
     let sec = ms / 1000;
@@ -1992,5 +2161,22 @@ mod tests {
         let within = s.handle("listenEntriesWithin", &json!({"entries": entries, "days": 1, "nowMs": 86_400_000 + 55}));
         assert_eq!(within["indices"], json!([0, 3]));
         assert_eq!(s.handle("listenSum", &json!({"entries": entries}))["listenedMs"], 4500);
+    }
+
+    #[test]
+    fn play_days_date_streak_checkin_and_relative_time() {
+        let mut s = AppStore::default();
+        assert_eq!(s.handle("playDayKeyOf", &json!({"ms": days_from_civil(2026, 1, 1) * 86_400_000, "offsetMinutes": 0}))["key"], "2026-01-01");
+        assert_eq!(s.handle("playDayKeyValid", &json!({"key": "2026-02-30"}))["valid"], false);
+        assert_eq!(s.handle("playDayKeyValid", &json!({"key": "2026-02-28"}))["valid"], true);
+        let days = json!({"2026-01-01": {"p": 1, "m": 1000}, "2025-12-31": {"p": 2}, "2025-12-30": {"p": 1}, "bad": {"p": 1}});
+        let pruned = s.handle("playDaysPrune", &json!({"days": days, "today": "2026-01-01", "keepDays": 1}));
+        assert_eq!(pruned["changed"], true);
+        assert_eq!(pruned["days"], json!({"2026-01-01": {"p": 1, "m": 1000}}));
+        assert_eq!(s.handle("playDaysStreak", &json!({"days": days, "today": "2026-01-01"}))["streak"], 3);
+        assert_eq!(s.handle("playCheckInLine", &json!({"days": days, "today": "2026-01-01"}))["line"], "听歌打卡 | 今日已听 1 首 | 共听不到 1 分钟 | 已连续打卡 3 天");
+        let now = days_from_civil(2026, 1, 2) * 86_400_000 + 10 * 3600_000;
+        let prev = days_from_civil(2026, 1, 1) * 86_400_000 + 21 * 3600_000 + 12 * 60_000;
+        assert_eq!(s.handle("playRelativePlayedAt", &json!({"ms": prev, "nowMs": now, "offsetMinutes": 0, "nowOffsetMinutes": 0}))["text"], "昨天 21:12");
     }
 }

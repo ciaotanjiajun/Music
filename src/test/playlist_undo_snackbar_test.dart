@@ -13,6 +13,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music/src/services/rust_core.dart';
 import 'package:music/src/library/relink_flow.dart';
 import 'package:music/src/ui/playlist_undo_snackbar.dart';
 
@@ -32,6 +33,7 @@ Widget _trigger(SnackBar Function() build, {String label = 'show'}) => Builder(
     );
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   testWidgets('可撤销提示：文案 + 「撤销」按钮，点它真的回调（只回调一次）', (tester) async {
     var undoCalls = 0;
     await tester.pumpWidget(_harness(_trigger(

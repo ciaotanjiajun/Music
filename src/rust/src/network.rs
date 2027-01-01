@@ -213,8 +213,193 @@ pub fn weapi_params(payload: &Value) -> Result<Value, String> {
     Ok(json!({"params": params, "encSecKey": sec}))
 }
 
+fn host_port(host: &str, port: i64) -> String {
+    if host.contains(':') { format!("[{}]:{}", host, port) } else { format!("{}:{}", host, port) }
+}
+
+fn normalize_proxy(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let mut text = raw.trim().to_string();
+    if text.is_empty() { return None; }
+    let lower = text.to_lowercase();
+    if matches!(lower.as_str(), "direct" | "none" | "off" | "direct://" | "proxy" | "false") {
+        return None;
+    }
+    for prefix in ["proxy ", "direct "] {
+        if lower.starts_with(prefix) {
+            text = text[prefix.len()..].trim().to_string();
+            break;
+        }
+    }
+    if text.contains('=') && !text.contains("://") {
+        let mut https: Option<String> = None;
+        let mut http: Option<String> = None;
+        for part in text.split(|c| c == ';' || c == ',') {
+            let p = part.trim();
+            if p.is_empty() { continue; }
+            if let Some(i) = p.find('=') {
+                if i == 0 { continue; }
+                let key = p[..i].trim().to_lowercase();
+                let value = p[i + 1..].trim().to_string();
+                if matches!(key.as_str(), "https" | "socks" | "socks5") {
+                    if https.is_none() { https = Some(value); }
+                } else if key == "http" && http.is_none() {
+                    http = Some(value);
+                }
+            }
+        }
+        text = https.or(http).unwrap_or_default();
+        if text.is_empty() { return None; }
+    }
+    if text.starts_with("//") { text = format!("http:{}", text); }
+    if text.contains("://") {
+        let (host, port) = split_url_with_port(&text)?;
+        let lower_scheme = text[..text.find("://").unwrap_or(0)].to_lowercase();
+        let port = port.unwrap_or(if lower_scheme == "https" { 443 } else { 80 });
+        if host.is_empty() || port <= 0 || port > 65535 { return None; }
+        return Some(host_port(&host.to_lowercase(), port));
+    }
+    let first = text.split('/').next().unwrap_or("").trim().to_string();
+    if first.is_empty() || first.contains(' ') { return None; }
+    if first.starts_with('[') {
+        let end = first.find(']')?;
+        if end <= 1 { return None; }
+        let host = &first[1..end];
+        let rest = &first[end + 1..];
+        let port_text = if let Some(r) = rest.strip_prefix(':') { r } else { "80" };
+        let port: i64 = port_text.parse().ok()?;
+        if port <= 0 || port > 65535 { return None; }
+        return Some(format!("[{}]:{}", host, port));
+    }
+    match first.rfind(':') {
+        Some(colon) if colon > 0 => {
+            let host = first[..colon].trim();
+            let port: i64 = first[colon + 1..].trim().parse().ok()?;
+            if host.is_empty() || port <= 0 || port > 65535 { return None; }
+            Some(host_port(host, port))
+        }
+        _ => Some(host_port(&first, 80)),
+    }
+}
+
+fn split_url(url: &str) -> Option<(String, String)> {
+    let (_, rest) = url.split_once("://")?;
+    let end = rest.find(|c| c == '/' || c == '?' || c == '#').unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if authority.starts_with('[') {
+        authority.find(']').map(|i| authority[..=i].to_string()).unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or("").to_string()
+    };
+    let path = rest[end..].split(|c| c == '?' || c == '#').next().unwrap_or("").to_string();
+    Some((host.to_lowercase(), path))
+}
+
+fn split_url_with_port(url: &str) -> Option<(String, Option<i64>)> {
+    let (_, rest) = url.split_once("://")?;
+    let end = rest.find(|c| c == '/' || c == '?' || c == '#').unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    if authority.starts_with('[') {
+        let i = authority.find(']')?;
+        let host = authority[1..i].to_string();
+        let port = authority[i + 1..].strip_prefix(':').and_then(|s| s.parse::<i64>().ok());
+        return Some((host, port));
+    }
+    match authority.rsplit_once(':') {
+        Some((h, p)) => Some((h.to_string(), Some(p.parse::<i64>().ok()?))),
+        None => Some((authority.to_string(), None)),
+    }
+}
+
+fn normalize_host(host: &str) -> String {
+    let mut h = host.trim().to_lowercase();
+    if h.starts_with('[') && h.ends_with(']') && h.len() > 2 {
+        h = h[1..h.len() - 1].to_string();
+    }
+    h
+}
+
+fn is_direct_host(host: &str) -> bool {
+    let h = normalize_host(host);
+    if h.is_empty() { return true; }
+    if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local")
+        || h == "::1" || h == "0:0:0:0:0:0:0:1" {
+        return true;
+    }
+    if h.contains(':') {
+        return h.starts_with("fe80:") || h.starts_with("fc") || h.starts_with("fd") || h.starts_with("::ffff:127.");
+    }
+    let parts: Vec<&str> = h.split('.').collect();
+    if parts.len() != 4 {
+        return !h.contains('.');
+    }
+    let mut nums = Vec::new();
+    for p in parts {
+        match p.parse::<i64>() {
+            Ok(n) if (0..=255).contains(&n) => nums.push(n),
+            _ => return false,
+        }
+    }
+    let (a, b) = (nums[0], nums[1]);
+    a == 127 || a == 10 || a == 0
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 168)
+        || (a == 169 && b == 254)
+        || (a == 100 && (64..=127).contains(&b))
+}
+
+fn looks_overseas(text: &str) -> bool {
+    let s = text.to_lowercase();
+    ["ytmusic", "yt-music", "youtube", "youtubemusic"].iter().any(|m| s.contains(m))
+}
+
+fn looks_overseas_host(host: &str) -> bool {
+    let h = normalize_host(host);
+    if h.is_empty() { return false; }
+    const MARKERS: &[&str] = &["youtube.com", "youtu.be", "googlevideo.com", "googleapis.com", "gstatic.com", "ytimg.com", "ggpht.com", "google.com"];
+    MARKERS.iter().any(|m| h == *m || h.ends_with(&format!(".{}", m)))
+}
+
+fn github_routes(url: &str, prefixes: &[String], cdns: &[String]) -> Vec<Value> {
+    let mut routes = vec![json!({"id": "direct", "uri": url, "isMirror": false})];
+    let parsed = split_url(url);
+    let host = parsed.as_ref().map(|(h, _)| h.clone()).unwrap_or_default();
+    let can_mirror = matches!(host.as_str(), "api.github.com" | "github.com" | "raw.githubusercontent.com" | "objects.githubusercontent.com" | "codeload.github.com");
+    if can_mirror {
+        let mut seen = std::collections::BTreeSet::new();
+        seen.insert("direct".to_string());
+        for raw_prefix in prefixes {
+            let prefix = if raw_prefix.ends_with('/') { raw_prefix.clone() } else { format!("{}/", raw_prefix) };
+            let mirror = format!("{}{}", prefix, url);
+            let mhost = match split_url(&mirror) { Some((h, _)) if !h.is_empty() => h, _ => continue };
+            let id = format!("mirror:{}", mhost.to_lowercase());
+            if !seen.insert(id.clone()) { continue; }
+            routes.push(json!({"id": id, "uri": mirror, "isMirror": true}));
+        }
+    }
+    if host == "raw.githubusercontent.com" {
+        if let Some((_, path)) = parsed {
+            let trimmed = path.trim_start_matches('/');
+            let segs: Vec<&str> = trimmed.split('/').collect();
+            if trimmed.len() > 0 && segs.len() >= 4 {
+                let owner = segs[0];
+                let repo = segs[1];
+                let r = segs[2];
+                let rest = segs[3..].join("/");
+                for cdn_host in cdns {
+                    let cdn = format!("https://{}/gh/{}/{}@{}/{}", cdn_host, owner, repo, r, rest);
+                    routes.push(json!({"id": format!("static:{}", cdn_host), "uri": cdn, "isMirror": true}));
+                }
+            }
+        }
+    }
+    routes
+}
+
 impl NetworkState {
-    pub fn handle(&mut self, action: &str, p: &Value) -> Value {
+pub fn handle(&mut self, action: &str, p: &Value) -> Value {
         match action {
             "setCookie" => {
                 let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("ncm");
@@ -421,6 +606,46 @@ impl NetworkState {
                     json!({"ok": true, "body": body})
                 }
             }
+            "normalizeProxy" => {
+                let raw = p.get("raw").and_then(|v| v.as_str());
+                json!({"proxy": normalize_proxy(raw)})
+            }
+            "isDirectHost" => {
+                let host = p.get("host").and_then(|v| v.as_str()).unwrap_or("");
+                json!({"direct": is_direct_host(host)})
+            }
+            "isDirectUri" => {
+                let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let host = split_url(url).map(|(h, _)| h).unwrap_or_default();
+                json!({"direct": host.is_empty() || is_direct_host(&host)})
+            }
+            "purposeForSource" => {
+                let sid = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                let sname = p.get("sourceName").and_then(|v| v.as_str()).unwrap_or("");
+                let url = p.get("url").and_then(|v| v.as_str());
+                let label = format!("{} {}", sid, sname);
+                let mut overseas = looks_overseas(&label);
+                if !overseas {
+                    if let Some(u) = url {
+                        if let Some((host, _)) = split_url(u) {
+                            overseas = looks_overseas_host(&host);
+                        }
+                    }
+                }
+                json!({"purpose": if overseas { "overseasSource" } else { "domesticSource" }})
+            }
+            "isRetryableStatus" => {
+                let code = p.get("statusCode").and_then(|v| v.as_i64()).unwrap_or(0);
+                json!({"retryable": matches!(code, 403 | 408 | 425 | 429) || code >= 500})
+            }
+            "githubRoutes" => {
+                let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let prefixes: Vec<String> = p.get("prefixes").and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                let cdns: Vec<String> = p.get("staticCdnHosts").and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                json!({"routes": github_routes(url, &prefixes, &cdns)})
+            }
             "snapshot" => self.snapshot(),
             _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
         }
@@ -485,5 +710,25 @@ mod tests {
         assert!(req["effect"]["payload"]["headers"]["Cookie"].as_str().unwrap().contains("MUSIC_U"));
         let bad = s.handle("request", &json!({"endpoint": "aggregate.search", "url": "https://x"}));
         assert_eq!(bad["ok"], false);
+    }
+
+    #[test]
+    fn proxy_direct_host_purpose_and_github_routes() {
+        let mut s = NetworkState::default();
+        assert_eq!(s.handle("normalizeProxy", &json!({"raw": " http=1.2.3.4:7890;https=5.6.7.8:8443 "}))["proxy"], "5.6.7.8:8443");
+        assert_eq!(s.handle("normalizeProxy", &json!({"raw": "DIRECT"}))["proxy"], Value::Null);
+        assert_eq!(s.handle("normalizeProxy", &json!({"raw": "[::1]:8080"}))["proxy"], "[::1]:8080");
+        assert_eq!(s.handle("isDirectHost", &json!({"host": "192.168.1.2"}))["direct"], true);
+        assert_eq!(s.handle("isDirectHost", &json!({"host": "8.8.8.8"}))["direct"], false);
+        assert_eq!(s.handle("purposeForSource", &json!({"sourceId": "ytmusic"}))["purpose"], "overseasSource");
+        assert_eq!(s.handle("purposeForSource", &json!({"sourceId": "netease"}))["purpose"], "domesticSource");
+        let routes = s.handle("githubRoutes", &json!({
+            "url": "https://raw.githubusercontent.com/o/r/main/a.json",
+            "prefixes": ["https://gh-proxy.com/"],
+            "staticCdnHosts": ["cdn.jsdelivr.net"]
+        }))["routes"].clone();
+        assert_eq!(routes[0]["id"], "direct");
+        assert_eq!(routes[1]["uri"], "https://gh-proxy.com/https://raw.githubusercontent.com/o/r/main/a.json");
+        assert_eq!(routes[2]["uri"], "https://cdn.jsdelivr.net/gh/o/r@main/a.json");
     }
 }

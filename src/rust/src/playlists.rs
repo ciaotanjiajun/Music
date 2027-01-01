@@ -588,6 +588,178 @@ pub fn handle(action: &str, payload: &Value) -> Value {
             let dir = join_path(data, "playlist_covers");
             json!({"path": join_path(&dir, &format!("{}_{}.img", cover_file_base(id), stamp))})
         }
+        "relinkMessage" => {
+            let outcome = payload.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+            let fixed = payload.get("fixedCount").and_then(|v| v.as_i64()).unwrap_or(0);
+            let skipped = payload.get("skipped").and_then(|v| v.as_i64()).unwrap_or(0);
+            let msg = match outcome {
+                "pickedNothing" | "cancelled" => String::new(),
+                "noMatch" => "没对上：选中的文件名和失效条目不匹配 | 同名多份或扩展名不同时需逐条指定".into(),
+                "unsupported" => "这个平台暂不支持一次选多个文件，请逐条重新定位".into(),
+                "applied" => {
+                    if fixed == 0 { "没改成：这些条目都会与歌单里已有条目重复".into() }
+                    else if skipped == 0 { format!("已重新定位 {} 首", fixed) }
+                    else { format!("已重新定位 {} 首，{} 首被跳过 | 会与歌单里已有条目重复", fixed, skipped) }
+                }
+                _ => String::new(),
+            };
+            json!({"message": msg})
+        }
+        "relinkNotice" => {
+            let outcome = payload.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+            let fixed = payload.get("fixedCount").and_then(|v| v.as_i64()).unwrap_or(0);
+            let skipped = payload.get("skipped").and_then(|v| v.as_i64()).unwrap_or(0);
+            let notice = match outcome {
+                "pickedNothing" | "cancelled" => Value::Null,
+                "noMatch" => json!({"message": "没对上：选中的文件名和失效条目不匹配 | 同名多份或扩展名不同时需逐条指定", "canUndo": false, "seconds": 4}),
+                "unsupported" => json!({"message": "这个平台暂不支持一次选多个文件，请逐条重新定位", "canUndo": false, "seconds": 4}),
+                "applied" if fixed == 0 => json!({"message": "没改成：这些条目都会与歌单里已有条目重复", "canUndo": false, "seconds": 4}),
+                "applied" => {
+                    let msg = if skipped == 0 { format!("已重新定位 {} 首", fixed) }
+                        else { format!("已重新定位 {} 首，{} 首被跳过 | 会与歌单里已有条目重复", fixed, skipped) };
+                    json!({"message": msg, "canUndo": true, "seconds": 0})
+                }
+                _ => Value::Null,
+            };
+            json!({"notice": notice})
+        }
+        "singleRelinkNotice" => {
+            let outcome = payload.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+            let notice = match outcome {
+                "pickedNothing" => Value::Null,
+                "rejected" => json!({"message": "没改动：这个路径已经指向歌单里的另一条", "canUndo": false, "seconds": 4}),
+                "applied" => json!({"message": "已重新定位 1 首", "canUndo": true, "seconds": 0}),
+                _ => Value::Null,
+            };
+            json!({"notice": notice})
+        }
+        "undoRelinkNotice" => {
+            let n = payload.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+            let notice = if n <= 0 { json!({"message": "没撤回：这些条目已经不在新位置上了", "canUndo": false, "seconds": 4}) }
+                else { json!({"message": format!("已撤销 {} 首，恢复原路径", n), "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "cleanNotice" => {
+            let n = payload.get("removed").and_then(|v| v.as_i64()).unwrap_or(0);
+            let notice = if n > 0 { json!({"message": format!("已清掉 {} 首", n), "canUndo": true, "seconds": 0}) }
+                else { json!({"message": "没有条目被移除", "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "undoCleanNotice" => {
+            let n = payload.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+            let notice = if n <= 0 { json!({"message": "没撤回：这些条目已经回到歌单里了", "canUndo": false, "seconds": 4}) }
+                else { json!({"message": format!("已撤销清理，恢复 {} 首", n), "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "removeNotice" => {
+            let n = payload.get("removed").and_then(|v| v.as_i64()).unwrap_or(0);
+            let notice = if n > 0 { json!({"message": format!("已移除 {} 首", n), "canUndo": true, "seconds": 0}) }
+                else { json!({"message": "没有条目被移除", "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "undoRemoveNotice" => {
+            let n = payload.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+            let notice = if n <= 0 { json!({"message": "没撤回：这些条目已经不在歌单里了", "canUndo": false, "seconds": 4}) }
+                else { json!({"message": format!("已撤销移除，恢复 {} 首", n), "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "snackSeconds" => {
+            let can_undo = payload.get("canUndo").and_then(|v| v.as_bool()).unwrap_or(false);
+            let undo = payload.get("undoSeconds").and_then(|v| v.as_i64()).unwrap_or(8);
+            let seconds = payload.get("seconds").and_then(|v| v.as_i64()).unwrap_or(0);
+            let passive = payload.get("passiveSeconds").and_then(|v| v.as_i64()).unwrap_or(4);
+            let out = if can_undo { undo } else if seconds > 0 { seconds } else { passive };
+            json!({"seconds": out})
+        }
+        "reorderNotice" => json!({"notice": {"message": "已调整顺序", "canUndo": true, "seconds": 0}}),
+        "undoReorderNotice" => {
+            let restored = payload.get("restored").and_then(|v| v.as_bool()).unwrap_or(false);
+            let notice = if restored { json!({"message": "已撤销排序，恢复原来的顺序", "canUndo": false, "seconds": 4}) }
+                else { json!({"message": "没撤回：歌单里的歌已经变了", "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "deletePlaylistNotice" => {
+            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"notice": {"message": format!("已删除「{}」 | 磁盘文件没动", name), "canUndo": true, "seconds": 0}})
+        }
+        "undoDeletePlaylistNotice" => {
+            let restored = payload.get("restored").and_then(|v| v.as_bool()).unwrap_or(false);
+            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let notice = if restored { json!({"message": format!("已恢复歌单「{}」", name), "canUndo": false, "seconds": 4}) }
+                else { json!({"message": "没撤回：这张歌单已经在列表里了", "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "renameNotice" => {
+            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"notice": {"message": format!("已重命名为「{}」", name), "canUndo": true, "seconds": 0}})
+        }
+        "undoRenameNotice" => {
+            let restored = payload.get("restored").and_then(|v| v.as_bool()).unwrap_or(false);
+            let old = payload.get("oldName").and_then(|v| v.as_str()).unwrap_or("");
+            let notice = if restored { json!({"message": format!("已恢复原名「{}」", old), "canUndo": false, "seconds": 4}) }
+                else { json!({"message": "没撤回：歌单的名字又改过了", "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "addTracksNotice" => {
+            let added = payload.get("added").and_then(|v| v.as_i64()).unwrap_or(0);
+            let skipped = payload.get("skipped").and_then(|v| v.as_i64()).unwrap_or(0);
+            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let notice = if added > 0 {
+                let msg = if skipped > 0 { format!("已加入 {} 首到「{}」，{} 首已在里面", added, name, skipped) }
+                    else { format!("已加入 {} 首到「{}」", added, name) };
+                json!({"message": msg, "canUndo": true, "seconds": 0})
+            } else {
+                json!({"message": format!("「{}」里已经有这些歌", name), "canUndo": false, "seconds": 4})
+            };
+            json!({"notice": notice})
+        }
+        "undoAddTracksNotice" => {
+            let n = payload.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+            let notice = if n <= 0 { json!({"message": "没撤回：这些歌已经不在歌单里了", "canUndo": false, "seconds": 4}) }
+                else { json!({"message": format!("已撤销添加，移出 {} 首", n), "canUndo": false, "seconds": 4}) };
+            json!({"notice": notice})
+        }
+        "createPlaylistNotice" => {
+            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let count = payload.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+            let msg = if count > 0 { format!("已新建「{}」 | {} 首", name, count) } else { format!("已新建「{}」", name) };
+            json!({"notice": {"message": msg, "canUndo": true, "seconds": 0}})
+        }
+        "undoCreatePlaylistNotice" => {
+            let outcome = payload.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+            let msg = match outcome {
+                "undone" => "已撤销新建，歌单已删掉",
+                "changed" => "没撤回：这张歌单后来改过了",
+                _ => "没撤回：这张歌单已经不在了",
+            };
+            json!({"notice": {"message": msg, "canUndo": false, "seconds": 4}})
+        }
+        "restoreMissingRows" => {
+            let to_set = |k: &str| -> std::collections::BTreeSet<String> {
+                payload.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default()
+            };
+            let orig_list: Vec<String> = payload.get("originalOrder").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+            let current = to_set("current");
+            let restored_list: Vec<String> = payload.get("restored").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+            let back: std::collections::BTreeSet<String> = restored_list.iter().cloned().collect();
+            let orig: std::collections::BTreeSet<String> = orig_list.iter().cloned().collect();
+            let mut out: Vec<String> = orig_list.iter().filter(|p| current.contains(*p) || back.contains(*p)).cloned().collect();
+            for p in &restored_list {
+                if !orig.contains(p) { out.push(p.clone()); }
+            }
+            json!({"rows": out})
+        }
+        "appliedPairsOf" => {
+            let fixed: Vec<String> = payload.get("fixed").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+            let pairs = payload.get("pairs").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let mut out = Vec::new();
+            for old in fixed {
+                if let Some(p) = pairs.iter().find(|p| p.get("old").and_then(|v| v.as_str()) == Some(old.as_str())) {
+                    out.push(json!({"old": old, "new": p.get("new").cloned().unwrap_or(json!(""))}));
+                }
+            }
+            json!({"pairs": out})
+        }
         _ => json!({"error": format!("unknown_action: {}", action)}),
     }
 }
