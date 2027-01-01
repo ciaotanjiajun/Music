@@ -4,8 +4,8 @@
 ; 一律用 _setup\set_version.ps1 -Channel release|debug 写入，勿手改。
 ; AppFull = 用户可见版本（文件名用）；AppVer4 = 安装包资源四段版本（日期版补 .0）。
 #define AppVersion "2027.01.01"
-#define AppFull "2027.01.01.1"
-#define AppVer4 "2027.01.01.1"
+#define AppFull "2027.01.01.2"
+#define AppVer4 "2027.01.01.2"
 #define AppExeName "music.exe"
 #define SrcDir "D:\music\程序"
 
