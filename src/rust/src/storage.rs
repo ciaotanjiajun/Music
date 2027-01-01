@@ -941,6 +941,73 @@ impl AppStore {
                 let include_debug = p.get("includeDebug").and_then(|v| v.as_bool()).unwrap_or(false);
                 json!({ "release": pick_latest_app_release(&list, include_debug) })
             }
+            "updateReleaseHasPlatform" => {
+                let release = p.get("release").cloned().unwrap_or(Value::Null);
+                let platform = p.get("platform").and_then(|v| v.as_str()).unwrap_or("other");
+                json!({ "has": release_has_platform_asset(&release, platform) })
+            }
+            "updateParseLatest" => update_parse_latest(p),
+            "updatePickForPlatform" => {
+                let list = p.get("list").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let platform = p.get("platform").and_then(|v| v.as_str()).unwrap_or("other");
+                let include_debug = p.get("includeDebug").and_then(|v| v.as_bool()).unwrap_or(false);
+                let compatible: Vec<Value> = list.into_iter().filter(|r| release_has_platform_asset(r, platform)).collect();
+                json!({ "release": pick_latest_app_release(&compatible, include_debug) })
+            }
+            "updateSha256FromDigest" => {
+                let digest = p.get("digest").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let sha = digest.strip_prefix("sha256:").filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
+                json!({ "sha256": sha.map(|s| s.to_lowercase()) })
+            }
+            "updateParseSumsEntry" => {
+                let text = p.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                let name = p.get("fileName").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+                let mut found: Option<String> = None;
+                for line in text.lines() {
+                    let t = line.trim();
+                    if t.is_empty() { continue; }
+                    let parts: Vec<&str> = t.split_whitespace().collect();
+                    if parts.len() < 2 { continue; }
+                    let last = parts.last().unwrap().trim_start_matches('*');
+                    if last.to_lowercase() == name {
+                        found = Some(parts[0].to_lowercase());
+                        break;
+                    }
+                }
+                json!({ "sha256": found })
+            }
+            "updateWhich" => {
+                let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let path_env = p.get("pathEnv").and_then(|v| v.as_str()).unwrap_or("");
+                let list_sep = p.get("separator").and_then(|v| v.as_str()).unwrap_or(":");
+                let path_sep = p.get("pathSeparator").and_then(|v| v.as_str()).unwrap_or("/");
+                let fallbacks = p.get("fallbacks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let join_path = |dir: &str| -> String {
+                    if dir.ends_with('/') || dir.ends_with('\\') { format!("{}{}", dir, name) }
+                    else { format!("{}{}{}", dir, path_sep, name) }
+                };
+                let mut found: Option<String> = None;
+                if name.is_empty() {
+                    found = None;
+                } else if name.contains('/') || name.contains('\\') {
+                    if Path::new(name).exists() { found = Some(name.to_string()); }
+                } else {
+                    for part in path_env.split(list_sep) {
+                        if part.is_empty() { continue; }
+                        let candidate = join_path(part);
+                        if Path::new(&candidate).exists() { found = Some(candidate); break; }
+                    }
+                    if found.is_none() {
+                        for fallback in fallbacks {
+                            if let Some(dir) = fallback.as_str() {
+                                let candidate = join_path(dir);
+                                if Path::new(&candidate).exists() { found = Some(candidate); break; }
+                            }
+                        }
+                    }
+                }
+                json!({ "path": found })
+            }
             "appSettingsSnapshot" => {
                 let debug = p.get("debug").and_then(|v| v.as_bool()).unwrap_or(false);
                 json!({ "settings": app_settings_snapshot(self, debug) })
@@ -1885,6 +1952,116 @@ fn select_update_asset_kind(assets: &[Value], kind: &str) -> Value {
     pick_asset_kind(assets, kind)
 }
 
+fn release_has_platform_asset(release: &Value, platform: &str) -> bool {
+    let Some(assets) = release.get("assets").and_then(|v| v.as_array()) else { return false; };
+    let has = |prefix: &str, suffix: &str| -> bool {
+        assets.iter().any(|a| {
+            let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            name.starts_with(prefix) && name.ends_with(suffix)
+        })
+    };
+    match platform {
+        "android" => has("music-android", ".apk"),
+        "windows" => has("music-setup", ".exe") || has("music-portable", ".zip") || has("music-win64", ".zip"),
+        "linux" => has("music-linux", "-amd64.deb"),
+        _ => false,
+    }
+}
+
+fn rfc3339_to_ms(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if s.len() < 20 { return None; }
+    let bytes = s.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' || !(bytes[10] == b'T' || bytes[10] == b't' || bytes[10] == b' ') || bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let num = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
+    let y = num(0, 4)?;
+    let mo = num(5, 7)?;
+    let d = num(8, 10)?;
+    let h = num(11, 13)?;
+    let mi = num(14, 16)?;
+    let sec = num(17, 19)?;
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 60 { return None; }
+    // 公历换算为自 1970-01-01 起的天数（Howard Hinnant 算法）。
+    let y_adj = if mo <= 2 { y - 1 } else { y };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let mut ms = ((days * 24 + h) * 60 + mi) * 60 * 1000 + sec * 1000;
+    let mut rest = &s[19..];
+    if rest.starts_with('.') {
+        rest = &rest[1..];
+        let frac: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !frac.is_empty() {
+            let digits: String = frac.chars().chain(std::iter::repeat('0')).take(3).collect();
+            ms += digits.parse::<i64>().ok()?;
+            rest = &rest[frac.len()..];
+        }
+    }
+    if rest.is_empty() || rest == "Z" || rest == "z" { return Some(ms); }
+    if rest.starts_with('+') || rest.starts_with('-') {
+        let sign = if rest.starts_with('-') { -1 } else { 1 };
+        let zone = &rest[1..];
+        let (zh, zm) = if zone.len() >= 5 && zone.as_bytes()[2] == b':' {
+            (zone[0..2].parse::<i64>().ok()?, zone[3..5].parse::<i64>().ok()?)
+        } else if zone.len() >= 4 {
+            (zone[0..2].parse::<i64>().ok()?, zone[2..4].parse::<i64>().ok()?)
+        } else { return None; };
+        ms -= sign * (zh * 60 + zm) * 60 * 1000;
+        return Some(ms);
+    }
+    None
+}
+
+fn update_parse_latest(p: &Value) -> Value {
+    let body = p.get("body").and_then(|v| v.as_str()).unwrap_or("");
+    let platform = p.get("platform").and_then(|v| v.as_str()).unwrap_or("other");
+    let include_debug = p.get("includeDebug").and_then(|v| v.as_bool()).unwrap_or(false);
+    let default_page = p.get("defaultPageUrl").and_then(|v| v.as_str()).unwrap_or("");
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(_) => return json!({"ok": false, "error": "invalid_json"}),
+    };
+    let raw_list = parsed.as_array().cloned().unwrap_or_default();
+    let compatible: Vec<Value> = raw_list.into_iter().filter(|r| release_has_platform_asset(r, platform)).collect();
+    let picked = pick_latest_app_release(&compatible, include_debug);
+    if !picked.is_object() {
+        return json!({"ok": true, "info": null});
+    }
+    let raw_tag = picked.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut assets: Vec<Value> = Vec::new();
+    if let Some(arr) = picked.get("assets").and_then(|v| v.as_array()) {
+        for a in arr {
+            assets.push(json!({
+                "name": a.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                "url": a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or(""),
+                "size": a.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
+                "digest": a.get("digest").and_then(|v| v.as_str()),
+            }));
+        }
+    }
+    let name = picked.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let title = if name.is_empty() { raw_tag.clone() } else { name.to_string() };
+    let page = picked.get("html_url").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(default_page);
+    let published_ms = picked.get("published_at").and_then(|v| v.as_str()).and_then(rfc3339_to_ms);
+    json!({
+        "ok": true,
+        "info": {
+            "tag": raw_tag,
+            "version": normalize_app_tag(&raw_tag),
+            "title": title,
+            "notes": picked.get("body").and_then(|v| v.as_str()).unwrap_or(""),
+            "pageUrl": page,
+            "publishedAtMs": published_ms,
+            "assets": assets,
+        }
+    })
+}
+
 fn normalize_app_tag(raw: &str) -> String {
     let t = raw.trim();
     t.strip_prefix('v').or_else(|| t.strip_prefix('V')).unwrap_or(t).to_string()
@@ -2596,5 +2773,60 @@ mod tests {
         assert!(!Path::new(&format!("{}.part", final_path.to_string_lossy())).exists());
         assert!(!Path::new(&format!("{}.part.meta", final_path.to_string_lossy())).exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn update_release_platform_pick_and_parse_are_in_rust() {
+        let list = json!([
+            {"tag_name": "plugin-v2027.01.01", "prerelease": false, "published_at": "2027-01-01T00:00:00Z", "assets": []},
+            {"tag_name": "v2027.01.01.1", "prerelease": true, "name": "测试版", "published_at": "2027-01-01T10:20:30Z", "html_url": "https://x/r", "assets": [
+                {"name": "Music-Setup-2027.01.01.1-x64.exe", "browser_download_url": "https://x/a.exe", "size": 10, "digest": "sha256:ABCDEF"}
+            ]},
+            {"tag_name": "v2026.12.31.7", "prerelease": true, "published_at": "2026-12-31T23:59:59Z", "assets": [
+                {"name": "Music-Android-2026.12.31.7-arm64.apk", "browser_download_url": "https://x/a.apk", "size": 11, "digest": null}
+            ]}
+        ]);
+        assert_eq!(s_handle("updateReleaseHasPlatform", &json!({"release": list[1], "platform": "windows"}))["has"], true);
+        assert_eq!(s_handle("updateReleaseHasPlatform", &json!({"release": list[2], "platform": "windows"}))["has"], false);
+        assert_eq!(s_handle("updateReleaseHasPlatform", &json!({"release": list[1], "platform": "linux"}))["has"], false);
+        let win = s_handle("updateParseLatest", &json!({
+            "body": list.to_string(), "platform": "windows", "includeDebug": true, "defaultPageUrl": "https://fallback"
+        }));
+        assert_eq!(win["ok"], true);
+        assert_eq!(win["info"]["tag"], "v2027.01.01.1");
+        assert_eq!(win["info"]["version"], "2027.01.01.1");
+        assert_eq!(win["info"]["title"], "测试版");
+        assert_eq!(win["info"]["publishedAtMs"], 1798798830000i64);
+        let stable = s_handle("updateParseLatest", &json!({
+            "body": list.to_string(), "platform": "windows", "includeDebug": false, "defaultPageUrl": "https://fallback"
+        }));
+        assert!(stable["info"].is_null());
+        let android = s_handle("updateParseLatest", &json!({
+            "body": list.to_string(), "platform": "android", "includeDebug": true, "defaultPageUrl": "https://fallback"
+        }));
+        assert_eq!(android["info"]["tag"], "v2026.12.31.7");
+        assert_eq!(android["info"]["pageUrl"], "https://fallback");
+        assert_eq!(android["info"]["publishedAtMs"], 1798761599000i64);
+        assert_eq!(s_handle("updateParseLatest", &json!({"body": "not json", "platform": "windows"}))["ok"], false);
+        assert_eq!(rfc3339_to_ms("2027-01-01T08:00:00.5+08:00"), Some(1798761600500));
+        assert_eq!(s_handle("updateSha256FromDigest", &json!({"digest": format!("sha256:{}", "A".repeat(64))}))["sha256"], "a".repeat(64));
+        assert!(s_handle("updateSha256FromDigest", &json!({"digest": "md5:abc"}))["sha256"].is_null());
+        let sums = "aaaa  Music-Setup.exe\nBBBB *music-android.apk\n";
+        assert_eq!(s_handle("updateParseSumsEntry", &json!({"text": sums, "fileName": "MUSIC-ANDROID.APK"}))["sha256"], "bbbb");
+        assert!(s_handle("updateParseSumsEntry", &json!({"text": sums, "fileName": "missing"}))["sha256"].is_null());
+        let root = temp_root("update_which");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("bin").join("demo-tool"), b"x").unwrap();
+        let w = s_handle("updateWhich", &json!({
+            "name": "demo-tool", "pathEnv": "", "separator": ":", "pathSeparator": "/",
+            "fallbacks": [root.join("bin").to_string_lossy()]
+        }));
+        assert!(w["path"].as_str().unwrap().ends_with("demo-tool"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn s_handle(action: &str, payload: &Value) -> Value {
+        let mut s = AppStore::default();
+        s.handle(action, payload)
     }
 }

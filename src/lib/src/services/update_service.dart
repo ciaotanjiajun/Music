@@ -197,45 +197,41 @@ class UpdateService {
         throw UpdateException('GitHub 返回 HTTP ${resp.statusCode}');
       }
 
-      final rawList = jsonDecode(utf8.decode(resp.bodyBytes));
-      final list = rawList is List ? rawList : const <dynamic>[];
-      // 按当前平台筛选出带对应安装包的发布：同一仓库可能先发 Android-only 版本，
-      // 其它平台客户端不应被提示去下载一个没有自身安装包的版本。
-      // 平台判定抽到 [pickLatestReleaseForPlatform]，便于纯 Dart 测试三平台与双渠道。
-      final map = pickLatestReleaseForPlatform(
-        list,
-        target,
-        includeDebug: channel == 'beta',
-      );
-      if (map == null) {
-        // 仓库里有正式版，但还没有当前平台的安装包：不向用户虚报新版本。
-        return null;
+      final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
+      final env = BusinessCore.instance.command('storage', 'updateParseLatest', {
+        'body': body,
+        'platform': target.name,
+        'includeDebug': channel == 'beta',
+        'defaultPageUrl': releasesUrl,
+      });
+      if (env['ok'] != true) {
+        throw UpdateException('解析版本信息失败');
       }
-
-      final rawTag = (map['tag_name'] as String?) ?? '';
+      final result = Map<String, dynamic>.from(env['result'] as Map);
+      final raw = result['info'];
+      if (raw is! Map) return null;
+      final map = Map<String, dynamic>.from(raw);
+      final rawTag = (map['tag'] ?? '').toString();
       final assets = <UpdateAsset>[];
-      for (final a in (map['assets'] as List<dynamic>? ?? const [])) {
-        final m = a as Map<String, dynamic>;
+      for (final a in (map['assets'] as List? ?? const []).whereType<Map>()) {
         assets.add(UpdateAsset(
-          name: (m['name'] as String?) ?? '',
-          url: (m['browser_download_url'] as String?) ?? '',
-          size: (m['size'] as num?)?.toInt() ?? 0,
-          digest: m['digest'] as String?,
+          name: (a['name'] ?? '').toString(),
+          url: (a['url'] ?? '').toString(),
+          size: (a['size'] as num?)?.toInt() ?? 0,
+          digest: a['digest'] is String ? a['digest'] as String : null,
         ));
       }
-
-      DateTime? published;
-      final p = map['published_at'] as String?;
-      if (p != null) published = DateTime.tryParse(p)?.toLocal();
-
+      final publishedMs = (map['publishedAtMs'] as num?)?.toInt();
+      final published = publishedMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(publishedMs, isUtc: true)
+              .toLocal();
       return UpdateInfo(
         tag: rawTag,
-        version: normalize(rawTag),
-        title: (map['name'] as String?)?.trim().isNotEmpty == true
-            ? map['name'] as String
-            : rawTag,
-        notes: (map['body'] as String?) ?? '',
-        pageUrl: (map['html_url'] as String?) ?? releasesUrl,
+        version: (map['version'] ?? normalize(rawTag)).toString(),
+        title: (map['title'] ?? rawTag).toString(),
+        notes: (map['notes'] ?? '').toString(),
+        pageUrl: (map['pageUrl'] ?? releasesUrl).toString(),
         publishedAt: published,
         assets: assets,
       );
@@ -261,42 +257,32 @@ class UpdateService {
   static bool releaseHasPlatformAsset(
       dynamic release, UpdatePlatform platform) {
     if (release is! Map) return false;
-    final assets = release['assets'];
-    if (assets is! List) return false;
-    bool has(String prefix, String suffix) => assets.any((a) {
-          if (a is! Map) return false;
-          final name = ((a['name'] ?? '') as String).toLowerCase();
-          return name.startsWith(prefix) && name.endsWith(suffix);
-        });
-    switch (platform) {
-      case UpdatePlatform.android:
-        return has('music-android', '.apk');
-      case UpdatePlatform.windows:
-        return has('music-setup', '.exe') ||
-            has('music-portable', '.zip') ||
-            has('music-win64', '.zip');
-      case UpdatePlatform.linux:
-        return has('music-linux', '-amd64.deb');
-      case UpdatePlatform.other:
-        return false;
+    final env = BusinessCore.instance.command('storage', 'updateReleaseHasPlatform', {
+      'release': Map<String, dynamic>.from(release),
+      'platform': platform.name,
+    });
+    if (env['ok'] != true) {
+      throw StateError('storage.updateReleaseHasPlatform 失败：${env['error']}');
     }
+    return (Map<String, dynamic>.from(env['result'] as Map))['has'] == true;
   }
 
   /// 从 GitHub `/releases` 原始列表里选出当前 [platform] 可用的最高版本。
-  ///
-  /// 先按平台资产过滤，再交给 [app_release.pickLatestAppRelease] 处理
-  /// 正式版 / 测试版双渠道（[includeDebug] 为 true 时接收 Pre-release）。
   static Map<String, dynamic>? pickLatestReleaseForPlatform(
     List<dynamic> rawList,
     UpdatePlatform platform, {
     bool includeDebug = false,
   }) {
-    final compatible =
-        rawList.where((e) => releaseHasPlatformAsset(e, platform)).toList();
-    return app_release.pickLatestAppRelease(
-      compatible,
-      includeDebug: includeDebug,
-    );
+    final env = BusinessCore.instance.command('storage', 'updatePickForPlatform', {
+      'list': rawList,
+      'platform': platform.name,
+      'includeDebug': includeDebug,
+    });
+    if (env['ok'] != true) {
+      throw StateError('storage.updatePickForPlatform 失败：${env['error']}');
+    }
+    final release = (Map<String, dynamic>.from(env['result'] as Map))['release'];
+    return release is Map ? Map<String, dynamic>.from(release) : null;
   }
 
   /// `v2026.12.13.3` → `2026.12.13.3`（实现见纯 Dart 的 [app_release]）。
@@ -419,20 +405,24 @@ class UpdateService {
   }
 
   static String? _sha256FromDigest(String? digest) {
-    final m = RegExp(r'^sha256:([0-9a-fA-F]{64})$').firstMatch(digest?.trim() ?? '');
-    return m?.group(1);
+    final env = BusinessCore.instance.command('storage', 'updateSha256FromDigest', {
+      'digest': digest ?? '',
+    });
+    if (env['ok'] != true) return null;
+    final value = (Map<String, dynamic>.from(env['result'] as Map))['sha256'];
+    return value is String ? value : null;
   }
 
   static String? parseSha256SumsEntry(String text, String fileName) {
-    final name = fileName.toLowerCase();
-    for (final line in const LineSplitter().convert(text)) {
-      final t = line.trim();
-      if (t.isEmpty) continue;
-      final sp = t.split(RegExp(r'\s+\*?'));
-      if (sp.length < 2) continue;
-      if (sp.last.toLowerCase() == name) return sp.first.toLowerCase();
+    final env = BusinessCore.instance.command('storage', 'updateParseSumsEntry', {
+      'text': text,
+      'fileName': fileName,
+    });
+    if (env['ok'] != true) {
+      throw StateError('storage.updateParseSumsEntry 失败：${env['error']}');
     }
-    return null;
+    final value = (Map<String, dynamic>.from(env['result'] as Map))['sha256'];
+    return value is String ? value : null;
   }
 
   Future<String?> _fetchSumsSha256(UpdateAsset asset, UpdateInfo? info) async {
@@ -547,24 +537,22 @@ class UpdateService {
   }
 
   String? _which(String name) {
-    if (name.contains('/')) return File(name).existsSync() ? name : null;
-    final path = Platform.environment['PATH'] ?? '';
-    for (final part in path.split(':')) {
-      if (part.isEmpty) continue;
-      final candidate = _join(part, name);
-      if (File(candidate).existsSync()) return candidate;
-    }
-    for (final fallback in [
-      '/usr/bin',
-      '/bin',
-      '/usr/sbin',
-      '/sbin',
-      '/usr/local/bin'
-    ]) {
-      final candidate = _join(fallback, name);
-      if (File(candidate).existsSync()) return candidate;
-    }
-    return null;
+    final env = BusinessCore.instance.command('storage', 'updateWhich', {
+      'name': name,
+      'pathEnv': Platform.environment['PATH'] ?? '',
+      'separator': ':',
+      'pathSeparator': Platform.pathSeparator,
+      'fallbacks': const [
+        '/usr/bin',
+        '/bin',
+        '/usr/sbin',
+        '/sbin',
+        '/usr/local/bin',
+      ],
+    });
+    if (env['ok'] != true) return null;
+    final value = (Map<String, dynamic>.from(env['result'] as Map))['path'];
+    return value is String ? value : null;
   }
 
   static String _join(String a, String b) => a.endsWith(r'\') || a.endsWith('/')
