@@ -61,6 +61,7 @@ class SleepTimerSnapshot {
     required this.countdownTotalMs,
     required this.remainingMs,
     required this.finishCurrentTrack,
+    required this.finishCurrentTrackLocked,
     required this.pendingFinishCurrentTrack,
     required this.autoSleepEnabled,
     required this.micMonitorActive,
@@ -88,6 +89,7 @@ class SleepTimerSnapshot {
   final int countdownTotalMs;
   final int remainingMs;
   final bool finishCurrentTrack;
+  final bool finishCurrentTrackLocked;
   final bool pendingFinishCurrentTrack;
   final bool autoSleepEnabled;
   final bool micMonitorActive;
@@ -126,13 +128,16 @@ class SleepTimerSnapshot {
     if (rawEffects is List) {
       for (final item in rawEffects) {
         if (item is Map) {
-          effects.add(
-              SleepTimerEffect.fromMap(Map<String, dynamic>.from(item)));
+          effects
+              .add(SleepTimerEffect.fromMap(Map<String, dynamic>.from(item)));
         }
       }
     }
     final rawLast = map['lastAction'];
     final autoSleep = _bool(map['autoSleepEnabled']);
+    final finishLocked = map.containsKey('finishCurrentTrackLocked')
+        ? _bool(map['finishCurrentTrackLocked'])
+        : autoSleep;
     final panelModeRaw = _string(map['panelMode']);
     return SleepTimerSnapshot(
       mode: _string(map['mode']),
@@ -145,13 +150,14 @@ class SleepTimerSnapshot {
       showSmartGuide: map.containsKey('showSmartGuide')
           ? _bool(map['showSmartGuide'])
           : autoSleep,
-      showFinishOption: map.containsKey('showFinishOption')
-          ? _bool(map['showFinishOption'])
-          : !autoSleep,
+      // 底部「播完整首歌再停止播放」在手动与智能关闭模式下始终显示。
+      showFinishOption: true,
       panelHintText: _string(map['panelHintText']),
       countdownTotalMs: _int(map['countdownTotalMs']),
       remainingMs: _int(map['remainingMs']),
-      finishCurrentTrack: _bool(map['finishCurrentTrack']),
+      finishCurrentTrack:
+          _bool(map['finishCurrentTrack']) || autoSleep || finishLocked,
+      finishCurrentTrackLocked: finishLocked,
       pendingFinishCurrentTrack: _bool(map['pendingFinishCurrentTrack']),
       autoSleepEnabled: autoSleep,
       micMonitorActive: _bool(map['micMonitorActive']),
@@ -302,6 +308,7 @@ class SleepTimerController extends ChangeNotifier {
       Duration(milliseconds: _snapshot.countdownTotalMs);
   Duration get remaining => Duration(milliseconds: _snapshot.remainingMs);
   bool get finishCurrentTrack => _snapshot.finishCurrentTrack;
+  bool get finishCurrentTrackLocked => _snapshot.finishCurrentTrackLocked;
   bool get pendingFinishCurrentTrack => _snapshot.pendingFinishCurrentTrack;
   bool get autoSleepEnabled => _snapshot.autoSleepEnabled;
   Duration get idleThreshold =>
@@ -375,9 +382,8 @@ class SleepTimerController extends ChangeNotifier {
     if (_disposed) return;
     final intervalMs = _sleepTimerWatchIntervalForSnapshot(_snapshot);
     if (bridge is! RustSleepTimerBridge) {
-      final period = intervalMs == null
-          ? null
-          : Duration(milliseconds: intervalMs);
+      final period =
+          intervalMs == null ? null : Duration(milliseconds: intervalMs);
       _syncTestPoller(period);
       return;
     }
@@ -401,7 +407,8 @@ class SleepTimerController extends ChangeNotifier {
     _watchReceive = receivePort;
     receivePort.listen((message) {
       if (_disposed) return;
-      if (message is Map && message['ready'] == true &&
+      if (message is Map &&
+          message['ready'] == true &&
           message['port'] is SendPort) {
         _watcherControl = message['port'] as SendPort;
         _watcherStarting = false;
@@ -494,6 +501,7 @@ class SleepTimerController extends ChangeNotifier {
       a.panelHintText != b.panelHintText ||
       a.countdownTotalMs != b.countdownTotalMs ||
       a.finishCurrentTrack != b.finishCurrentTrack ||
+      a.finishCurrentTrackLocked != b.finishCurrentTrackLocked ||
       a.pendingFinishCurrentTrack != b.pendingFinishCurrentTrack ||
       a.autoSleepEnabled != b.autoSleepEnabled ||
       a.statusCapsuleText != b.statusCapsuleText ||

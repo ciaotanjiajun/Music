@@ -346,8 +346,13 @@ fn json_escape(s: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FadeKind {
     Countdown,
-    Smart,
-    Idle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingSource {
+    Manual,
+    SmartSound,
+    SmartIdle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,6 +416,7 @@ struct SleepTimer {
     countdown: Option<Countdown>,
     finish_current_track: bool,
     pending_finish_current_track: bool,
+    pending_finish_source: Option<PendingSource>,
     auto_sleep_enabled: bool,
     use_sleep_sound: bool,
     mic_monitor_active: bool,
@@ -444,6 +450,7 @@ impl SleepTimer {
             countdown: None,
             finish_current_track: false,
             pending_finish_current_track: false,
+            pending_finish_source: None,
             auto_sleep_enabled: false,
             use_sleep_sound: false,
             mic_monitor_active: false,
@@ -539,13 +546,62 @@ impl SleepTimer {
         }
     }
 
+    fn enter_pending_finish(&mut self, source: PendingSource) {
+        self.pending_finish_current_track = true;
+        self.pending_finish_source = Some(source);
+    }
+
+    fn clear_pending_finish(&mut self) {
+        self.pending_finish_current_track = false;
+        self.pending_finish_source = None;
+    }
+
+    fn smart_pending(&self) -> bool {
+        matches!(
+            self.pending_finish_source,
+            Some(PendingSource::SmartSound) | Some(PendingSource::SmartIdle)
+        )
+    }
+
+    fn clear_smart_runtime(&mut self) {
+        self.auto_sleep_enabled = false;
+        self.mic_monitor_active = false;
+        self.smart_remaining_ms = 0;
+        self.smart_calm_seconds = 0;
+        self.noise_baseline = 0.0;
+        self.idle_triggered = false;
+        self.last_smart_step_ms = None;
+        self.last_user_activity_ms = None;
+        self.pending_sound_level = None;
+    }
+
+    /// 智能关闭命中：不淡出、不立刻暂停；有正在播放的曲目就进入待暂停，
+    /// 否则直接结束智能关闭并清理监听。
+    fn trigger_smart_pending(&mut self, source: PendingSource, effects: &mut Vec<Effect>) {
+        let had_mic = self.mic_monitor_active;
+        self.mic_monitor_active = false;
+        self.pending_sound_level = None;
+        self.cancel_fade(effects);
+        if had_mic {
+            effects.push(Effect::StopSleepSound);
+        }
+        if self.playing && self.has_track {
+            self.enter_pending_finish(source);
+            self.last_action = Some("智能关闭：将播完整首歌后暂停".into());
+        } else {
+            self.clear_pending_finish();
+            self.clear_smart_runtime();
+            self.last_action = Some("智能关闭：已结束".into());
+        }
+    }
+
     fn finish_countdown_expiry(&mut self) {
         self.countdown = None;
         if self.finish_current_track && self.playing && self.has_track {
-            self.pending_finish_current_track = true;
+            self.enter_pending_finish(PendingSource::Manual);
             self.last_action = Some("定时关闭：将播完整首歌后暂停".into());
         } else {
-            self.pending_finish_current_track = false;
+            self.clear_pending_finish();
             self.last_action = Some("定时关闭：时间到，已结束定时".into());
         }
     }
@@ -567,13 +623,13 @@ impl SleepTimer {
         }
         if remaining <= 0 {
             self.countdown = None;
-            self.pending_finish_current_track = false;
+            self.clear_pending_finish();
             self.last_action = Some("定时关闭：时间到，已暂停播放".into());
         }
         let _ = effects;
     }
 
-    fn tick_smart_sleep(&mut self, now_ms: i64, effects: &mut Vec<Effect>) {
+    fn tick_smart_sleep(&mut self, _now_ms: i64, effects: &mut Vec<Effect>) {
         if !self.auto_sleep_enabled || !self.mic_monitor_active {
             return;
         }
@@ -606,12 +662,8 @@ impl SleepTimer {
             self.smart_remaining_ms -= step * 1000;
         }
         if self.smart_remaining_ms <= 0 {
-            self.auto_sleep_enabled = false;
-            self.mic_monitor_active = false;
             self.smart_remaining_ms = 0;
-            self.last_action = Some("智能关闭：检测到已入睡，已暂停播放".into());
-            self.start_fade(FadeKind::Smart, FADE_MS, now_ms);
-            effects.push(Effect::StopSleepSound);
+            self.trigger_smart_pending(PendingSource::SmartSound, effects);
             return;
         }
         let _ = phase_before;
@@ -720,7 +772,7 @@ impl SleepTimer {
             "start_countdown" => {
                 let total = command.get_i64("totalMs").unwrap_or(0).max(0);
                 self.cancel_fade(&mut effects);
-                self.pending_finish_current_track = false;
+                self.clear_pending_finish();
                 self.countdown = Some(Countdown {
                     total_ms: total,
                     deadline_ms: now_ms.saturating_add(total),
@@ -732,7 +784,7 @@ impl SleepTimer {
             "cancel" => {
                 self.cancel_fade(&mut effects);
                 self.countdown = None;
-                self.pending_finish_current_track = false;
+                self.clear_pending_finish();
                 self.last_action = if self.auto_sleep_enabled {
                     None
                 } else {
@@ -752,10 +804,17 @@ impl SleepTimer {
             }
             "track_completed" => {
                 if self.pending_finish_current_track {
-                    self.pending_finish_current_track = false;
+                    let source = self.pending_finish_source.unwrap_or(PendingSource::Manual);
+                    self.clear_pending_finish();
                     self.countdown = None;
                     self.fade = None;
-                    self.last_action = Some("定时关闭：已播完当前歌曲，暂停播放".into());
+                    self.pending_sound_level = None;
+                    if matches!(source, PendingSource::SmartSound | PendingSource::SmartIdle) {
+                        self.clear_smart_runtime();
+                        self.last_action = Some("智能关闭：已播完当前歌曲，暂停播放".into());
+                    } else {
+                        self.last_action = Some("定时关闭：已播完当前歌曲，暂停播放".into());
+                    }
                     effects.push(Effect::HardPause);
                     effects.push(Effect::SeekZero);
                 }
@@ -799,6 +858,10 @@ impl SleepTimer {
     }
 
     fn set_finish_current_track(&mut self, value: bool, effects: &mut Vec<Effect>) {
+        // 智能关闭固定遵循「播完整首歌再暂停」，底部勾选项锁定且不可改写手动偏好。
+        if self.auto_sleep_enabled {
+            return;
+        }
         if self.finish_current_track == value {
             return;
         }
@@ -813,8 +876,10 @@ impl SleepTimer {
                 // 但不取消倒计时本身（倒计时到点后进入待暂停）。
                 self.cancel_fade(effects);
             }
-        } else if self.pending_finish_current_track {
-            self.pending_finish_current_track = false;
+        } else if self.pending_finish_current_track
+            && self.pending_finish_source == Some(PendingSource::Manual)
+        {
+            self.clear_pending_finish();
             if self.last_action.as_deref() == Some("定时关闭：将播完整首歌后暂停") {
                 self.last_action = None;
             }
@@ -838,7 +903,7 @@ impl SleepTimer {
         let was_mic = self.mic_monitor_active;
         self.use_sleep_sound = use_sleep_sound;
         if !enabled {
-            self.cancel_fade(effects);
+            let had_smart_pending = self.smart_pending();
             self.auto_sleep_enabled = false;
             self.mic_monitor_active = false;
             self.smart_remaining_ms = 0;
@@ -847,22 +912,29 @@ impl SleepTimer {
             self.idle_triggered = false;
             self.last_smart_step_ms = None;
             self.last_user_activity_ms = None;
+            self.pending_sound_level = None;
+            // 只取消智能来源的待暂停；手动倒计时产生的待暂停与手动勾选偏好保持不变。
+            if had_smart_pending {
+                self.clear_pending_finish();
+            }
             self.last_action = Some("智能关闭已关闭".into());
-            if use_sleep_sound || was_mic {
+            if was_mic {
                 effects.push(Effect::StopSleepSound);
             }
             return;
         }
 
-        // 智能关闭接管面板：取消手动倒计时/淡出，清空待暂停与底部勾选项。
+        // 智能关闭接管面板：取消手动倒计时与淡出；不改写手动勾选偏好与手动待暂停。
         self.cancel_fade(effects);
         self.countdown = None;
-        self.pending_finish_current_track = false;
-        self.finish_current_track = false;
+        if self.smart_pending() {
+            self.clear_pending_finish();
+        }
         self.idle_triggered = false;
         self.smart_remaining_ms = SMART_INITIAL_MS;
         self.smart_calm_seconds = 0;
         self.noise_baseline = 0.0;
+        self.pending_sound_level = None;
         self.last_smart_step_ms = Some(now_ms);
         self.last_user_activity_ms = Some(now_ms);
         if use_sleep_sound {
@@ -893,9 +965,22 @@ impl SleepTimer {
 
     fn user_transport_action(&mut self, effects: &mut Vec<Effect>) {
         if self.pending_finish_current_track {
-            self.pending_finish_current_track = false;
-            if self.last_action.as_deref() == Some("定时关闭：将播完整首歌后暂停") {
+            let source = self.pending_finish_source.unwrap_or(PendingSource::Manual);
+            self.clear_pending_finish();
+            if matches!(
+                self.last_action.as_deref(),
+                Some("定时关闭：将播完整首歌后暂停") | Some("智能关闭：将播完整首歌后暂停")
+            ) {
                 self.last_action = None;
+            }
+            if matches!(source, PendingSource::SmartSound | PendingSource::SmartIdle) {
+                // 用户主动暂停/切歌/拖动进度取消智能来源的待暂停后，
+                // 本轮智能关闭一并结束，避免残留半开启状态。
+                let had_mic = self.mic_monitor_active;
+                self.clear_smart_runtime();
+                if had_mic {
+                    effects.push(Effect::StopSleepSound);
+                }
             }
         }
         self.interrupt_fade(effects);
@@ -916,7 +1001,7 @@ impl SleepTimer {
         }
     }
 
-    fn report_idle(&mut self, idle_ms: Option<i64>, now_ms: i64, effects: &mut Vec<Effect>) {
+    fn report_idle(&mut self, idle_ms: Option<i64>, _now_ms: i64, effects: &mut Vec<Effect>) {
         if !self.auto_sleep_enabled || self.use_sleep_sound || !self.playing {
             return;
         }
@@ -928,12 +1013,7 @@ impl SleepTimer {
                 return;
             }
             self.idle_triggered = true;
-            self.start_fade(FadeKind::Idle, FADE_MS, now_ms);
-            self.last_action = Some(format!(
-                "智能关闭：检测到已 {} 分钟无操作，已自动暂停播放",
-                idle / 60_000
-            ));
-            self.process_fade(now_ms, effects);
+            self.trigger_smart_pending(PendingSource::SmartIdle, effects);
         } else {
             self.idle_triggered = false;
         }
@@ -942,6 +1022,9 @@ impl SleepTimer {
     fn smart_status_text(&self) -> String {
         if !self.auto_sleep_enabled {
             return String::new();
+        }
+        if self.smart_pending() {
+            return "播完整首歌后暂停".into();
         }
         if !self.use_sleep_sound {
             return format!(
@@ -977,11 +1060,11 @@ impl SleepTimer {
     }
 
     fn status_capsule_text(&self, now_ms: i64) -> String {
-        if self.auto_sleep_enabled {
-            return self.smart_status_text();
-        }
         if self.pending_finish_current_track {
             return "播完整首歌后暂停".into();
+        }
+        if self.auto_sleep_enabled {
+            return self.smart_status_text();
         }
         if self.countdown.is_some() {
             return format!(
@@ -1026,11 +1109,11 @@ impl SleepTimer {
     }
 
     fn panel_hint_text(&self, now_ms: i64) -> String {
-        if self.auto_sleep_enabled {
-            return String::new();
-        }
         if self.pending_finish_current_track {
             return "播完整首歌后暂停".into();
+        }
+        if self.auto_sleep_enabled {
+            return String::new();
         }
         if self.countdown.is_some() {
             return format!(
@@ -1079,6 +1162,7 @@ impl SleepTimer {
                 "\"countdownTotalMs\":{},",
                 "\"remainingMs\":{},",
                 "\"finishCurrentTrack\":{},",
+                "\"finishCurrentTrackLocked\":{},",
                 "\"pendingFinishCurrentTrack\":{},",
                 "\"autoSleepEnabled\":{},",
                 "\"micMonitorActive\":{},",
@@ -1101,11 +1185,12 @@ impl SleepTimer {
             panel_mode,
             !smart,
             smart,
-            !smart,
+            true,
             json_escape(&self.panel_hint_text(now_ms)),
             total,
             remaining,
-            self.finish_current_track,
+            self.finish_current_track || smart,
+            smart,
             self.pending_finish_current_track,
             self.auto_sleep_enabled,
             self.mic_monitor_active,
@@ -1514,10 +1599,11 @@ mod tests {
             r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":1200000,"useSleepSound":true,"micOk":true}"#,
             5100,
         );
-        assert!(!s.pending_finish_current_track);
+        assert!(s.pending_finish_current_track);
+        assert_eq!(s.pending_finish_source, Some(PendingSource::Manual));
         assert!(s.auto_sleep_enabled);
-        assert!(!s.finish_current_track);
-        assert!(!s.status_capsule_text(5100).contains("播完整首歌"));
+        assert!(s.finish_current_track);
+        assert_eq!(s.status_capsule_text(5100), "播完整首歌后暂停");
 
         for kind in ["skip", "toggle", "seek", "play", "pause"] {
             let mut s = pending_state();
@@ -1560,50 +1646,70 @@ mod tests {
     }
 
     #[test]
-    fn smart_sleep_takes_over_panel_clears_finish_option_and_uses_own_fade() {
+    fn smart_sleep_sound_trigger_enters_pending_pauses_once_at_track_end_without_fade() {
         let mut s = SleepTimer::new();
         s.dispatch(&cmd(r#"{"type":"playback_state","playing":true,"hasTrack":true}"#), 0);
         run(&mut s, r#"{"type":"set_finish_current_track","value":true}"#, 0);
-        run(&mut s, r#"{"type":"start_countdown","totalMs":5000}"#, 0);
-        run(&mut s, r#"{"type":"tick"}"#, 5000);
-        assert!(s.pending_finish_current_track);
-
         let e = run(
             &mut s,
             r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":1200000,"useSleepSound":true,"micOk":true}"#,
-            5100,
+            0,
         );
         assert!(!has_effect(&e, |x| matches!(x, Effect::HardPause)));
         assert!(s.auto_sleep_enabled);
         assert!(s.mic_monitor_active);
-        assert!(!s.finish_current_track);
-        assert!(!s.pending_finish_current_track);
-        assert!(s.countdown.is_none());
-        assert_eq!(
-            s.last_action.as_deref(),
-            Some("智能关闭已开启，请把手机放在枕边")
-        );
-        assert_eq!(s.status_capsule_text(5100), "正在监测睡眠声音…");
+        // 手动勾选偏好不被智能关闭改写；快照中显示为固定选中且锁定。
+        assert!(s.finish_current_track);
+        let snap = s.snapshot_json(0, &[]);
+        assert!(snap.contains("\"showFinishOption\":true"), "{snap}");
+        assert!(snap.contains("\"finishCurrentTrack\":true"), "{snap}");
+        assert!(snap.contains("\"finishCurrentTrackLocked\":true"), "{snap}");
+        assert_eq!(s.status_capsule_text(0), "正在监测睡眠声音…");
 
-        run(
-            &mut s,
-            r#"{"type":"playback_state","playing":true,"hasTrack":true}"#,
-            5100,
-        );
-        run(&mut s, r#"{"type":"sound_level","level":0.01}"#, 6100);
-        run(&mut s, r#"{"type":"debug_set_smart_remaining","remainingMs":1000}"#, 6100);
-        let e = run(&mut s, r#"{"type":"tick"}"#, 6200);
+        run(&mut s, r#"{"type":"debug_set_smart_remaining","remainingMs":1000}"#, 0);
+        run(&mut s, r#"{"type":"sound_level","level":0.01}"#, 1000);
+        let e = run(&mut s, r#"{"type":"tick"}"#, 1000);
         assert!(has_effect(&e, |x| matches!(x, Effect::StopSleepSound)));
-        assert!(s.fade.unwrap().kind == FadeKind::Smart);
-        assert!(!s.auto_sleep_enabled);
+        assert!(!has_effect(&e, |x| matches!(x, Effect::SleepFadeApply { .. })));
+        assert!(s.fade.is_none());
+        assert_eq!(hard_pause_count(&e), 0);
+        assert!(s.pending_finish_current_track);
+        assert_eq!(s.pending_finish_source, Some(PendingSource::SmartSound));
+        assert!(s.auto_sleep_enabled);
         assert!(!s.mic_monitor_active);
         assert_eq!(
             s.last_action.as_deref(),
-            Some("智能关闭：检测到已入睡，已暂停播放")
+            Some("智能关闭：将播完整首歌后暂停")
         );
-        assert_eq!(hard_pause_count(&e), 0);
-        let e = run(&mut s, r#"{"type":"tick"}"#, 11200);
+        assert_eq!(s.status_capsule_text(1000), "播完整首歌后暂停");
+
+        // 待暂停期间重复 tick 不得重复发 StopSleepSound，也不得淡出或立刻暂停。
+        let e = run(&mut s, r#"{"type":"tick"}"#, 6000);
+        assert!(!has_effect(&e, |x| matches!(x, Effect::StopSleepSound)));
+        assert!(!has_effect(&e, |x| matches!(x, Effect::HardPause)));
+        assert!(s.fade.is_none());
+
+        let e = run(&mut s, r#"{"type":"track_completed"}"#, 6100);
         assert_eq!(hard_pause_count(&e), 1);
+        assert!(has_effect(&e, |x| matches!(x, Effect::SeekZero)));
+        assert!(!s.pending_finish_current_track);
+        assert!(!s.auto_sleep_enabled);
+        assert!(!s.mic_monitor_active);
+        assert_eq!(s.smart_remaining_ms, 0);
+        assert_eq!(s.smart_calm_seconds, 0);
+        assert!(!s.idle_triggered);
+        assert!(s.finish_current_track);
+        assert_eq!(
+            s.last_action.as_deref(),
+            Some("智能关闭：已播完当前歌曲，暂停播放")
+        );
+        assert_eq!(s.status_capsule_text(6100), "");
+        let after = s.snapshot_json(6100, &[]);
+        assert!(after.contains("\"showFinishOption\":true"), "{after}");
+        assert!(after.contains("\"finishCurrentTrack\":true"), "{after}");
+        assert!(after.contains("\"finishCurrentTrackLocked\":false"), "{after}");
+        let e = run(&mut s, r#"{"type":"tick"}"#, 12000);
+        assert_eq!(hard_pause_count(&e), 0);
     }
 
     #[test]
@@ -1697,7 +1803,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_idle_trigger_fades_and_pauses_once_after_threshold() {
+    fn desktop_idle_trigger_enters_pending_and_pauses_once_at_track_end() {
         let mut s = SleepTimer::new();
         s.dispatch(&cmd(r#"{"type":"playback_state","playing":true,"hasTrack":true}"#), 0);
         run(
@@ -1707,24 +1813,44 @@ mod tests {
         );
         assert_eq!(s.smart_status_text(), "无操作 0 分钟后自动暂停");
         let e = run(&mut s, r#"{"type":"idle_ms","idleMs":0}"#, 1000);
-        assert!(s.fade.is_some());
+        assert!(s.fade.is_none());
+        assert!(s.pending_finish_current_track);
+        assert_eq!(s.pending_finish_source, Some(PendingSource::SmartIdle));
         assert!(s.idle_triggered);
+        assert!(!has_effect(&e, |x| matches!(x, Effect::HardPause)));
+        assert!(!has_effect(&e, |x| matches!(x, Effect::SleepFadeApply { .. })));
         assert_eq!(hard_pause_count(&e), 0);
         assert_eq!(
             s.last_action.as_deref(),
-            Some("智能关闭：检测到已 0 分钟无操作，已自动暂停播放")
+            Some("智能关闭：将播完整首歌后暂停")
         );
-        // 重复上报空闲期间只触发一次，不重置淡出。
+        assert_eq!(s.status_capsule_text(1000), "播完整首歌后暂停");
+        // 重复上报空闲期间只触发一次，不淡出也不立刻暂停。
         let e = run(&mut s, r#"{"type":"idle_ms","idleMs":60000}"#, 2000);
         assert!(e.is_empty());
         let e = run(&mut s, r#"{"type":"tick"}"#, 6000);
+        assert!(e.is_empty());
+        assert_eq!(hard_pause_count(&e), 0);
+        let e = run(&mut s, r#"{"type":"track_completed"}"#, 6100);
         assert_eq!(hard_pause_count(&e), 1);
+        assert!(has_effect(&e, |x| matches!(x, Effect::SeekZero)));
         assert!(s.fade.is_none());
-        assert!(s.auto_sleep_enabled);
+        assert!(!s.pending_finish_current_track);
+        assert!(!s.auto_sleep_enabled);
+        assert!(!s.mic_monitor_active);
+        assert!(!s.idle_triggered);
+        assert_eq!(s.smart_remaining_ms, 0);
+        assert_eq!(s.smart_calm_seconds, 0);
+        assert_eq!(
+            s.last_action.as_deref(),
+            Some("智能关闭：已播完当前歌曲，暂停播放")
+        );
+        let after = run(&mut s, r#"{"type":"idle_ms","idleMs":60000}"#, 7000);
+        assert!(after.is_empty());
     }
 
     #[test]
-    fn idle_below_threshold_resets_trigger_latch() {
+    fn idle_below_threshold_does_not_trigger_and_repeated_idle_does_not_duplicate() {
         let mut s = SleepTimer::new();
         s.dispatch(&cmd(r#"{"type":"playback_state","playing":true,"hasTrack":true}"#), 0);
         run(
@@ -1732,13 +1858,19 @@ mod tests {
             r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":60000,"useSleepSound":false}"#,
             0,
         );
-        run(&mut s, r#"{"type":"idle_ms","idleMs":61000}"#, 1000);
-        assert!(s.fade.is_some());
-        s.cancel_fade(&mut Vec::new());
-        run(&mut s, r#"{"type":"idle_ms","idleMs":1000}"#, 2000);
+        let e = run(&mut s, r#"{"type":"idle_ms","idleMs":30000}"#, 1000);
+        assert!(e.is_empty());
+        assert!(!s.pending_finish_current_track);
         assert!(!s.idle_triggered);
-        run(&mut s, r#"{"type":"idle_ms","idleMs":61000}"#, 3000);
-        assert!(s.fade.is_some());
+        assert!(s.auto_sleep_enabled);
+        let e = run(&mut s, r#"{"type":"idle_ms","idleMs":61000}"#, 2000);
+        assert!(s.pending_finish_current_track);
+        assert_eq!(s.pending_finish_source, Some(PendingSource::SmartIdle));
+        assert!(s.fade.is_none());
+        assert_eq!(hard_pause_count(&e), 0);
+        let e = run(&mut s, r#"{"type":"idle_ms","idleMs":61000}"#, 3000);
+        assert!(e.is_empty());
+        assert_eq!(hard_pause_count(&e), 0);
     }
 
     #[test]
@@ -1755,6 +1887,8 @@ mod tests {
         let snapshot = s.snapshot_json(600000, &[]);
         assert!(snapshot.contains("\"statusCapsuleText\":\"播完整首歌后暂停\""));
 
+        // 先取消手动待暂停，再验证智能关闭文案与布局字段。
+        run(&mut s, r#"{"type":"cancel"}"#, 600000);
         run(
             &mut s,
             r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":1200000,"useSleepSound":false}"#,
@@ -1764,6 +1898,8 @@ mod tests {
         let snapshot = s.snapshot_json(600000, &[]);
         assert!(!snapshot.contains("播完当前歌曲后自动暂停"));
         assert!(!snapshot.contains("播完整首歌再停止播放"));
+        assert!(snapshot.contains("\"showFinishOption\":true"), "{snapshot}");
+        assert!(snapshot.contains("\"finishCurrentTrackLocked\":true"), "{snapshot}");
     }
 
     #[test]
@@ -1849,12 +1985,18 @@ mod tests {
         let idle = s.app_idle_ms(14000);
         let mut fx = Vec::new();
         s.tick_with_idle(14000, idle, &mut fx);
-        assert_eq!(s.fade.map(|f| f.kind), Some(FadeKind::Idle));
+        assert!(s.fade.is_none());
+        assert!(s.pending_finish_current_track);
+        assert_eq!(s.pending_finish_source, Some(PendingSource::SmartIdle));
         assert!(s.idle_triggered);
-        assert!(has_effect(&fx, |x| matches!(
+        assert!(!has_effect(&fx, |x| matches!(
             x,
             Effect::SleepFadeApply { .. }
         )));
+        assert!(!has_effect(&fx, |x| matches!(x, Effect::HardPause)));
+        assert!(s.auto_sleep_enabled);
+        assert!(!s.mic_monitor_active);
+        assert_eq!(s.status_capsule_text(14000), "播完整首歌后暂停");
     }
 
     #[test]
@@ -1872,6 +2014,7 @@ mod tests {
             "\"countdownTotalMs\":5000",
             "\"remainingMs\":5000",
             "\"finishCurrentTrack\":false",
+            "\"finishCurrentTrackLocked\":false",
             "\"pendingFinishCurrentTrack\":false",
             "\"autoSleepEnabled\":false",
             "\"smartStatusText\":\"\"",
@@ -1883,6 +2026,133 @@ mod tests {
         ] {
             assert!(snap.contains(key), "snapshot missing {key}: {snap}");
         }
+    }
+
+    #[test]
+    fn disabling_smart_cancels_only_smart_pending_and_restores_manual_preference() {
+        fn manual_pending_state() -> SleepTimer {
+            let mut s = SleepTimer::new();
+            s.dispatch(
+                &cmd(r#"{"type":"playback_state","playing":true,"hasTrack":true}"#),
+                0,
+            );
+            run(&mut s, r#"{"type":"set_finish_current_track","value":true}"#, 0);
+            run(&mut s, r#"{"type":"start_countdown","totalMs":5000}"#, 0);
+            run(&mut s, r#"{"type":"tick"}"#, 5000);
+            assert!(s.pending_finish_current_track);
+            s
+        }
+
+        // 关闭智能关闭（未开启）不得误取消手动倒计时产生的待暂停与手动勾选。
+        let mut s = manual_pending_state();
+        let e = run(&mut s, r#"{"type":"set_auto_sleep","enabled":false}"#, 5100);
+        assert!(e.is_empty());
+        assert!(s.pending_finish_current_track);
+        assert_eq!(s.pending_finish_source, Some(PendingSource::Manual));
+        assert!(s.finish_current_track);
+        assert_eq!(s.status_capsule_text(5100), "播完整首歌后暂停");
+        let snap = s.snapshot_json(5100, &[]);
+        assert!(snap.contains("\"showFinishOption\":true"), "{snap}");
+        assert!(snap.contains("\"finishCurrentTrack\":true"), "{snap}");
+        assert!(snap.contains("\"finishCurrentTrackLocked\":false"), "{snap}");
+        let e = run(&mut s, r#"{"type":"track_completed"}"#, 5200);
+        assert_eq!(hard_pause_count(&e), 1);
+        assert!(has_effect(&e, |x| matches!(x, Effect::SeekZero)));
+        assert_eq!(
+            s.last_action.as_deref(),
+            Some("定时关闭：已播完当前歌曲，暂停播放")
+        );
+
+        // 关闭智能关闭必须取消智能来源的待暂停。
+        let mut s = SleepTimer::new();
+        s.dispatch(
+            &cmd(r#"{"type":"playback_state","playing":true,"hasTrack":true}"#),
+            0,
+        );
+        run(
+            &mut s,
+            r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":0,"useSleepSound":false}"#,
+            0,
+        );
+        run(&mut s, r#"{"type":"idle_ms","idleMs":0}"#, 1000);
+        assert!(s.pending_finish_current_track);
+        assert_eq!(s.pending_finish_source, Some(PendingSource::SmartIdle));
+        let e = run(&mut s, r#"{"type":"set_auto_sleep","enabled":false}"#, 1100);
+        assert!(!s.pending_finish_current_track);
+        assert!(!s.auto_sleep_enabled);
+        assert!(!s.mic_monitor_active);
+        assert!(!s.idle_triggered);
+        assert_eq!(s.last_action.as_deref(), Some("智能关闭已关闭"));
+        assert_eq!(s.status_capsule_text(1100), "");
+        let e2 = run(&mut s, r#"{"type":"track_completed"}"#, 1200);
+        assert!(!has_effect(&e, |x| matches!(x, Effect::HardPause)));
+        assert!(e2.is_empty());
+
+        // 智能关闭锁定底部选项，但不改写用户原先的手动勾选状态。
+        let mut s = SleepTimer::new();
+        s.dispatch(
+            &cmd(r#"{"type":"playback_state","playing":true,"hasTrack":true}"#),
+            0,
+        );
+        assert!(!s.finish_current_track);
+        run(
+            &mut s,
+            r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":1200000,"useSleepSound":false}"#,
+            0,
+        );
+        let snap = s.snapshot_json(0, &[]);
+        assert!(snap.contains("\"showFinishOption\":true"), "{snap}");
+        assert!(snap.contains("\"finishCurrentTrack\":true"), "{snap}");
+        assert!(snap.contains("\"finishCurrentTrackLocked\":true"), "{snap}");
+        run(&mut s, r#"{"type":"toggle_finish_current_track"}"#, 1000);
+        run(&mut s, r#"{"type":"set_finish_current_track","value":false}"#, 1000);
+        assert!(!s.finish_current_track);
+        assert!(s.snapshot_json(1000, &[]).contains("\"finishCurrentTrack\":true"));
+        run(&mut s, r#"{"type":"set_auto_sleep","enabled":false}"#, 2000);
+        assert!(!s.auto_sleep_enabled);
+        assert!(!s.finish_current_track);
+        let snap = s.snapshot_json(2000, &[]);
+        assert!(snap.contains("\"showFinishOption\":true"), "{snap}");
+        assert!(snap.contains("\"finishCurrentTrack\":false"), "{snap}");
+        assert!(snap.contains("\"finishCurrentTrackLocked\":false"), "{snap}");
+    }
+
+    #[test]
+    fn smart_trigger_without_track_ends_silently_and_clears_monitoring() {
+        let mut s = SleepTimer::new();
+        s.dispatch(&cmd(r#"{"type":"playback_state","playing":true,"hasTrack":false}"#), 0);
+        run(
+            &mut s,
+            r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":1200000,"useSleepSound":true,"micOk":true}"#,
+            0,
+        );
+        run(&mut s, r#"{"type":"debug_set_smart_remaining","remainingMs":1000}"#, 0);
+        run(&mut s, r#"{"type":"sound_level","level":0.01}"#, 1000);
+        let e = run(&mut s, r#"{"type":"tick"}"#, 1000);
+        assert!(has_effect(&e, |x| matches!(x, Effect::StopSleepSound)));
+        assert!(!has_effect(&e, |x| matches!(x, Effect::HardPause)));
+        assert!(!s.pending_finish_current_track);
+        assert!(!s.auto_sleep_enabled);
+        assert!(!s.mic_monitor_active);
+        assert_eq!(s.smart_remaining_ms, 0);
+        assert_eq!(s.smart_calm_seconds, 0);
+        assert!(!s.idle_triggered);
+        assert!(s.fade.is_none());
+        assert_eq!(s.last_action.as_deref(), Some("智能关闭：已结束"));
+
+        let mut s = SleepTimer::new();
+        s.dispatch(&cmd(r#"{"type":"playback_state","playing":true,"hasTrack":false}"#), 0);
+        run(
+            &mut s,
+            r#"{"type":"set_auto_sleep","enabled":true,"thresholdMs":0,"useSleepSound":false}"#,
+            0,
+        );
+        let e = run(&mut s, r#"{"type":"idle_ms","idleMs":0}"#, 1000);
+        assert!(e.is_empty());
+        assert!(!s.pending_finish_current_track);
+        assert!(!s.auto_sleep_enabled);
+        assert!(!s.idle_triggered);
+        assert_eq!(s.last_action.as_deref(), Some("智能关闭：已结束"));
     }
 
     #[test]

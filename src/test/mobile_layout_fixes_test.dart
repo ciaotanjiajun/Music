@@ -263,10 +263,13 @@ void main() {
       isTrue,
     );
     expect(find.text('播放时自动检测睡眠状态'), findsNothing);
-    // 智能关闭接管面板：底部勾选项隐藏，不能与智能关闭同时显示。
-    expect(find.byKey(const ValueKey('sleep-after-current')), findsNothing);
-    expect(find.text('播完整首歌再停止播放'), findsNothing);
-    // 开关切换只换卡 1 的内部内容，不改变卡 1/卡 2 的矩形，
+    // 智能关闭接管面板：底部勾选项始终显示，并固定选中且不可取消。
+    final finishChip = find.byKey(const ValueKey('sleep-after-current'));
+    expect(finishChip, findsOneWidget);
+    expect(find.text('播完整首歌再停止播放'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(finishChip).selected, isTrue);
+    expect(tester.widget<ChoiceChip>(finishChip).onSelected, isNull);
+    // 开关切换只换卡 1 的内部内容，不改变卡 1/卡 2/底部胶囊的矩形，
     // 否则底部弹层会整体长高，用户看到间距跳动。
     expect(
       tester.getRect(find.byKey(const ValueKey('sleep-main-card'))),
@@ -299,10 +302,12 @@ void main() {
     expect(timer.autoSleepEnabled, isFalse);
     expect(timer.finishCurrentTrack, isTrue);
 
-    // 开启智能关闭后旧状态被替换，不残留「已取消定时关闭」，勾选项生效状态清空。
+    // 开启智能关闭后旧状态被替换，不残留「已取消定时关闭」；
+    // 手动勾选偏好不被智能关闭改写，智能模式下显示为固定选中。
     expect(await timer.setAutoSleep(true), isTrue);
     expect(timer.autoSleepEnabled, isTrue);
-    expect(timer.finishCurrentTrack, isFalse);
+    expect(timer.finishCurrentTrack, isTrue);
+    expect(timer.finishCurrentTrackLocked, isTrue);
     expect(timer.countdownActive, isFalse);
     expect(timer.lastAction, '智能关闭已开启，请把手机放在枕边');
     expect(timer.active, isTrue);
@@ -329,7 +334,7 @@ void main() {
     expect(timer.active, isFalse);
   });
 
-  testWidgets('智能关闭开启时面板底部隐藏勾选项，关闭后恢复且勾选不取消倒计时', (tester) async {
+  testWidgets('智能关闭开启时面板底部固定显示已勾选胶囊，关闭后恢复手动偏好且不影响倒计时', (tester) async {
     final mic = _MicShell();
     PlatformShell.debugOverride(mic);
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -350,15 +355,22 @@ void main() {
     await tester.tap(find.byType(Switch).last);
     await tester.pumpAndSettle();
     expect(timer.autoSleepEnabled, isTrue);
-    expect(find.byKey(const ValueKey('sleep-after-current')), findsNothing);
-    expect(find.text('播完整首歌再停止播放'), findsNothing);
+    final finishCurrent = find.byKey(const ValueKey('sleep-after-current'));
+    expect(finishCurrent, findsOneWidget);
+    expect(find.text('播完整首歌再停止播放'), findsOneWidget);
     expect(find.text('已取消定时关闭'), findsNothing);
+    expect(timer.finishCurrentTrackLocked, isTrue);
+    expect(tester.widget<ChoiceChip>(finishCurrent).selected, isTrue);
+    expect(tester.widget<ChoiceChip>(finishCurrent).onSelected, isNull);
+    await tester.tap(finishCurrent, warnIfMissed: false);
+    await tester.pump();
+    expect(timer.finishCurrentTrack, isTrue);
 
-    // 关闭智能关闭：恢复显示底部勾选项，且默认未勾选。
+    // 关闭智能关闭：恢复手动偏好（默认未勾选），底部胶囊仍始终显示。
     await tester.tap(find.byType(Switch).last);
     await tester.pumpAndSettle();
     expect(timer.autoSleepEnabled, isFalse);
-    final finishCurrent = find.byKey(const ValueKey('sleep-after-current'));
+    expect(timer.finishCurrentTrackLocked, isFalse);
     expect(finishCurrent, findsOneWidget);
     expect(tester.widget<ChoiceChip>(finishCurrent).selected, isFalse);
 

@@ -48,7 +48,8 @@ class _FakeJustAudioPlatform extends JustAudioPlatform {
   }
 
   @override
-  Future<DisposePlayerResponse> disposePlayer(DisposePlayerRequest request) async {
+  Future<DisposePlayerResponse> disposePlayer(
+      DisposePlayerRequest request) async {
     final p = players.remove(request.id);
     await p?.close();
     return DisposePlayerResponse();
@@ -225,7 +226,7 @@ Map<String, dynamic> _snapshot({
     'panelMode': smart ? 'smart' : 'manual',
     'showTimeCard': !smart,
     'showSmartGuide': smart,
-    'showFinishOption': !smart,
+    'showFinishOption': true,
     'panelHintText': panelHintText ??
         (pendingFinishCurrentTrack
             ? '播完整首歌后暂停'
@@ -234,7 +235,8 @@ Map<String, dynamic> _snapshot({
                 : '选择时长立即开始计时，到点自动暂停'),
     'countdownTotalMs': countdownTotalMs,
     'remainingMs': remainingMs,
-    'finishCurrentTrack': finishCurrentTrack,
+    'finishCurrentTrack': smart || finishCurrentTrack,
+    'finishCurrentTrackLocked': smart,
     'pendingFinishCurrentTrack': pendingFinishCurrentTrack,
     'autoSleepEnabled': smart,
     'micMonitorActive': micMonitorActive,
@@ -545,7 +547,9 @@ void main() {
     expect(timer.panelMode, 'smart');
     expect(timer.showTimeCard, isFalse);
     expect(timer.showSmartGuide, isTrue);
-    expect(timer.showFinishOption, isFalse);
+    expect(timer.showFinishOption, isTrue);
+    expect(timer.finishCurrentTrackLocked, isTrue);
+    expect(timer.finishCurrentTrack, isTrue);
     expect(timer.smartStatusText, '无操作 30 分钟后自动暂停');
     expect(timer.statusCapsuleText, '无操作 30 分钟后自动暂停');
     expect(timer.statusCapsuleText, isNot(contains('播完当前歌曲后自动暂停')));

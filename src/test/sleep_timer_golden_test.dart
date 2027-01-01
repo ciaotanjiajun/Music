@@ -123,9 +123,12 @@ void main() {
     await tester.pumpWidget(_panelHarness(timer));
     await tester.pump();
     expect(find.text('播完整首歌再停止播放'), findsOneWidget);
-    expect(tester.widget<ChoiceChip>(
-            find.byKey(const ValueKey('sleep-after-current')))
-        .selected, isTrue);
+    expect(
+        tester
+            .widget<ChoiceChip>(
+                find.byKey(const ValueKey('sleep-after-current')))
+            .selected,
+        isTrue);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile(testGoldenPath('sleep_timer_panel.png')),
@@ -159,7 +162,7 @@ void main() {
     );
   });
 
-  testWidgets('golden：智能关闭接管面板时隐藏底部勾选项', (tester) async {
+  testWidgets('golden：智能关闭接管面板时底部勾选项仍显示且固定选中', (tester) async {
     PlatformShell.debugOverride(_SleepSoundShell());
     await tester.binding.setSurfaceSize(const Size(390, 680));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -175,11 +178,139 @@ void main() {
     await tester.pumpWidget(_panelHarness(timer));
     await tester.pump();
     expect(find.text('把手机放在枕边'), findsOneWidget);
-    expect(find.byKey(const ValueKey('sleep-after-current')), findsNothing);
+    final chipFinder = find.byKey(const ValueKey('sleep-after-current'));
+    expect(chipFinder, findsOneWidget);
+    expect(find.text('播完整首歌再停止播放'), findsOneWidget);
+    final chip = tester.widget<ChoiceChip>(chipFinder);
+    expect(chip.selected, isTrue);
+    expect(chip.onSelected, isNull);
+    await tester.tap(chipFinder, warnIfMissed: false);
+    await tester.pump();
+    expect(
+      tester.widget<ChoiceChip>(chipFinder).selected,
+      isTrue,
+    );
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile(testGoldenPath('sleep_timer_panel_smart.png')),
     );
+  });
+
+  testWidgets('几何断言：五种定时关闭状态下标题、卡片、胶囊与面板矩形完全一致', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 680));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    PlatformShell.debugOverride(NoopShell());
+
+    Map<String, dynamic> realSnapshot(List<Map<String, dynamic>> commands) {
+      _rustSleepCommand({'type': 'reset'});
+      Map<String, dynamic> last = {'ok': true};
+      for (final command in commands) {
+        last = _rustSleepCommand(command);
+      }
+      return last;
+    }
+
+    final states = <String, Map<String, dynamic>>{
+      '智能关闭关闭': realSnapshot(const []),
+      '智能关闭开启': realSnapshot([
+        {
+          'type': 'set_auto_sleep',
+          'enabled': true,
+          'thresholdMs': 1200000,
+          'useSleepSound': false,
+          'micOk': false,
+        },
+      ]),
+      '倒计时中': realSnapshot([
+        {'type': 'start_countdown', 'totalMs': 600000},
+      ]),
+      '手动待暂停': realSnapshot([
+        {'type': 'playback_state', 'playing': true, 'hasTrack': true},
+        {'type': 'set_finish_current_track', 'value': true},
+        {'type': 'start_countdown', 'totalMs': 0},
+      ]),
+      '智能关闭已触发待暂停': realSnapshot([
+        {'type': 'playback_state', 'playing': true, 'hasTrack': true},
+        {
+          'type': 'set_auto_sleep',
+          'enabled': true,
+          'thresholdMs': 0,
+          'useSleepSound': false,
+          'micOk': false,
+        },
+        {'type': 'idle_ms', 'idleMs': 0},
+      ]),
+      'Android 睡眠声音模式': realSnapshot([
+        {
+          'type': 'set_auto_sleep',
+          'enabled': true,
+          'thresholdMs': 1200000,
+          'useSleepSound': true,
+          'micOk': true,
+        },
+      ]),
+    };
+
+    Map<String, Rect>? baseline;
+    Rect? baselinePanel;
+    for (final entry in states.entries) {
+      PlatformShell.debugOverride(entry.key == 'Android 睡眠声音模式'
+          ? _SleepSoundShell()
+          : NoopShell());
+      final player = PlayerController(_FakeSource());
+      final timer = SleepTimerController(
+        player,
+        bridge: _PresetBridge(entry.value),
+      );
+      await tester.pumpWidget(_panelHarness(timer));
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: entry.key);
+      final rects = <String, Rect>{
+        '标题': tester.getRect(find.text('定时关闭')),
+        '主卡片': tester.getRect(find.byKey(const ValueKey('sleep-main-card'))),
+        '智能关闭卡片':
+            tester.getRect(find.byKey(const ValueKey('sleep-smart-card'))),
+        '底部胶囊':
+            tester.getRect(find.byKey(const ValueKey('sleep-after-current'))),
+      };
+      final panelRect = tester.getRect(find.byType(SleepTimerSheet));
+      if (baseline == null) {
+        baseline = rects;
+        baselinePanel = panelRect;
+      } else {
+        for (final key in baseline.keys) {
+          expect(
+            rects[key],
+            baseline[key],
+            reason: '${entry.key} 的 $key 矩形发生跳动',
+          );
+        }
+        expect(panelRect, baselinePanel, reason: '${entry.key} 面板整体高度发生跳动');
+      }
+      if (entry.key == '智能关闭开启' || entry.key == '智能关闭已触发待暂停') {
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                  find.byKey(const ValueKey('sleep-after-current')))
+              .selected,
+          isTrue,
+          reason: '${entry.key} 底部勾选项应固定选中',
+        );
+        expect(timer.finishCurrentTrackLocked, isTrue);
+      }
+      if (entry.key == 'Android 睡眠声音模式') {
+        final slider = find.byType(Slider);
+        expect(slider, findsOneWidget);
+        final visibility = tester.widget<Visibility>(
+          find.ancestor(of: slider, matching: find.byType(Visibility)).first,
+        );
+        expect(visibility.visible, isFalse);
+        expect(visibility.maintainSize, isTrue);
+      }
+      await tester.pumpWidget(const SizedBox());
+      timer.dispose();
+      player.dispose();
+    }
   });
 
   testWidgets('golden：顶部胶囊在倒计时、待暂停、智能关闭下的统一文案', (tester) async {
@@ -217,8 +348,8 @@ void main() {
     expect(smartSnapshot['smartStatusText'], '无操作 20 分钟后自动暂停');
 
     final player1 = PlayerController(_FakeSource());
-    final timer1 = SleepTimerController(
-        player1, bridge: _PresetBridge(countdownSnapshot));
+    final timer1 =
+        SleepTimerController(player1, bridge: _PresetBridge(countdownSnapshot));
     final player2 = PlayerController(_FakeSource());
     final timer2 =
         SleepTimerController(player2, bridge: _PresetBridge(pendingSnapshot));

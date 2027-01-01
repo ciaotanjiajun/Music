@@ -33,11 +33,12 @@ Map<String, dynamic> _snap({
     'panelMode': smart ? 'smart' : 'manual',
     'showTimeCard': !smart,
     'showSmartGuide': smart,
-    'showFinishOption': !smart,
+    'showFinishOption': true,
     'panelHintText': panelHintText,
     'countdownTotalMs': countdownTotalMs,
     'remainingMs': remainingMs,
-    'finishCurrentTrack': finishCurrentTrack,
+    'finishCurrentTrack': smart || finishCurrentTrack,
+    'finishCurrentTrackLocked': smart,
     'pendingFinishCurrentTrack': pendingFinishCurrentTrack,
     'autoSleepEnabled': smart,
     'micMonitorActive': false,
@@ -52,7 +53,8 @@ Map<String, dynamic> _snap({
     'lastAction': null,
     'fadeActive': false,
     'fadeGain': 1.0,
-    'active': active || mode == 'countdown' || pendingFinishCurrentTrack || smart,
+    'active':
+        active || mode == 'countdown' || pendingFinishCurrentTrack || smart,
     'effects': <Map<String, dynamic>>[],
   };
 }
@@ -166,8 +168,9 @@ void main() {
     await tester.pump();
     expect(timer.autoSleepEnabled, isTrue);
     expect(timer.pendingFinishCurrentTrack, isFalse);
-    expect(timer.finishCurrentTrack, isFalse);
-    expect(timer.showFinishOption, isFalse);
+    expect(timer.finishCurrentTrack, isTrue);
+    expect(timer.finishCurrentTrackLocked, isTrue);
+    expect(timer.showFinishOption, isTrue);
     expect(find.text('无操作 20 分钟后自动暂停'), findsOneWidget);
     expect(find.text('播完整首歌后暂停'), findsNothing);
     expect(find.textContaining('播完当前歌曲后自动暂停'), findsNothing);

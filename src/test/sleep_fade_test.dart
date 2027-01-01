@@ -212,11 +212,12 @@ Map<String, dynamic> _snap({
     'panelMode': smart ? 'smart' : 'manual',
     'showTimeCard': !smart,
     'showSmartGuide': smart,
-    'showFinishOption': !smart,
+    'showFinishOption': true,
     'panelHintText': panelHintText,
     'countdownTotalMs': mode == 'countdown' ? 5000 : 0,
     'remainingMs': mode == 'countdown' ? 5000 : 0,
-    'finishCurrentTrack': finishCurrentTrack,
+    'finishCurrentTrack': smart || finishCurrentTrack,
+    'finishCurrentTrackLocked': smart,
     'pendingFinishCurrentTrack': pendingFinishCurrentTrack,
     'autoSleepEnabled': smart,
     'micMonitorActive': false,
@@ -419,27 +420,39 @@ void main() {
     expect(player.willInterceptTrackEnd?.call(), isFalse);
   });
 
-  test('智能关闭快照接管面板状态，自身淡出效果仍通过同一播放器桥接执行', () async {
+  test('智能关闭触发快照进入待暂停：无淡出效果，播完整首歌后暂停一次且不切下一首', () async {
     final player = await makePlayer();
     final bridge = _ScriptedBridge();
+    bridge.current = _snap();
     bridge.handler = (cmd) {
       if (cmd['type'] == 'set_auto_sleep') {
         bridge.current = _snap(
           autoSleepEnabled: true,
-          fadeActive: true,
-          smartStatusText: '播放时自动检测睡眠状态',
-          statusCapsuleText: '播放时自动检测睡眠状态',
-          panelHintText: '',
+          pendingFinishCurrentTrack: true,
+          finishCurrentTrack: true,
+          statusCapsuleText: '播完整首歌后暂停',
+          panelHintText: '播完整首歌后暂停',
           effects: [
-            {'type': 'sleep_fade_apply', 'gain': 0.25, 'active': true},
+            {'type': 'stop_sleep_sound'},
           ],
         );
+        return bridge.current;
+      }
+      if (cmd['type'] == 'track_completed') {
+        bridge.current = _snap();
+        return _snap(effects: [
+          {'type': 'hard_pause'},
+          {'type': 'seek_zero'},
+        ]);
+      }
+      if (cmd['type'] == 'user_transport_action') {
+        bridge.current = _snap();
         return bridge.current;
       }
       if (cmd['type'] == 'playback_state' || cmd['type'] == 'reset') {
         return bridge.current;
       }
-      return _snap();
+      return bridge.current;
     };
     final timer = SleepTimerController(player, bridge: bridge);
     addTearDown(() {
@@ -451,9 +464,56 @@ void main() {
     expect(ok, isTrue);
     await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(timer.panelMode, 'smart');
-    expect(timer.showFinishOption, isFalse);
-    expect(timer.statusCapsuleText, '播放时自动检测睡眠状态');
-    expect(player.sleepFadeActive, isTrue);
-    expect(player.sleepFadeGain, closeTo(0.25, 1e-6));
+    expect(timer.showFinishOption, isTrue);
+    expect(timer.finishCurrentTrackLocked, isTrue);
+    expect(timer.finishCurrentTrack, isTrue);
+    expect(timer.pendingFinishCurrentTrack, isTrue);
+    expect(timer.statusCapsuleText, '播完整首歌后暂停');
+    expect(player.sleepFadeActive, isFalse);
+    expect(host.activeVolume, greaterThan(0));
+    expect(player.willInterceptTrackEnd?.call(), isTrue);
+
+    // 当前曲自然播完：hardPause + seek zero，不切换到下一首。
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    host.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(bridge.ofType('track_completed'), hasLength(1));
+    expect(player.current?.id, 1, reason: '智能关闭待暂停不能自动切到下一首');
+    expect(player.playing, isFalse);
+    expect(host.activePauseCalls, greaterThan(0));
+    expect(host.lastSeekPosition, Duration.zero);
+  });
+
+  test('智能关闭待暂停期间切换歌曲或手动暂停会取消待暂停', () async {
+    final player = await makePlayer();
+    final bridge = _ScriptedBridge();
+    bridge.current = _snap(
+      autoSleepEnabled: true,
+      pendingFinishCurrentTrack: true,
+      finishCurrentTrack: true,
+      statusCapsuleText: '播完整首歌后暂停',
+      panelHintText: '播完整首歌后暂停',
+    );
+    bridge.handler = (cmd) {
+      if (cmd['type'] == 'user_transport_action') {
+        bridge.current = _snap();
+        return bridge.current;
+      }
+      return bridge.current;
+    };
+    final timer = SleepTimerController(player, bridge: bridge);
+    addTearDown(() {
+      timer.dispose();
+      player.dispose();
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(player.willInterceptTrackEnd?.call(), isTrue);
+    bridge.commands.clear();
+    await player.toggle();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(bridge.ofType('user_transport_action'), isNotEmpty);
+    expect(timer.pendingFinishCurrentTrack, isFalse);
+    expect(player.willInterceptTrackEnd?.call(), isFalse);
   });
 }
