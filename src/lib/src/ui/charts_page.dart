@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
 import 'playlist_detail_page.dart';
+import 'adaptive.dart';
+import 'online_entity_menus.dart';
 import 'mini_player.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
@@ -145,7 +147,11 @@ class _ChartsPageState extends State<ChartsPage> {
                     itemBuilder: (context, i) {
                       final p = _charts[i];
                       final f = i < _freq.length ? _freq[i] : '';
-                      return InkWell(
+                      return AdaptiveContextMenuRegion(
+                        menuBuilder: (_) =>
+                            onlinePlaylistContextMenuItems(context, p,
+                                source: source),
+                        child: InkWell(
                         borderRadius: BorderRadius.circular(18),
                         onTap: TouchFeedback.onTap(() => Navigator.push(
                               context,
@@ -198,6 +204,7 @@ class _ChartsPageState extends State<ChartsPage> {
                                     ?.copyWith(fontWeight: FontWeight.w600)),
                           ],
                         ),
+                      ),
                       );
                     },
                   ),

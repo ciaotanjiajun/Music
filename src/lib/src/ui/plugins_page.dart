@@ -11,6 +11,7 @@ import '../framework/plugin/plugin_manifest.dart';
 import '../framework/plugin/plugin_sort.dart';
 import '../framework/plugin/plugin_update_center.dart';
 import '../services/app_settings.dart';
+import 'adaptive.dart';
 import 'path_prompt.dart';
 import 'page_chrome.dart';
 import 'pull_refresh.dart';
@@ -511,7 +512,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final isDesktop = PlatformFacts.current().isDesktop;
+    final isDesktop = AppDensity.of(context).isDesktop;
     final updatableCount = _entries.where((e) => e.manifest.canUpdate).length;
     final installedIds = _entries.map((e) => e.id).toSet();
     final missingOfficial = sortPluginDisplayOrder(

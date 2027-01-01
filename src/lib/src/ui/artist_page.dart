@@ -225,7 +225,7 @@ class _ArtistPageState extends State<ArtistPage> {
                       ...songs.asMap().entries.map((entry) {
                         final i = entry.key;
                         final song = entry.value;
-                        return ListTile(
+                        final tile = ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: SizedBox(
                             width: 32,
@@ -257,6 +257,11 @@ class _ArtistPageState extends State<ArtistPage> {
                           onTap: TouchFeedback.onTap(() => context
                               .read<PlayerController>()
                               .playQueue(songs, i)),
+                        );
+                        return onlineSongContextMenuRegion(
+                          context: context,
+                          song: song,
+                          child: tile,
                         );
                       }),
                       if (_showAll && _allMore)

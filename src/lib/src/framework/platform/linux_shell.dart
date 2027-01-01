@@ -25,7 +25,17 @@ class LinuxShell extends NoopShell {
     Future<void> Function(String executable, List<String> arguments)?
         startDetached,
   }) : _startDetached = startDetached ?? _defaultStartDetached {
+    _mediaActions = StreamController<int>.broadcast(
+      sync: true,
+      onListen: () => scheduleMicrotask(_flushMediaActions),
+    );
     _channel.setMethodCallHandler(_onNativeCall);
+  }
+
+  void _flushMediaActions() {
+    while (_actions.isNotEmpty && _mediaActions.hasListener) {
+      _mediaActions.add(_actions.removeAt(0));
+    }
   }
 
   final Future<void> Function(String executable, List<String> arguments)
@@ -44,6 +54,7 @@ class LinuxShell extends NoopShell {
   static const MethodChannel _channel = MethodChannel('music/linux_shell');
 
   final List<int> _actions = <int>[];
+  late final StreamController<int> _mediaActions;
   bool _trayReady = false;
   bool _mainVisible = true;
   int _seekMs = 0;
@@ -72,7 +83,13 @@ class LinuxShell extends NoopShell {
     switch (call.method) {
       case 'trayAction':
         final code = call.arguments;
-        if (code is int) _actions.add(code);
+        if (code is int && code != 0) {
+          if (_mediaActions.hasListener) {
+            _mediaActions.add(code);
+          } else {
+            _actions.add(code);
+          }
+        }
         break;
       case 'visibility':
         _mainVisible = call.arguments == true;
@@ -150,6 +167,9 @@ class LinuxShell extends NoopShell {
   void setTip(String text) {
     unawaited(_invoke<void>('setTip', text));
   }
+
+  @override
+  Stream<int> get mediaActions => _mediaActions.stream;
 
   @override
   int takeMediaAction() => _actions.isEmpty ? 0 : _actions.removeAt(0);

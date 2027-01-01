@@ -52,7 +52,13 @@ static BTN_COUNT: AtomicI32 = AtomicI32::new(0);
 pub(crate) fn push_action(a: i32) {
     if a != 0 {
         PENDING.store(a, Ordering::SeqCst);
+        crate::shell::notify_shell_event();
     }
+}
+
+/// 仅查看待处理动作，不清除；供事件等待线程判断唤醒原因。
+pub(crate) fn pending_action() -> i32 {
+    PENDING.load(Ordering::SeqCst)
 }
 
 fn note_hr(ok: bool, code: i32) {
@@ -549,3 +555,4 @@ pub extern "C" fn smtc_shutdown() -> i32 {
     dump_log("smtc_shutdown: session closed");
     0
 }
+

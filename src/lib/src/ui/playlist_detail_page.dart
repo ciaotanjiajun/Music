@@ -205,18 +205,26 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                 onReorder: _reorder,
                                 itemBuilder: (_, i) {
                                   final song = _songs[i];
-                                  return ListTile(
+                                  return KeyedSubtree(
                                     key: ValueKey('${song.id}-$i'),
-                                    contentPadding: EdgeInsets.zero,
-                                    leading:
-                                        const Icon(Icons.drag_handle_rounded),
-                                    title: SongTitle(song: song),
-                                    subtitle: Text(song.artistText,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis),
-                                    trailing: Text(
-                                      _fmtDuration(song.duration),
-                                      style: text.bodySmall,
+                                    child: onlineSongContextMenuRegion(
+                                      context: context,
+                                      song: song,
+                                      playlistId: p.id,
+                                      ownPlaylist: _own,
+                                      child: ListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: const Icon(
+                                            Icons.drag_handle_rounded),
+                                        title: SongTitle(song: song),
+                                        subtitle: Text(song.artistText,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis),
+                                        trailing: Text(
+                                          _fmtDuration(song.duration),
+                                          style: text.bodySmall,
+                                        ),
+                                      ),
                                     ),
                                   );
                                 },
@@ -230,7 +238,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                     final i = entry.key;
                                     final song = entry.value;
                                     final checked = _selected.contains(song.id);
-                                    return ListTile(
+                                    final tile = ListTile(
                                       contentPadding: EdgeInsets.zero,
                                       leading: _mode == 2
                                           ? Checkbox(
@@ -288,6 +296,13 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                               .playQueue(_songs, i);
                                         }
                                       }),
+                                    );
+                                    return onlineSongContextMenuRegion(
+                                      context: context,
+                                      song: song,
+                                      playlistId: p.id,
+                                      ownPlaylist: _own,
+                                      child: tile,
                                     );
                                   }),
                                 ],

@@ -554,7 +554,7 @@ class LyricController extends ChangeNotifier {
     // 驱动悬浮窗卡拉OK填充；无逐词时间的行只需在切行时推送一次整句高亮。
     final now = DateTime.now();
     if (_currentLineHasWordTiming &&
-        now.difference(_lastPush).inMilliseconds >= 16) {
+        now.difference(_lastPush).inMilliseconds >= 45) {
       _lastPush = now;
       _pushFloat(pos);
     }
@@ -565,7 +565,7 @@ class LyricController extends ChangeNotifier {
     final want = player.playing && AppSettings.instance.floatLyric;
     if (want) {
       _floatTick ??= Timer.periodic(
-          const Duration(milliseconds: 16), (_) => _onFloatTick());
+          const Duration(milliseconds: 50), (_) => _onFloatTick());
     } else {
       _floatTick?.cancel();
       _floatTick = null;
@@ -662,3 +662,6 @@ class LyricController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+
+

@@ -464,9 +464,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                 // ImageFiltered 图层：开评论区/切歌词页时 GPU 只需贴一张静态纹理，
                 // 不会每一帧重新执行全屏高斯模糊。
                 Positioned.fill(
-                  child: _CoverBackdrop(
-                    coverUrl: coverUrl,
-                    fallback: scheme.surfaceContainerLow,
+                  child: RepaintBoundary(
+                    child: _CoverBackdrop(
+                      coverUrl: coverUrl,
+                      fallback: scheme.surfaceContainerLow,
+                    ),
                   ),
                 ),
                 // 播放页与完整歌词页共用同一层背景（模糊封面 + 同一条渐变压暗），
@@ -885,7 +887,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                               scheme: scheme,
                                                               fontSize:
                                                                   lyricSize))
-                                                      : ShaderMask(
+                                                      : RepaintBoundary(
+                                                        child: ShaderMask(
                                                           shaderCallback: (rect) =>
                                                               const LinearGradient(
                                                             begin: Alignment
@@ -1111,6 +1114,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                                               );
                                                             },
                                                           ),
+                                                        ),
                                                         ),
                                                 ),
                                               ],
@@ -3101,10 +3105,12 @@ class _LyricBlurTransitionState extends State<_LyricBlurTransition>
       builder: (context, child) {
         final sigma = _current;
         if (sigma <= 0.001) return child!;
-        return ImageFiltered(
-          key: widget.filterKey,
-          imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: child,
+        return RepaintBoundary(
+          child: ImageFiltered(
+            key: widget.filterKey,
+            imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+            child: child,
+          ),
         );
       },
     );

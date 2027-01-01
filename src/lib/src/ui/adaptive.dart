@@ -442,18 +442,100 @@ class _AdaptiveHoverRegionState extends State<AdaptiveHoverRegion> {
   }
 }
 
-/// 桌面右键菜单区域：桌面端右键时在鼠标位置弹出菜单，复用调用方已有操作；
-/// 手机端完全透传，不改变触控行为与长按手势。
+/// 桌面右键菜单的统一数据项：只保留操作名与必要状态，不承载副标题说明小字。
+@immutable
+class ContextMenuItem {
+  const ContextMenuItem({
+    this.key,
+    required this.label,
+    this.icon,
+    this.onSelected,
+    this.enabled = true,
+    this.destructive = false,
+  });
+
+  final Key? key;
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onSelected;
+  final bool enabled;
+  final bool destructive;
+}
+
+/// 把统一菜单数据构建成 Material 3 紧凑菜单项：圆角、图标 + 单行文字。
+List<PopupMenuItem<ContextMenuItem>> buildContextMenuEntries(
+  BuildContext context,
+  List<ContextMenuItem> items,
+) {
+  final theme = Theme.of(context);
+  final scheme = theme.colorScheme;
+  final base = theme.textTheme.labelLarge ?? const TextStyle(fontSize: 14);
+  return [
+    for (final item in items)
+      PopupMenuItem<ContextMenuItem>(
+        key: item.key,
+        value: item,
+        enabled: item.enabled,
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 22,
+              height: 20,
+              child: item.icon == null
+                  ? null
+                  : Icon(
+                      item.icon,
+                      size: 18,
+                      color: item.enabled
+                          ? (item.destructive ? scheme.error : scheme.onSurfaceVariant)
+                          : scheme.onSurface.withValues(alpha: 0.38),
+                    ),
+            ),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260),
+              child: Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                softWrap: false,
+                style: base.copyWith(
+                  fontSize: 14,
+                  height: 1.2,
+                  fontWeight: item.destructive ? FontWeight.w600 : FontWeight.w500,
+                  color: item.enabled
+                      ? (item.destructive ? scheme.error : scheme.onSurface)
+                      : scheme.onSurface.withValues(alpha: 0.38),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+  ];
+}
+
+/// 桌面右键菜单区域：桌面端右键时在鼠标位置弹出统一菜单，不触发左键动作；
+/// 手机端完全透传，不改变触控与长按行为。空白处由调用方不包裹区域来保证不弹菜单。
 class AdaptiveContextMenuRegion extends StatelessWidget {
   const AdaptiveContextMenuRegion({
     super.key,
     required this.child,
-    required this.itemsBuilder,
-  });
+    this.itemsBuilder,
+    this.menuBuilder,
+  }) : assert(itemsBuilder != null || menuBuilder != null);
 
   final Widget child;
-  final List<PopupMenuEntry<Object?>> Function(BuildContext context)
+
+  /// 旧入口：直接给 PopupMenuEntry 列表（关注页、歌单页等既有代码兼容）。
+  final List<PopupMenuEntry<Object?>> Function(BuildContext context)?
       itemsBuilder;
+
+  /// 新入口：统一 ContextMenuItem 构建器。
+  final List<ContextMenuItem> Function(BuildContext context)? menuBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -461,7 +543,14 @@ class AdaptiveContextMenuRegion extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onSecondaryTapDown: (details) {
-        final items = itemsBuilder(context);
+        final menuBuilder = this.menuBuilder;
+        if (menuBuilder != null) {
+          final items = menuBuilder(context);
+          if (items.isEmpty) return;
+          showContextMenu(context, details.globalPosition, items);
+          return;
+        }
+        final items = itemsBuilder!(context);
         if (items.isEmpty) return;
         showAdaptiveContextMenu<Object?>(
           context,
@@ -474,28 +563,62 @@ class AdaptiveContextMenuRegion extends StatelessWidget {
   }
 }
 
-/// 在全局位置弹出桌面右键菜单（自动适配窗口边界）。
+/// 在全局位置弹出桌面右键菜单（Material 3 紧凑样式，自动根据窗口边缘翻转）。
 Future<T?> showAdaptiveContextMenu<T>(
   BuildContext context,
   Offset globalPosition,
-  List<PopupMenuEntry<T>> items,
-) {
+  List<PopupMenuEntry<T>> items, {
+  bool requestFocus = true,
+}) {
   final overlay =
       Overlay.of(context, rootOverlay: true).context.findRenderObject() as RenderBox?;
   final size = overlay?.size ?? MediaQuery.sizeOf(context);
+  final local = overlay != null ? overlay.globalToLocal(globalPosition) : globalPosition;
+  final dx = local.dx.clamp(8.0, size.width - 8.0).toDouble();
+  final dy = local.dy.clamp(8.0, size.height - 8.0).toDouble();
   final position = RelativeRect.fromLTRB(
-    globalPosition.dx.clamp(8.0, size.width - 8.0).toDouble(),
-    globalPosition.dy.clamp(8.0, size.height - 8.0).toDouble(),
-    (size.width - globalPosition.dx).clamp(8.0, size.width).toDouble(),
-    (size.height - globalPosition.dy).clamp(8.0, size.height).toDouble(),
+    dx,
+    dy,
+    (size.width - dx).clamp(8.0, size.width).toDouble(),
+    (size.height - dy).clamp(8.0, size.height).toDouble(),
   );
+  final theme = Theme.of(context);
+  final scheme = theme.colorScheme;
   return showMenu<T>(
     context: context,
     position: position,
-    popUpAnimationStyle: AnimationStyle.noAnimation,
     items: items,
     elevation: 8,
+    shadowColor: scheme.shadow.withValues(alpha: 0.32),
+    surfaceTintColor: Colors.transparent,
+    color: scheme.surfaceContainerHigh,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+    ),
+    menuPadding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+    constraints: const BoxConstraints(minWidth: 168, maxWidth: 300),
+    clipBehavior: Clip.antiAlias,
+    popUpAnimationStyle: AnimationStyle.noAnimation,
+    requestFocus: requestFocus,
+    useRootNavigator: true,
   );
+}
+
+/// 用统一 ContextMenuItem 列表弹出右键菜单；选中后执行对应操作函数。
+Future<void> showContextMenu(
+  BuildContext context,
+  Offset globalPosition,
+  List<ContextMenuItem> items,
+) async {
+  if (items.isEmpty) return;
+  final entries = buildContextMenuEntries(context, items);
+  final picked = await showAdaptiveContextMenu<ContextMenuItem>(
+    context,
+    globalPosition,
+    entries,
+  );
+  if (picked?.onSelected != null) picked!.onSelected!();
 }
 
 /// 统一桌面/手机正文文字样式（保留主题字体族与颜色语义）。
@@ -523,12 +646,20 @@ TextStyle adaptiveTitleStyle(BuildContext context) {
 /// 在共享主题上叠加桌面密度档位：按钮高度 40–44、图标按钮热区 36–40、
 /// 列表行更紧凑、卡片圆角 16–20，并补 hover / focus 语义；手机端原样返回，
 /// 不改动任何颜色、图标、字体族和 Material 3 语义。
+final Expando<Map<String, ThemeData>> _adaptiveThemeCache =
+    Expando('adaptiveTheme');
+
 ThemeData adaptiveThemeData(BuildContext context, ThemeData base) {
   final density = AppDensity.of(context);
   if (!density.isDesktop) return base;
+  final cacheKey =
+      '${density.buttonHeight}|${density.iconButtonSize}|${density.cardRadius}';
+  final cache = _adaptiveThemeCache[base] ??= <String, ThemeData>{};
+  final cached = cache[cacheKey];
+  if (cached != null) return cached;
   final s = base.colorScheme;
   final desktopRadius = BorderRadius.circular(density.cardRadius);
-  return base.copyWith(
+  final themed = base.copyWith(
     hoverColor: s.onSurface.withValues(alpha: 0.06),
     focusColor: s.primary.withValues(alpha: 0.14),
     filledButtonTheme: FilledButtonThemeData(
@@ -576,4 +707,6 @@ ThemeData adaptiveThemeData(BuildContext context, ThemeData base) {
       mouseCursor: const WidgetStatePropertyAll(SystemMouseCursors.click),
     ),
   );
+  cache[cacheKey] = themed;
+  return themed;
 }

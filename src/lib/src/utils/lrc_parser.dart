@@ -4,6 +4,8 @@
 /// 模块唯一实现；这里只保存解析后的界面模型，并把进度计算转发给 Rust。
 library;
 
+import 'dart:isolate';
+
 import '../services/business_core.dart';
 
 Map<String, dynamic> _lyricsCall(String action, Map<String, dynamic> payload) {
@@ -167,6 +169,27 @@ class LrcParser {
     }));
   }
 
+  /// 大段歌词（含译文/罗马音）解析放到后台 isolate，主 isolate 只接收结果。
+  static Future<List<LyricLine>> parseLyricsAsync({
+    String lrc = '',
+    String translated = '',
+    String romaji = '',
+    String yrc = '',
+    String ytlrc = '',
+    String yromalrc = '',
+  }) async {
+    final payload = <String, dynamic>{
+      'lrc': lrc,
+      'translated': translated,
+      'romaji': romaji,
+      'yrc': yrc,
+      'ytlrc': ytlrc,
+      'yromalrc': yromalrc,
+    };
+    final raw = await Isolate.run(() => _lyricsCall('parseLyrics', payload));
+    return _fromCore(raw);
+  }
+
   static List<LyricLine> _fromCore(Map<String, dynamic> result) {
     final raw = result['lines'];
     if (raw is! List) return const [];
@@ -202,10 +225,34 @@ class LrcParser {
 
   static double _wordProgress(List<LyricWord> words, Duration position) {
     if (words.isEmpty) return 0;
-    final r = _lyricsCall('lineProgress', {
-      'positionUs': position.inMicroseconds,
-      'words': [for (final w in words) w.toCore()],
+    final positionUs = position.inMicroseconds;
+    var total = 0;
+    final weights = List<int>.generate(words.length, (i) {
+      final w = words[i].text.runes.length;
+      total += w;
+      return w;
     });
-    return (r['progress'] as num?)?.toDouble() ?? 0;
+    if (total <= 0) return 0;
+    var before = 0;
+    for (var i = 0; i < words.length; i++) {
+      final weight = weights[i];
+      if (weight <= 0) continue;
+      final startUs = words[i].start.inMicroseconds;
+      final durUs = words[i].duration.inMicroseconds;
+      final endUs = startUs + durUs;
+      if (positionUs >= endUs) {
+        before += weight;
+        continue;
+      }
+      if (positionUs <= startUs) {
+        return (before / total).clamp(0.0, 1.0);
+      }
+      final fraction = durUs <= 0
+          ? 1.0
+          : ((positionUs - startUs) / durUs).clamp(0.0, 1.0);
+      return ((before + weight * fraction) / total).clamp(0.0, 1.0);
+    }
+    return 1.0;
   }
 }
+

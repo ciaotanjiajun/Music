@@ -28,6 +28,7 @@ import 'path_prompt.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'local_widgets.dart';
+import 'local_track_menu.dart';
 import 'mini_player.dart';
 import 'missing_tracks_sheet.dart';
 import 'playlist_undo_snackbar.dart';
@@ -399,6 +400,13 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                           onMenu: _selecting
                               ? null
                               : () => _trackMenu(context, p, tracks, i),
+                          contextMenuBuilder: _selecting &&
+                                  _selected.contains(t.path.toLowerCase())
+                              ? (_) => buildLocalTrackContextMenuItems(
+                                  context,
+                                  _selectedLocalTracks(tracks))
+                              : (_) => buildLocalTrackContextMenuItems(
+                                  context, [t]),
                         );
                         if (_selecting) return tile;
                         // 整行长按拖动：不新增尾部按钮（release 下尾部并排控件会只剩
@@ -469,6 +477,11 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
   List<String> _selectedPathsOf(List<LocalTrack> tracks) => [
         for (final t in tracks)
           if (_selected.contains(t.path.toLowerCase())) t.path,
+      ];
+
+  List<LocalTrack> _selectedLocalTracks(List<LocalTrack> tracks) => [
+        for (final t in tracks)
+          if (_selected.contains(t.path.toLowerCase())) t,
       ];
 
   Future<void> _batchRemove(LocalPlaylist p, int count) async {

@@ -380,6 +380,34 @@ pub extern "C" fn music_core_command(command_json: *const c_char) -> *mut c_char
                 );
             }
         };
+        let module = parsed.get("module").and_then(|v| v.as_str()).unwrap_or("");
+        let action = parsed.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        let payload = parsed.get("payload").cloned().unwrap_or(json!({}));
+        // http / relay 拥有各自独立的运行时与锁，且可能阻塞在网络 I/O 或取消等待上，
+        // 绝不能放进统一业务核心的全局互斥锁里执行；否则任一后台网络请求都会把
+        // UI isolate 的同步 FFI 调用卡到请求超时。
+        if module == "http" || module == "relay" {
+            let result = if module == "http" {
+                crate::http::handle(action, &payload)
+            } else {
+                crate::relay::handle(action, &payload)
+            };
+            let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or_else(|| {
+                result.get("error").is_none()
+                    || result
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.is_empty())
+                        .unwrap_or(true)
+            });
+            let out = json!({
+                "ok": ok,
+                "module": module,
+                "action": action,
+                "result": result,
+            });
+            return string_to_c(out.to_string());
+        }
         let out = match core().lock() {
             Ok(mut c) => c.command(&parsed),
             Err(_) => json!({"ok": false, "error": {"code": "lock_poisoned"}}),
@@ -465,5 +493,29 @@ mod tests {
         let n = c.command(&json!({"module":"network","action":"request","payload":{"endpoint":"song.urls","url":"https://music.163.com/api","requestId":"r1"}}));
         assert_eq!(n["ok"], true);
         assert_eq!(n["effects"][0]["type"], "http_request");
+    }
+
+    #[test]
+    fn http_ffi_bypasses_core_lock() {
+        let held = core().lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = std::thread::spawn(move || {
+            let cmd = CString::new(
+                r#"{"module":"http","action":"cancel","payload":{"id":999999}}"#,
+            )
+            .unwrap();
+            let ptr = music_core_command(cmd.as_ptr());
+            let raw = unsafe { CStr::from_ptr(ptr) }
+                .to_string_lossy()
+                .to_string();
+            music_core_free_string(ptr);
+            let _ = tx.send(raw);
+        });
+        let out = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("http 模块不应等待业务核心全局锁");
+        drop(held);
+        h.join().unwrap();
+        assert!(out.contains("\"result\""), "unexpected envelope: {out}");
     }
 }

@@ -5,7 +5,9 @@
 /// 状态差分、缩略图绕过防盗链），在 Dart 侧再加一层判断只会制造两份真相。
 library;
 
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import '../../services/mv_header_relay.dart';
@@ -16,7 +18,105 @@ import 'platform_shell.dart';
 /// 这个平台能不能用 Rust 原生壳（当前只有 Windows 有 `music_core.dll`）。
 bool get windowsShellSupported => Platform.isWindows;
 
+/// 后台事件泵：阻塞等待 Rust `shell_wait_events`，只有媒体键或待打开文件
+/// 到达时才向主 isolate 发消息；无事件时主线程不轮询、不空转。
+Future<void> _shellEventIsolateMain(SendPort port) async {
+  while (true) {
+    try {
+      final code = RustCore.shellWaitEvents(60000);
+      if (code == 0) {
+        // 60s 超时或核心暂不可用：稍作歇息避免空循环，随后继续阻塞等待。
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        continue;
+      }
+      if (code >= 100) {
+        // 打开文件事件：由后台 isolate 取走路径随事件回传，避免重复唤醒。
+        final path = RustCore.shellTakeOpenPath();
+        port.send(<Object?>[100, path]);
+        continue;
+      }
+      // 媒体键：在后台 isolate 清除 Rust 单槽，再把动作码送回主 isolate。
+      final action = RustCore.smtcTakeAction();
+      port.send(<Object?>[code, action]);
+    } catch (_) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+  }
+}
+
 class WindowsShell extends PlatformShell {
+  WindowsShell() {
+    _mediaActions = StreamController<int>.broadcast(
+      sync: true,
+      onListen: _ensureEventWatcher,
+    );
+    _openPathsReady = StreamController<void>.broadcast(
+      sync: true,
+      onListen: _ensureEventWatcher,
+    );
+  }
+
+  late final StreamController<int> _mediaActions;
+  late final StreamController<void> _openPathsReady;
+  final List<int> _queuedActions = <int>[];
+  final List<String> _queuedOpenPaths = <String>[];
+  bool _watcherStarted = false;
+
+  Future<void> _spawnEventWatcher(ReceivePort port) async {
+    try {
+      await Isolate.spawn(_shellEventIsolateMain, port.sendPort);
+    } catch (_) {
+      _watcherStarted = false;
+    }
+  }
+
+  void _ensureEventWatcher() {
+    if (_watcherStarted) return;
+    _watcherStarted = true;
+    final port = ReceivePort();
+    port.listen((raw) {
+      if (raw is! List || raw.length < 2) return;
+      final kind = raw[0];
+      final payload = raw[1];
+      if (kind == 100) {
+        if (payload is String && payload.isNotEmpty) {
+          _queuedOpenPaths.add(payload);
+        }
+        if (_openPathsReady.hasListener) _openPathsReady.add(null);
+        return;
+      }
+      if (kind is int && kind > 0) {
+        final action = payload is int && payload > 0 ? payload : kind;
+        if (_mediaActions.hasListener) {
+          _mediaActions.add(action);
+        } else {
+          _queuedActions.add(action);
+        }
+      }
+    });
+    unawaited(_spawnEventWatcher(port));
+  }
+
+  @override
+  Stream<int> get mediaActions {
+    _ensureEventWatcher();
+    if (_queuedActions.isNotEmpty) {
+      final queued = List<int>.from(_queuedActions);
+      _queuedActions.clear();
+      scheduleMicrotask(() {
+        for (final a in queued) {
+          if (_mediaActions.hasListener) _mediaActions.add(a);
+        }
+      });
+    }
+    return _mediaActions.stream;
+  }
+
+  @override
+  Stream<void> get openPathsReady {
+    _ensureEventWatcher();
+    return _openPathsReady.stream;
+  }
   @override
   String get id => 'windows';
 
@@ -114,7 +214,10 @@ class WindowsShell extends PlatformShell {
   void setTip(String text) => RustCore.shellSetTip(text);
 
   @override
-  String? takeOpenPath() => RustCore.shellTakeOpenPath();
+  String? takeOpenPath() {
+    if (_queuedOpenPaths.isNotEmpty) return _queuedOpenPaths.removeAt(0);
+    return RustCore.shellTakeOpenPath();
+  }
 
   @override
   bool mediaInit() => RustCore.smtcInit();
@@ -189,12 +292,28 @@ class WindowsShell extends PlatformShell {
   bool floatSetColors({required int base, required int hi, required int sub}) =>
       RustCore.floatLyricSetColors(base: base, hi: hi, sub: sub);
 
-  @override
-  String? systemFontFace() => RustCore.winSystemFontFace();
+  bool _fontFaceProbed = false;
+  String? _fontFaceCache;
+  bool _fontFileProbed = false;
+  String? _fontFileCache;
 
   @override
-  String? systemFontFile() => RustCore.winSystemFontFile();
+  String? systemFontFace() {
+    if (_fontFaceProbed) return _fontFaceCache;
+    _fontFaceProbed = true;
+    _fontFaceCache = RustCore.winSystemFontFace();
+    return _fontFaceCache;
+  }
+
+  @override
+  String? systemFontFile() {
+    if (_fontFileProbed) return _fontFileCache;
+    _fontFileProbed = true;
+    _fontFileCache = RustCore.winSystemFontFile();
+    return _fontFileCache;
+  }
 
   @override
   void quietA11y() => RustCore.winQuietA11y();
 }
+

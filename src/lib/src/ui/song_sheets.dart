@@ -9,6 +9,7 @@ import '../library/library_service.dart';
 import '../library/local_track.dart';
 import '../services/download_manager.dart';
 import '../state/auth_controller.dart';
+import '../state/liked_controller.dart';
 import '../state/mv_availability.dart';
 import '../state/lyric_controller.dart';
 import '../state/player_controller.dart';
@@ -121,21 +122,7 @@ void showSongActions(BuildContext context, Song song,
                 title: const Text('下载'),
                 onTap: TouchFeedback.onTap(() async {
                   Navigator.of(sheetCtx).pop();
-                  final api = resolveSongSourceOrNull(context, song,
-                      preferred: src, action: '下载');
-                  if (api == null) return;
-                  final ok =
-                      await DownloadManager.instance.ensureWritableAccess();
-                  if (!context.mounted) return;
-                  if (!ok) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text('未授予「所有文件访问权限」\n无法保存到 Music 文件夹，请授权或更改位置'),
-                    ));
-                    return;
-                  }
-                  DownloadManager.instance.enqueue(song, api);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('已加入下载队列：${song.name}')));
+                  await downloadSongFromMenu(context, song, source: src);
                 }),
               ),
             if (isCurrentSong)
@@ -242,6 +229,213 @@ void showSongActions(BuildContext context, Song song,
         ),
       ),
     ),
+  );
+}
+
+/// 下载在线歌曲：确认写入权限后加入下载队列，底部面板与右键菜单共用。
+Future<void> downloadSongFromMenu(
+  BuildContext context,
+  Song song, {
+  MusicSource? source,
+}) async {
+  final src = source ??
+      resolveSongSourceOrNull(context, song, preferred: source, action: '下载');
+  if (src == null) return;
+  final ok = await DownloadManager.instance.ensureWritableAccess();
+  if (!context.mounted) return;
+  if (!ok) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('未授予「所有文件访问权限」\n无法保存到 Music 文件夹，请授权或更改位置'),
+    ));
+    return;
+  }
+  DownloadManager.instance.enqueue(song, src);
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text('已加入下载队列：${song.name}')));
+}
+
+/// 在线歌曲右键菜单：动作与底部「更多操作」一致，并补齐下一首、队列、喜欢、
+/// MV、歌词偏移、其他音源查找、从可编辑歌单移除等已有能力；不显示本地专属动作。
+List<ContextMenuItem> buildOnlineSongContextMenuItems(
+  BuildContext context,
+  Song song, {
+  int? playlistId,
+  bool ownPlaylist = false,
+  bool includeAddToPlaylist = true,
+  MusicSource? source,
+}) {
+  final lyric = context.read<LyricController>();
+  final player = context.read<PlayerController>();
+  final cur = lyric.current;
+  final isCurrentSong =
+      cur != null && cur.id == song.id && cur.filePath == song.filePath;
+  final src =
+      resolveSongSourceOrNull(context, song, preferred: source, action: '歌曲操作');
+  final mvSource = song.mvId > 0 ? src : null;
+  if (mvSource != null && song.mvId > 0) {
+    unawaited(MvAvailability.instance.ensure(mvSource, song.mvId));
+  }
+  final canPlaylist = src != null &&
+      src.supports('auth') &&
+      src.canWritePlaylists &&
+      (song.sourceId.isEmpty || song.sourceId == src.id);
+  final canManagePlaylist =
+      src != null && src.canWritePlaylists && ownPlaylist && playlistId != null;
+
+  bool canLike = false;
+  bool liked = false;
+  AuthController? auth;
+  LikedController? likedCtl;
+  String likeSourceId = '';
+  int likeUid = 0;
+  try {
+    auth = context.read<AuthController>();
+    likedCtl = context.read<LikedController>();
+    final likeApi = src ?? auth.api;
+    final supported =
+        !(likeApi.supports('playlist.readOnly') && !likeApi.supports('like'));
+    likeSourceId = song.sourceId.trim().isNotEmpty
+        ? song.sourceId.trim()
+        : likeApi.id;
+    likeUid = auth.api.id == likeSourceId
+        ? (auth.profile?.userId ?? 0)
+        : likedCtl.activeUidForSource(likeSourceId);
+    canLike = auth.isLoggedIn &&
+        supported &&
+        song.id > 0 &&
+        likeSourceId.isNotEmpty;
+    liked = canLike &&
+        likedCtl.isLiked(song.id, sourceId: likeSourceId, uid: likeUid);
+  } catch (_) {
+    canLike = false;
+  }
+
+  final items = <ContextMenuItem>[
+    ContextMenuItem(
+      label: '下一首播放',
+      icon: Icons.playlist_play_rounded,
+      onSelected: () {
+        player.playNext([song]);
+      },
+    ),
+    ContextMenuItem(
+      label: '添加到播放队列',
+      icon: Icons.queue_music_rounded,
+      onSelected: () {
+        player.addToQueue([song]);
+      },
+    ),
+    if (includeAddToPlaylist && canPlaylist)
+      ContextMenuItem(
+        label: '添加到歌单',
+        icon: Icons.playlist_add_rounded,
+        onSelected: () => showAddToPlaylist(context, song, source: src),
+      ),
+    if (canLike)
+      ContextMenuItem(
+        label: liked ? '取消喜欢' : '添加到我喜欢的音乐',
+        icon: liked
+            ? Icons.favorite_rounded
+            : Icons.favorite_outline_rounded,
+        onSelected: () async {
+          final a = auth;
+          final l = likedCtl;
+          if (a == null || l == null) return;
+          final messenger = ScaffoldMessenger.maybeOf(context);
+          try {
+            final nowLiked = await l.toggle(song.id,
+                sourceId: likeSourceId, uid: likeUid);
+            messenger?.showSnackBar(SnackBar(
+                content: Text(nowLiked ? '已添加到我喜欢' : '已取消喜欢')));
+          } catch (_) {
+            messenger?.showSnackBar(
+                const SnackBar(content: Text('操作失败，请重试')));
+          }
+        },
+      ),
+    if (song.filePath == null)
+      ContextMenuItem(
+        label: '下载',
+        icon: Icons.download_rounded,
+        onSelected: () => downloadSongFromMenu(context, song, source: src),
+      ),
+    if (song.mvId > 0 &&
+        mvSource != null &&
+        MvAvailability.instance.isPlayable(mvSource.id, song.mvId))
+      ContextMenuItem(
+        label: '观看 MV',
+        icon: Icons.live_tv_rounded,
+        onSelected: () => playSongMv(context, song),
+      ),
+    if (isCurrentSong)
+      ContextMenuItem(
+        label: 'A-B 循环',
+        icon: Icons.repeat_one_rounded,
+        onSelected: () => showAbRepeatSheet(context, player),
+      ),
+    if (isCurrentSong)
+      ContextMenuItem(
+        label: '歌词偏移',
+        icon: Icons.lyrics_outlined,
+        onSelected: () => showLyricOffsetSheet(context, lyric),
+      ),
+    if (song.filePath == null)
+      ContextMenuItem(
+        label: '在其他音源查找',
+        icon: Icons.travel_explore_rounded,
+        onSelected: () => showCrossSourceSheet(context, song),
+      ),
+    ContextMenuItem(
+      label: '歌曲百科',
+      icon: Icons.info_outline_rounded,
+      onSelected: () => showSongInfo(context, song, source: src),
+    ),
+    if (canManagePlaylist)
+      ContextMenuItem(
+        label: '从歌单移除',
+        icon: Icons.remove_circle_outline_rounded,
+        destructive: true,
+        onSelected: () async {
+          final api = resolveSongSourceOrNull(context, song,
+              preferred: src, action: '从歌单移除');
+          if (api == null) return;
+          try {
+            await api.playlistTracks(playlistId, [song.id], add: false);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('已从歌单移除')));
+            }
+          } catch (e) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text('移除失败：$e')));
+            }
+          }
+        },
+      ),
+  ];
+  return items;
+}
+/// 页面复用的在线曲目右键包裹：桌面右键弹出统一菜单，手机端完全透传。
+Widget onlineSongContextMenuRegion({
+  required BuildContext context,
+  required Song song,
+  required Widget child,
+  int? playlistId,
+  bool ownPlaylist = false,
+  bool includeAddToPlaylist = true,
+  MusicSource? source,
+}) {
+  return AdaptiveContextMenuRegion(
+    menuBuilder: (_) => buildOnlineSongContextMenuItems(
+      context,
+      song,
+      playlistId: playlistId,
+      ownPlaylist: ownPlaylist,
+      includeAddToPlaylist: includeAddToPlaylist,
+      source: source,
+    ),
+    child: child,
   );
 }
 
@@ -739,3 +933,5 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     );
   }
 }
+
+

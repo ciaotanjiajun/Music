@@ -1075,6 +1075,16 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                 }
               : null,
           onMenu: selecting ? null : () => showLocalTrackMenu(context, [t]),
+          contextMenuBuilder: (_) {
+            if (_selection.active && _selection.isSelected(t)) {
+              final selectedTracks = _selection.resolve(tracks);
+              if (selectedTracks.isNotEmpty) {
+                return buildLocalTrackContextMenuItems(
+                    context, selectedTracks);
+              }
+            }
+            return buildLocalTrackContextMenuItems(context, [t]);
+          },
         );
       },
     );
@@ -1231,6 +1241,8 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                                 : '${relativePlayedAt(lastOf(t))} | $listenedTrack',
                             onTap: () => _play(list, i),
                             onMenu: () => showLocalTrackMenu(context, [t]),
+                            contextMenuBuilder: (_) =>
+                                buildLocalTrackContextMenuItems(context, [t]),
                           );
                         },
                       ),
@@ -1453,7 +1465,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                     final firstCover =
                         resolved.isEmpty ? '' : resolved.first.coverPath;
                     final cover = resolvePlaylistCover(p.coverPath, firstCover);
-                    return PlaylistTile(
+                    final tile = PlaylistTile(
                       name: p.name,
                       count: p.count,
                       missing: missing,
@@ -1464,6 +1476,42 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                         ),
                       ),
                       onMenu: () => _playlistRowMenu(context, p),
+                    );
+                    return AdaptiveContextMenuRegion(
+                      menuBuilder: (_) => [
+                        ContextMenuItem(
+                          label: '播放',
+                          icon: Icons.play_arrow_rounded,
+                          onSelected: () =>
+                              _runPlaylistRowAction(context, p, 'play'),
+                        ),
+                        ContextMenuItem(
+                          label: '打开',
+                          icon: Icons.queue_music_rounded,
+                          onSelected: () =>
+                              _runPlaylistRowAction(context, p, 'open'),
+                        ),
+                        ContextMenuItem(
+                          label: '歌单封面…',
+                          icon: Icons.image_outlined,
+                          onSelected: () =>
+                              _runPlaylistRowAction(context, p, 'cover'),
+                        ),
+                        ContextMenuItem(
+                          label: '重命名歌单',
+                          icon: Icons.drive_file_rename_outline_rounded,
+                          onSelected: () =>
+                              _runPlaylistRowAction(context, p, 'rename'),
+                        ),
+                        ContextMenuItem(
+                          label: '删除歌单',
+                          icon: Icons.delete_outline_rounded,
+                          destructive: true,
+                          onSelected: () =>
+                              _runPlaylistRowAction(context, p, 'delete'),
+                        ),
+                      ],
+                      child: tile,
                     );
                   },
                 ),
@@ -1505,6 +1553,18 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
               ),
             ),
             ListTile(
+              leading: const Icon(Icons.play_arrow_rounded),
+              title: const Text('播放'),
+              onTap: TouchFeedback.onTap(
+                  () => Navigator.of(sheetCtx).pop('play')),
+            ),
+            ListTile(
+              leading: const Icon(Icons.queue_music_rounded),
+              title: const Text('打开'),
+              onTap: TouchFeedback.onTap(
+                  () => Navigator.of(sheetCtx).pop('open')),
+            ),
+            ListTile(
               leading: const Icon(Icons.image_outlined),
               title: const Text('歌单封面…'),
               onTap: TouchFeedback.onTap(
@@ -1528,35 +1588,53 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
       ),
     );
     if (action == null || !context.mounted) return;
+    await _runPlaylistRowAction(context, p, action);
+  }
 
+  Future<void> _runPlaylistRowAction(
+      BuildContext context, LocalPlaylist p, String action) async {
+    if (!context.mounted) return;
+    if (action == 'play') {
+      final resolved = _lists.tracksOf(p);
+      if (resolved.isEmpty) {
+        _toastNotice(context, const RelinkNotice('歌单里还没有歌曲'));
+        return;
+      }
+      context.read<PlayerController>().playQueue(
+            [for (final t in resolved) t.toSong()],
+            0,
+          );
+      return;
+    }
+    if (action == 'open') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => LocalPlaylistPage(playlistId: p.id)),
+      );
+      return;
+    }
     if (action == 'cover') {
       await editPlaylistCover(context, p,
           onToast: (msg) => _toastNotice(context, RelinkNotice(msg)));
       return;
     }
-
     if (action == 'rename') {
       final name = await askPlaylistName(context, p.name);
       if (name == null || !context.mounted) return;
-      // 续63：改名也能撤销——存根（原名 → 新名）交给提示条，点「撤销」改回原名。
       final renamed = await _lists.renameDetailed(p.id, name);
       if (renamed == null || !context.mounted) return;
       _toastNotice(context, renameNoticeFor(renamed.newName),
           onUndo: () => _undoRename(context, renamed));
       return;
     }
-
     if (action == 'delete') {
       final ok = await confirmDeletePlaylist(context, p.name);
       if (!ok || !context.mounted) return;
-      // 续62：删整张歌单也能撤销——拿回存根（原下标 + 整张歌单），撤销时放回原位。
       final deleted = await _lists.deleteDetailed(p.id);
       if (deleted == null || !context.mounted) return;
       _toastNotice(context, deletePlaylistNoticeFor(deleted.playlist.name),
           onUndo: () => _undoDeletePlaylist(context, deleted));
     }
   }
-
   /// 撤销「重命名歌单」（续63）：名字仍是当时改成的那个才改回原名，明说结果。
   Future<void> _undoRename(
       BuildContext context, RenamedPlaylist renamed) async {
@@ -1922,3 +2000,4 @@ class _AlbumCard extends StatelessWidget {
     );
   }
 }
+

@@ -3,12 +3,15 @@ import 'package:provider/provider.dart';
 
 import '../framework/source/music_source.dart';
 import '../library/queue_clear.dart';
+import '../library/library_service.dart';
+import '../library/local_track.dart';
 import '../models/models.dart';
 import '../state/player_controller.dart';
 import 'source_image.dart';
 import 'adaptive.dart';
 import 'touch_feedback.dart';
 import 'song_sheets.dart';
+import 'local_track_menu.dart';
 import 'song_tags.dart';
 
 /// 播放列表（当前播放队列）面板：查看 / 切歌 / 长按拖动排序 / 移除 / 清空。
@@ -330,31 +333,47 @@ class QueueRow extends StatelessWidget {
       ),
     );
     return AdaptiveContextMenuRegion(
-      itemsBuilder: (_) => [
-        if (!isCurrent)
-          PopupMenuItem<Object?>(
-            value: 'play-next',
-            onTap: () => onPlayNext(),
-            child: const Text('下一首播放'),
+      menuBuilder: (ctx) {
+        final path = song.filePath;
+        LocalTrack? local;
+        if (path != null && path.isNotEmpty) {
+          final indexed = LibraryService.instance.trackOf(path);
+          local = indexed ??
+              LocalTrack(
+                path: path,
+                title: song.name,
+                artists: song.artists,
+                album: song.album,
+                durationMs: song.durationMs,
+                coverPath: song.coverUrl,
+              );
+        }
+        final items = <ContextMenuItem>[
+          ContextMenuItem(
+            label: '播放',
+            icon: Icons.play_arrow_rounded,
+            onSelected: onTap,
           ),
-        if (song.filePath == null && _canAddToPlaylist(context))
-          PopupMenuItem<Object?>(
-            value: 'add',
-            onTap: () => showAddToPlaylist(context, song),
-            child: const Text('加入歌单'),
+          if (local != null)
+            ...buildLocalTrackContextMenuItems(ctx, [local])
+          else
+            ...buildOnlineSongContextMenuItems(ctx, song),
+          ContextMenuItem(
+            label: '从队列移除',
+            icon: Icons.remove_circle_outline_rounded,
+            destructive: true,
+            onSelected: onRemove,
           ),
-        PopupMenuItem<Object?>(
-          value: 'actions',
-          onTap: () => showSongActions(context, song),
-          child: const Text('更多操作'),
-        ),
-        PopupMenuItem<Object?>(
-          value: 'remove',
-          onTap: onRemove,
-          child: const Text('从队列移除'),
-        ),
-      ],
+        ];
+        // 本地/在线菜单已含下一首与加歌单动作，避免重复项。
+        final seen = <String>{};
+        return [
+          for (final item in items)
+            if (seen.add(item.label)) item,
+        ];
+      },
       child: row,
     );
   }
 }
+

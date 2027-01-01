@@ -22,6 +22,7 @@ import 'src/services/audio_cache_service.dart';
 import 'src/services/cover_resolver.dart';
 import 'src/services/download_manager.dart';
 import 'src/services/float_lyric_service.dart';
+import 'src/services/frame_probe.dart';
 import 'src/services/profile_store.dart';
 import 'src/services/rust_core.dart';
 import 'src/services/source_hub.dart';
@@ -78,6 +79,7 @@ Future<void> _initEncryptedAudio() async {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  FrameProbe.maybeStart();
   // 触发常量图标列表的编译期引用，让发布包图标子集保留 Material 隐式码位。
   if (kMaterialImplicitIconData.isEmpty) {
     _openLog('icon keep list unexpectedly empty');
@@ -245,7 +247,9 @@ Future<void> main(List<String> args) async {
   // 桌面悬浮歌词（Rust 原生独立窗，与音频彻底隔离）。
   FloatLyricService.instance.attach();
   runApp(
-    MultiProvider(
+    RepaintBoundary(
+      key: kAppRootBoundaryKey,
+      child: MultiProvider(
       providers: [
         Provider<MusicSource>.value(value: source),
         Provider<SongSourceRouter>.value(value: songRouter),
@@ -259,7 +263,8 @@ Future<void> main(List<String> args) async {
         ChangeNotifierProvider.value(value: monet),
         ChangeNotifierProvider.value(value: liked),
       ],
-      child: const MusicApp(),
+        child: const MusicApp(),
+      ),
     ),
   );
   // 首帧已提交后再加载在线歌曲缓存索引，避免缓存条目多时把进首页拖慢。
@@ -335,31 +340,26 @@ Future<void> main(List<String> args) async {
   }
 
   final platformShell = PlatformShell.instance;
-  if (io.Platform.isAndroid) {
-    // Android：媒体键与外部音频都由 Kotlin 原生事件即时通知；没有事件时休眠，
-    // 不做 250ms / 400ms 的常驻 MethodChannel 轮询。
-    platformShell.mediaActions.listen(handleMediaAction);
-    platformShell.openPathsReady
-        .listen((_) => unawaited(processPendingOpenPaths()));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(processPendingOpenPaths());
-    });
-  } else {
-    // Windows / Linux：Rust 侧把动作写进单槽队列，桌面端低频取走执行。
-    // 用轮询而不是原生回调，避免在 Win32 / COM 回调线程里碰 Dart isolate。
-    Timer.periodic(const Duration(milliseconds: 250), (_) {
-      handleMediaAction(platformShell.takeMediaAction());
-    });
-    Timer.periodic(const Duration(milliseconds: 400), (_) {
-      unawaited(processPendingOpenPaths());
-    });
-  }
+  // 三端统一走原生/Rust 事件通知：Android 由 Kotlin MethodChannel 推送，
+  // Windows 由 Rust Condvar + 后台 isolate 等待，Linux 由 GTK/MPRIS 原生推送。
+  // 空闲时主 isolate 没有任何常驻轮询定时器。
+  platformShell.mediaActions.listen(handleMediaAction);
+  platformShell.openPathsReady
+      .listen((_) => unawaited(processPendingOpenPaths()));
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(processPendingOpenPaths());
+  });
 
-  // 托盘悬浮提示跟随当前歌曲；自动换源成功时弹一次性提示并提供返回原歌曲。
+  // 托盘悬浮提示跟随当前歌曲；只在歌名/歌手真正变化时写系统托盘，
+  // 避免每次播放器 notifyListeners 都跨 FFI。
+  String lastTrayTip = '';
   player.addListener(() {
     final s = player.current;
-    PlatformShell.instance
-        .setTip(s == null ? '音乐' : '${s.name} - ${s.artists.join('/')}');
+    final tip = s == null ? '音乐' : '${s.name} - ${s.artists.join('/')}';
+    if (tip != lastTrayTip) {
+      lastTrayTip = tip;
+      PlatformShell.instance.setTip(tip);
+    }
     if (_appMessengerKey.currentState != null) {
       final notice = player.takeAutoSourceNotice();
       if (notice != null) _showAutoSourceNotice(player, notice);
@@ -550,7 +550,8 @@ class MusicApp extends StatelessWidget {
   Widget build(BuildContext context) {
     // 动态取色：主题强调色随当前歌曲封面动态变化（封面取色 → fromSeed 生成完整调色板）。
     // 不支持动态取色时降级为默认种子色，Light / Dark 均完整支持。
-    final accent = context.watch<MonetController>().accent;
+    // 只订阅强调色本身：播放器其他通知、重复通知不会重建全局主题。
+    final accent = context.select<MonetController, Color?>((m) => m.accent);
     final player = context.read<PlayerController>();
     final sleepTimer = context.read<SleepTimerController>();
     // Windows 的系统空闲时长由 Rust 直接读取 user32；Android / Linux 仅由

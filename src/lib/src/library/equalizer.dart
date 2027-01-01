@@ -1,8 +1,8 @@
-/// 均衡器规则适配层：所有计算由 Rust `equalizer` 模块唯一实现。
-/// Dart 仅保留展示用常量与 `EqPreset`/`EqState` 数据载体。
+/// 均衡器规则适配层：与 Rust `equalizer` 模块同一套静态规则；
+/// 面板构建、滑杆拖动与设置页摘要读取全部走内存计算，不再在 UI isolate 同步 FFI。
 library;
 
-import '../services/business_core.dart';
+import 'dart:convert';
 
 const List<int> kEqFrequencies = <int>[
   31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
@@ -12,33 +12,34 @@ const int kEqMinGain = -12;
 const int kEqMaxGain = 12;
 const int kEqDivisions = 24;
 
-Map<String, dynamic> _call(String action, Map<String, dynamic> payload) {
-  final env = BusinessCore.instance.command('equalizer', action, payload);
-  if (env['ok'] != true) {
-    throw StateError('equalizer.$action 失败：${env['error']}');
-  }
-  return Map<String, dynamic>.from(env['result'] as Map);
-}
-
-List<int> _gains(dynamic raw) => (_call('normalize', {'gains': raw})['gains']
-        as List)
-    .map((e) => (e as num).toInt())
-    .toList(growable: false);
-
-String eqBandLabel(int frequency) =>
-    _call('label', {'frequency': frequency})['label'] as String;
-
 int clampEqGain(Object? raw) {
-  final v = raw is num && raw.isFinite ? raw : null;
-  return (_call('clamp', {'gain': v})['gain'] as num).toInt();
+  if (raw is! num || !raw.isFinite) return 0;
+  return raw.round().clamp(kEqMinGain, kEqMaxGain);
 }
 
-String eqSignedGain(int gain) =>
-    _call('signed', {'gain': gain})['text'] as String;
+String eqBandLabel(int frequency) {
+  if (frequency >= 1000 && frequency % 1000 == 0) {
+    return '${frequency ~/ 1000}k';
+  }
+  return '$frequency';
+}
 
-List<int> normalizeEqGains(Object? raw) => _gains(raw);
+String eqSignedGain(int gain) {
+  final g = clampEqGain(gain);
+  return g > 0 ? '+$g' : '$g';
+}
 
-bool isFlatEq(Object? raw) => _gains(raw).every((g) => g == 0);
+List<int> normalizeEqGains(Object? raw) {
+  final out = List<int>.filled(kEqBandCount, 0);
+  if (raw is List) {
+    for (var i = 0; i < raw.length && i < kEqBandCount; i++) {
+      out[i] = clampEqGain(raw[i]);
+    }
+  }
+  return out;
+}
+
+bool isFlatEq(Object? raw) => normalizeEqGains(raw).every((g) => g == 0);
 
 class EqPreset {
   final String id;
@@ -60,16 +61,26 @@ const List<EqPreset> kEqPresets = <EqPreset>[
 ];
 
 EqPreset eqPresetById(String id) {
-  final r = _call('presetById', {'id': id});
-  return EqPreset(
-    r['id'] as String,
-    r['name'] as String,
-    (r['gains'] as List).map((e) => (e as num).toInt()).toList(),
-  );
+  for (final p in kEqPresets) {
+    if (p.id == id) return p;
+  }
+  return kEqPresets.first;
 }
 
-String matchEqPresetId(Object? gains) =>
-    _call('matchPreset', {'gains': gains})['id'] as String;
+String matchEqPresetId(Object? gains) {
+  final g = normalizeEqGains(gains);
+  for (final p in kEqPresets) {
+    var same = true;
+    for (var i = 0; i < kEqBandCount; i++) {
+      if (p.gains[i] != g[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return p.id;
+  }
+  return 'custom';
+}
 
 class EqState {
   final bool enabled;
@@ -82,19 +93,48 @@ class EqState {
 }
 
 EqState decodeEqState(Object? raw) {
-  final r = _call('decodeRaw', {'raw': raw});
+  Object? data = raw;
+  if (raw is String) {
+    if (raw.trim().isEmpty) return EqState.off;
+    try {
+      data = jsonDecode(raw);
+    } catch (_) {
+      return EqState.off;
+    }
+  }
+  if (data is! Map) return EqState.off;
   return EqState(
-    enabled: r['enabled'] == true,
-    gains: (r['gains'] as List).map((e) => (e as num).toInt()).toList(),
+    enabled: data['enabled'] == true,
+    gains: normalizeEqGains(data['gains']),
   );
 }
 
 String encodeEqState(bool enabled, Object? gains) =>
-    _call('encodeState', {'enabled': enabled, 'gains': gains})['encoded']
-        as String;
+    jsonEncode(<String, Object?>{
+      'enabled': enabled,
+      'gains': normalizeEqGains(gains),
+    });
 
-String mpvEqualizerFilter(bool enabled, Object? gains) =>
-    _call('filter', {'enabled': enabled, 'gains': gains})['filter'] as String;
+String mpvEqualizerFilter(bool enabled, Object? gains) {
+  if (!enabled) return '';
+  final g = normalizeEqGains(gains);
+  final parts = <String>[];
+  for (var i = 0; i < kEqBandCount; i++) {
+    if (g[i] == 0) continue;
+    parts.add('equalizer=f=${kEqFrequencies[i]}:t=o:w=2:g=${g[i]}');
+  }
+  return parts.isEmpty ? '' : 'lavfi=[${parts.join(',')}]';
+}
 
-String eqSummary(bool enabled, Object? gains) =>
-    _call('summary', {'enabled': enabled, 'gains': gains})['text'] as String;
+String eqSummary(bool enabled, Object? gains) {
+  if (!enabled) return '已关闭';
+  final g = normalizeEqGains(gains);
+  if (g.every((v) => v == 0)) return '默认';
+  final id = matchEqPresetId(g);
+  if (id != 'custom') return eqPresetById(id).name;
+  var best = 0;
+  for (var i = 1; i < kEqBandCount; i++) {
+    if (g[i].abs() > g[best].abs()) best = i;
+  }
+  return '自定义 | ${eqBandLabel(kEqFrequencies[best])} ${eqSignedGain(g[best])} dB';
+}

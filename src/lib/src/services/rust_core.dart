@@ -131,6 +131,7 @@ class RustCore {
   static _ShellBufDart? _shellSetTip;
   static _ShellBufDart? _shellTakeOpenPath;
   static _ShellVoidDart? _smtcTakeAction;
+  static _ShellI32Dart? _shellWaitEvents;
   static _SmtcDiagDart? _smtcDiag;
   static _SmtcHwndDart? _smtcDiagHwnd;
   static _ShellBufDart? _smtcLogPath;
@@ -160,6 +161,7 @@ class RustCore {
     'music_core_snapshot',
     'music_core_free_string',
     'http_wait_events',
+    'shell_wait_events',
   ];
 
   static bool get coreAvailable {
@@ -168,6 +170,7 @@ class RustCore {
         _coreSnapshot != null &&
         _coreFree != null &&
         _httpWaitEvents != null &&
+        _shellWaitEvents != null &&
         _sleepTimerCommand != null &&
         _sleepTimerSnapshot != null &&
         _sleepTimerFree != null;
@@ -182,6 +185,7 @@ class RustCore {
       if (_coreSnapshot == null) 'music_core_snapshot',
       if (_coreFree == null) 'music_core_free_string',
       if (_httpWaitEvents == null) 'http_wait_events',
+      if (_shellWaitEvents == null) 'shell_wait_events',
       if (_sleepTimerCommand == null) 'sleep_timer_command',
       if (_sleepTimerSnapshot == null) 'sleep_timer_snapshot',
       if (_sleepTimerFree == null) 'sleep_timer_free_string',
@@ -477,6 +481,13 @@ class RustCore {
       _shellOk = true;
     } catch (_) {
       _shellOk = false;
+    }
+    try {
+      final lib = _open();
+      _shellWaitEvents = lib
+          .lookupFunction<_ShellI32Native, _ShellI32Dart>('shell_wait_events');
+    } catch (_) {
+      _shellWaitEvents = null;
     }
     try {
       final lib = _open();
@@ -990,6 +1001,17 @@ class RustCore {
     }
   }
 
+  /// 阻塞等待桌面壳层事件（媒体键动作码 1..9 / 100 待打开文件 / 0 超时）。
+  /// 仅由后台 isolate 调用，空闲时阻塞在 Rust Condvar 上，不唤醒 UI isolate。
+  static int shellWaitEvents(int timeoutMs) {
+    _ensure();
+    try {
+      return _shellWaitEvents?.call(timeoutMs) ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   /// 媒体会话诊断快照。
   static Map<String, int> smtcDiag() {
     _ensure();
@@ -1040,3 +1062,4 @@ class RustCore {
     }
   }
 }
+

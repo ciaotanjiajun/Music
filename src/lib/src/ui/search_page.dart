@@ -922,7 +922,7 @@ class _SearchPageState extends State<SearchPage> {
     final source = context.read<MusicSource>();
     final canPlaylist = source.supports('auth') && source.canWritePlaylists;
     final artist = song.artistText;
-    return ListTile(
+    final tile = ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       leading: ClipRRect(
@@ -964,6 +964,11 @@ class _SearchPageState extends State<SearchPage> {
       onTap: TouchFeedback.onTap(
           () => context.read<PlayerController>().playQueue(_songs, i)),
     );
+    return onlineSongContextMenuRegion(
+      context: context,
+      song: song,
+      child: tile,
+    );
   }
 
   Widget _artistTile(BuildContext context, SourceArtist artist) {
@@ -973,7 +978,15 @@ class _SearchPageState extends State<SearchPage> {
       if (artist.albumCount > 0) '${artist.albumCount} 张专辑',
       if (artist.mvCount > 0) '${artist.mvCount} 个 MV',
     ].join(' | ');
-    return ListTile(
+    void open() => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => Provider<MusicSource>.value(
+              value: source,
+              child: ArtistPage(artistId: artist.id, artistName: artist.name),
+            ),
+          ),
+        );
+    final tile = ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       leading: ClipOval(
@@ -1006,14 +1019,17 @@ class _SearchPageState extends State<SearchPage> {
       ),
       trailing: Icon(Icons.chevron_right_rounded,
           size: 20, color: scheme.onSurfaceVariant),
-      onTap: TouchFeedback.onTap(() => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => Provider<MusicSource>.value(
-                value: source,
-                child: ArtistPage(artistId: artist.id, artistName: artist.name),
-              ),
-            ),
-          )),
+      onTap: TouchFeedback.onTap(open),
+    );
+    return AdaptiveContextMenuRegion(
+      menuBuilder: (_) => [
+        ContextMenuItem(
+          label: '打开',
+          icon: Icons.person_outline_rounded,
+          onSelected: open,
+        ),
+      ],
+      child: tile,
     );
   }
 
@@ -1022,7 +1038,13 @@ class _SearchPageState extends State<SearchPage> {
     final sub = user.signature.trim().isNotEmpty
         ? user.signature.trim()
         : '用户 ID ${user.userId}';
-    return ListTile(
+    void open() => showUserInfo(
+          context,
+          userId: user.userId,
+          nickname: user.nickname,
+          avatarUrl: user.avatarUrl,
+        );
+    final tile = ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       leading: ClipOval(
@@ -1055,12 +1077,17 @@ class _SearchPageState extends State<SearchPage> {
       ),
       trailing: Icon(Icons.chevron_right_rounded,
           size: 20, color: scheme.onSurfaceVariant),
-      onTap: () => showUserInfo(
-        context,
-        userId: user.userId,
-        nickname: user.nickname,
-        avatarUrl: user.avatarUrl,
-      ),
+      onTap: open,
+    );
+    return AdaptiveContextMenuRegion(
+      menuBuilder: (_) => [
+        ContextMenuItem(
+          label: '查看资料',
+          icon: Icons.person_outline_rounded,
+          onSelected: open,
+        ),
+      ],
+      child: tile,
     );
   }
 }

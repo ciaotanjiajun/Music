@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'package:http/io_client.dart';
 
 import '../framework/plugin/plugin_manifest.dart';
 import 'business_core.dart';
+import 'rust_core.dart';
 import 'rust_http.dart';
 
 Map<String, dynamic> _netCall(String action, Map<String, dynamic> payload) {
@@ -16,6 +18,22 @@ Map<String, dynamic> _netCall(String action, Map<String, dynamic> payload) {
     throw StateError('network.$action 失败：${env['error']}');
   }
   return Map<String, dynamic>.from(env['result'] as Map);
+}
+
+/// 在后台 isolate 读取系统代理，避免 Windows 上同步启动 reg/netsh 子进程
+/// 或编码环境变量表阻塞 UI isolate。
+Map<String, dynamic> _readSystemProxyInIsolate(Map<String, dynamic> args) {
+  try {
+    final env = RustCore.coreCommand('network', 'readSystemProxy', args);
+    if (env['ok'] != true) {
+      return <String, dynamic>{'ok': false, 'error': env['error']};
+    }
+    final result = env['result'];
+    if (result is Map) return Map<String, dynamic>.from(result);
+    return const <String, dynamic>{'ok': false};
+  } catch (e) {
+    return <String, dynamic>{'ok': false, 'error': e.toString()};
+  }
 }
 
 /// 网络请求用途：国内音源固定直连，海外音源自动判断系统代理，
@@ -205,10 +223,15 @@ class NetworkRouter extends ChangeNotifier {
 
   NetworkProbeSnapshot? _snapshot;
   Future<NetworkProbeSnapshot>? _detecting;
-  String? _quickProxy;
   bool _probing = false;
   final Map<String, _CachedGitHubRoute> _githubRouteCache =
       <String, _CachedGitHubRoute>{};
+  final Map<String, NetworkPurpose> _purposeCache =
+      <String, NetworkPurpose>{};
+  static final Map<String?, String?> _normalizeProxyCache =
+      <String?, String?>{};
+  static final Map<String, bool> _directHostCache = <String, bool>{};
+  static final Map<String, bool> _directUriCache = <String, bool>{};
 
   NetworkProbeSnapshot? get lastSnapshot => _snapshot;
   bool get isProbing => _probing;
@@ -233,15 +256,34 @@ class NetworkRouter extends ChangeNotifier {
   // ------------------------------------------------------------ 代理规范化
 
   /// 把环境变量 / 系统代理规范成 `host:port`；无效或 DIRECT 返回 null。
-  static String? normalizeProxy(String? raw) =>
-      _netCall('normalizeProxy', {'raw': raw})['proxy'] as String?;
+  static String? normalizeProxy(String? raw) {
+    if (_normalizeProxyCache.containsKey(raw)) {
+      return _normalizeProxyCache[raw];
+    }
+    final value = _netCall('normalizeProxy', {'raw': raw})['proxy'] as String?;
+    _normalizeProxyCache[raw] = value;
+    return value;
+  }
 
   /// localhost、127.0.0.1、内网地址与常见局域网段永远 DIRECT。
-  static bool isDirectHost(String host) =>
-      _netCall('isDirectHost', {'host': host})['direct'] == true;
+  static bool isDirectHost(String host) {
+    final key = host.toLowerCase();
+    final cached = _directHostCache[key];
+    if (cached != null) return cached;
+    final value = _netCall('isDirectHost', {'host': host})['direct'] == true;
+    _directHostCache[key] = value;
+    return value;
+  }
 
-  static bool isDirectUri(Uri uri) =>
-      _netCall('isDirectUri', {'url': uri.toString()})['direct'] == true;
+  static bool isDirectUri(Uri uri) {
+    final key = uri.toString();
+    final cached = _directUriCache[key];
+    if (cached != null) return cached;
+    final value = _netCall('isDirectUri', {'url': key})['direct'] == true;
+    if (_directUriCache.length > 1024) _directUriCache.clear();
+    _directUriCache[key] = value;
+    return value;
+  }
 
   // ------------------------------------------------------------ 音源归类
 
@@ -251,14 +293,21 @@ class NetworkRouter extends ChangeNotifier {
     String? sourceName,
     Uri? url,
   }) {
+    final cacheKey = '${sourceId ?? ''}\u0000${sourceName ?? ''}'
+        '\u0000${url?.host ?? ''}';
+    final cached = _purposeCache[cacheKey];
+    if (cached != null) return cached;
     final name = _netCall('purposeForSource', {
       'sourceId': sourceId,
       'sourceName': sourceName,
       'url': url?.toString(),
     })['purpose'] as String;
-    return name == 'overseasSource'
+    final value = name == 'overseasSource'
         ? NetworkPurpose.overseasSource
         : NetworkPurpose.domesticSource;
+    if (_purposeCache.length > 256) _purposeCache.clear();
+    _purposeCache[cacheKey] = value;
+    return value;
   }
 
   NetworkPurpose purposeForPlugin(PluginManifest manifest, Uri url) =>
@@ -274,11 +323,40 @@ class NetworkRouter extends ChangeNotifier {
 
   // ------------------------------------------------------------ 系统代理读取
 
-  String? _rustSystemProxy() => _netCall('readSystemProxy', {
-        'env': _environment,
-        'isWindows': _isWindows,
-        'skipWindowsProcess': _skipWindowsProcess,
-      })['proxy'] as String?;
+  Map<String, String> get _proxyEnvironment {
+    final out = <String, String>{};
+    for (final entry in _environment.entries) {
+      final lower = entry.key.toLowerCase();
+      if (lower == 'https_proxy' ||
+          lower == 'http_proxy' ||
+          lower == 'all_proxy') {
+        out[entry.key] = entry.value;
+      }
+    }
+    return out;
+  }
+
+  Future<String?> _rustSystemProxy() async {
+    final args = <String, dynamic>{
+      'env': _proxyEnvironment,
+      'isWindows': _isWindows,
+      'skipWindowsProcess': _skipWindowsProcess,
+    };
+    if (_isFlutterTest) {
+      try {
+        final env = RustCore.coreCommand('network', 'readSystemProxy', args);
+        final result = env['result'];
+        return result is Map ? result['proxy'] as String? : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      final result = await Isolate.run(() => _readSystemProxyInIsolate(args));
+      if (result['ok'] == true) return result['proxy'] as String?;
+    } catch (_) {}
+    return null;
+  }
 
   /// 读取系统代理：显式注入读取器 > Rust 环境变量与 Windows 注册表 / netsh 规则。
   Future<String?> readSystemProxy() async {
@@ -291,13 +369,6 @@ class NetworkRouter extends ChangeNotifier {
       } catch (_) {}
     }
     return _rustSystemProxy();
-  }
-
-  String? _quickSystemProxySync() {
-    if (_snapshot != null) return _snapshot!.systemProxy;
-    if (_quickProxy != null) return _quickProxy;
-    if (_injectedSystemProxyReader != null) return null;
-    return _quickProxy = _rustSystemProxy();
   }
 
   // ------------------------------------------------------------ 自动探测
@@ -350,7 +421,6 @@ class NetworkRouter extends ChangeNotifier {
           domesticDirectOk: true,
         );
         _snapshot = snapshot;
-        _quickProxy = null;
         return snapshot;
       }
       final systemProxy = await readSystemProxy();
@@ -370,7 +440,6 @@ class NetworkRouter extends ChangeNotifier {
         githubProxyOk: systemProxy != null && results[2],
       );
       _snapshot = snapshot;
-      _quickProxy = systemProxy;
       return snapshot;
     } finally {
       _probing = false;
@@ -381,7 +450,6 @@ class NetworkRouter extends ChangeNotifier {
   /// 清除探测与 GitHub 线路缓存（测试或网络环境切换后使用）。
   void invalidateDetection() {
     _snapshot = null;
-    _quickProxy = null;
     _githubRouteCache.clear();
     notifyListeners();
   }
@@ -397,7 +465,9 @@ class NetworkRouter extends ChangeNotifier {
     String? sourceId,
   }) {
     final snap = _snapshot;
-    final sysProxy = snap != null ? snap.systemProxy : _quickSystemProxySync();
+    // 未完成后台探测前一律先直连；异步网络入口（httpClient/get/插件 HTTP）
+    // 会先 await ensureDetected()，这里绝不为了拿代理同步阻塞 UI isolate。
+    final sysProxy = snap?.systemProxy;
     switch (purpose) {
       case NetworkPurpose.github:
       case NetworkPurpose.domesticSource:

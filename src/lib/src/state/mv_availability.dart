@@ -1,43 +1,40 @@
 import 'package:flutter/foundation.dart';
 
 import '../framework/source/music_source.dart';
-import '../services/rust_core.dart';
 
-/// MV 可播性适配层：可播判定、TTL 缓存、失效与清空全部由 Rust `media.mv*`
-/// 命令负责；Dart 只保留并发请求合并与插件 `mv.detail` 调用。
+/// MV 可播性适配层：可播判定、TTL 缓存、失效与清空保存在 Dart 内存镜像，
+/// 界面构建与标签/操作面板读取不触发 Rust FFI；插件 `mv.detail` 调用保持异步。
 class MvAvailability extends ChangeNotifier {
   MvAvailability._();
 
   static final MvAvailability instance = MvAvailability._();
 
   final Map<String, Future<bool>> _inFlight = {};
+  final Map<String, _MvEntry> _entries = {};
 
   String _key(String sourceId, int mvId) => '$sourceId#$mvId';
 
   int get _nowMs => DateTime.now().millisecondsSinceEpoch;
 
-  Map<String, dynamic> _query(String sourceId, int mvId) {
-    final out = RustCore.coreCommand('media', 'mvQuery', {
-      'sourceId': sourceId,
-      'mvId': mvId,
-      'nowMs': _nowMs,
-    });
-    final r = out['result'];
-    return r is Map ? Map<String, dynamic>.from(r) : const {};
+  _MvEntry? _entry(String sourceId, int mvId) => _entries[_key(sourceId, mvId)];
+
+  bool _isFresh(_MvEntry e, int now) {
+    final ttl = e.playable ? 6 * 60 * 60 * 1000 : 2 * 60 * 1000;
+    return now > 0 && e.checkedAtMs > 0 && now - e.checkedAtMs <= ttl;
   }
 
   bool isPlayable(String sourceId, int mvId) {
     if (sourceId.isEmpty || mvId <= 0) return false;
-    return _query(sourceId, mvId)['playable'] == true;
+    final e = _entry(sourceId, mvId);
+    if (e == null) return false;
+    return e.playable && _isFresh(e, _nowMs);
   }
 
   SourceMv? cachedDetail(String sourceId, int mvId) {
     if (sourceId.isEmpty || mvId <= 0) return null;
-    final r = _query(sourceId, mvId);
-    if (r['playable'] != true) return null;
-    final d = r['detail'];
-    if (d is! Map) return null;
-    return SourceMv.fromJson(Map<String, dynamic>.from(d));
+    final e = _entry(sourceId, mvId);
+    if (e == null || !e.playable || !_isFresh(e, _nowMs)) return null;
+    return e.detail;
   }
 
   Future<bool> ensure(MusicSource source, int mvId) {
@@ -45,9 +42,9 @@ class MvAvailability extends ChangeNotifier {
     final key = _key(source.id, mvId);
     final pending = _inFlight[key];
     if (pending != null) return pending;
-    final q = _query(source.id, mvId);
-    if (q['known'] == true) {
-      return Future<bool>.value(q['playable'] == true);
+    final e = _entry(source.id, mvId);
+    if (e != null && _isFresh(e, _nowMs)) {
+      return Future<bool>.value(e.playable);
     }
     final future = _probe(source, mvId);
     _inFlight[key] = future;
@@ -61,63 +58,54 @@ class MvAvailability extends ChangeNotifier {
     try {
       final mv = await source.mvDetail(mvId);
       if (mv.url.trim().isEmpty) throw StateError('MV 地址为空');
-      RustCore.coreCommand('media', 'mvRecord', {
-        'sourceId': source.id,
-        'mvId': mvId,
-        'playable': true,
-        'detail': _detailToJson(mv),
-        'nowMs': _nowMs,
-      });
+      _entries[_key(source.id, mvId)] = _MvEntry(
+        playable: true,
+        detail: mv,
+        checkedAtMs: _nowMs,
+      );
       notifyListeners();
       return true;
     } catch (_) {
-      RustCore.coreCommand('media', 'mvRecord', {
-        'sourceId': source.id,
-        'mvId': mvId,
-        'playable': false,
-        'detail': null,
-        'nowMs': _nowMs,
-      });
+      _entries[_key(source.id, mvId)] = _MvEntry(
+        playable: false,
+        detail: null,
+        checkedAtMs: _nowMs,
+      );
       notifyListeners();
       return false;
     }
   }
 
-  Map<String, dynamic> _detailToJson(SourceMv mv) => {
-        'id': mv.id,
-        'name': mv.name,
-        'artistName': mv.artistName,
-        'artistId': mv.artistId,
-        'coverUrl': mv.coverUrl,
-        'durationMs': mv.durationMs,
-        'playCount': mv.playCount,
-        'publishTime': mv.publishTime,
-        'url': mv.url,
-        'urls': mv.urls,
-        'headers': mv.headers,
-      };
-
   void remember(String sourceId, int mvId, SourceMv mv) {
     if (sourceId.isEmpty || mvId <= 0 || mv.url.trim().isEmpty) return;
-    RustCore.coreCommand('media', 'mvRecord', {
-      'sourceId': sourceId,
-      'mvId': mvId,
-      'playable': true,
-      'detail': _detailToJson(mv),
-      'nowMs': _nowMs,
-    });
+    _entries[_key(sourceId, mvId)] = _MvEntry(
+      playable: true,
+      detail: mv,
+      checkedAtMs: _nowMs,
+    );
     notifyListeners();
   }
 
   void invalidate(String sourceId, int mvId) {
-    RustCore.coreCommand(
-        'media', 'mvInvalidate', {'sourceId': sourceId, 'mvId': mvId});
+    _entries.remove(_key(sourceId, mvId));
     notifyListeners();
   }
 
   void clear() {
-    RustCore.coreCommand('media', 'mvClear');
+    _entries.clear();
     _inFlight.clear();
     notifyListeners();
   }
+}
+
+class _MvEntry {
+  _MvEntry({
+    required this.playable,
+    required this.detail,
+    required this.checkedAtMs,
+  });
+
+  final bool playable;
+  final SourceMv? detail;
+  final int checkedAtMs;
 }

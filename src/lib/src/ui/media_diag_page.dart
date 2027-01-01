@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,28 +47,37 @@ class _MediaSessionDiagPageState extends State<MediaSessionDiagPage> {
 
   Future<void> _refresh() async {
     setState(() => _busy = true);
-    final diag = RustCore.smtcDiag();
-    final hwnd = RustCore.smtcDiagHwnd();
-    final tray = PlatformShell.instance.trayAlive();
-    final vis = PlatformShell.instance.mainVisible();
-    final path = RustCore.smtcLogPath();
-    var lines = <String>[];
-    if (path != null) {
-      try {
-        final f = File(path);
-        if (f.existsSync()) {
-          final all = await f.readAsLines();
-          lines = all.length > 40 ? all.sublist(all.length - 40) : all;
-        }
-      } catch (_) {}
-    }
+    final collected = await Isolate.run(() {
+      final diag = RustCore.smtcDiag();
+      final hwnd = RustCore.smtcDiagHwnd();
+      final tray = PlatformShell.instance.trayAlive();
+      final vis = PlatformShell.instance.mainVisible();
+      final path = RustCore.smtcLogPath();
+      var lines = <String>[];
+      if (path != null) {
+        try {
+          final f = File(path);
+          if (f.existsSync()) {
+            final all = f.readAsLinesSync();
+            lines = all.length > 40 ? all.sublist(all.length - 40) : all;
+          }
+        } catch (_) {}
+      }
+      return <String, Object?>{
+        'diag': diag,
+        'hwnd': hwnd,
+        'tray': tray,
+        'vis': vis,
+        'lines': lines,
+      };
+    });
     if (!mounted) return;
     setState(() {
-      _diag = diag;
-      _hwnd = hwnd;
-      _tray = tray;
-      _mainVisible = vis;
-      _log = lines;
+      _diag = Map<String, int>.from(collected['diag'] as Map);
+      _hwnd = collected['hwnd'] as int;
+      _tray = collected['tray'] as bool;
+      _mainVisible = collected['vis'] as bool;
+      _log = (collected['lines'] as List).cast<String>();
       _busy = false;
     });
   }

@@ -967,7 +967,7 @@ class PlayerController extends ChangeNotifier {
     try {
       Uint8List bytes;
       if (isLocalImagePath(cover)) {
-        final read = rustReadFileBytes(cover);
+        final read = await rustReadFileBytes(cover);
         if (read == null || read.isEmpty) return;
         bytes = read;
       } else {
@@ -2976,3 +2976,4 @@ class PlayerController extends ChangeNotifier {
     await _seekCtrl.close();
   }
 }
+

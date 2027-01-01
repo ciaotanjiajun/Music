@@ -16,6 +16,7 @@ import 'auth_route.dart';
 import 'like_button.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
+import 'online_entity_menus.dart';
 import 'pull_refresh.dart';
 import 'song_sheets.dart';
 import 'theme.dart' show AppCurve, AppMotion;
@@ -458,7 +459,7 @@ class _PlaylistTabState extends State<_PlaylistTab>
                 final p = _playlists[i - (showCreate ? 1 : 0)];
                 final canManage =
                     p.canEditPlaylistInfo || p.canUnsubscribePlaylist;
-                return ListTile(
+                final row = ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   leading: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
@@ -508,6 +509,11 @@ class _PlaylistTabState extends State<_PlaylistTab>
                       ),
                     );
                   }),
+                );
+                return AdaptiveContextMenuRegion(
+                  menuBuilder: (_) =>
+                      _playlistMenuItems(context, p, canWrite && canManage),
+                  child: row,
                 );
               },
             ),
@@ -611,26 +617,8 @@ class _PlaylistTabState extends State<_PlaylistTab>
                 ),
               );
               return AdaptiveContextMenuRegion(
-                itemsBuilder: (_) => [
-                  if (canWrite && canManage && p.canUnsubscribePlaylist)
-                    PopupMenuItem<Object?>(
-                      value: 'unsubscribe',
-                      onTap: () => _unsubscribePlaylist(p),
-                      child: const Text('取消收藏'),
-                    ),
-                  if (canWrite && canManage && p.canEditPlaylistInfo) ...[
-                    PopupMenuItem<Object?>(
-                      value: 'rename',
-                      onTap: () => _renamePlaylist(p),
-                      child: const Text('重命名'),
-                    ),
-                    PopupMenuItem<Object?>(
-                      value: 'delete',
-                      onTap: () => _deletePlaylist(p),
-                      child: const Text('删除歌单'),
-                    ),
-                  ],
-                ],
+                menuBuilder: (_) =>
+                    _playlistMenuItems(context, p, canWrite && canManage),
                 child: AdaptiveHoverRegion(
                   builder: (context, hovered) => page,
                 ),
@@ -813,8 +801,35 @@ class _PlaylistTabState extends State<_PlaylistTab>
     }
   }
 
-  Future<void> _unsubscribePlaylist(Playlist p) async {
-    if (!p.canUnsubscribePlaylist ||
+  List<ContextMenuItem> _playlistMenuItems(
+      BuildContext context, Playlist p, bool canManage) {
+    final src = context.read<MusicSource>();
+    final base = onlinePlaylistContextMenuItems(context, p, source: src);
+    final items = <ContextMenuItem>[];
+    for (final item in base) {
+      if (item.label == '收藏歌单' || item.label == '取消收藏') {
+        if (canManage && p.canUnsubscribePlaylist) items.add(item);
+        continue;
+      }
+      items.add(item);
+    }
+    if (canManage && p.canEditPlaylistInfo) {
+      items.add(ContextMenuItem(
+        label: '重命名',
+        icon: Icons.drive_file_rename_outline_rounded,
+        onSelected: () => _renamePlaylist(p),
+      ));
+      items.add(ContextMenuItem(
+        label: '删除歌单',
+        icon: Icons.delete_outline_rounded,
+        destructive: true,
+        onSelected: () => _deletePlaylist(p),
+      ));
+    }
+    return items;
+  }
+
+  Future<void> _unsubscribePlaylist(Playlist p) async {    if (!p.canUnsubscribePlaylist ||
         !context.read<MusicSource>().canWritePlaylists) {
       return;
     }
@@ -1166,28 +1181,15 @@ class _LikedTabState extends State<_LikedTab>
                       context.read<PlayerController>().playQueue(songs, i)),
                 );
                 return AdaptiveContextMenuRegion(
-                  itemsBuilder: (_) => [
-                    PopupMenuItem<Object?>(
-                      value: 'play',
-                      onTap: () =>
-                          context.read<PlayerController>().playQueue(songs, i),
-                      child: const Text('播放'),
+                  menuBuilder: (_) => [
+                    ContextMenuItem(
+                      label: '播放',
+                      icon: Icons.play_arrow_rounded,
+                      onSelected: () => context
+                          .read<PlayerController>()
+                          .playQueue(songs, i),
                     ),
-                    PopupMenuItem<Object?>(
-                      value: 'add',
-                      onTap: () => showAddToPlaylist(context, s),
-                      child: const Text('添加到歌单'),
-                    ),
-                    PopupMenuItem<Object?>(
-                      value: 'info',
-                      onTap: () => showSongInfo(context, s),
-                      child: const Text('歌曲百科'),
-                    ),
-                    PopupMenuItem<Object?>(
-                      value: 'actions',
-                      onTap: () => showSongActions(context, s),
-                      child: const Text('更多操作'),
-                    ),
+                    ...buildOnlineSongContextMenuItems(context, s),
                   ],
                   child: tile,
                 );
@@ -1281,24 +1283,34 @@ class _SubscribedArtistsTabState extends State<_SubscribedArtistsTab>
       );
     }
     final density = AppDensity.of(context);
+    void openArtist(SourceArtist a) {
+      final source = context.read<MusicSource>();
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => Provider<MusicSource>.value(
+            value: source,
+            child: ArtistPage(artistId: a.id, artistName: a.name),
+          ),
+        ),
+      );
+    }
+
+    List<ContextMenuItem> artistMenu(SourceArtist a) =>
+        onlineArtistContextMenuItems(
+          context,
+          a,
+          source: context.read<MusicSource>(),
+          onOpen: () => openArtist(a),
+        );
     Widget artistTile(SourceArtist a) => _subscriptionCard(
           a.avatarUrl,
           a.name,
           _artistCountsSubtitle(a),
           Icons.person_rounded,
           key: ValueKey('sub-artist-${a.id}'),
-          onTap: () {
-            final source = context.read<MusicSource>();
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => Provider<MusicSource>.value(
-                  value: source,
-                  child: ArtistPage(artistId: a.id, artistName: a.name),
-                ),
-              ),
-            );
-          },
+          onTap: () => openArtist(a),
+          menuBuilder: (_) => artistMenu(a),
         );
     Widget artistGridTile(SourceArtist a) => _subscriptionGridCard(
           a.avatarUrl,
@@ -1306,18 +1318,8 @@ class _SubscribedArtistsTabState extends State<_SubscribedArtistsTab>
           _artistCountsSubtitle(a),
           Icons.person_rounded,
           key: ValueKey('sub-artist-${a.id}'),
-          onTap: () {
-            final source = context.read<MusicSource>();
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => Provider<MusicSource>.value(
-                  value: source,
-                  child: ArtistPage(artistId: a.id, artistName: a.name),
-                ),
-              ),
-            );
-          },
+          onTap: () => openArtist(a),
+          menuBuilder: (_) => artistMenu(a),
         );
     return RefreshIndicator(
       key: const ValueKey('playlists-subs-artists-refresh'),
@@ -1445,24 +1447,34 @@ class _SubscribedAlbumsTabState extends State<_SubscribedAlbumsTab>
       );
     }
     final density = AppDensity.of(context);
+    void openAlbum(SourceAlbum a) {
+      final source = context.read<MusicSource>();
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => Provider<MusicSource>.value(
+            value: source,
+            child: AlbumPage(albumId: a.id, albumName: a.name),
+          ),
+        ),
+      );
+    }
+
+    List<ContextMenuItem> albumMenu(SourceAlbum a) =>
+        onlineAlbumContextMenuItems(
+          context,
+          a,
+          source: context.read<MusicSource>(),
+          onOpen: () => openAlbum(a),
+        );
     Widget albumTile(SourceAlbum a) => _subscriptionCard(
           a.coverUrl,
           a.name,
           a.artistName,
           Icons.album_rounded,
           key: ValueKey('sub-album-${a.id}'),
-          onTap: () {
-            final source = context.read<MusicSource>();
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => Provider<MusicSource>.value(
-                  value: source,
-                  child: AlbumPage(albumId: a.id, albumName: a.name),
-                ),
-              ),
-            );
-          },
+          onTap: () => openAlbum(a),
+          menuBuilder: (_) => albumMenu(a),
         );
     Widget albumGridTile(SourceAlbum a) => _subscriptionGridCard(
           a.coverUrl,
@@ -1470,18 +1482,8 @@ class _SubscribedAlbumsTabState extends State<_SubscribedAlbumsTab>
           a.artistName,
           Icons.album_rounded,
           key: ValueKey('sub-album-${a.id}'),
-          onTap: () {
-            final source = context.read<MusicSource>();
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => Provider<MusicSource>.value(
-                  value: source,
-                  child: AlbumPage(albumId: a.id, albumName: a.name),
-                ),
-              ),
-            );
-          },
+          onTap: () => openAlbum(a),
+          menuBuilder: (_) => albumMenu(a),
         );
     return RefreshIndicator(
       key: const ValueKey('playlists-subs-albums-refresh'),
@@ -1539,7 +1541,9 @@ String? _artistCountsSubtitle(SourceArtist artist) {
 /// 收藏歌手/专辑的桌面网格卡片：方形封面 + 标题 + 副标题，悬停高亮与手型光标。
 Widget _subscriptionGridCard(
     String pic, String title, String? sub, IconData icon,
-    {Key? key, required VoidCallback onTap}) {
+    {Key? key,
+    required VoidCallback onTap,
+    List<ContextMenuItem> Function(BuildContext)? menuBuilder}) {
   return Builder(builder: (context) {
     final scheme = Theme.of(context).colorScheme;
     final density = AppDensity.of(context);
@@ -1589,14 +1593,21 @@ Widget _subscriptionGridCard(
         ),
       ),
     );
-    return AdaptiveHoverRegion(builder: (_, __) => card);
+    final withHover = AdaptiveHoverRegion(builder: (_, __) => card);
+    if (menuBuilder == null) return withHover;
+    return AdaptiveContextMenuRegion(
+      menuBuilder: menuBuilder,
+      child: withHover,
+    );
   });
 }
 
 Widget _subscriptionCard(String pic, String title, String? sub, IconData icon,
-    {Key? key, required VoidCallback onTap}) {
+    {Key? key,
+    required VoidCallback onTap,
+    List<ContextMenuItem> Function(BuildContext)? menuBuilder}) {
   // 卡片之间留出 8dp 间距，避免圆角卡片上下贴在一起像连成一整块。
-  return Padding(
+  final tile = Padding(
     padding: const EdgeInsets.only(bottom: 8),
     child: Card(
       margin: EdgeInsets.zero,
@@ -1618,6 +1629,13 @@ Widget _subscriptionCard(String pic, String title, String? sub, IconData icon,
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: TouchFeedback.onTap(onTap),
       ),
+    ),
+  );
+  if (menuBuilder == null) return tile;
+  return Builder(
+    builder: (context) => AdaptiveContextMenuRegion(
+      menuBuilder: menuBuilder,
+      child: tile,
     ),
   );
 }

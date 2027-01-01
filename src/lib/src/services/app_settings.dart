@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../app_version.dart';
 import '../library/lyric_font_size.dart';
 import 'business_core.dart';
+import 'profile_store.dart';
 
 /// 应用偏好设置唯一入口：业务规则、夹取、互斥与持久化全部在 Rust `storage`。
 /// Dart 仅缓存 Rust 返回的有效值快照供界面读取并转发用户修改。
@@ -25,7 +26,10 @@ class AppSettings extends ChangeNotifier {
 
   void _adopt(Map<String, dynamic> result) {
     final s = result['settings'];
-    if (s is Map) _s = Map<String, dynamic>.from(s);
+    if (s is Map) {
+      _s = Map<String, dynamic>.from(s);
+      ProfileStore.instance.syncExternalSettings(_s);
+    }
   }
 
   Future<void> _patch(Map<String, dynamic> patch, {bool notify = true}) async {

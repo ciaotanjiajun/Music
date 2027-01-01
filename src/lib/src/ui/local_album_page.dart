@@ -165,6 +165,8 @@ class _LocalAlbumPageState extends State<LocalAlbumPage> {
                 showAlbum: false,
                 onTap: () => _play(context, i),
                 onMenu: () => showLocalTrackMenu(context, [album.tracks[i]]),
+                contextMenuBuilder: (_) => buildLocalTrackContextMenuItems(
+                    context, [album.tracks[i]]),
               ),
           ],
         ),

@@ -1,10 +1,11 @@
 /// 本地曲目的「更多」菜单：下一首播放 / 添加到播放队列 / 添加到歌单 /
-/// 歌词文件 / 歌曲信息。添加到歌单统一入口：一个面板里列出歌单，右上角新建。
+/// 歌词文件 / 匹配歌词与封面 / 编辑标签 / 歌曲百科 / 删除本地歌曲。
 ///
-/// 为什么不直接做右键 ContextMenu：Flutter 桌面右键要自己拦 secondary tap，
-/// 而曲目行本身是可点播放的；用行尾「⋯」按钮 + 底部弹层更稳、也更好让用户发现。
-/// 批量入口（整张专辑加进歌单）复用同一个 `tracks` 列表参数。
+/// 桌面端行右键与行尾「⋯」按钮共用同一套动作定义：右键走 [ContextMenuItem]
+/// 紧凑菜单，移动端保留「⋯」按钮与面板；批量入口复用 `tracks` 列表参数。
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -123,6 +124,16 @@ Future<void> showLocalTrackMenu(
     ),
   );
   if (action == null || !context.mounted) return;
+  await runLocalTrackMenuAction(context, tracks, action);
+}
+
+/// 统一执行本地曲目菜单动作：底部面板与桌面右键菜单共用同一套语义。
+Future<void> runLocalTrackMenuAction(
+  BuildContext context,
+  List<LocalTrack> tracks,
+  String action,
+) async {
+  if (tracks.isEmpty || !context.mounted) return;
 
   if (action == 'lyric') {
     if (tracks.length == 1) {
@@ -193,6 +204,70 @@ Future<void> showLocalTrackMenu(
   await _addToPlaylistFlow(context, svc, tracks);
 }
 
+/// 桌面右键菜单项：与底部面板动作、隐藏规则完全一致，不写说明性小字。
+List<ContextMenuItem> buildLocalTrackContextMenuItems(
+  BuildContext context,
+  List<LocalTrack> tracks,
+) {
+  if (tracks.isEmpty) return const <ContextMenuItem>[];
+  final single = tracks.length == 1;
+  void run(String action) {
+    if (!context.mounted) return;
+    unawaited(runLocalTrackMenuAction(context, tracks, action));
+  }
+
+  return <ContextMenuItem>[
+    ContextMenuItem(
+      label: '下一首播放',
+      icon: Icons.playlist_play_rounded,
+      onSelected: () => run('next'),
+    ),
+    ContextMenuItem(
+      key: const ValueKey('local-menu-add-queue'),
+      label: '添加到播放队列',
+      icon: Icons.queue_music_rounded,
+      onSelected: () => run('queue'),
+    ),
+    ContextMenuItem(
+      label: '添加到歌单…',
+      icon: Icons.playlist_add_rounded,
+      onSelected: () => run('add'),
+    ),
+    if (single)
+      ContextMenuItem(
+        label: '歌词文件…',
+        icon: Icons.lyrics_outlined,
+        onSelected: () => run('lyric'),
+      ),
+    if (single)
+      ContextMenuItem(
+        key: const ValueKey('local-menu-match'),
+        label: '匹配歌词与封面',
+        icon: Icons.travel_explore_rounded,
+        onSelected: () => run('match'),
+      ),
+    if (single)
+      ContextMenuItem(
+        key: const ValueKey('local-menu-edit-tags'),
+        label: '编辑标签',
+        icon: Icons.edit_note_rounded,
+        onSelected: () => run('tags'),
+      ),
+    if (single)
+      ContextMenuItem(
+        label: '歌曲百科',
+        icon: Icons.info_outline_rounded,
+        onSelected: () => run('info'),
+      ),
+    ContextMenuItem(
+      key: const ValueKey('local-menu-delete'),
+      label: '删除本地歌曲…',
+      icon: Icons.delete_outline_rounded,
+      destructive: true,
+      onSelected: () => run('delete'),
+    ),
+  ];
+}
 /// 多选等入口直接打开统一的「添加到歌单」面板：已有歌单列表 + 右上角新建歌单。
 /// 返回值表示是否真的执行了一个动作（用于曲库页退出多选）；取消返回 false。
 Future<bool> showLocalTracksToPlaylistSheet(
@@ -469,3 +544,4 @@ Future<Object?> _pickPlaylistSheet(
     ),
   );
 }
+

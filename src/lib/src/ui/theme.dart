@@ -36,10 +36,28 @@ class AppTheme {
   /// 系统字体（回退）：补齐 CJK / 缺字，仍是系统自带字体。
   /// 字体链的规则在 `framework/platform/font_stack.dart`（纯函数，可自检）；
   /// 系统当前字体名只有 Windows 壳层能报，其它平台返回 null 会被规则层忽略。
-  static List<String> get _systemFontFallback => systemFontFallbackFor(
+  /// 字体探测在进程内只做一次并缓存，主题重建不再触发 FFI。
+  static final Expando<_FontProbe> _fontProbes = Expando('systemFontProbe');
+
+  static _FontProbe _fontProbe() {
+    final shell = PlatformShell.instance;
+    final cached = _fontProbes[shell];
+    if (cached != null) return cached;
+    final face = shell.systemFontFace();
+    final probe = _FontProbe(
+      face: face,
+      fallback: systemFontFallbackFor(
         io.Platform.operatingSystem,
-        face: PlatformShell.instance.systemFontFace(),
-      );
+        face: face,
+      ),
+    );
+    _fontProbes[shell] = probe;
+    return probe;
+  }
+
+  static List<String> get _systemFontFallback => _fontProbe().fallback;
+
+  static final Map<String, ThemeData> _themeCache = <String, ThemeData>{};
 
   /// 生成 [ColorScheme]。
   ///
@@ -73,6 +91,16 @@ class AppTheme {
     ColorScheme? dynamicScheme,
     Color? accent,
   }) {
+    final probe = _fontProbe();
+    final cacheKey = <Object?>[
+      brightness,
+      dynamicScheme,
+      accent,
+      _systemFont,
+      probe.fallback.join('\u0001'),
+    ].join('\u0002');
+    final cached = _themeCache[cacheKey];
+    if (cached != null) return cached;
     final s = _scheme(brightness, dynamicScheme: dynamicScheme, accent: accent);
 
     // MD3 表面层级（surface container）。
@@ -80,7 +108,7 @@ class AppTheme {
     final surfaceContainer = s.surfaceContainer;
     final surfaceHigh = s.surfaceContainerHigh;
 
-    return ThemeData(
+    final theme = ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: s,
@@ -294,6 +322,9 @@ class AppTheme {
         textStyle: TextStyle(color: s.onInverseSurface),
       ),
     );
+    if (_themeCache.length >= 48) _themeCache.clear();
+    _themeCache[cacheKey] = theme;
+    return theme;
   }
 
   /// MD3 Typography：默认 M3 字阶，正文行高 1.45，
@@ -323,4 +354,10 @@ class AppTheme {
       labelSmall: t.labelSmall?.copyWith(color: s.onSurfaceVariant),
     );
   }
+}
+
+class _FontProbe {
+  const _FontProbe({required this.face, required this.fallback});
+  final String? face;
+  final List<String> fallback;
 }

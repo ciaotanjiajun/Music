@@ -188,6 +188,8 @@ class _LocalArtistPageState extends State<LocalArtistPage> {
                   );
                 },
                 onMenu: () => showLocalTrackMenu(context, [songs[i]]),
+                contextMenuBuilder: (_) =>
+                    buildLocalTrackContextMenuItems(context, [songs[i]]),
               ),
           ],
         ),

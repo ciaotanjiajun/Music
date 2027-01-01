@@ -29,8 +29,10 @@ class MonetController extends ChangeNotifier {
   /// 设置里开关「莫奈取色」后调用，立即按新设置重算。
   void reevaluate() {
     if (!AppSettings.instance.monet) {
-      _accent = null;
-      notifyListeners();
+      if (_accent != null) {
+        _accent = null;
+        notifyListeners();
+      }
       return;
     }
     _lastUrl = ''; // 强制重新取色
@@ -50,8 +52,10 @@ class MonetController extends ChangeNotifier {
     _lastUrl = url;
     final token = ++_token;
     if (url.isEmpty) {
-      _accent = null;
-      notifyListeners();
+      if (_accent != null) {
+        _accent = null;
+        notifyListeners();
+      }
       return;
     }
     extractAccentFromCover(url).then((c) {

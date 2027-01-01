@@ -147,6 +147,14 @@ pub extern "C" fn http_wait_events(timeout_ms: u32) -> *mut c_char {
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// 桌面壳层事件等待在非 Windows 平台不启用：保留符号让三端共享同一套
+/// FFI 自检清单，调用方按平台能力决定是否启动后台事件 isolate。
+#[cfg(not(windows))]
+#[no_mangle]
+pub extern "C" fn shell_wait_events(_timeout_ms: u32) -> i32 {
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

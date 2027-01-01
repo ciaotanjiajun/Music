@@ -8,6 +8,8 @@ import '../state/auth_controller.dart';
 import '../state/player_controller.dart';
 import 'auth_route.dart';
 import 'adaptive.dart';
+import 'online_entity_menus.dart';
+import 'song_sheets.dart';
 import 'page_chrome.dart';
 import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
@@ -229,7 +231,7 @@ class _DjTabState extends State<_DjTab>
           final ep = _items[i];
           final song = ep.song;
           final showName = ep.showName;
-          return Card(
+          final card = Card(
             child: ListTile(
               contentPadding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -259,6 +261,11 @@ class _DjTabState extends State<_DjTab>
               onTap: () =>
                   context.read<PlayerController>().playQueue([song], 0),
             ),
+          );
+          return onlineSongContextMenuRegion(
+            context: context,
+            song: song,
+            child: card,
           );
         },
       ),
@@ -350,7 +357,7 @@ void showEpisodesSheet(
                           itemCount: episodes.length,
                           itemBuilder: (ctx2, i) {
                             final song = episodes[i].song;
-                            return ListTile(
+                            final tile = ListTile(
                               dense: true,
                               leading:
                                   const Icon(Icons.play_circle_outline_rounded),
@@ -366,6 +373,11 @@ void showEpisodesSheet(
                                     .read<PlayerController>()
                                     .playQueue([song], 0);
                               },
+                            );
+                            return onlineSongContextMenuRegion(
+                              context: ctx2,
+                              song: song,
+                              child: tile,
                             );
                           },
                         ),
@@ -622,7 +634,7 @@ class _AudiobookTabState extends State<_AudiobookTab>
     );
   }
   Widget _playlistTile(Playlist p) {
-    return Padding(
+    final tile = Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Card(
         child: ListTile(
@@ -654,10 +666,18 @@ class _AudiobookTabState extends State<_AudiobookTab>
         ),
       ),
     );
+    return AdaptiveContextMenuRegion(
+      menuBuilder: (_) => onlinePlaylistContextMenuItems(
+        context,
+        p,
+        source: context.read<MusicSource>(),
+      ),
+      child: tile,
+    );
   }
 
   Widget _radioTile(SourcePodcastShow r) {
-    return Padding(
+    final tile = Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Card(
         child: ListTile(
@@ -677,6 +697,15 @@ class _AudiobookTabState extends State<_AudiobookTab>
           onTap: () => _openRadio(r.id, r.name),
         ),
       ),
+    );
+    return AdaptiveContextMenuRegion(
+      menuBuilder: (_) => onlinePodcastContextMenuItems(
+        context,
+        r,
+        source: context.read<MusicSource>(),
+        onOpen: () => _openRadio(r.id, r.name),
+      ),
+      child: tile,
     );
   }
 
@@ -979,7 +1008,7 @@ class _MyBooksTabState extends State<_MyBooksTab>
           final ep = _items[i];
           final song = ep.song;
           final showName = ep.showName.isEmpty ? '听书' : ep.showName;
-          return Card(
+          final card = Card(
             child: ListTile(
               contentPadding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -1010,6 +1039,11 @@ class _MyBooksTabState extends State<_MyBooksTab>
               onTap: () =>
                   context.read<PlayerController>().playQueue([song], 0),
             ),
+          );
+          return onlineSongContextMenuRegion(
+            context: context,
+            song: song,
+            child: card,
           );
         },
       ),
@@ -1173,7 +1207,7 @@ class _MyPodcastsTabState extends State<_MyPodcastsTab>
         itemCount: _items.length,
         itemBuilder: (context, i) {
           final show = _items[i];
-          return Card(
+          final card = Card(
             child: ListTile(
               contentPadding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -1196,6 +1230,15 @@ class _MyPodcastsTabState extends State<_MyPodcastsTab>
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => _openShow(show),
             ),
+          );
+          return AdaptiveContextMenuRegion(
+            menuBuilder: (_) => onlinePodcastContextMenuItems(
+              context,
+              show,
+              source: context.read<MusicSource>(),
+              onOpen: () => _openShow(show),
+            ),
+            child: card,
           );
         },
       ),

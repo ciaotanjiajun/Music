@@ -20,7 +20,7 @@ Future<Color?> extractAccentFromCover(String url) async {
   final local = isLocalImagePath(url);
   try {
     if (local) {
-      final bytes = rustReadFileBytes(url);
+      final bytes = await rustReadFileBytes(url);
       if (bytes == null || bytes.isEmpty) return null;
       return bytes.isEmpty ? null : await _accentFromBytes(bytes);
     }
@@ -109,3 +109,4 @@ Color _boost(Color c, double satFactor, double lightFactor) {
   final l = (hsl.lightness * lightFactor).clamp(0.0, 1.0);
   return hsl.withSaturation(s).withLightness(l).toColor();
 }
+

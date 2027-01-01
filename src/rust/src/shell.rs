@@ -17,7 +17,8 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::{Condvar, Mutex, Once};
+use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------- 常量
 
@@ -233,6 +234,14 @@ static TRAY_READY: AtomicBool = AtomicBool::new(false);
 static BALLOON_SHOWN: AtomicBool = AtomicBool::new(false);
 static STARTED: Once = Once::new();
 static OPEN_BUF: Mutex<Option<String>> = Mutex::new(None);
+static SHELL_EVENT_LOCK: Mutex<()> = Mutex::new(());
+static SHELL_EVENT_CONDVAR: Condvar = Condvar::new();
+
+/// 唤醒在后台 isolate 中阻塞等待媒体键 / 待打开文件的后台线程。
+pub(crate) fn notify_shell_event() {
+    let _guard = SHELL_EVENT_LOCK.lock();
+    SHELL_EVENT_CONDVAR.notify_all();
+}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -391,6 +400,7 @@ extern "system" fn main_subclass(hwnd: isize, msg: u32, wparam: usize, lparam: i
                     if let Ok(mut g) = OPEN_BUF.lock() {
                         *g = Some(txt.clone());
                     }
+                    notify_shell_event();
                     show_main();
                     log(&format!("shell: 收到打开请求 {txt}"));
                 }
@@ -751,4 +761,54 @@ pub extern "C" fn shell_take_open_path(buf: *mut u8, cap: usize) -> i32 {
         *buf.add(n) = 0;
     }
     n as i32
+}
+
+/// 阻塞等待桌面壳层事件（媒体键动作或第二实例转来的待打开文件）。
+/// 仅供 Dart 后台 isolate 调用：返回 0 超时、100 有打开文件待取走、
+/// 1..9 为媒体键动作码（动作不在这里取走，由主 isolate 调用
+/// `smtc_take_action` 消费）；条件变量唤醒，空闲时不占 CPU、不唤醒 UI isolate。
+#[no_mangle]
+pub extern "C" fn shell_wait_events(timeout_ms: u32) -> i32 {
+    let timeout = Duration::from_millis(timeout_ms.clamp(1, 60000) as u64);
+    let deadline = Instant::now() + timeout;
+    loop {
+        let action = crate::smtc::pending_action();
+        if action != 0 {
+            return action;
+        }
+        let has_open = OPEN_BUF
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
+        if has_open {
+            return 100;
+        }
+        let guard = match SHELL_EVENT_LOCK.lock() {
+            Ok(g) => g,
+            Err(_) => return 0,
+        };
+        // 加锁后再检查一次，避免检查与 wait 之间丢失唤醒。
+        let action2 = crate::smtc::pending_action();
+        if action2 != 0 {
+            drop(guard);
+            return action2;
+        }
+        let has_open2 = OPEN_BUF
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
+        if has_open2 {
+            drop(guard);
+            return 100;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return 0;
+        }
+        let (g, _) = match SHELL_EVENT_CONDVAR.wait_timeout(guard, remaining) {
+            Ok(v) => v,
+            Err(_) => return 0,
+        };
+        drop(g);
+    }
 }

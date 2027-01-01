@@ -10,6 +10,7 @@ import 'auth_route.dart';
 import 'charts_page.dart';
 import 'adaptive.dart';
 import 'page_chrome.dart';
+import 'online_entity_menus.dart';
 import 'playlist_detail_page.dart';
 import 'pull_refresh.dart';
 import 'song_sheets.dart';
@@ -406,7 +407,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                   runSpacing: 16,
                   children: [
                     for (final p in _recommend)
-                      AppPressable(
+                      AdaptiveContextMenuRegion(
+                        menuBuilder: (_) =>
+                            onlinePlaylistContextMenuItems(context, p,
+                                source: source),
+                        child: AppPressable(
                         key: ValueKey('playlist-card-${p.id}'),
                         borderRadius: BorderRadius.circular(18),
                         splashColor: scheme.primary.withValues(alpha: 0.10),
@@ -445,6 +450,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                           ),
                         ),
                       ),
+                      ),
                   ],
                 );
               },
@@ -459,7 +465,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     final scheme = Theme.of(context).colorScheme;
     final source = context.read<MusicSource>();
     final canPlaylist = source.supports('auth') && source.canWritePlaylists;
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -506,6 +512,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
           ),
         ),
       ),
+    );
+    return onlineSongContextMenuRegion(
+      context: context,
+      song: song,
+      child: row,
     );
   }
 }

@@ -285,9 +285,6 @@ String dayKeyOf(int ms) {
   })['key'] as String;
 }
 
-bool _dayKeyValid(String key) =>
-    _playCall('playDayKeyValid', {'key': key})['valid'] == true;
-
 /// 记一次「开始播」到当天。**返回新表，不改入参**。
 PlayDays bumpDay(PlayDays days, int nowMs) {
   final key = dayKeyOf(nowMs);

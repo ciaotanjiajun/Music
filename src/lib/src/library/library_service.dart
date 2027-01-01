@@ -249,6 +249,28 @@ class LibraryService extends ChangeNotifier {
   /// 曲目总数。
   int get count => _tracks.length;
 
+  /// 测试专用：跳过磁盘索引与扫描，直接注入内存曲目用于界面交互测试。
+  @visibleForTesting
+  void debugSeedTracksForTest(Iterable<LocalTrack> tracks) {
+    _loaded = true;
+    _tracks
+      ..clear()
+      ..addEntries(tracks.map((t) => MapEntry(t.key, t)));
+    _rev++;
+    notifyListeners();
+  }
+
+  /// 测试专用：恢复未加载状态，清理内存曲目与偏好缓存。
+  @visibleForTesting
+  void debugResetForTest() {
+    _loaded = false;
+    _tracks.clear();
+    _customRoots.clear();
+    _coverBindings.clear();
+    _rev++;
+    notifyListeners();
+  }
+
   /// 用户自定义根目录（持久化）。
   List<String> get customRoots => List.unmodifiable(_customRoots);
 

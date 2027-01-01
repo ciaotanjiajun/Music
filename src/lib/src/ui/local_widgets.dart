@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../library/local_track.dart';
+import 'adaptive.dart';
 import 'brand_mark.dart';
 import 'source_image.dart';
 import 'touch_feedback.dart';
@@ -82,6 +83,7 @@ class LocalTrackTile extends StatelessWidget {
     this.dense = true,
     this.onMenu,
     this.onLongPress,
+    this.contextMenuBuilder,
     this.checked,
     this.playCount = 0,
     this.note,
@@ -105,6 +107,9 @@ class LocalTrackTile extends StatelessWidget {
 
   /// 长按整行（续86：曲库多选入口；歌单页不传则保持原行为）。
   final VoidCallback? onLongPress;
+
+  /// 桌面右键菜单构建器；为空时右键不弹菜单。手机端透传，不影响长按。
+  final List<ContextMenuItem> Function(BuildContext context)? contextMenuBuilder;
 
   /// 播放次数（S1.7）：>0 时在副标题末尾加「听过 N 次」，0 不占地方。
   /// 放在**文字**里而不是行尾控件：尾部放 Row 会丢图（红线 27/32）。
@@ -150,7 +155,7 @@ class LocalTrackTile extends StatelessWidget {
         ),
       );
     }
-    return ListTile(
+    final tile = ListTile(
       dense: dense,
       selected: playing,
       selectedTileColor: scheme.secondaryContainer,
@@ -211,6 +216,12 @@ class LocalTrackTile extends StatelessWidget {
               onLongPress!();
             },
     );
+    final builder = contextMenuBuilder;
+    if (builder == null) return tile;
+    return AdaptiveContextMenuRegion(
+      menuBuilder: builder,
+      child: tile,
+    );
   }
 }
 
@@ -243,3 +254,4 @@ String localTotalDuration(Iterable<LocalTrack> tracks) {
   if (min < 60) return '$min 分钟';
   return '${min ~/ 60} 小时 ${min % 60} 分';
 }
+

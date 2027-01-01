@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import '../framework/platform/platform_facts.dart';
 import 'rust_platform_io.dart';
 
@@ -322,7 +323,8 @@ class DownloadManager extends ChangeNotifier {
         'partialPath': t.partialPath,
       });
     }
-    return _storage('downloadTasksEncode', {'tasks': list})['json'] as String;
+    // 任务列表编码是纯 JSON 序列化，内存完成；渲染/进度回调不再同步进 FFI。
+    return jsonEncode(<String, Object?>{'version': 1, 'tasks': list});
   }
 
   void _persistNow() {
@@ -502,3 +504,4 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 }
+
