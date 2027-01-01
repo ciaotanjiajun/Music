@@ -65,15 +65,14 @@ class DownloadMetadataWriter {
 
     Future<void> metaTask() async {
       try {
-        final metaFile = File('$stem.music.json');
-        if (await _nonEmpty(metaFile)) return;
+        if (_nonEmpty('$stem.music.json')) return;
         final payload = _callMeta('metaPayload', {
           'title': song.name,
           'artists': song.artists,
           'album': song.album,
           'sourceId': song.sourceId.trim(),
         })['json'] as String;
-        metaSaved = await _writeStringAtomic(metaFile.path, payload);
+        metaSaved = _writeStringAtomic('$stem.music.json', payload);
       } catch (_) {}
     }
 
@@ -90,24 +89,21 @@ class DownloadMetadataWriter {
         if (!_isHttp(url)) return;
         final fetched = await _fetchCover(url, song.sourceId);
         if (fetched == null) return;
-        coverSaved =
-            await _writeBytesAtomic('$stem${fetched.ext}', fetched.bytes);
+        coverSaved = _writeBytesAtomic('$stem${fetched.ext}', fetched.bytes);
       } catch (_) {}
     }
 
     Future<void> lyricTask() async {
       try {
-        final lrcFile = File('$stem.lrc');
-        if (await _nonEmpty(lrcFile)) return;
+        if (_nonEmpty('$stem.lrc')) return;
         final m = await api.lyric(song.id, withRomaji: true).timeout(timeout);
         if (m.lrc.trim().isEmpty) return;
-        lyricSaved = await _writeStringAtomic(lrcFile.path, m.lrc);
+        lyricSaved = _writeStringAtomic('$stem.lrc', m.lrc);
         if (m.translated.trim().isNotEmpty) {
-          translationSaved =
-              await _writeStringAtomic('$stem.t.lrc', m.translated);
+          translationSaved = _writeStringAtomic('$stem.t.lrc', m.translated);
         }
         if (m.romaji.trim().isNotEmpty) {
-          romajiSaved = await _writeStringAtomic('$stem.r.lrc', m.romaji);
+          romajiSaved = _writeStringAtomic('$stem.r.lrc', m.romaji);
         }
       } catch (_) {}
     }
@@ -138,42 +134,23 @@ class DownloadMetadataWriter {
       _callMeta('metaStem', {'path': path})['stem'] as String?;
 
   static String? _existingCover(String stem) {
-    for (final ext in const ['.jpg', '.jpeg', '.png', '.webp']) {
-      final p = '$stem$ext';
-      try {
-        final f = File(p);
-        if (f.existsSync() && f.lengthSync() > 0) return p;
-      } catch (_) {}
-    }
-    return null;
+    final path = _callMeta('metaExistingCover', {'stem': stem})['path'];
+    return path is String ? path : null;
   }
 
-  static Future<bool> _nonEmpty(File f) async {
-    try {
-      return await f.exists() && await f.length() > 0;
-    } catch (_) {
-      return false;
-    }
-  }
+  static bool _nonEmpty(String path) =>
+      _callMeta('metaNonEmpty', {'path': path})['nonEmpty'] == true;
 
-  static Future<bool> _writeStringAtomic(String path, String text) =>
-      _writeBytesAtomic(path, utf8.encode(text));
+  static bool _writeStringAtomic(String path, String text) =>
+      _callMeta('metaWriteAtomic', {'path': path, 'text': text})['ok'] == true;
 
-  static Future<bool> _writeBytesAtomic(String path, List<int> bytes) async {
+  static bool _writeBytesAtomic(String path, List<int> bytes) {
     if (bytes.isEmpty) return false;
-    final tmp = File('$path.part');
-    try {
-      await tmp.writeAsBytes(bytes, flush: true);
-      final target = File(path);
-      if (await target.exists()) await target.delete();
-      await tmp.rename(path);
-      return true;
-    } catch (_) {
-      try {
-        if (await tmp.exists()) await tmp.delete();
-      } catch (_) {}
-      return false;
-    }
+    return _callMeta('metaWriteAtomic', {
+          'path': path,
+          'bytesBase64': base64Encode(bytes),
+        })['ok'] ==
+        true;
   }
 
   Future<_FetchedCover?> _fetchCover(String url, String sourceId) async {

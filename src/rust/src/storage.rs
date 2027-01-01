@@ -1,6 +1,7 @@
 //! 存储、设置、用户状态、下载队列、音频缓存、ReplayGain 缓存与更新检查。
 //! Rust 负责所有文件读写与旧数据兼容迁移；写入采用临时文件 + 原子替换。
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -199,6 +200,46 @@ impl AppStore {
                 let sid = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim();
                 if !sid.is_empty() { obj.insert("sourceId".into(), json!(sid)); }
                 json!({ "json": Value::Object(obj).to_string() })
+            }
+            "metaExistingCover" => {
+                let stem = p.get("stem").and_then(|v| v.as_str()).unwrap_or("");
+                let mut found: Option<String> = None;
+                for ext in [".jpg", ".jpeg", ".png", ".webp"] {
+                    let path = format!("{}{}", stem, ext);
+                    if let Ok(meta) = fs::metadata(&path) {
+                        if meta.is_file() && meta.len() > 0 { found = Some(path); break; }
+                    }
+                }
+                json!({ "path": found })
+            }
+            "metaNonEmpty" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let non_empty = fs::metadata(path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
+                json!({ "nonEmpty": non_empty })
+            }
+            "metaWriteAtomic" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let bytes: Vec<u8> = if let Some(text) = p.get("text").and_then(|v| v.as_str()) {
+                    text.as_bytes().to_vec()
+                } else {
+                    base64::engine::general_purpose::STANDARD
+                        .decode(p.get("bytesBase64").and_then(|v| v.as_str()).unwrap_or(""))
+                        .unwrap_or_default()
+                };
+                if path.is_empty() || bytes.is_empty() {
+                    return json!({ "ok": false });
+                }
+                let tmp = format!("{}.part", path);
+                let write_ok = fs::write(&tmp, &bytes).is_ok();
+                let mut ok = false;
+                if write_ok {
+                    let _ = fs::remove_file(path);
+                    ok = fs::rename(&tmp, path).is_ok();
+                }
+                if !ok {
+                    let _ = fs::remove_file(&tmp);
+                }
+                json!({ "ok": ok })
             }
             "downloadParseRange" => {
                 let raw = p.get("raw").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -2530,6 +2571,21 @@ mod tests {
         assert_eq!(parsed["title"], "歌");
         assert_eq!(parsed["albumArtist"], "甲");
         assert_eq!(parsed["sourceId"], "ncm");
+        let root = temp_root("meta_write");
+        let file = root.join("song.lrc");
+        let file_s = file.to_string_lossy().to_string();
+        assert_eq!(s.handle("metaNonEmpty", &json!({"path": file_s}))["nonEmpty"], false);
+        let wrote = s.handle("metaWriteAtomic", &json!({"path": file_s, "text": "[00:01]Hi"}));
+        assert_eq!(wrote["ok"], true);
+        assert_eq!(s.handle("metaNonEmpty", &json!({"path": file_s}))["nonEmpty"], true);
+        assert_eq!(s.handle("metaWriteAtomic", &json!({"path": file_s, "text": ""}))["ok"], false);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[00:01]Hi");
+        let cover = root.join("song.png");
+        let cover_bytes = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n12345");
+        assert_eq!(s.handle("metaWriteAtomic", &json!({"path": cover.to_string_lossy(), "bytesBase64": cover_bytes}))["ok"], true);
+        assert_eq!(s.handle("metaExistingCover", &json!({"stem": root.join("song").to_string_lossy()}))["path"].as_str().unwrap().ends_with("song.png"), true);
+        assert!(s.handle("metaExistingCover", &json!({"stem": root.join("none").to_string_lossy()}))["path"].is_null());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
