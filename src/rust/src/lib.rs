@@ -18,6 +18,7 @@ mod audio_loudness;
 mod core;
 mod equalizer;
 mod lyrics;
+mod matching;
 mod network;
 mod playback;
 mod playlists;

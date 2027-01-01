@@ -5,12 +5,12 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
+import '../services/business_core.dart';
 import '../services/cross_source_service.dart';
 import 'local_lyrics.dart';
 import 'local_track.dart';
@@ -67,10 +67,7 @@ class LocalMatchService {
     LocalTrack track,
   ) async {
     final original = _localAsSong(track);
-    final keyword = [
-      track.title.trim(),
-      ...track.artists.map((a) => a.trim()).where((a) => a.isNotEmpty),
-    ].where((s) => s.isNotEmpty).join(' ');
+    final keyword = searchService.keywordFor(original);
     final page = await source.searchTracks(keyword, limit: 20).timeout(timeout);
     return searchService.rankCandidates(
       original: original,
@@ -182,13 +179,16 @@ class LocalMatchService {
     String text, {
     required String lyricsDir,
   }) async {
-    final dir = Directory(lyricsDir);
-    await dir.create(recursive: true);
-    final name =
-        '${_fnv(audioPath.trim().toLowerCase()).toRadixString(16)}.lrc';
-    final file = File('${dir.path}${Platform.pathSeparator}$name');
-    await file.writeAsBytes(utf8.encode(text), flush: true);
-    return file.path;
+    final env = BusinessCore.instance.command('matching', 'saveLyricFile', {
+      'audioPath': audioPath,
+      'text': text,
+      'lyricsDir': lyricsDir,
+    });
+    if (env['ok'] != true) {
+      throw StateError('matching.saveLyricFile 失败：${env['error']}');
+    }
+    final result = Map<String, dynamic>.from(env['result'] as Map);
+    return result['path'].toString();
   }
 
   /// 验证歌词绑定持久化后仍能读回同一文本（测试与自检用）。
@@ -224,13 +224,4 @@ class LocalMatchService {
       client.close(force: true);
     }
   }
-}
-
-int _fnv(String s) {
-  var hash = 0x811C9DC5;
-  for (final unit in s.codeUnits) {
-    hash ^= unit;
-    hash = (hash * 0x01000193) & 0xFFFFFFFF;
-  }
-  return hash & 0x7FFFFFFF;
 }

@@ -7,6 +7,7 @@ library;
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
+import '../services/business_core.dart';
 import 'local_match_service.dart';
 import 'local_track.dart';
 
@@ -106,15 +107,19 @@ class BatchMatchRunResult {
       outcomes.where((e) => e.status == BatchMatchOutcomeStatus.failed).length;
 
   String get summary {
-    final head = cancelled ? '批量匹配已取消' : '批量匹配完成';
-    final processed = outcomes.length;
-    final parts = <String>[
-      '处理 $processed/${totalReady + skippedCount} 首',
-      '成功 $successCount',
-      '跳过 $skippedCount',
-      '失败 $failedCount',
-    ];
-    return '$head | ${parts.join(' | ')}';
+    final env = BusinessCore.instance.command('matching', 'summaryParts', {
+      'cancelled': cancelled,
+      'totalReady': totalReady,
+      'processed': outcomes.length,
+      'success': successCount,
+      'skipped': skippedCount,
+      'failed': failedCount,
+    });
+    final result = env['result'];
+    if (result is Map && result['summary'] is String) {
+      return result['summary'] as String;
+    }
+    throw StateError('matching.summaryParts 失败：${env['error']}');
   }
 }
 
