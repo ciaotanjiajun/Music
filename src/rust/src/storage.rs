@@ -294,6 +294,156 @@ impl AppStore {
                 let total = p.get("totalBytes").and_then(|v| v.as_i64()).unwrap_or(0);
                 json!({ "progress": if total <= 0 { 0.0 } else if got <= 0 { 0.0 } else { (got as f64 / total as f64).min(1.0) } })
             }
+            "playStatBump" => {
+                let mut stats = parse_play_stats(p.get("stats"));
+                let raw_path = p.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                if !raw_path.is_empty() {
+                    let cur = stats.get(&raw_path).copied().unwrap_or((0, 0, 0));
+                    let last = now.max(cur.1);
+                    let count = if cur.0 >= 1_073_741_824 { 1_073_741_824 } else { cur.0 + 1 };
+                    stats.insert(raw_path, (count, last, 0));
+                }
+                json!({ "stats": encode_play_stats(&stats) })
+            }
+            "playStatAddListened" => {
+                let mut stats = parse_play_stats(p.get("stats"));
+                let delta = p.get("deltaMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let key = p.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+                if delta > 0 && !key.is_empty() {
+                    if let Some(cur) = stats.get(&key).copied() {
+                        let add = delta.min(2500);
+                        let next = (cur.2 + add).min(1_i64 << 40).max(0);
+                        stats.insert(key, (cur.0, cur.1, next));
+                    }
+                }
+                json!({ "stats": encode_play_stats(&stats) })
+            }
+            "playStatListenedOf" => {
+                let stats = parse_play_stats(p.get("stats"));
+                let key = p.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+                json!({ "ms": stats.get(&key).map(|s| s.2).unwrap_or(0) })
+            }
+            "playStatsTotals" => {
+                let stats = parse_play_stats(p.get("stats"));
+                let mut listened = 0i64;
+                let mut plays = 0i64;
+                for (_, (c, _, m)) in &stats { listened += *m; plays += *c; }
+                json!({ "listenedMs": listened, "plays": plays })
+            }
+            "playListenFormat" => {
+                let ms = p.get("ms").and_then(|v| v.as_i64()).unwrap_or(0);
+                let time = format_listen_time(ms);
+                let summary = if time.is_empty() { String::new() }
+                    else if time.starts_with("不到") { format!("共听{}", time) }
+                    else { format!("共听 {}", time) };
+                json!({ "time": time, "summary": summary })
+            }
+            "playStatsRecent" => {
+                let stats = parse_play_stats(p.get("stats"));
+                let limit = p.get("limit").and_then(|v| v.as_i64()).unwrap_or(200);
+                let mut list: Vec<(&String, &(i64, i64, i64))> = stats.iter()
+                    .filter(|(_, v)| v.1 > 0 && v.0 > 0).collect();
+                list.sort_by(|a, b| b.1.1.cmp(&a.1.1).then_with(|| a.0.cmp(b.0)));
+                let take = if limit >= 0 && list.len() > limit as usize { &list[..limit as usize] } else { &list[..] };
+                json!({ "paths": take.iter().map(|(k, _)| (*k).clone()).collect::<Vec<_>>() })
+            }
+            "playStatsRetain" => {
+                let stats = parse_play_stats(p.get("stats"));
+                let keys: std::collections::HashSet<String> = p.get("keys").and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                let out: std::collections::BTreeMap<String, (i64, i64, i64)> = stats.into_iter().filter(|(k, _)| keys.contains(k)).collect();
+                json!({ "stats": encode_play_stats(&out) })
+            }
+            "playStatsTrim" => {
+                let stats = parse_play_stats(p.get("stats"));
+                let keep = p.get("keep").and_then(|v| v.as_i64()).unwrap_or(5000);
+                if keep < 0 || stats.len() <= keep as usize {
+                    json!({ "stats": encode_play_stats(&stats) })
+                } else {
+                    let mut list: Vec<(&String, &(i64, i64, i64))> = stats.iter().filter(|(_, v)| v.1 > 0 && v.0 > 0).collect();
+                    list.sort_by(|a, b| b.1.1.cmp(&a.1.1).then_with(|| a.0.cmp(b.0)));
+                    let mut out = std::collections::BTreeMap::new();
+                    for (k, v) in list.into_iter().take(keep as usize) { out.insert(k.clone(), *v); }
+                    json!({ "stats": encode_play_stats(&out) })
+                }
+            }
+            "playStatsRecentWithin" => {
+                let stats = parse_play_stats(p.get("stats"));
+                let days = p.get("days").and_then(|v| v.as_i64()).unwrap_or(7);
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let out: std::collections::BTreeMap<String, (i64, i64, i64)> = if days <= 0 { Default::default() } else {
+                    let since = now - days * 86_400_000;
+                    stats.into_iter().filter(|(_, v)| v.1 >= since).collect()
+                };
+                json!({ "stats": encode_play_stats(&out) })
+            }
+            "playDayBump" => {
+                let mut days = parse_play_days(p.get("days"));
+                let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                if !key.is_empty() {
+                    let cur = days.get(key).copied().unwrap_or((0, 0));
+                    let plays = if cur.0 >= 1_073_741_824 { 1_073_741_824 } else { cur.0 + 1 };
+                    days.insert(key.to_string(), (plays, cur.1));
+                }
+                json!({ "days": encode_play_days(&days) })
+            }
+            "playDayAddListened" => {
+                let mut days = parse_play_days(p.get("days"));
+                let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                let delta = p.get("deltaMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                if delta > 0 && !key.is_empty() {
+                    let cur = days.get(key).copied().unwrap_or((0, 0));
+                    let next = (cur.1 + delta.min(2500)).min(1_i64 << 40).max(0);
+                    days.insert(key.to_string(), (cur.0, next));
+                }
+                json!({ "days": encode_play_days(&days) })
+            }
+            "playDaysMerge" => {
+                let a = parse_play_days(p.get("a"));
+                let b = parse_play_days(p.get("b"));
+                if b.is_empty() { return json!({ "days": encode_play_days(&a) }); }
+                if a.is_empty() { return json!({ "days": encode_play_days(&b) }); }
+                let mut out = a;
+                for (k, v) in b {
+                    let cur = out.get(&k).copied().unwrap_or((0, 0));
+                    out.insert(k, (cur.0.max(v.0), cur.1.max(v.1)));
+                }
+                json!({ "days": encode_play_days(&out) })
+            }
+            "playStatsMerge" => {
+                let a = parse_play_stats(p.get("a"));
+                let b = parse_play_stats(p.get("b"));
+                if b.is_empty() { return json!({ "stats": encode_play_stats(&a) }); }
+                if a.is_empty() { return json!({ "stats": encode_play_stats(&b) }); }
+                let mut out = a;
+                for (k, v) in b {
+                    let cur = out.get(&k).copied().unwrap_or((0, 0, 0));
+                    out.insert(k, (cur.0.max(v.0), cur.1.max(v.1), cur.2.max(v.2)));
+                }
+                json!({ "stats": encode_play_stats(&out) })
+            }
+            "playStatsRetainScanned" => {
+                let stats = parse_play_stats(p.get("stats"));
+                let known: std::collections::HashSet<String> = p.get("knownKeys").and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                let roots: Vec<String> = p.get("roots").and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                let norm = |s: &str| s.replace('\\', "/").to_lowercase();
+                let under = |key: &str| -> bool {
+                    let k = norm(key);
+                    for r in &roots {
+                        let root = norm(r.trim());
+                        if root.is_empty() { continue; }
+                        let root = root.trim_end_matches('/');
+                        if k == root || k.starts_with(&format!("{}/", root)) { return true; }
+                    }
+                    false
+                };
+                let out: std::collections::BTreeMap<String, (i64, i64, i64)> = stats.into_iter()
+                    .filter(|(k, _)| known.contains(k) || !under(k)).collect();
+                json!({ "stats": encode_play_stats(&out) })
+            }
             "releaseNormalizeTag" => {
                 let raw = p.get("tag").and_then(|v| v.as_str()).unwrap_or("");
                 json!({ "tag": normalize_app_tag(raw) })
@@ -951,6 +1101,74 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+fn parse_play_stats(v: Option<&Value>) -> std::collections::BTreeMap<String, (i64, i64, i64)> {
+    let mut out = std::collections::BTreeMap::new();
+    if let Some(map) = v.and_then(|x| x.as_object()) {
+        for (k, s) in map {
+            if k.is_empty() || !s.is_object() { continue; }
+            let c = s.get("c").and_then(|x| x.as_i64()).unwrap_or(0).max(0);
+            let t = s.get("t").and_then(|x| x.as_i64()).unwrap_or(0).max(0);
+            let m = s.get("m").and_then(|x| x.as_i64()).unwrap_or(0).max(0);
+            if c == 0 && t == 0 { continue; }
+            out.insert(k.clone(), (c, t, m));
+        }
+    }
+    out
+}
+
+fn encode_play_stats(stats: &std::collections::BTreeMap<String, (i64, i64, i64)>) -> Value {
+    let mut out = serde_json::Map::new();
+    for (k, (c, t, m)) in stats {
+        let mut obj = serde_json::Map::new();
+        obj.insert("c".into(), json!(c));
+        obj.insert("t".into(), json!(t));
+        if *m > 0 { obj.insert("m".into(), json!(m)); }
+        out.insert(k.clone(), Value::Object(obj));
+    }
+    Value::Object(out)
+}
+
+fn parse_play_days(v: Option<&Value>) -> std::collections::BTreeMap<String, (i64, i64)> {
+    let mut out = std::collections::BTreeMap::new();
+    if let Some(map) = v.and_then(|x| x.as_object()) {
+        for (k, s) in map {
+            if !s.is_object() { continue; }
+            let p = s.get("p").and_then(|x| x.as_i64()).unwrap_or(0).max(0).min(1_073_741_824);
+            let m = s.get("m").and_then(|x| x.as_i64()).unwrap_or(0).max(0).min(1_i64 << 40);
+            if p == 0 && m == 0 { continue; }
+            out.insert(k.clone(), (p, m));
+        }
+    }
+    out
+}
+
+fn encode_play_days(days: &std::collections::BTreeMap<String, (i64, i64)>) -> Value {
+    let mut out = serde_json::Map::new();
+    for (k, (p, m)) in days {
+        let mut obj = serde_json::Map::new();
+        if *p > 0 { obj.insert("p".into(), json!(p)); }
+        if *m > 0 { obj.insert("m".into(), json!(m)); }
+        out.insert(k.clone(), Value::Object(obj));
+    }
+    Value::Object(out)
+}
+
+fn format_listen_time(ms: i64) -> String {
+    if ms <= 0 { return String::new(); }
+    let sec = ms / 1000;
+    if sec < 60 { return "不到 1 分钟".into(); }
+    let min = sec / 60;
+    if min < 60 { return format!("{} 分钟", min); }
+    let hour = min / 60;
+    let rest_min = min % 60;
+    if hour < 24 {
+        return if rest_min == 0 { format!("{} 小时", hour) } else { format!("{} 小时 {} 分", hour, rest_min) };
+    }
+    let day = hour / 24;
+    let rest_hour = hour % 24;
+    if rest_hour == 0 { format!("{} 天", day) } else { format!("{} 天 {} 小时", day, rest_hour) }
+}
+
 fn strip_bytes_unit(raw: &str) -> Option<&str> {
     if raw.len() < 6 || !raw[..5].eq_ignore_ascii_case("bytes") {
         return None;
@@ -1520,6 +1738,37 @@ mod tests {
         assert_eq!(r["hasUpdate"], true);
         assert_eq!(compare_update("2026.12.31.8", &m)["hasUpdate"], false);
         assert_eq!(compare_versions("2026.12.31.9", "2026.12.31.10"), 1);
+    }
+
+    #[test]
+    fn play_stats_bump_listened_merge_trim_and_days_rules() {
+        let mut s = AppStore::default();
+        let p = json!({"stats":{},"path":"C:\\Music\\A.mp3","nowMs":1000});
+        let r = s.handle("playStatBump", &p);
+        assert_eq!(r["stats"]["c:\\music\\a.mp3"]["c"], 1);
+        let stats = r["stats"].clone();
+        let r = s.handle("playStatAddListened", &json!({"stats":stats,"path":"c:\\music\\a.mp3","deltaMs":9000}));
+        assert_eq!(r["stats"]["c:\\music\\a.mp3"]["m"], 2500);
+        let merged = s.handle("playStatsMerge", &json!({"a":r["stats"],"b":{"c:\\music\\a.mp3":{"c":5,"t":900,"m":100},"x":{"c":1,"t":2000,"m":7}}}));
+        assert_eq!(merged["stats"]["c:\\music\\a.mp3"]["c"], 5);
+        assert_eq!(merged["stats"]["c:\\music\\a.mp3"]["t"], 1000);
+        assert_eq!(merged["stats"]["c:\\music\\a.mp3"]["m"], 2500);
+        let recent = s.handle("playStatsRecent", &json!({"stats":merged["stats"],"limit":10}));
+        assert_eq!(recent["paths"], json!(["x", "c:\\music\\a.mp3"]));
+        let trimmed = s.handle("playStatsTrim", &json!({"stats":merged["stats"],"keep":1}));
+        assert_eq!(trimmed["stats"].as_object().unwrap().len(), 1);
+        assert_eq!(s.handle("playStatsRecentWithin", &json!({"stats":merged["stats"],"days":1,"nowMs":100_000_000}))["stats"], json!({}));
+        assert_eq!(s.handle("playListenFormat", &json!({"ms":0}))["summary"], "");
+        assert_eq!(s.handle("playListenFormat", &json!({"ms":125000}))["summary"], "共听 2 分钟");
+        let d = s.handle("playDayBump", &json!({"days":{},"key":"2026-01-01"}));
+        let d = s.handle("playDayAddListened", &json!({"days":d["days"],"key":"2026-01-01","deltaMs":1200}));
+        assert_eq!(d["days"]["2026-01-01"]["p"], 1);
+        assert_eq!(d["days"]["2026-01-01"]["m"], 1200);
+        let md = s.handle("playDaysMerge", &json!({"a":d["days"],"b":{"2026-01-01":{"p":3,"m":10}}}));
+        assert_eq!(md["days"]["2026-01-01"]["p"], 3);
+        assert_eq!(md["days"]["2026-01-01"]["m"], 1200);
+        let kept = s.handle("playStatsRetainScanned", &json!({"stats":merged["stats"],"knownKeys":[],"roots":["C:\\Music"]}));
+        assert_eq!(kept["stats"], json!({"x":{"c":1,"t":2000,"m":7}}));
     }
 
     #[test]

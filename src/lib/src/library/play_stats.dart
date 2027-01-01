@@ -11,6 +11,62 @@
 /// 这种文件在真实曲库里几乎不存在，而「同一首被记两次」是更常见的痛点。
 library;
 
+import '../services/business_core.dart';
+
+Map<String, dynamic> _playCall(String action, Map<String, dynamic> payload) {
+  final env = BusinessCore.instance.command('storage', action, payload);
+  if (env['ok'] != true) {
+    throw StateError('storage.$action 失败：${env['error']}');
+  }
+  return Map<String, dynamic>.from(env['result'] as Map);
+}
+
+Map<String, dynamic> _statJson(PlayStat s) => {
+      'c': s.count,
+      't': s.lastMs,
+      if (s.listenedMs > 0) 'm': s.listenedMs,
+    };
+
+Map<String, dynamic> _statsJson(PlayStats stats) =>
+    {for (final e in stats.entries) e.key: _statJson(e.value)};
+
+Map<String, dynamic> _daysJson(PlayDays days) => {
+      for (final e in days.entries)
+        e.key: {
+          if (e.value.plays > 0) 'p': e.value.plays,
+          if (e.value.listenedMs > 0) 'm': e.value.listenedMs,
+        }
+    };
+
+PlayStats _statsFrom(dynamic raw) {
+  final out = <String, PlayStat>{};
+  if (raw is! Map) return out;
+  for (final e in raw.entries) {
+    final m = e.value;
+    if (m is! Map) continue;
+    out[e.key.toString()] = PlayStat(
+      count: (m['c'] as num?)?.toInt() ?? 0,
+      lastMs: (m['t'] as num?)?.toInt() ?? 0,
+      listenedMs: (m['m'] as num?)?.toInt() ?? 0,
+    );
+  }
+  return out;
+}
+
+PlayDays _daysFrom(dynamic raw) {
+  final out = <String, PlayDay>{};
+  if (raw is! Map) return out;
+  for (final e in raw.entries) {
+    final m = e.value;
+    if (m is! Map) continue;
+    out[e.key.toString()] = PlayDay(
+      plays: (m['p'] as num?)?.toInt() ?? 0,
+      listenedMs: (m['m'] as num?)?.toInt() ?? 0,
+    );
+  }
+  return out;
+}
+
 /// 一首曲目的累计数据。三个标量，够用且不需要迁移。
 class PlayStat {
   const PlayStat({this.count = 0, this.lastMs = 0, this.listenedMs = 0});
@@ -114,16 +170,12 @@ String statKey(String path) => path.toLowerCase();
 /// 1. `nowMs` 比已记录的还小（系统时间被调回、跨时区、NTP 校正）时**保留较大的那个**，
 ///    否则「最近播放」的排序会突然乱掉；
 /// 2. 次数封顶 [kMaxPlayCount]。
-PlayStats bump(PlayStats stats, String path, int nowMs) {
-  final key = statKey(path.trim());
-  if (key.isEmpty) return stats;
-  final cur = stats[key] ?? const PlayStat();
-  final last = nowMs > cur.lastMs ? nowMs : cur.lastMs;
-  final count = cur.count >= kMaxPlayCount ? kMaxPlayCount : cur.count + 1;
-  final out = PlayStats.from(stats);
-  out[key] = PlayStat(count: count, lastMs: last);
-  return out;
-}
+PlayStats bump(PlayStats stats, String path, int nowMs) => _statsFrom(
+      _playCall('playStatBump', {
+        'stats': _statsJson(stats),
+        'path': path,
+        'nowMs': nowMs,
+      })['stats']);
 
 /// 累计「真正听了多久」：把一段位置前进加到某首曲目上。返回新表，不改入参。
 ///
@@ -134,22 +186,13 @@ PlayStats bump(PlayStats stats, String path, int nowMs) {
 /// - 累计封顶 [kMaxListenedMs]；
 /// - **不动 `count` / `lastMs`**：听歌不是「又播了一次」，也不该刷新「最近播放」顺序。
 PlayStats addListenedMs(PlayStats stats, String path, int deltaMs) {
-  if (deltaMs <= 0) return stats;
   final key = statKey(path.trim());
-  if (key.isEmpty) return stats;
-  final cur = stats[key];
-  if (cur == null) return stats; // 没播过就没有账本：先 markPlayed，再记时长
-  final add = deltaMs > kListenDeltaGuardMs ? kListenDeltaGuardMs : deltaMs;
-  var next = cur.listenedMs + add;
-  if (next > kMaxListenedMs) next = kMaxListenedMs;
-  if (next < 0) next = 0;
-  final out = PlayStats.from(stats);
-  out[key] = PlayStat(
-    count: cur.count,
-    lastMs: cur.lastMs,
-    listenedMs: next,
-  );
-  return out;
+  if (deltaMs <= 0 || key.isEmpty || !stats.containsKey(key)) return stats;
+  return _statsFrom(_playCall('playStatAddListened', {
+    'stats': _statsJson(stats),
+    'path': path,
+    'deltaMs': deltaMs,
+  })['stats']);
 }
 
 /// 单次最多认多少「播放中前进」的毫秒。播放器每秒回报一次，正常 delta≈1000；
@@ -157,83 +200,55 @@ PlayStats addListenedMs(PlayStats stats, String path, int deltaMs) {
 const int kListenDeltaGuardMs = 2500;
 
 /// 某首的累计收听毫秒（没有记录返回 0）。
-int listenedOf(PlayStats stats, String path) =>
-    stats[statKey(path.trim())]?.listenedMs ?? 0;
+int listenedOf(PlayStats stats, String path) => (_playCall(
+      'playStatListenedOf',
+      {'stats': _statsJson(stats), 'path': path},
+    )['ms'] as num)
+        .toInt();
 
 /// 全部曲目的累计收听毫秒。
-int totalListenedMs(PlayStats stats) {
-  var n = 0;
-  for (final s in stats.values) {
-    n += s.listenedMs;
-  }
-  return n;
-}
+int totalListenedMs(PlayStats stats) => (_playCall(
+      'playStatsTotals',
+      {'stats': _statsJson(stats)},
+    )['listenedMs'] as num)
+        .toInt();
 
 /// 收听时长的口语化文案（「共听 12 分钟」里的那半句）。
 ///
 /// 分档与 [relativePlayedAt] 一样刻意粗：用户要的是量级，不是秒表。
 /// 0/负数返回空串，调用方据此决定「这句要不要出现」。
-String formatListenTime(int ms) {
-  if (ms <= 0) return '';
-  final sec = ms ~/ 1000;
-  if (sec < 60) return '不到 1 分钟';
-  final min = sec ~/ 60;
-  if (min < 60) return '$min 分钟';
-  final hour = min ~/ 60;
-  final restMin = min % 60;
-  if (hour < 24) {
-    return restMin == 0 ? '$hour 小时' : '$hour 小时 $restMin 分';
-  }
-  final day = hour ~/ 24;
-  final restHour = hour % 24;
-  return restHour == 0 ? '$day 天' : '$day 天 $restHour 小时';
-}
+String formatListenTime(int ms) =>
+    _playCall('playListenFormat', {'ms': ms})['time'] as String;
 
 /// 「共听 X」整句。0 返回空串（调用方据此决定这句要不要出现）。
 ///
 /// 单拎出来是因为中文排版：`共听 12 分钟` 要空格，`共听不到 1 分钟` 不要——
 /// 让每个调用点自己拼，早晚有一处漏掉。
-String formatListenSummary(int ms) {
-  final t = formatListenTime(ms);
-  if (t.isEmpty) return '';
-  return t.startsWith('不到') ? '共听$t' : '共听 $t';
-}
+String formatListenSummary(int ms) =>
+    _playCall('playListenFormat', {'ms': ms})['summary'] as String;
 
 /// 最近听过的路径（新的在前）。同毫秒按路径排序——否则每次刷新顺序会跳。
-List<String> recentPaths(PlayStats stats, {int limit = 200}) {
-  final list = stats.entries
-      .where((e) => e.value.lastMs > 0 && e.value.count > 0)
-      .toList()
-    ..sort((a, b) {
-      final byTime = b.value.lastMs.compareTo(a.value.lastMs);
-      return byTime != 0 ? byTime : a.key.compareTo(b.key);
-    });
-  final take = limit >= 0 && list.length > limit ? list.sublist(0, limit) : list;
-  return [for (final e in take) e.key];
-}
+List<String> recentPaths(PlayStats stats, {int limit = 200}) => (_playCall(
+      'playStatsRecent',
+      {'stats': _statsJson(stats), 'limit': limit},
+    )['paths'] as List)
+        .cast<String>();
 
 /// 剪掉曲库里已经不存在的条目（文件被删/移走后重扫时调用）。
 ///
 /// [keys] 必须是**已小写**的路径。返回新表。
-PlayStats retain(PlayStats stats, Set<String> keys) {
-  final out = <String, PlayStat>{};
-  for (final e in stats.entries) {
-    if (keys.contains(e.key)) out[e.key] = e.value;
-  }
-  return out;
-}
+PlayStats retain(PlayStats stats, Set<String> keys) => _statsFrom(
+      _playCall('playStatsRetain', {
+        'stats': _statsJson(stats),
+        'keys': keys.toList(),
+      })['stats']);
 
 /// 只留最近 [keep] 条（按 `lastMs` 倒序截断），其余丢弃。返回新表。
-PlayStats trim(PlayStats stats, {int keep = kDefaultKeep}) {
-  if (stats.length <= keep) return stats;
-  final ordered = recentPaths(stats, limit: -1);
-  final out = <String, PlayStat>{};
-  for (final k in ordered.take(keep)) {
-    final s = stats[k];
-    if (s != null) out[k] = s;
-  }
-  return out;
-}
+PlayStats trim(PlayStats stats, {int keep = kDefaultKeep}) => _statsFrom(
+      _playCall('playStatsTrim', {
+        'stats': _statsJson(stats),
+        'keep': keep,
+      })['stats']);
 
 /// 只保留「最近 [days] 天内听过」的条目。返回新表（原表不动）。
 ///
@@ -245,24 +260,18 @@ PlayStats trim(PlayStats stats, {int keep = kDefaultKeep}) {
 /// 时钟回拨（`lastMs` 在未来）也保留：那是「用户刚听完把系统时间调回去了」，
 /// 记录不该凭空消失——与 [bump] 的处理口径一致。
 PlayStats recentWithin(PlayStats stats, {int days = 7, int nowMs = 0}) {
-  if (days <= 0) return const <String, PlayStat>{};
   final now = nowMs > 0 ? nowMs : DateTime.now().millisecondsSinceEpoch;
-  final since = now - days * 86400000;
-  final out = <String, PlayStat>{};
-  for (final e in stats.entries) {
-    if (e.value.lastMs >= since) out[e.key] = e.value;
-  }
-  return out;
+  return _statsFrom(_playCall('playStatsRecentWithin', {
+    'stats': _statsJson(stats),
+    'days': days,
+    'nowMs': now,
+  })['stats']);
 }
 
 /// 累计播放次数（页面上一句「累计播放 N 次」）。
-int totalPlays(PlayStats stats) {
-  var n = 0;
-  for (final s in stats.values) {
-    n += s.count;
-  }
-  return n;
-}
+int totalPlays(PlayStats stats) =>
+    (_playCall('playStatsTotals', {'stats': _statsJson(stats)})['plays'] as num)
+        .toInt();
 
 String _two(int v) => v.toString().padLeft(2, '0');
 
@@ -288,11 +297,10 @@ DateTime? _parseDayKey(String key) {
 PlayDays bumpDay(PlayDays days, int nowMs) {
   final key = dayKeyOf(nowMs);
   if (key.isEmpty) return days;
-  final cur = days[key] ?? const PlayDay();
-  final plays = cur.plays >= kMaxPlayCount ? kMaxPlayCount : cur.plays + 1;
-  final out = PlayDays.from(days);
-  out[key] = PlayDay(plays: plays, listenedMs: cur.listenedMs);
-  return out;
+  return _daysFrom(_playCall('playDayBump', {
+    'days': _daysJson(days),
+    'key': key,
+  })['days']);
 }
 
 /// 把一段「真正听了多久」记到当天。**返回新表，不改入参**。
@@ -303,34 +311,21 @@ PlayDays addDayListened(PlayDays days, int nowMs, int deltaMs) {
   if (deltaMs <= 0) return days;
   final key = dayKeyOf(nowMs);
   if (key.isEmpty) return days;
-  final cur = days[key] ?? const PlayDay();
-  final add = deltaMs > kListenDeltaGuardMs ? kListenDeltaGuardMs : deltaMs;
-  var next = cur.listenedMs + add;
-  if (next > kMaxListenedMs) next = kMaxListenedMs;
-  final out = PlayDays.from(days);
-  out[key] = PlayDay(plays: cur.plays, listenedMs: next);
-  return out;
+  return _daysFrom(_playCall('playDayAddListened', {
+    'days': _daysJson(days),
+    'key': key,
+    'deltaMs': deltaMs,
+  })['days']);
 }
 
 /// 合并两份每日打卡（同一天取「次数较大、时长较大」，与 [mergeStats] 同口径）。
 PlayDays mergeDays(PlayDays a, PlayDays b) {
   if (b.isEmpty) return a;
   if (a.isEmpty) return b;
-  final out = PlayDays.from(a);
-  for (final e in b.entries) {
-    final cur = out[e.key];
-    if (cur == null) {
-      out[e.key] = e.value;
-      continue;
-    }
-    out[e.key] = PlayDay(
-      plays: cur.plays >= e.value.plays ? cur.plays : e.value.plays,
-      listenedMs: cur.listenedMs >= e.value.listenedMs
-          ? cur.listenedMs
-          : e.value.listenedMs,
-    );
-  }
-  return out;
+  return _daysFrom(_playCall(
+    'playDaysMerge',
+    {'a': _daysJson(a), 'b': _daysJson(b)},
+  )['days']);
 }
 
 /// 只留最近 [keepDays] 天（相对 [today] 含端点）的打卡。返回新表；无可删时返回原表。
@@ -434,15 +429,12 @@ PlayStats retainScanned(
   PlayStats stats,
   Set<String> knownKeys,
   List<String> roots,
-) {
-  final out = <String, PlayStat>{};
-  for (final e in stats.entries) {
-    if (knownKeys.contains(e.key) || !_underRoot(e.key, roots)) {
-      out[e.key] = e.value;
-    }
-  }
-  return out;
-}
+) =>
+    _statsFrom(_playCall('playStatsRetainScanned', {
+      'stats': _statsJson(stats),
+      'knownKeys': knownKeys.toList(),
+      'roots': roots,
+    })['stats']);
 
 /// 合并两份统计（同一首取「次数较大、时间较大」）。
 ///
@@ -452,26 +444,10 @@ PlayStats retainScanned(
 ///
 /// 用途：统计文件还没读完就有人点了播放——内存里已经记了一笔，
 /// 磁盘上还有历史，两边不能互相覆盖。
-PlayStats mergeStats(PlayStats a, PlayStats b) {
-  if (b.isEmpty) return a;
-  if (a.isEmpty) return b;
-  final out = PlayStats.from(a);
-  for (final e in b.entries) {
-    final cur = out[e.key];
-    if (cur == null) {
-      out[e.key] = e.value;
-      continue;
-    }
-    out[e.key] = PlayStat(
-      count: cur.count >= e.value.count ? cur.count : e.value.count,
-      lastMs: cur.lastMs >= e.value.lastMs ? cur.lastMs : e.value.lastMs,
-      listenedMs: cur.listenedMs >= e.value.listenedMs
-          ? cur.listenedMs
-          : e.value.listenedMs,
-    );
-  }
-  return out;
-}
+PlayStats mergeStats(PlayStats a, PlayStats b) => _statsFrom(_playCall(
+      'playStatsMerge',
+      {'a': _statsJson(a), 'b': _statsJson(b)},
+    )['stats']);
 
 /// 播放时间的口语化文案（`最近播放 今天 21:12`）。[nowMs] 传 0 表示用当前时间。
 ///

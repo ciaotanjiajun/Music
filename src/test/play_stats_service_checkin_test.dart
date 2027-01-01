@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music/src/library/play_stats.dart';
 import 'package:music/src/library/play_stats_service.dart';
+import 'package:music/src/services/rust_core.dart';
 
 File _statsFile(Directory dir) =>
     File('${dir.path}${Platform.pathSeparator}play_stats.json');
@@ -28,6 +29,7 @@ Directory _tempDir(String tag) {
 }
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   test('打卡：markPlayed / noteListened 记入 days，flush 落盘，换目录重读还在',
       () async {
     final dir = _tempDir('save');
