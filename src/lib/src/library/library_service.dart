@@ -388,7 +388,7 @@ class LibraryService extends ChangeNotifier {
   ///
   /// 口径：**只扫「音乐」语义的目录**——用户主目录下的 `Music` / `音乐`，以及
   /// Windows 各盘的 `Music` / `音乐` / `歌曲`。规则本体在
-  /// `PlatformFacts.defaultMusicRoots()`（S2.3 提出来是为了能对 macOS/Linux
+  /// `PlatformFacts.defaultMusicRoots()`（S2.3 提出来是为了能对 Linux
   /// 分支跑断言，不用真有一台那样的机器）。
   ///
   /// 为什么不把「下载 / 桌面 / 文档」纳入默认：那三个目录是杂货铺，递归扫描会把
@@ -402,7 +402,7 @@ class LibraryService extends ChangeNotifier {
   /// 递归监听扫描根：外部新增 / 删除 / 改名不必等重启，也不用点刷新。
   ///
   /// 为什么用 `Directory.watch` 而不是定时轮询：轮询几千个目录要么很贵、要么很慢；
-  /// `ReadDirectoryChangesW`（Linux 是 inotify，macOS 是 FSEvents）是内核推送，
+  /// `ReadDirectoryChangesW`（Linux 是 inotify）是内核推送，
   /// 空转成本接近 0。代价是「递归」在各平台实现不一致，所以逐根 try：递归建不起来
   /// 就退化成只监听根目录本身——至少「把歌丢进根目录」能立刻看到。
   final List<StreamSubscription<FileSystemEvent>> _watchSubs = [];

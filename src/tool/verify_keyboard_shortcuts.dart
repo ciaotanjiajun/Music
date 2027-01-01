@@ -42,12 +42,6 @@ void main() {
   check('map.ctrlRight',
       resolveShortcut(const ShortcutChord(key: 'arrowright', control: true)) ==
           ShortcutAction.nextTrack);
-  check('map.metaLeft',
-      resolveShortcut(const ShortcutChord(key: 'arrowleft', meta: true)) ==
-          ShortcutAction.previousTrack);
-  check('map.metaRight',
-      resolveShortcut(const ShortcutChord(key: 'arrowright', meta: true)) ==
-          ShortcutAction.nextTrack);
   check('map.left',
       resolveShortcut(const ShortcutChord(key: 'arrowleft')) ==
           ShortcutAction.seekBackward);
@@ -82,9 +76,9 @@ void main() {
       resolveShortcut(
               const ShortcutChord(key: 'arrowright', control: true, shift: true)) ==
           null);
-  check('neg.ctrlMetaLeft',
+  check('neg.ctrlAltLeft',
       resolveShortcut(
-              const ShortcutChord(key: 'arrowleft', control: true, meta: true)) ==
+              const ShortcutChord(key: 'arrowleft', control: true, alt: true)) ==
           null);
   check('neg.altLeft',
       resolveShortcut(const ShortcutChord(key: 'arrowleft', alt: true)) == null);

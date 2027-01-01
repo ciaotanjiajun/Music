@@ -8,8 +8,10 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const PROGRESS_MIN_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 struct Job {
@@ -17,12 +19,17 @@ struct Job {
     done: bool,
     result: Value,
     progress: Value,
+    /// 已记录但尚未被事件消费者取走的最新进度；多个写入合并为一条事件。
+    progress_dirty: bool,
+    /// 上一次对外发出进度事件的时间；同一任务最多每 100ms 上报一次。
+    last_progress_at: Option<Instant>,
 }
 
 struct Runtime {
     next_id: AtomicU64,
     jobs: Mutex<HashMap<u64, Job>>,
     cancels: Mutex<HashMap<u64, Arc<AtomicBool>>>,
+    event_cv: Condvar,
 }
 
 fn runtime() -> &'static Runtime {
@@ -31,6 +38,7 @@ fn runtime() -> &'static Runtime {
         next_id: AtomicU64::new(1),
         jobs: Mutex::new(HashMap::new()),
         cancels: Mutex::new(HashMap::new()),
+        event_cv: Condvar::new(),
     })
 }
 
@@ -247,10 +255,38 @@ fn run_request(p: &Value) -> Value {
     }
 }
 
+fn record_progress(job: &mut Job, received: i64, total: i64) -> bool {
+    job.progress = json!({"received": received, "total": total});
+    if job.progress_dirty {
+        // 同一个 100ms 窗口里的后续进度只合并进最新值，不重复发事件。
+        return false;
+    }
+    let now = Instant::now();
+    if job
+        .last_progress_at
+        .map_or(true, |last| now.duration_since(last) >= PROGRESS_MIN_INTERVAL)
+    {
+        job.last_progress_at = Some(now);
+        job.progress_dirty = true;
+        return true;
+    }
+    false
+}
+
 fn set_progress(id: u64, received: i64, total: i64) {
     let rt = runtime();
-    if let Some(job) = rt.jobs.lock().unwrap().get_mut(&id) {
-        job.progress = json!({"received": received, "total": total});
+    let mut notify = false;
+    {
+        let mut jobs = match rt.jobs.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(job) = jobs.get_mut(&id) {
+            notify = record_progress(job, received, total);
+        }
+    }
+    if notify {
+        rt.event_cv.notify_all();
     }
 }
 
@@ -1036,6 +1072,8 @@ fn submit_job(kind: &str, payload: Value) -> u64 {
             done: false,
             result: Value::Null,
             progress: Value::Null,
+            progress_dirty: false,
+            last_progress_at: None,
         },
     );
     rt.cancels.lock().unwrap().insert(id, cancel.clone());
@@ -1057,12 +1095,87 @@ fn submit_job(kind: &str, payload: Value) -> u64 {
             };
             let rt = runtime();
             rt.cancels.lock().unwrap().remove(&id);
-            if let Some(job) = rt.jobs.lock().unwrap().get_mut(&id) {
-                job.done = true;
-                job.result = result;
+            {
+                let mut jobs = match rt.jobs.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if let Some(job) = jobs.get_mut(&id) {
+                    job.done = true;
+                    job.result = result;
+                }
             }
+            rt.event_cv.notify_all();
         });
     id
+}
+
+fn drain_events(jobs: &mut HashMap<u64, Job>) -> Value {
+    let mut completed = Vec::new();
+    let mut progress = Vec::new();
+    let mut finished_ids = Vec::new();
+    for (id, job) in jobs.iter_mut() {
+        if job.done {
+            completed.push(json!({
+                "id": id,
+                "kind": job.kind,
+                "result": job.result,
+                "progress": job.progress,
+            }));
+            finished_ids.push(*id);
+        } else if job.progress_dirty {
+            job.progress_dirty = false;
+            progress.push(json!({
+                "id": id,
+                "kind": job.kind,
+                "progress": job.progress,
+            }));
+        }
+    }
+    for id in finished_ids {
+        jobs.remove(&id);
+    }
+    json!({"completed": completed, "progress": progress})
+}
+
+/// 阻塞等待任意 HTTP 任务完成或节流后的进度事件，仅供 Dart 后台 isolate 调用。
+///
+/// 等待在 Rust `Condvar` 上完成，不持有全局 `MusicCore` 锁，UI isolate 的其他
+/// 核心命令不会被阻塞。超时返回空事件列表。
+pub fn wait_events_json(timeout_ms: u64) -> String {
+    let rt = runtime();
+    let timeout = Duration::from_millis(timeout_ms.clamp(1, 60_000));
+    let deadline = Instant::now() + timeout;
+    let mut jobs = match rt.jobs.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    loop {
+        let events = drain_events(&mut jobs);
+        let has_completed = events
+            .get("completed")
+            .and_then(|v| v.as_array())
+            .map_or(false, |a| !a.is_empty());
+        let has_progress = events
+            .get("progress")
+            .and_then(|v| v.as_array())
+            .map_or(false, |a| !a.is_empty());
+        if has_completed || has_progress {
+            return events.to_string();
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return events.to_string();
+        }
+        let (guard, wait_result) = match rt.event_cv.wait_timeout(jobs, deadline - now) {
+            Ok(v) => v,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        jobs = guard;
+        if wait_result.timed_out() {
+            return drain_events(&mut jobs).to_string();
+        }
+    }
 }
 
 pub fn handle(action: &str, p: &Value) -> Value {
@@ -1086,34 +1199,11 @@ pub fn handle(action: &str, p: &Value) -> Value {
         }
         "poll" => {
             let rt = runtime();
-            let mut jobs = rt.jobs.lock().unwrap();
-            let mut completed = Vec::new();
-            let mut finished_ids = Vec::new();
-            for (id, job) in jobs.iter() {
-                if job.done {
-                    completed.push(json!({
-                        "id": id,
-                        "kind": job.kind,
-                        "result": job.result,
-                        "progress": job.progress,
-                    }));
-                    finished_ids.push(*id);
-                }
-            }
-            let mut progress = Vec::new();
-            for (id, job) in jobs.iter() {
-                if !job.done && !job.progress.is_null() {
-                    progress.push(json!({
-                        "id": id,
-                        "kind": job.kind,
-                        "progress": job.progress,
-                    }));
-                }
-            }
-            for id in finished_ids {
-                jobs.remove(&id);
-            }
-            json!({"completed": completed, "progress": progress})
+            let mut jobs = match rt.jobs.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            drain_events(&mut jobs)
         }
         "cancel" => {
             let id = p.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -1141,8 +1231,11 @@ mod tests {
     use std::io::Write;
     use std::net::TcpListener;
 
+    static HTTP_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn request_job_round_trip_over_local_http() {
+        let _guard = HTTP_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
@@ -1191,4 +1284,80 @@ mod tests {
             .unwrap();
         assert_eq!(String::from_utf8(body).unwrap(), "{\"ok\":true}");
     }
+    #[test]
+    fn progress_events_are_throttled_and_only_latest_is_kept() {
+        let _guard = HTTP_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut job = Job {
+            kind: "download".into(),
+            done: false,
+            result: Value::Null,
+            progress: Value::Null,
+            progress_dirty: false,
+            last_progress_at: None,
+        };
+        assert!(record_progress(&mut job, 16, 1000));
+        // 100ms 窗口内连续进度只更新最新值，不重复发事件。
+        assert!(!record_progress(&mut job, 32, 1000));
+        assert!(!record_progress(&mut job, 48, 1000));
+        assert_eq!(job.progress["received"], 48);
+        let mut jobs = HashMap::new();
+        jobs.insert(7u64, job);
+        let events = drain_events(&mut jobs);
+        let progress = events["progress"].as_array().unwrap();
+        assert_eq!(progress.len(), 1);
+        assert_eq!(progress[0]["id"], 7);
+        assert_eq!(progress[0]["progress"]["received"], 48);
+        // 取走事件后同一 100ms 窗口仍不会立刻重发；窗口外才发下一条。
+        let job = jobs.get_mut(&7).unwrap();
+        assert!(!job.progress_dirty);
+        assert!(!record_progress(job, 64, 1000));
+        job.last_progress_at = Some(Instant::now() - PROGRESS_MIN_INTERVAL - Duration::from_millis(1));
+        assert!(record_progress(job, 80, 1000));
+        let events = drain_events(&mut jobs);
+        assert_eq!(events["progress"][0]["progress"]["received"], 80);
+    }
+
+    #[test]
+    fn wait_events_blocks_in_rust_until_job_completes() {
+        let _guard = HTTP_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            std::thread::sleep(Duration::from_millis(60));
+            let body = b"wait-ok";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(body).unwrap();
+            stream.flush().unwrap();
+        });
+        let submit = handle(
+            "submitRequest",
+            &json!({
+                "method": "GET",
+                "url": format!("http://{}/wait", addr),
+                "timeoutMs": 5000
+            }),
+        );
+        let id = submit["id"].as_u64().unwrap();
+        let started = Instant::now();
+        let mut found = None;
+        while started.elapsed() < Duration::from_secs(5) && found.is_none() {
+            let events: Value = serde_json::from_str(&wait_events_json(1000)).unwrap();
+            if let Some(arr) = events["completed"].as_array() {
+                found = arr.iter().find(|item| item["id"].as_u64() == Some(id)).cloned();
+            }
+        }
+        server.join().unwrap();
+        let item = found.expect("wait_events must deliver completion");
+        assert_eq!(item["result"]["ok"], true);
+        assert_eq!(item["result"]["statusCode"], 200);
+        assert!(started.elapsed() >= Duration::from_millis(40));
+    }
+
 }

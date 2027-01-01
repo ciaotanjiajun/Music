@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
@@ -171,6 +172,83 @@ class SleepTimerSnapshot {
   }
 }
 
+/// 后台睡眠定时观察 isolate：只在需要时按 50ms（淡出）/1s（活跃文案）读 Rust
+/// 快照并通过 SendPort 通知主 isolate；无定时且无淡出时计时器停止、完全不轮询。
+Future<void> _sleepTimerWatchMain(SendPort eventsPort) async {
+  final control = ReceivePort();
+  eventsPort.send(<String, dynamic>{
+    'ready': true,
+    'port': control.sendPort,
+  });
+  Timer? timer;
+  int? intervalMs;
+
+  void schedule() {
+    timer?.cancel();
+    timer = null;
+    final ms = intervalMs;
+    if (ms == null || ms <= 0) return;
+    timer = Timer(Duration(milliseconds: ms), () {
+      timer = null;
+      try {
+        final raw = RustCore.sleepTimerSnapshot();
+        eventsPort.send(raw);
+        intervalMs = _sleepTimerWatchIntervalMs(raw);
+      } catch (_) {
+        intervalMs = 1000;
+      }
+      schedule();
+    });
+  }
+
+  await for (final msg in control) {
+    if (msg is Map && msg['cmd'] == 'configure') {
+      final next = (msg['intervalMs'] as num?)?.toInt();
+      final changed = next != intervalMs;
+      intervalMs = next;
+      if (changed || (intervalMs != null && timer == null)) schedule();
+    } else if (msg == 'stop') {
+      break;
+    }
+  }
+  timer?.cancel();
+  control.close();
+}
+
+/// 计算后台读取 Rust 快照的间隔：淡出 50ms，活跃倒计时最多 1s；接近 5 秒淡出
+/// 起点与到点时由后台自动加密，保证效果及时应用且主 isolate 不做高频 FFI。
+int? _sleepTimerWatchIntervalMs(Map raw) {
+  final fadeActive = raw['fadeActive'] == true;
+  if (fadeActive) return 50;
+  final active = raw['active'] == true;
+  if (!active) return null;
+  if (raw['mode']?.toString() == 'countdown') {
+    final remaining = (raw['remainingMs'] as num?)?.toInt() ?? 0;
+    if (remaining <= 0) return 100;
+    if (remaining <= 1500) return 100;
+    if (remaining <= 6500) {
+      final ms = remaining - 5000;
+      return ms.clamp(30, 500);
+    }
+  }
+  return 1000;
+}
+
+int? _sleepTimerWatchIntervalForSnapshot(SleepTimerSnapshot s) {
+  if (s.fadeActive) return 50;
+  if (!s.active) return null;
+  if (s.mode == 'countdown') {
+    final remaining = s.remainingMs;
+    if (remaining <= 0) return 100;
+    if (remaining <= 1500) return 100;
+    if (remaining <= 6500) {
+      final ms = remaining - 5000;
+      return ms.clamp(30, 500);
+    }
+  }
+  return 1000;
+}
+
 /// 睡眠定时的薄桥接层：所有状态、时间判断、文案、淡出时机与效果都在 Rust
 /// `music_core::sleep_timer`，Rust 内部定时线程自行驱动 tick。Dart 只做四件事：
 /// 1. 轮询 Rust 快照并缓存；2. 把 UI 操作作为命令转发给 Rust；
@@ -180,10 +258,15 @@ class SleepTimerController extends ChangeNotifier {
   final SleepTimerBridge bridge;
 
   late SleepTimerSnapshot _snapshot;
-  Timer? _poller;
+  Timer? _testPoller;
+  Duration? _testPollerPeriod;
   Timer? _soundPoller;
-  bool _pollerFast = false;
   bool _disposed = false;
+  Isolate? _watcher;
+  ReceivePort? _watchReceive;
+  SendPort? _watcherControl;
+  bool _watcherStarting = false;
+  int? _watcherDesiredMs;
   bool _lastReportedPlaying = false;
   bool _lastReportedHasTrack = false;
   bool _hasReportedPlayback = false;
@@ -196,11 +279,8 @@ class SleepTimerController extends ChangeNotifier {
     _snapshot = _encodeSnapshot(this.bridge.command({'type': 'reset'}));
     _applyEffects(_snapshot.effects);
     _reportPlayback(notify: false);
-    _syncPoller();
-    _soundPoller = Timer.periodic(
-      const Duration(seconds: 1),
-      (_) => _reportSoundLevel(),
-    );
+    _syncWatcher();
+    _syncSoundPoller();
     player.interceptTrackEnd = _onTrackEnd;
     player.willInterceptTrackEnd = _willInterceptTrackEnd;
     player.onUserTransportAction = _onUserTransportAction;
@@ -246,7 +326,8 @@ class SleepTimerController extends ChangeNotifier {
     final next = _encodeSnapshot(bridge.command(command));
     _snapshot = next;
     _applyEffects(next.effects);
-    _syncPoller();
+    _syncWatcher();
+    _syncSoundPoller();
     if (notify && !_disposed) notifyListeners();
     return next;
   }
@@ -258,9 +339,125 @@ class SleepTimerController extends ChangeNotifier {
     final next = _encodeSnapshot(bridge.snapshot());
     _snapshot = next;
     _applyEffects(next.effects);
-    _syncPoller();
+    _syncWatcher();
+    _syncSoundPoller();
     if (notify && !_disposed && _displayChanged(previous, next)) {
       notifyListeners();
+    }
+  }
+
+  /// 后台观察 isolate 送来新的 Rust 快照：主 isolate 只应用效果与刷新界面。
+  void _onWatchSnapshot(dynamic raw) {
+    if (_disposed || raw is! Map) return;
+    final previous = _snapshot;
+    final SleepTimerSnapshot next;
+    try {
+      next = _encodeSnapshot(Map<String, dynamic>.from(raw));
+    } catch (_) {
+      return;
+    }
+    _snapshot = next;
+    _applyEffects(next.effects);
+    // 后台 isolate 已按同一规则自行决定下一次读取间隔，这里只同步本地期望值，
+    // 避免每帧向后台重复发送 configure。
+    _watcherDesiredMs = _sleepTimerWatchIntervalForSnapshot(next);
+    _syncSoundPoller();
+    if (next.fadeGain != previous.fadeGain ||
+        next.fadeActive != previous.fadeActive) {
+      // fadeGain 变化已通过 Rust 效果应用到播放器；不触发 UI 树重建。
+    }
+    if (_displayChanged(previous, next)) notifyListeners();
+  }
+
+  /// 生产桥由后台 isolate 驱动；测试注入桥没有 Rust 线程，仅使用低频计时器
+  /// 模拟快照推进（淡出 50ms / 活跃 1s，空闲与无淡出时完全停止）。
+  void _syncWatcher() {
+    if (_disposed) return;
+    final intervalMs = _sleepTimerWatchIntervalForSnapshot(_snapshot);
+    if (bridge is! RustSleepTimerBridge) {
+      final period = intervalMs == null
+          ? null
+          : Duration(milliseconds: intervalMs);
+      _syncTestPoller(period);
+      return;
+    }
+    if (_watcherDesiredMs == intervalMs) return;
+    _watcherDesiredMs = intervalMs;
+    if (intervalMs == null) {
+      _watcherControl?.send(<String, dynamic>{
+        'cmd': 'configure',
+        'intervalMs': null,
+      });
+      return;
+    }
+    _ensureWatcher();
+    _sendWatcherConfigure();
+  }
+
+  void _ensureWatcher() {
+    if (_watcher != null || _watcherStarting) return;
+    _watcherStarting = true;
+    final receivePort = ReceivePort();
+    _watchReceive = receivePort;
+    receivePort.listen((message) {
+      if (_disposed) return;
+      if (message is Map && message['ready'] == true &&
+          message['port'] is SendPort) {
+        _watcherControl = message['port'] as SendPort;
+        _watcherStarting = false;
+        _sendWatcherConfigure();
+        return;
+      }
+      _onWatchSnapshot(message);
+    });
+    Isolate.spawn(_sleepTimerWatchMain, receivePort.sendPort).then((isolate) {
+      if (_disposed) {
+        isolate.kill(priority: Isolate.immediate);
+      } else {
+        _watcher = isolate;
+        _watcherStarting = false;
+      }
+    }).catchError((Object _) {
+      _watcherStarting = false;
+    });
+  }
+
+  void _sendWatcherConfigure() {
+    final control = _watcherControl;
+    final intervalMs = _watcherDesiredMs;
+    if (control == null || intervalMs == null) return;
+    control.send(<String, dynamic>{
+      'cmd': 'configure',
+      'intervalMs': intervalMs,
+    });
+  }
+
+  void _syncTestPoller(Duration? period) {
+    if (period == null) {
+      _testPoller?.cancel();
+      _testPoller = null;
+      _testPollerPeriod = null;
+      return;
+    }
+    if (_testPoller != null && _testPollerPeriod == period) return;
+    _testPoller?.cancel();
+    _testPollerPeriod = period;
+    _testPoller = Timer.periodic(period, (_) => _pollOnce());
+  }
+
+  void _syncSoundPoller() {
+    final shouldRun = !_disposed &&
+        _snapshot.autoSleepEnabled &&
+        _snapshot.micMonitorActive &&
+        _snapshot.useSleepSound;
+    if (shouldRun) {
+      _soundPoller ??= Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _reportSoundLevel(),
+      );
+    } else {
+      _soundPoller?.cancel();
+      _soundPoller = null;
     }
   }
 
@@ -286,19 +483,6 @@ class SleepTimerController extends ChangeNotifier {
           break;
       }
     }
-  }
-
-  /// 淡出期间加快轮询以逐帧取回 Rust 计算的增益；其余时候低频轮询文案变化。
-  void _syncPoller() {
-    if (_disposed) return;
-    final fast = _snapshot.fadeActive;
-    if (_poller != null && _pollerFast == fast) return;
-    _poller?.cancel();
-    _pollerFast = fast;
-    final period = fast
-        ? const Duration(milliseconds: 16)
-        : const Duration(milliseconds: 200);
-    _poller = Timer.periodic(period, (_) => _pollOnce());
   }
 
   bool _displayChanged(SleepTimerSnapshot a, SleepTimerSnapshot b) =>
@@ -434,6 +618,9 @@ class SleepTimerController extends ChangeNotifier {
   }
 
   @visibleForTesting
+  void debugPollSnapshot() => _pollOnce();
+
+  @visibleForTesting
   void debugSetSmartRemaining(Duration remaining) {
     _dispatch({
       'type': 'debug_set_smart_remaining',
@@ -444,10 +631,17 @@ class SleepTimerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _poller?.cancel();
-    _poller = null;
+    _testPoller?.cancel();
+    _testPoller = null;
+    _testPollerPeriod = null;
     _soundPoller?.cancel();
     _soundPoller = null;
+    _watcherControl?.send('stop');
+    _watcherControl = null;
+    _watcher?.kill(priority: Isolate.immediate);
+    _watcher = null;
+    _watchReceive?.close();
+    _watchReceive = null;
     if (_snapshot.micMonitorActive) {
       unawaited(PlatformShell.instance.stopSleepSound());
     }

@@ -59,17 +59,6 @@ Future<void> showVolumeSheet(BuildContext context, PlayerController player) {
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  '拖动滑块按 5% 步进调节\n拖动会自动取消静音',
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 12,
-                      height: 1.35,
-                      color: scheme.onSurfaceVariant),
-                ),
                 const SizedBox(height: 8),
                 Slider(
                   value: v,
@@ -103,17 +92,6 @@ Future<void> showVolumeSheet(BuildContext context, PlayerController player) {
                       child: const Text('恢复 100%'),
                     ),
                   ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '只影响本机播放输出，不改变系统音量\n音量与静音状态重启后保持',
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 11,
-                      height: 1.4,
-                      color: scheme.onSurfaceVariant),
                 ),
               ],
             ),

@@ -52,7 +52,7 @@ void main() {
       expect(find.text(doc.aliases), findsOneWidget);
       expect(find.text(doc.description), findsOneWidget);
     }
-    expect(find.text('点一下示例即可填入搜索框'), findsOneWidget);
+    expect(find.text('点一下示例即可填入搜索框'), findsNothing);
     for (final example in kLocalSearchExamples) {
       expect(find.text(example.query), findsOneWidget);
       expect(find.text(example.note), findsOneWidget);

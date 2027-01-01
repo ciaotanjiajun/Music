@@ -293,20 +293,20 @@ class _LoginMethodSwitch extends StatelessWidget {
 
 Future<void> _openExternal(String url) async {
   try {
-    final cmd = Platform.isWindows
-        ? [
-            'cmd',
-            ['/c', 'start', '', url]
-          ]
-        : Platform.isMacOS
-            ? [
-                'open',
-                [url]
-              ]
-            : [
-                'xdg-open',
-                [url]
-              ];
+    final List<Object> cmd;
+    if (Platform.isWindows) {
+      cmd = [
+        'cmd',
+        ['/c', 'start', '', url]
+      ];
+    } else if (Platform.isLinux) {
+      cmd = [
+        'xdg-open',
+        [url]
+      ];
+    } else {
+      return;
+    }
     await Process.start(cmd[0] as String, cmd[1] as List<String>,
         mode: ProcessStartMode.detached);
   } catch (_) {}
@@ -809,14 +809,6 @@ class _SmsLoginTabState extends State<SmsLoginTab> {
             ),
           ),
           const SizedBox(height: 12),
-          Text(
-            '若提示安全风险，请稍后再试或改用扫码、Cookie 等方式登录',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 12,
-                height: 1.35),
-          ),
         ],
       ),
     );
@@ -923,13 +915,6 @@ class _PasswordLoginTabState extends State<PasswordLoginTab> {
                       child: CircularProgressIndicator(strokeWidth: 2))
                   : const Text('登录'),
             ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '使用账号绑定的手机号与密码登录',
-            style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 12),
           ),
         ],
       ),

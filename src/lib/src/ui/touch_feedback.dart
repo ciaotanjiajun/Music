@@ -22,7 +22,7 @@ WidgetStateProperty<Color?> selfDrawnSelectionOverlayWithFocus(Color focusColor)
   );
 }
 
-/// 触摸反馈强度。桌面端自动 no-op，仅 Android / iOS 发送震动。
+/// 触摸反馈强度。桌面端自动 no-op，仅 Android 发送震动。
 enum TouchHaptic { selection, light, medium, heavy }
 
 /// 全应用统一的触摸反馈入口。
@@ -31,9 +31,7 @@ enum TouchHaptic { selection, light, medium, heavy }
 /// 这里也不额外申请 VIBRATE 权限绕过系统设置；视觉反馈由 InkWell 提供。
 class TouchFeedback {
   static bool get enabled =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static Future<void> fire(TouchHaptic kind) async {
     if (!enabled) return;

@@ -304,14 +304,6 @@ class _LyricFileSheetState extends State<LyricFileSheet> {
                           style: text.titleSmall
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '外部 .lrc / .txt 优先于同名歌词与内嵌歌词',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
                       ],
                     ),
                   ),

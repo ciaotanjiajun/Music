@@ -651,7 +651,7 @@ class _AccountPageState extends State<AccountPage> {
             const SizedBox(height: 10),
             if (saved == null)
               Text(
-                '尚未保存 Cookie\n登录成功后会自动保存当前账号 Cookie',
+                '尚未保存 Cookie',
                 style: TextStyle(
                     color: scheme.onSurfaceVariant,
                     fontSize: 12.5,
@@ -833,14 +833,11 @@ class _AccountPageState extends State<AccountPage> {
   void _confirmLogout() {
     final auth = context.read<AuthController>();
     final profile = auth.profile;
-    final hasSavedCookie = SavedCookieStore.load(auth.api.id) != null;
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('退出登录'),
-        content: Text(hasSavedCookie
-            ? '确定退出「${profile?.nickname ?? ''}」吗？\n已保存的 Cookie 仍会保留，需要时可在账号页清除。'
-            : '确定退出「${profile?.nickname ?? ''}」吗？'),
+        content: Text('确定退出「${profile?.nickname ?? ''}」吗？'),
         actions: [
           TextButton(
               onPressed: TouchFeedback.onTap(() => Navigator.pop(ctx)),

@@ -1,6 +1,6 @@
 # 音乐 | Music
 
-**跨平台音乐播放器「Music」**：支持插件扩展 | **Windows、Android 与 Linux 三端支持** | 内置本地曲库、歌单与完整播放能力。
+**跨平台音乐播放器「Music」**：支持插件扩展 | 仅支持 **Windows、Android 与 Linux 三端**，不提供其他平台版本 | 内置本地曲库、歌单与完整播放能力。
 
 基于 **Flutter**「Dart 负责界面与系统桥接」与 **Rust**「跨平台核心：业务状态、播放状态机、网络与存储效果、歌词解析与睡眠定时唯一事实源、Windows 原生系统集成」构建，两者以 C ABI + UTF-8 JSON FFI 直连；桌面音频播放经 `just_audio_media_kit` 落到 **media_kit | libmpv**，Android 使用 `just_audio` 原生后端；插件运行在 **QuickJS** 上；界面采用 **Material 3 Expressive** 设计语言与**莫奈取色**「按封面生成主题色」。宿主本身零内置在线接口，通过可安装的 JavaScript 插件扩展在线音乐服务，支持搜索、推荐、歌单、登录、评论、歌词、下载与播放；同时内置本地扫描、标签、封面、均衡器、托盘常驻、系统媒体卡与悬浮歌词。支持 **Windows、Android「arm64」与 Linux「amd64」**，手机与桌面共用同一套业务与插件生态。
 
@@ -251,7 +251,7 @@ Rust 核心以 `music_core_command`、`music_core_snapshot`、`music_core_free_s
 
 Windows 端可额外执行 `dart run tool\check_dll_exports.dart <music_core.dll 路径>` 检查完整导出符号面；Linux 端可用 `nm -D --defined-only target/release/libmusic_core.so | grep -E ' sleep_timer_(command|snapshot|free_string)$'` 检查睡眠定时 FFI 符号。应用启动时 `RustCore.ensureSleepTimerAvailable()` 自检失败会写启动日志并终止，不会退回 Dart 状态机。
 
-睡眠定时全部业务逻辑与时间基准位于 `src/rust/src/sleep_timer.rs`：Rust 内部 `sleep-timer-tick` 定时线程每 16ms 驱动倒计时到点、5 秒淡出、待暂停与智能关闭每秒步进；`sleep_timer_command(json)` 接收 UI 命令，`sleep_timer_snapshot()` 返回轮询快照（含面板状态、顶部胶囊文案、淡出增益与待执行效果列表）。Flutter `SleepTimerController` 只是薄桥接层，轮询快照并把 Rust 效果原样交给音频引擎；不再用 Dart 递减倒计时或自行判断暂停时机。Windows 系统空闲时长由 Rust 直接读取 `user32!GetLastInputInfo`；Android / Linux 应用内交互时间仅由 Flutter 以输入事件上报 Rust 的 `user_activity` 命令。
+睡眠定时全部业务逻辑与时间基准位于 `src/rust/src/sleep_timer.rs`：Rust 内部 `sleep-timer-tick` 定时线程驱动倒计时到点、5 秒淡出、待暂停与智能关闭每秒步进；`sleep_timer_command(json)` 接收 UI 命令，`sleep_timer_snapshot()` 返回快照（含面板状态、顶部胶囊文案、淡出增益与待执行效果列表）。Flutter `SleepTimerController` 只是薄桥接层，生产环境由后台观察 isolate 按需等待 Rust 快照并通过 SendPort 通知主 isolate「淡出 50ms、活跃倒计时最多 1 秒、空闲与无淡出完全停止」，主线程只应用结果与刷新界面；不再用 Dart 递减倒计时、自行判断暂停时机或高频 FFI 轮询。Windows 系统空闲时长由 Rust 直接读取 `user32!GetLastInputInfo`；Android / Linux 应用内交互时间仅由 Flutter 以输入事件上报 Rust 的 `user_activity` 命令。HTTP 请求由后台 isolate 提交、取消与执行，一次性请求同样不占用主线程，任务完成与进度通过 `http_wait_events` 阻塞等待事件回传，进度最多每 100ms 合并上报一次；Android 外部打开与媒体键由 Kotlin 原生事件即时通知，桌面端保留桌面低频队列轮询。
 
 ### 源码结构
 

@@ -198,7 +198,8 @@ void main() {
     await tester.ensureVisible(find.text('退出登录'));
     await tester.tap(find.text('退出登录'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('已保存的 Cookie 仍会保留'), findsOneWidget);
+    expect(find.textContaining('确定退出'), findsOneWidget);
+    expect(find.textContaining('已保存的 Cookie 仍会保留'), findsNothing);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 

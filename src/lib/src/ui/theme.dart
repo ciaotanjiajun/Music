@@ -85,7 +85,7 @@ class AppTheme {
       brightness: brightness,
       colorScheme: s,
       // 对齐官方：直接用「系统字体」，不写死某一个字体名 —— 每个系统自动取
-      // 本机 UI 字体（Windows=Segoe UI + 微软雅黑，macOS=苹方，Linux=Noto），
+      // 本机 UI 字体（Windows=Segoe UI + 微软雅黑，Linux/Android=Noto），
       // 观感与系统原生一致，跨系统统一。
       fontFamily: _systemFont,
       fontFamilyFallback: _systemFontFallback,
@@ -98,8 +98,6 @@ class AppTheme {
           TargetPlatform.android: AppPageTransitionsBuilder(),
           TargetPlatform.windows: AppPageTransitionsBuilder(),
           TargetPlatform.linux: AppPageTransitionsBuilder(),
-          TargetPlatform.macOS: AppPageTransitionsBuilder(),
-          TargetPlatform.iOS: AppPageTransitionsBuilder(),
           TargetPlatform.fuchsia: AppPageTransitionsBuilder(),
         },
       ),

@@ -52,7 +52,7 @@ void main() {
     )));
     expect(find.text('歌单封面'), findsOneWidget);
     expect(find.text('通勤'), findsOneWidget);
-    expect(find.text('还没有封面，默认显示占位图标'), findsOneWidget);
+    expect(find.text('还没有封面，默认显示占位图标'), findsNothing);
     expect(find.text('选择图片…'), findsOneWidget);
     expect(find.text('恢复默认封面'), findsNothing);
 
@@ -78,7 +78,7 @@ void main() {
       onClear: () => clear++,
       onClose: () {},
     )));
-    expect(find.text('正在使用自定义封面'), findsOneWidget);
+    expect(find.text('正在使用自定义封面'), findsNothing);
     expect(find.text('更换图片…'), findsOneWidget);
     expect(find.text('恢复默认封面'), findsOneWidget);
     expect(find.text('选择图片…'), findsNothing);

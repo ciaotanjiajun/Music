@@ -269,7 +269,7 @@ class _LocalMatchSheetState extends State<LocalMatchSheet> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            '先选择一个已启用的在线音源，再搜索候选；不会自动选中第一条结果。',
+            '先选择一个在线音源',
             textAlign: TextAlign.center,
             style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
           ),

@@ -34,10 +34,6 @@ Future<void> showLyricFontSizeSheet(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                         color: scheme.onSurface)),
-                const SizedBox(height: 4),
-                Text('影响播放页歌词、竖屏歌词条与完整歌词页',
-                    style: TextStyle(
-                        fontSize: 12, color: scheme.onSurfaceVariant)),
                 const SizedBox(height: 12),
                 // 预览区：用生产 LyricText，所见即所得；固定最小高度避免拖滑杆时面板跳动。
                 Container(
@@ -69,11 +65,6 @@ Future<void> showLyricFontSizeSheet(
                         hasWordTiming: false,
                         baseSize: size,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                          '当前行 ${active.toStringAsFixed(1)} px | 行高 ${extent.round()} px',
-                          style: TextStyle(
-                              fontSize: 11, color: scheme.onSurfaceVariant)),
                     ],
                   ),
                 ),
@@ -119,14 +110,6 @@ Future<void> showLyricFontSizeSheet(
                       : () => settings.setLyricFontSize(kLyricFontSizeDefault),
                   child: const Text('恢复默认 17 px'),
                 ),
-                Text('字号范围 14–30 px，重启后保持\n悬浮歌词字号在悬浮歌词设置里单独调整',
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 11,
-                        height: 1.4,
-                        color: scheme.onSurfaceVariant)),
               ],
             ),
           );

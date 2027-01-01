@@ -337,7 +337,7 @@ class UpdateService {
       return await NetworkRouter.instance.runWithRustGithubRoutes<File>(
         uri: Uri.parse(asset.url),
         action: (routeUri) async {
-          final id = rustHttpSubmitDownload({
+          final id = await rustHttpSubmitDownload({
             'url': routeUri.toString(),
             'finalPath': targetPath,
             'replaceExisting': true,

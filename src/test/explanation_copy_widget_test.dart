@@ -68,7 +68,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('账号页 Cookie 提示按语义拆两行且无竖线/末尾换行', (tester) async {
+  testWidgets('账号页 Cookie 空状态仅保留必要提示，保存失败原因仍可见', (tester) async {
     tester.view.physicalSize = const Size(900, 1000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -86,23 +86,16 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    const expected = '尚未保存 Cookie\n登录成功后会自动保存当前账号 Cookie';
-    final prompt = tester.widget<Text>(find.text(expected));
-    expect(prompt.data, expected);
-    expect(prompt.data!.split('\n').length, 2);
-    expect(prompt.data!.contains('|'), isFalse);
-    expect(prompt.data!.endsWith('\n'), isFalse);
-    expect(prompt.data!.endsWith(' '), isFalse);
-    // 保存失败提示也按两行展示，真实失败原因完整保留。
+    expect(find.text('尚未保存 Cookie'), findsOneWidget);
+    expect(find.textContaining('登录成功后会自动保存当前账号 Cookie'), findsNothing);
     expect(find.byKey(const ValueKey('cookie-save-error')), findsOneWidget);
-    expect(find.textContaining('Cookie 保存失败\n'), findsOneWidget);
+    expect(find.textContaining('Cookie 保存失败'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
     auth.dispose();
   });
 
-  testWidgets('下载目录说明两行完整，Android 无权限提示分行且无孤立标点',
-      (tester) async {
+  testWidgets('下载目录面板不再显示说明小字，权限错误保持可读', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     PlatformShell.debugOverride(_DenyAllFilesShell());
     tester.view.physicalSize = const Size(360, 800);
@@ -114,29 +107,20 @@ void main() {
     ));
     await tester.pump();
 
-    const desc = '下载的歌曲、同名封面与歌词会保存到这个文件夹\n并自动加入本地曲库。';
-    final descText = tester.widget<Text>(find.text(desc));
-    expect(descText.data, desc);
-    expect(descText.data!.split('\n').length, 2);
-    expect(descText.data!.endsWith('\n'), isFalse);
-    expect(descText.data!.split('\n').last, isNot(anyOf('。', '，', '、', '；')));
+    expect(find.textContaining('下载的歌曲、同名封面与歌词会保存到这个文件夹'), findsNothing);
+    expect(find.textContaining('并自动加入本地曲库'), findsNothing);
 
     await tester.enterText(find.byType(TextField), '/storage/emulated/0/Music');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
     const denied = '未授予「所有文件访问权限」\n无法写入该文件夹，请授权后重试或改用默认位置';
-    final error = tester.widget<Text>(find.text(denied));
-    expect(error.data!.split('\n').length, 2);
-    expect(error.data!.contains('|'), isFalse);
-    expect(error.data!.endsWith('\n'), isFalse);
-    expect(error.data!.split('\n').last.contains('，请授权后重试或改用默认位置'), isTrue);
+    expect(find.text(denied), findsOneWidget);
     expect(tester.takeException(), isNull);
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('设置子页悬浮歌词说明按桌面/Android 各自精确两行且无末尾空行',
-      (tester) async {
+  testWidgets('设置子页悬浮歌词说明小字已清除，控件仍可正常显示', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -146,31 +130,17 @@ void main() {
           theme: ThemeData(platform: platform),
           home: const LyricsSettingsPage(),
         );
-    await tester.pumpWidget(ChangeNotifierProvider<AppSettings>.value(
-      value: settings,
-      child: app(platform: TargetPlatform.windows),
-    ));
-    await tester.pumpAndSettle();
-
-    const desktop = '透明无底框，拖动松手自动吸附边缘与中线\n'
-        '锁定后鼠标穿透，可在悬停工具条「解锁」或在此关闭';
-    final desktopText = tester.widget<Text>(find.text(desktop));
-    expect(desktopText.data!.split('\n').length, 2);
-    expect(desktopText.data!.endsWith('\n'), isFalse);
-    expect(desktopText.maxLines, 2);
-    expect(desktopText.overflow, TextOverflow.ellipsis);
-    expect(find.textContaining('；锁定后'), findsNothing);
-
-    await tester.pumpWidget(ChangeNotifierProvider<AppSettings>.value(
-      value: settings,
-      child: app(platform: TargetPlatform.android),
-    ));
-    await tester.pumpAndSettle();
-    const android = '透明无底框，拖动松手自动吸附边缘与中线\n'
-        '锁定后不拦截触摸，可穿透操作下方界面';
-    final androidText = tester.widget<Text>(find.text(android));
-    expect(androidText.data!.split('\n').length, 2);
-    expect(androidText.data!.endsWith('\n'), isFalse);
-    expect(tester.takeException(), isNull);
+    for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
+      await tester.pumpWidget(ChangeNotifierProvider<AppSettings>.value(
+        value: settings,
+        child: app(platform: platform),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('透明无底框'), findsNothing);
+      expect(find.textContaining('悬浮字号独立于'), findsNothing);
+      expect(find.textContaining('首次开启悬浮歌词需授予'), findsNothing);
+      expect(find.text('悬浮歌词样式'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
   });
 }

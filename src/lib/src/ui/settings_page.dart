@@ -735,7 +735,6 @@ class _SettingsPageState extends State<SettingsPage> {
         Widget option({
           required String value,
           required String title,
-          required String desc,
         }) {
           final selected = api.updateChannel == value;
           return ListTile(
@@ -752,9 +751,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             title: Text(title,
                 style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text(desc,
-                style:
-                    TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
             onTap: () async {
               TouchFeedback.fire(TouchHaptic.selection);
               Navigator.of(sheetContext).pop();
@@ -781,23 +777,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         .textTheme
                         .titleMedium
                         ?.copyWith(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                Text('应用更新与插件更新共用此渠道设置。',
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        color: Theme.of(sheetContext)
-                            .colorScheme
-                            .onSurfaceVariant)),
                 const SizedBox(height: 10),
                 option(
                   value: AppSettings.updateChannelStable,
                   title: '稳定版',
-                  desc: '应用与插件只接收正式版更新',
                 ),
                 option(
                   value: AppSettings.updateChannelBeta,
                   title: '测试版',
-                  desc: '应用与插件提前接收\n预发布「Pre-release」更新',
                 ),
               ],
             ),

@@ -104,7 +104,7 @@ void main() {
     expect(find.byType(OutlinedButton), findsNothing);
     expect(find.byKey(const ValueKey('create-playlist-row')), findsOneWidget);
     expect(find.text('新建歌单'), findsOneWidget);
-    expect(find.text('创建空白歌单'), findsOneWidget);
+    expect(find.text('创建空白歌单'), findsNothing);
     expect(find.byIcon(Icons.add_rounded), findsOneWidget);
 
     final tiles = tester

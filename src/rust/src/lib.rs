@@ -11,7 +11,7 @@ use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
 use base64::Engine as _;
 use num_bigint::BigUint;
 use rand::Rng;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 mod audio_loudness;
@@ -131,6 +131,20 @@ pub extern "C" fn weapi_encrypt(
         *sec_out.add(sec.len()) = 0;
     }
     0
+}
+
+/// 阻塞等待 HTTP 运行时事件（完成或节流后的进度），仅供 Dart 后台 isolate 调用。
+///
+/// 不经过全局 `MusicCore` 锁；返回的 JSON 字符串必须通过
+/// `music_core_free_string` 释放。超时返回空事件列表，不跨越 FFI 边界 panic。
+#[no_mangle]
+pub extern "C" fn http_wait_events(timeout_ms: u32) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| crate::http::wait_events_json(timeout_ms as u64))
+        .unwrap_or_else(|_| "{\"completed\":[],\"progress\":[],\"ok\":false}".to_string());
+    let normalized = result.replace('\0', "");
+    CString::new(normalized)
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[cfg(test)]

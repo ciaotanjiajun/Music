@@ -185,7 +185,7 @@ void main() {
       child: const MaterialApp(home: Scaffold(body: SmsLoginTab())),
     ));
     await tester.pump();
-    expect(find.text('若提示安全风险，请稍后再试或改用扫码、Cookie 等方式登录'), findsOneWidget);
+    expect(find.text('若提示安全风险，请稍后再试或改用扫码、Cookie 等方式登录'), findsNothing);
     expect(find.textContaining('8821'), findsNothing);
     expect(find.textContaining('用短信验证码登录最稳'), findsNothing);
     expect(tester.takeException(), isNull);

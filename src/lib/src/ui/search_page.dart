@@ -893,7 +893,6 @@ class _SearchPageState extends State<SearchPage> {
     required bool hasMore,
     required VoidCallback onLoadMore,
   }) {
-    final scheme = Theme.of(context).colorScheme;
     if (loadingMore) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
@@ -907,15 +906,7 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     if (!hasMore) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-        child: Center(
-          child: Text(
-            '已经到底了',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-          ),
-        ),
-      );
+      return const SizedBox(height: 8);
     }
     return Center(
       child: TextButton.icon(

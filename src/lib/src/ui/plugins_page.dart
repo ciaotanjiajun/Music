@@ -825,32 +825,29 @@ class _PluginsPageState extends State<PluginsPage> {
                       style: TextStyle(
                           fontSize: 13, color: scheme.onSurfaceVariant)),
                 ),
-                Tooltip(
-                  message: '启动时自动升级到新版本\n关闭后仅手动检查更新',
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('自动更新',
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant)),
-                      const SizedBox(width: 2),
-                      SizedBox(
-                        height: 30,
-                        width: 46,
-                        child: FittedBox(
-                          fit: BoxFit.contain,
-                          child: Switch(
-                            key: ValueKey('plugin-auto-update-${e.id}'),
-                            value: e.autoUpdate,
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                            onChanged:
-                                _busy ? null : (v) => _setAutoUpdate(e, v),
-                          ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('自动更新',
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant)),
+                    const SizedBox(width: 2),
+                    SizedBox(
+                      height: 30,
+                      width: 46,
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: Switch(
+                          key: ValueKey('plugin-auto-update-${e.id}'),
+                          value: e.autoUpdate,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          onChanged:
+                              _busy ? null : (v) => _setAutoUpdate(e, v),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -982,12 +979,6 @@ class _PluginsPageState extends State<PluginsPage> {
               Text('自动更新：${e.autoUpdate ? '已开启' : '已关闭'}',
                   style: const TextStyle(
                       fontSize: 13, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Text('启动时自动升级到新版本\n关闭后仅手动检查更新',
-                  style: TextStyle(
-                      fontSize: 12,
-                      height: 1.4,
-                      color: scheme.onSurfaceVariant)),
               const SizedBox(height: 8),
               Text('最近检查：${_formatCheckTime(e.lastUpdateCheckAt)}',
                   style:

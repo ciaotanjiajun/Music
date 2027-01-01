@@ -80,7 +80,6 @@ class _PathPromptDialogState extends State<_PathPromptDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
       title: Text(widget.title),
       content: SizedBox(
@@ -89,9 +88,6 @@ class _PathPromptDialogState extends State<_PathPromptDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('当前平台没有系统文件对话框，把完整路径粘贴到下面即可。',
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-            const SizedBox(height: 12),
             TextField(
               controller: _c,
               autofocus: true,

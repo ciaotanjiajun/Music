@@ -670,10 +670,6 @@ class _PlaylistTabState extends State<_PlaylistTab>
               const Text('新建歌单',
                   style:
                       TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 2),
-              Text('创建空白歌单',
-                  style: TextStyle(
-                      fontSize: 11.5, color: scheme.onSurfaceVariant)),
             ],
           ),
         ),
@@ -698,7 +694,6 @@ class _PlaylistTabState extends State<_PlaylistTab>
         child: Icon(Icons.add_rounded, color: scheme.primary),
       ),
       title: const Text('新建歌单'),
-      subtitle: const Text('创建空白歌单'),
       onTap: TouchFeedback.onTap(_createPlaylist),
     );
   }

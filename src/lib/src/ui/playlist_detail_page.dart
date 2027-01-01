@@ -191,13 +191,6 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                             children: [
                               Icon(Icons.swap_vert_rounded,
                                   size: 18, color: scheme.primary),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text('拖动歌曲调整顺序，松手即保存',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: scheme.onSurfaceVariant)),
-                              ),
                             ],
                           ),
                         ),

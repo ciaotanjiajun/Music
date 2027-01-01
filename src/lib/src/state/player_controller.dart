@@ -277,6 +277,9 @@ class PlayerController extends ChangeNotifier {
     }());
   }
 
+  /// 音量斜坡刷新间隔：20Hz 足够平滑，避免每 16ms 跨平台通道写一次音量。
+  static const Duration _kVolumeRampPeriod = Duration(milliseconds: 50);
+
   Future<void> _rampReplayGainTo(double target, int gen) async {
     final dur = _replayGainApplyDuration;
     if (dur <= Duration.zero) {
@@ -288,7 +291,7 @@ class PlayerController extends ChangeNotifier {
     final from = _replayGainLinear;
     final sw = _stopwatchFactory()..start();
     _replayGainTimer?.cancel();
-    _replayGainTimer = Timer.periodic(const Duration(milliseconds: 16), (t) {
+    _replayGainTimer = Timer.periodic(_kVolumeRampPeriod, (t) {
       if (gen != _replayGainGen ||
           !identical(t, _replayGainTimer) ||
           !AppSettings.instance.replayGainEnabled) {
@@ -880,7 +883,7 @@ class PlayerController extends ChangeNotifier {
   // ------------------------------------------------------------ 音频焦点（同时播放）
 
   /// 系统是否允许「与其他应用同时播放」：只在 Android 上有意义
-  /// （Windows / macOS 走共享混音，本来就是混播）。
+  /// （Windows 走共享混音，本来就是混播）。
   static bool get _canMixAudio => !kIsWeb && Platform.isAndroid;
 
   /// 起播后把音频焦点交还系统。
@@ -1204,11 +1207,12 @@ class PlayerController extends ChangeNotifier {
       if (epoch != _playEpoch || !_crossfading) return;
       if (song == null) return;
       _beginPlayback(song: song, epoch: epoch);
-      // 续90：按真实经过时间驱动（16ms 心跳 + Stopwatch），不再按固定 64 步
+      // 续90：按真实经过时间驱动（20Hz 心跳 + Stopwatch），不再按固定步数
       // 累加——定时器抖动或卡顿后会直接追到正确进度，交叠不会拖长/跑偏。
+      // 20Hz 批量下发可避免每 16ms 写跨平台音量通道造成掉帧。
       final sw = _stopwatchFactory()..start();
       _crossfadeTimer = Timer.periodic(
-        const Duration(milliseconds: 16),
+        _kVolumeRampPeriod,
         (t) {
           if (!_crossfading || !identical(t, _crossfadeTimer)) {
             t.cancel();
@@ -1292,7 +1296,7 @@ class PlayerController extends ChangeNotifier {
     }
     final sw = _stopwatchFactory()..start();
     _fadeTimer = Timer.periodic(
-      const Duration(milliseconds: 16),
+      _kVolumeRampPeriod,
       (t) {
         if (!identical(t, _fadeTimer)) {
           t.cancel();
@@ -1330,7 +1334,7 @@ class PlayerController extends ChangeNotifier {
   /// `just_audio` 的 `play()` Future 在原生实现里要等「播放结束」才 resolve
   /// （`_sendPlayRequest` 里 `platform.play()` 返回才 complete），而 Windows 这套
   /// media_kit 后端是立即返回。同一份代码要在两种后端上都成立，就不能把「开播后
-  /// 要干的事」挂在它后面——否则 Android/iOS 上淡入、SMTC 元数据、notify 全都会
+  /// 要干的事」挂在它后面——否则 Android 上淡入、SMTC 元数据、notify 全都会
   /// 拖到曲末才发生（红线 58）。
   ///
   /// 错误不再冒泡给 `_playCurrentInner` 的 try：这里自己收，记录并（若仍是当前

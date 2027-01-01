@@ -18,12 +18,52 @@ bool get androidShellSupported => Platform.isAndroid;
 
 class AndroidShell extends PlatformShell {
   AndroidShell() {
+    _mediaActions = StreamController<int>.broadcast(
+      sync: true,
+      onListen: () => scheduleMicrotask(_flushQueuedMediaActions),
+    );
+    _openPathsReady = StreamController<void>.broadcast(
+      sync: true,
+      onListen: () => scheduleMicrotask(_onOpenPathsListenerReady),
+    );
     _channel.setMethodCallHandler(_handleNative);
+    // 冷启动若在事件通道注册前已有原生待处理音频，这里主动拉取一次。
+    unawaited(_drainIncoming());
   }
 
   static const MethodChannel _channel = MethodChannel('music/platform');
 
   final Queue<int> _actions = Queue<int>();
+  late final StreamController<int> _mediaActions;
+  late final StreamController<void> _openPathsReady;
+
+  @override
+  Stream<int> get mediaActions => _mediaActions.stream;
+
+  @override
+  Stream<void> get openPathsReady => _openPathsReady.stream;
+
+  void _enqueueMediaAction(int action) {
+    if (action == 0) return;
+    if (_mediaActions.hasListener) {
+      _mediaActions.add(action);
+    } else {
+      _actions.add(action);
+    }
+  }
+
+  void _flushQueuedMediaActions() {
+    while (_actions.isNotEmpty && _mediaActions.hasListener) {
+      _mediaActions.add(_actions.removeFirst());
+    }
+  }
+
+  Future<void> _onOpenPathsListenerReady() async {
+    await _drainIncoming();
+    if (_pendingOpenPaths.isNotEmpty && _openPathsReady.hasListener) {
+      _openPathsReady.add(null);
+    }
+  }
   int _seekMs = 0;
 
   final List<String> _pendingOpenPaths = <String>[];
@@ -44,12 +84,11 @@ class AndroidShell extends PlatformShell {
       final args = call.arguments;
       if (args is Map) {
         final a = (args['action'] as num?)?.toInt() ?? 0;
-        if (a != 0) _actions.add(a);
+        _enqueueMediaAction(a);
         final pos = (args['position'] as num?)?.toInt();
         if (pos != null && pos >= 0) _seekMs = pos;
       } else if (args is num) {
-        final a = args.toInt();
-        if (a != 0) _actions.add(a);
+        _enqueueMediaAction(args.toInt());
       }
     } else if (call.method == 'sleepSoundLevel') {
       final args = call.arguments;
@@ -71,11 +110,15 @@ class AndroidShell extends PlatformShell {
     final task = () async {
       try {
         final raw = await _channel.invokeMethod<Object?>('takeIncomingAudio');
+        var addedPaths = 0;
         if (raw is Map) {
           final paths = raw['paths'];
           if (paths is List) {
             for (final p in paths) {
-              if (p is String && p.isNotEmpty) _pendingOpenPaths.add(p);
+              if (p is String && p.isNotEmpty) {
+                _pendingOpenPaths.add(p);
+                addedPaths++;
+              }
             }
           }
           final errors = raw['errors'];
@@ -84,6 +127,9 @@ class AndroidShell extends PlatformShell {
               if (e is String && e.isNotEmpty) _pendingOpenErrors.add(e);
             }
           }
+        }
+        if (addedPaths > 0 && _openPathsReady.hasListener) {
+          _openPathsReady.add(null);
         }
       } catch (_) {
         // 通道尚未就绪或原生异常：路径继续留在原生 pending 列表，下次轮询再取。

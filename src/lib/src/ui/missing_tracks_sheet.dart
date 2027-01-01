@@ -292,16 +292,6 @@ class _MissingTracksSheetState extends State<MissingTracksSheet> {
                 style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: Text(
-                '常见原因是外置盘没插、文件被移动或改名\n'
-                '插回磁盘就自动恢复；「重新定位」指回新位置\n'
-                '「清理」只去条目，不删文件。',
-                style: TextStyle(
-                    fontSize: 12, height: 1.4, color: scheme.onSurfaceVariant),
-              ),
-            ),
             if (_notice != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),

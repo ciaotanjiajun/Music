@@ -284,22 +284,6 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
                                           style: const TextStyle(fontSize: 12)),
                                     ),
                                   ],
-                                  if (tracks.length >= 2) ...[
-                                    const SizedBox(height: 4),
-                                    Row(
-                                      children: [
-                                        Icon(Icons.drag_indicator_rounded,
-                                            size: 14,
-                                            color: scheme.onSurfaceVariant),
-                                        const SizedBox(width: 2),
-                                        Text('长按任意一行可拖动排序',
-                                            style: TextStyle(
-                                                fontSize: 11,
-                                                color:
-                                                    scheme.onSurfaceVariant)),
-                                      ],
-                                    ),
-                                  ],
                                   const SizedBox(height: 14),
                                   Wrap(
                                     spacing: 8,
@@ -492,8 +476,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
       context: context,
       builder: (dialogCtx) => AlertDialog(
         title: const Text('从歌单移除'),
-        content: Text('把选中的 $count 首从「${p.name}」里移出？\n'
-            '不会删除磁盘上的音乐文件。'),
+        content: Text('把选中的 $count 首从「${p.name}」里移出？'),
         actions: [
           TextButton(
               onPressed:
@@ -781,7 +764,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
 
   /// 逐条「重新定位」：选一个新文件，把歌单里那条路径指过去。
   ///
-  /// 没有原生文件对话框的平台（macOS/Linux）退回手填路径，功能照常成立（S2.3）。
+  /// 没有原生文件对话框的平台（Linux）退回手填路径，功能照常成立（S2.3）。
   /// 失败（新路径已指向歌单里另一条）如实说，不做静默替换。
   ///
   /// 续57：只回**结局**，不再在这里弹 SnackBar——它会被失效清单（modal sheet）
@@ -928,7 +911,7 @@ class _LocalPlaylistPageState extends State<LocalPlaylistPage> {
     final home = PlatformFacts.current().homeDir;
     final musicDir =
         home.isEmpty ? null : '${home}${Platform.pathSeparator}Music';
-    // 没有原生另存为对话框的平台（macOS/Linux）：手动给目标路径，导出照常成立。
+    // 没有原生另存为对话框的平台（Linux）：手动给目标路径，导出照常成立。
     final String? target;
     if (PlatformShell.instance.hasNativeFileDialog) {
       target = await pickSaveFile(

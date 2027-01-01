@@ -136,7 +136,8 @@ void main() {
       statusCapsuleText: '09:54 后自动暂停',
       panelHintText: '剩余 09:54 后自动暂停播放',
     );
-    await tester.pump(const Duration(milliseconds: 250));
+    timer.debugPollSnapshot();
+    await tester.pump();
     expect(find.text('09:54 后自动暂停'), findsOneWidget);
     expect(bridge.commands.where((c) => c['type'] == 'tick'), isEmpty);
     expect(find.textContaining('播完当前歌曲后自动暂停'), findsNothing);
@@ -148,7 +149,8 @@ void main() {
       statusCapsuleText: '播完整首歌后暂停',
       panelHintText: '播完整首歌后暂停',
     );
-    await tester.pump(const Duration(milliseconds: 250));
+    timer.debugPollSnapshot();
+    await tester.pump();
     expect(find.text('播完整首歌后暂停'), findsOneWidget);
     expect(find.textContaining('播完当前歌曲后自动暂停'), findsNothing);
     expect(find.textContaining('后自动暂停'), findsNothing);
@@ -160,7 +162,8 @@ void main() {
       statusCapsuleText: '无操作 20 分钟后自动暂停',
       panelHintText: '',
     );
-    await tester.pump(const Duration(milliseconds: 250));
+    timer.debugPollSnapshot();
+    await tester.pump();
     expect(timer.autoSleepEnabled, isTrue);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(timer.finishCurrentTrack, isFalse);

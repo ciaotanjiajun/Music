@@ -2,7 +2,7 @@
 ///
 /// 键位约定（应用内全局，输入文字时不拦截）：
 /// - 空格：播放 / 暂停
-/// - Ctrl/⌘ + ←/→：上一首 / 下一首
+/// - Ctrl + ←/→：上一首 / 下一首
 /// - ←/→：快退 / 快进 5 秒；Shift + ←/→：快退 / 快进 30 秒
 /// - ↑/↓：音量 ±5%；M：静音 / 取消静音；S：切换播放模式
 ///
@@ -39,19 +39,17 @@ class ShortcutChord {
   final bool control;
   final bool shift;
   final bool alt;
-  final bool meta;
 
   const ShortcutChord({
     required this.key,
     this.control = false,
     this.shift = false,
     this.alt = false,
-    this.meta = false,
   });
 
   @override
   String toString() =>
-      'ShortcutChord($key, ctrl=$control, shift=$shift, alt=$alt, meta=$meta)';
+      'ShortcutChord($key, ctrl=$control, shift=$shift, alt=$alt)';
 }
 
 /// 键名归一化：大小写、空格别名与常见写法统一成小写规范名。
@@ -66,11 +64,11 @@ String normalizeShortcutKey(String raw) {
 ///
 /// - [editingText] 为 true 时一律返回 null：输入歌名、搜索词时不能抢空格 / 方向键。
 /// - 只认精确的修饰键组合：Ctrl+Shift+→、Alt+← 等不猜、不误触。
-/// - 主修饰键同时接受 Control（Windows/Linux）与 Meta（macOS ⌘），但两者同时按下不认。
+/// - 主修饰键只接受 Control（Windows / Linux）。
 ShortcutAction? resolveShortcut(ShortcutChord chord, {bool editingText = false}) {
   if (editingText) return null;
-  if (chord.alt || (chord.control && chord.meta)) return null;
-  final primary = chord.control || chord.meta;
+  if (chord.alt) return null;
+  final primary = chord.control;
   final k = normalizeShortcutKey(chord.key);
   switch (k) {
     case 'space':

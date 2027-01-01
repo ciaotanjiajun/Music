@@ -86,12 +86,8 @@ class _PlayQueueSheet extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 8, 6),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  Expanded(
-                    child: Text('长按任意一首可拖动调整顺序',
-                        style: text.bodySmall
-                            ?.copyWith(color: scheme.onSurfaceVariant)),
-                  ),
                   _QueueAction(
                     key: const ValueKey('queue-clear-played'),
                     label: '清除已播',

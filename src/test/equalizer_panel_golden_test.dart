@@ -1,8 +1,8 @@
 // 均衡器面板 golden（Flutter widget test）。
 //
 // 本机不能向 Flutter 窗口注入点击，均衡器面板的视觉只能靠渲染生产组件出图：
-// 这里用真实 EqualizerPanel + 摇滚预设生成一张 640×720 的参考图（桌面底部面板最大宽，
-// 10 段全部可见），改样式时对比。
+// 这里用真实 EqualizerPanel + 摇滚预设生成一张 440×720 的参考图：440 是桌面弹窗在窄窗口下
+// 会被压到的面板宽度，旧版固定 42 宽 × 10 段横向滚动会在这里暴露右侧裁切。
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -33,7 +33,7 @@ void main() {
   });
 
   testWidgets('golden：均衡器面板（摇滚预设）', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(640, 720));
+    await tester.binding.setSurfaceSize(const Size(440, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final rock = kEqPresets.firstWhere((p) => p.id == 'rock').gains;
     await tester.pumpWidget(MaterialApp(

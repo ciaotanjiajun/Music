@@ -5,11 +5,8 @@ import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../framework/source/music_source.dart';
-import '../library/ab_repeat.dart';
 import '../library/library_service.dart';
 import '../library/local_track.dart';
-import '../library/lyric_file.dart';
-import '../library/lyric_offset.dart';
 import '../services/download_manager.dart';
 import '../state/auth_controller.dart';
 import '../state/mv_availability.dart';
@@ -122,11 +119,6 @@ void showSongActions(BuildContext context, Song song,
               ListTile(
                 leading: const Icon(Icons.download_rounded),
                 title: const Text('下载'),
-                subtitle: Text('保存到 ${DownloadManager.instance.dir}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 11, color: scheme.onSurfaceVariant)),
                 onTap: TouchFeedback.onTap(() async {
                   Navigator.of(sheetCtx).pop();
                   final api = resolveSongSourceOrNull(context, song,
@@ -150,9 +142,6 @@ void showSongActions(BuildContext context, Song song,
               ListTile(
                 leading: const Icon(Icons.repeat_one_rounded),
                 title: const Text('A-B 循环'),
-                subtitle: Text(abSummary(player.abStartMs, player.abEndMs),
-                    style: TextStyle(
-                        fontSize: 11, color: scheme.onSurfaceVariant)),
                 onTap: TouchFeedback.onTap(() {
                   Navigator.of(sheetCtx).pop();
                   showAbRepeatSheet(context, player);
@@ -162,9 +151,6 @@ void showSongActions(BuildContext context, Song song,
               ListTile(
                 leading: const Icon(Icons.lyrics_outlined),
                 title: const Text('歌词偏移'),
-                subtitle: Text(lyricOffsetDescription(lyric.offsetMs),
-                    style: TextStyle(
-                        fontSize: 11, color: scheme.onSurfaceVariant)),
                 onTap: TouchFeedback.onTap(() {
                   Navigator.of(sheetCtx).pop();
                   showLyricOffsetSheet(context, lyric);
@@ -174,15 +160,6 @@ void showSongActions(BuildContext context, Song song,
               ListTile(
                 leading: const Icon(Icons.lyrics_outlined),
                 title: const Text('歌词文件…'),
-                subtitle: Text(
-                  lyric.lyricFileFor(song).isEmpty
-                      ? '为本地歌曲指定外部 .lrc / .txt'
-                      : '已关联：${lyricFileName(lyric.lyricFileFor(song))}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                ),
                 onTap: TouchFeedback.onTap(() {
                   Navigator.of(sheetCtx).pop();
                   showLyricFileSheet(context, song);

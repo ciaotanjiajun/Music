@@ -86,7 +86,7 @@ Future<void> main() async {
 
   // ------------------------------------------------------- 平台事实层（S2.3）
   //
-  // 这台机器只有 Windows，macOS / Linux / Android 的分支永远跑不到——
+  // 这台机器只有 Windows，Linux / Android 的分支永远跑不到——
   // 所以用假 OS + 假环境变量把规则直接跑一遍。测的是「路径与库文件名的口径」，
   // 不是「那台机器上功能好不好用」。
   PlatformFacts mk(String os, Map<String, String> env,
@@ -130,18 +130,6 @@ Future<void> main() async {
       winRoots.length == 2 && winRoots[0] == r'C:\Users\A\Music',
       winRoots.join('|'));
   check('facts.win.roots.driveScan', winRoots[1] == r'D:\歌曲', winRoots.join('|'));
-
-  final mac = mk('macos', {'HOME': '/Users/a'});
-  check('facts.mac.libName', mac.nativeLibFileName == 'libmusic_core.dylib',
-      mac.nativeLibFileName);
-  check('facts.mac.exeSuffix.empty', mac.exeSuffix.isEmpty);
-  check('facts.mac.dataRoot',
-      mac.dataRoot('音乐') == '/Users/a/Library/Application Support/音乐',
-      mac.dataRoot('音乐'));
-  check('facts.mac.roots', mac.defaultMusicRoots().join('|') == '/Users/a/Music|/Users/a/音乐',
-      mac.defaultMusicRoots().join('|'));
-  check('facts.mac.roots.noDrives',
-      mac.defaultMusicRoots().every((p) => !p.contains(r'\')), '');
 
   final lin = mk('linux', {'HOME': '/home/a'});
   check('facts.linux.libName', lin.nativeLibFileName == 'libmusic_core.so',
@@ -198,34 +186,15 @@ Future<void> main() async {
   check('facts.android.alias.selfPrimary',
       canonicalAndroidStoragePath('/storage/self/primary/Music//a.flac') ==
           '/storage/emulated/0/Music/a.flac');
-  final ios = mk('ios', {
-    'HOME': '/var/mobile/Containers/Data/Application/X',
-  });
-  check('facts.ios.libName', ios.nativeLibFileName == 'libmusic_core.dylib');
-  check('facts.ios.isMobile', ios.isMobile);
-  check('facts.ios.roots', ios.defaultMusicRoots().join('|') ==
-      '/var/mobile/Containers/Data/Application/X/Documents/Music|'
-          '/var/mobile/Containers/Data/Application/X/Documents/音乐|'
-          '/var/mobile/Containers/Data/Application/X/Library/Mobile Documents/com~apple~CloudDocs/Music',
-      ios.defaultMusicRoots().join('|'));
-  final iosFiltered = mk('ios', {'HOME': '/h'},
-      exists: (p) => p == '/h/Documents/Music');
-  check('facts.ios.roots.existsFiltered',
-      iosFiltered.defaultMusicRoots().join('|') == '/h/Documents/Music',
-      iosFiltered.defaultMusicRoots().join('|'));
-
-  // 打开目录的命令：三个平台三种写法，别再写死 explorer.exe。
+  // 打开目录的命令：Windows / Linux 各用自己的系统命令，Android 无桌面打开命令。
   check('facts.win.openDir', win.openDirCommand(r'C:\x').join('|') == r'explorer.exe|C:\x',
       win.openDirCommand(r'C:\x').join('|'));
-  check('facts.mac.openDir', mac.openDirCommand('/x').join('|') == 'open|/x');
   check('facts.linux.openDir', lin.openDirCommand('/x').join('|') == 'xdg-open|/x');
 
   // 杀残留进程 / 解压：S2.3 第三批把它们从 plugin_host 里的 if 搬到这里。
   check('facts.win.kill', win.killByNameCommand('netease_source.exe')!.join('|') ==
       'taskkill|/F|/T|/IM|netease_source.exe',
       win.killByNameCommand('x')!.join('|'));
-  check('facts.mac.kill', mac.killByNameCommand('netease_source')!.join('|') ==
-      'pkill|-f|netease_source');
   check('facts.linux.kill', lin.killByNameCommand('netease_source')!.join('|') ==
       'pkill|-f|netease_source');
   check('facts.android.kill.none', and.killByNameCommand('x') == null);
@@ -248,8 +217,6 @@ Future<void> main() async {
       winUnzip.last);
   check('facts.linux.unzip.unzipBin',
       lin.unzipCommand('/t/a.zip', '/t/out')!.join('|') == 'unzip|-oq|/t/a.zip|-d|/t/out');
-  check('facts.mac.unzip.unzipBin',
-      mac.unzipCommand('/t/a.zip', '/t/out')!.join('|') == 'unzip|-oq|/t/a.zip|-d|/t/out');
   check('facts.android.unzip.none', and.unzipCommand('/t/a.zip', '/t/out') == null);
   check('facts.unzip.quoteRejected',
       win.unzipCommand('C:\\t\\a"b.zip', r'C:\t\out') == null);
@@ -264,12 +231,12 @@ Future<void> main() async {
       systemFontFallbackFor('windows').first == 'Microsoft YaHei UI');
   check('font.linux.noWindowsFace',
       !systemFontFallbackFor('linux').any((f) => f.toLowerCase().contains('yahei')));
-  check('font.mac.noWindowsFace',
-      !systemFontFallbackFor('macos').any((f) => f.toLowerCase().contains('yahei')));
+  check('font.android.noWindowsFace',
+      !systemFontFallbackFor('android').any((f) => f.toLowerCase().contains('yahei')));
   check('font.linux.cjkFirst', systemFontFallbackFor('linux').first == 'Noto Sans CJK SC');
   check('font.family.win', systemFontFamilyFor('windows') == 'WinSysFont');
-  check('font.family.mac', systemFontFamilyFor('macos') == 'PingFang SC');
   check('font.family.linux', systemFontFamilyFor('linux') == 'Noto Sans');
+  check('font.family.android', systemFontFamilyFor('android') == 'Noto Sans');
   check('font.family.customKey',
       systemFontFamilyFor('linux', windowsFamily: 'X') == 'Noto Sans');
 

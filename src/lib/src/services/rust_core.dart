@@ -5,8 +5,6 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
-import '../framework/platform/platform_facts.dart';
-
 typedef _WeapiEncryptNative = Int32 Function(
     Pointer<Utf8> json,
     Pointer<Utf8> paramsOut,
@@ -85,6 +83,8 @@ typedef _CoreSnapshotNative = Pointer<Utf8> Function();
 typedef _CoreSnapshotDart = Pointer<Utf8> Function();
 typedef _CoreFreeNative = Void Function(Pointer<Utf8>);
 typedef _CoreFreeDart = void Function(Pointer<Utf8>);
+typedef _HttpWaitEventsNative = Pointer<Utf8> Function(Uint32);
+typedef _HttpWaitEventsDart = Pointer<Utf8> Function(int);
 
 // 桌面壳层（单实例 / 托盘 / 关闭到托盘）
 typedef _ShellI32Native = Int32 Function(Int32);
@@ -144,6 +144,7 @@ class RustCore {
   static _CoreCommandDart? _coreCommand;
   static _CoreSnapshotDart? _coreSnapshot;
   static _CoreFreeDart? _coreFree;
+  static _HttpWaitEventsDart? _httpWaitEvents;
   static String? _loadError;
   static bool _tried = false;
   static String? _sysFontFace;
@@ -158,6 +159,7 @@ class RustCore {
     'music_core_command',
     'music_core_snapshot',
     'music_core_free_string',
+    'http_wait_events',
   ];
 
   static bool get coreAvailable {
@@ -165,6 +167,7 @@ class RustCore {
     return _coreCommand != null &&
         _coreSnapshot != null &&
         _coreFree != null &&
+        _httpWaitEvents != null &&
         _sleepTimerCommand != null &&
         _sleepTimerSnapshot != null &&
         _sleepTimerFree != null;
@@ -178,6 +181,7 @@ class RustCore {
       if (_coreCommand == null) 'music_core_command',
       if (_coreSnapshot == null) 'music_core_snapshot',
       if (_coreFree == null) 'music_core_free_string',
+      if (_httpWaitEvents == null) 'http_wait_events',
       if (_sleepTimerCommand == null) 'sleep_timer_command',
       if (_sleepTimerSnapshot == null) 'sleep_timer_snapshot',
       if (_sleepTimerFree == null) 'sleep_timer_free_string',
@@ -238,6 +242,27 @@ class RustCore {
     try {
       out = fn();
       return _decodeCoreJson(out, 'music_core_snapshot');
+    } finally {
+      if (out != nullptr) free(out);
+    }
+  }
+
+  /// 阻塞等待 Rust HTTP 运行时事件，只允许在后台 isolate 调用。
+  ///
+  /// 返回 `{completed:[...], progress:[...]}`；等待在 Rust Condvar 上完成，
+  /// 不占用 UI isolate，也不持有统一业务核心锁。
+  static Map<String, dynamic> httpWaitEvents(int timeoutMs) {
+    _ensure();
+    final fn = _httpWaitEvents;
+    final free = _coreFree;
+    if (fn == null || free == null) {
+      throw StateError('[music_core] http_wait_events FFI 不可用：'
+          '${_loadError ?? coreSymbols.join(", ")}');
+    }
+    Pointer<Utf8> out = nullptr;
+    try {
+      out = fn(timeoutMs.clamp(1, 60000));
+      return _decodeCoreJson(out, 'http_wait_events');
     } finally {
       if (out != nullptr) free(out);
     }
@@ -501,10 +526,14 @@ class RustCore {
               'music_core_snapshot');
       _coreFree = lib.lookupFunction<_CoreFreeNative, _CoreFreeDart>(
           'music_core_free_string');
+      _httpWaitEvents =
+          lib.lookupFunction<_HttpWaitEventsNative, _HttpWaitEventsDart>(
+              'http_wait_events');
     } catch (_) {
       _coreCommand = null;
       _coreSnapshot = null;
       _coreFree = null;
+      _httpWaitEvents = null;
     }
   }
 
@@ -533,15 +562,17 @@ class RustCore {
   }
 
   static DynamicLibrary _open() {
-    // 库文件名由 PlatformFacts 统一给（S2.3）：Windows `music_core.dll`、
-    // Linux/Android `libmusic_core.so`、macOS/iOS `libmusic_core.dylib`。
+    // 仅支持 Windows `music_core.dll` 与 Linux/Android `libmusic_core.so`。
     // 加载前的系统桥接：此时 Rust 尚未打开，不能反向调用 platform 命令。
-    // Windows 只有两种运行时平台需要动态库，名称直接由操作系统决定。
-    final name = Platform.isWindows
-        ? 'music_core.dll'
-        : (Platform.isMacOS || Platform.isIOS
-            ? 'libmusic_core.dylib'
-            : 'libmusic_core.so');
+    final String name;
+    if (Platform.isWindows) {
+      name = 'music_core.dll';
+    } else if (Platform.isLinux || Platform.isAndroid) {
+      name = 'libmusic_core.so';
+    } else {
+      throw UnsupportedError(
+          'unsupported platform: ${Platform.operatingSystem}');
+    }
     final candidates = <String>[name];
     // 开发/测试环境：flutter test 常从 src/ 运行，cargo build 产物位于
     // src/rust/target/release/<lib>；仅作为未安装时的开发回退，打包环境仍优先按
@@ -563,10 +594,6 @@ class RustCore {
       }
     }
     _loadError = '$name 加载失败: $lastError';
-    if (lastError is ArgumentError) {
-      // 未知系统：保持原来的显式报错口径，不要退化成「随便找个库」。
-      throw UnsupportedError('unsupported platform: $name');
-    }
     throw lastError ?? StateError('无法加载 $name');
   }
 

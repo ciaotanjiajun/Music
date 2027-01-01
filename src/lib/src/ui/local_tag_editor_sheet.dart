@@ -216,12 +216,6 @@ class _LocalTagEditorSheetState extends State<LocalTagEditorSheet> {
                           style: TextStyle(
                               fontSize: 12, color: scheme.onSurfaceVariant),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '支持编辑 MP3、FLAC、M4A、OGG、Opus 与 WAV 标签',
-                          style: TextStyle(
-                              fontSize: 11.5, color: scheme.onSurfaceVariant),
-                        ),
                       ],
                     ),
                   ),
@@ -267,25 +261,15 @@ class _LocalTagEditorSheetState extends State<LocalTagEditorSheet> {
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
                   child: Column(
                     children: [
-                      _field('标题', _title, enabled,
-                          oldValue: widget.track.title),
+                      _field('标题', _title, enabled),
                       _field('歌手', _artists, enabled,
-                          hint: '多个歌手用 / 分隔',
-                          oldValue: widget.track.artists.join(' / ')),
-                      _field('专辑', _album, enabled,
-                          oldValue: widget.track.album),
-                      _field('专辑艺人', _albumArtist, enabled,
-                          oldValue: widget.track.albumArtist),
+                          hint: '多个歌手用 / 分隔'),
+                      _field('专辑', _album, enabled),
+                      _field('专辑艺人', _albumArtist, enabled),
                       _field('年份', _year, enabled,
-                          keyboard: TextInputType.number,
-                          oldValue: widget.track.year > 0
-                              ? '${widget.track.year}'
-                              : ''),
+                          keyboard: TextInputType.number),
                       _field('曲目号', _trackNo, enabled,
-                          keyboard: TextInputType.number,
-                          oldValue: widget.track.trackNo > 0
-                              ? '${widget.track.trackNo}'
-                              : ''),
+                          keyboard: TextInputType.number),
                     ],
                   ),
                 ),
@@ -302,10 +286,8 @@ class _LocalTagEditorSheetState extends State<LocalTagEditorSheet> {
     TextEditingController ctrl,
     bool enabled, {
     String? hint,
-    String oldValue = '',
     TextInputType? keyboard,
   }) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: TextField(
@@ -315,9 +297,6 @@ class _LocalTagEditorSheetState extends State<LocalTagEditorSheet> {
         decoration: InputDecoration(
           labelText: label,
           hintText: hint,
-          helperText: '原值：${oldValue.trim().isEmpty ? '空' : oldValue.trim()}',
-          helperStyle:
-              TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
           border: const OutlineInputBorder(),
           isDense: true,
         ),

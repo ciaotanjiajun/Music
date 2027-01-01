@@ -11,7 +11,7 @@ import '../../services/network_router.dart';
 import 'plugin_manifest.dart';
 import 'plugin_process.dart';
 
-/// 跨平台 JavaScript 插件运行实例（QuickJS-NG，Windows / Android / Linux / macOS 同一套运行时）。
+/// 跨平台 JavaScript 插件运行实例（QuickJS-NG，Windows / Android / Linux 同一套运行时）。
 ///
 /// 传输层不再依赖外部可执行文件或平台专属进程：
 /// - 脚本入口是插件目录里的 `plugin.js`，导出 `module.exports = { dispatch(method, params) }`；

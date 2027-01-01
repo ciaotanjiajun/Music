@@ -131,8 +131,8 @@ fn compute_home(p: &Value) -> String {
 fn native_lib_name(os: &str) -> &'static str {
     match os {
         "windows" => "music_core.dll",
-        "macos" | "ios" => "libmusic_core.dylib",
-        _ => "libmusic_core.so",
+        "linux" | "android" => "libmusic_core.so",
+        _ => "",
     }
 }
 
@@ -154,13 +154,6 @@ fn data_root(p: &Value) -> String {
         }
         return String::new();
     }
-    if os == "macos" {
-        let home = home_dir(&env, false);
-        if home.is_empty() {
-            return String::new();
-        }
-        return join(&join(&join(&home, "Library", sep), "Application Support", sep), folder, sep);
-    }
     if os == "linux" {
         if let Some(xdg) = env_value(&env, false, "XDG_DATA_HOME") {
             return join(&xdg, folder, sep);
@@ -180,7 +173,6 @@ fn default_music_roots(p: &Value, probe: bool) -> Vec<String> {
     let env = env_map(p);
     let is_windows = os == "windows";
     let is_android = os == "android";
-    let is_ios = os == "ios";
     let is_linux = os == "linux";
     let home = home_dir(&env, is_windows);
     let mut out: Vec<String> = Vec::new();
@@ -218,22 +210,6 @@ fn default_music_roots(p: &Value, probe: bool) -> Vec<String> {
         }
         return out;
     }
-    if is_ios {
-        if !home.is_empty() {
-            add(&join(&join(&home, "Documents", sep), "Music", sep));
-            add(&join(&join(&home, "Documents", sep), "音乐", sep));
-            add(&join(
-                &join(
-                    &join(&join(&home, "Library", sep), "Mobile Documents", sep),
-                    "com~apple~CloudDocs",
-                    sep,
-                ),
-                "Music",
-                sep,
-            ));
-        }
-        return out;
-    }
     if is_linux {
         if let Some(xdg_music) = env_value(&env, false, "XDG_MUSIC_DIR") {
             add(&xdg_music);
@@ -257,8 +233,8 @@ fn open_dir_command(p: &Value) -> Vec<String> {
     let path = str_of(p, "path");
     match str_of(p, "os") {
         "windows" => vec!["explorer.exe".into(), path.into()],
-        "macos" => vec!["open".into(), path.into()],
-        _ => vec!["xdg-open".into(), path.into()],
+        "linux" => vec!["xdg-open".into(), path.into()],
+        _ => Vec::new(),
     }
 }
 
@@ -275,7 +251,7 @@ fn kill_by_name_command(p: &Value) -> Option<Vec<String>> {
             "/IM".into(),
             name.into(),
         ]),
-        "macos" | "linux" => Some(vec!["pkill".into(), "-f".into(), name.into()]),
+        "linux" => Some(vec!["pkill".into(), "-f".into(), name.into()]),
         _ => None,
     }
 }
@@ -313,7 +289,7 @@ fn unzip_command(p: &Value) -> Option<Vec<String>> {
             ),
         ]);
     }
-    if os == "macos" || os == "linux" {
+    if os == "linux" {
         return Some(vec![
             "unzip".into(),
             "-oq".into(),
@@ -429,17 +405,25 @@ fn build_diag_report(p: &Value) -> String {
 pub fn handle(action: &str, p: &Value) -> Value {
     let os = str_of(p, "os");
     let sep = str_of(p, "pathSeparator");
+    // 只支持 Windows / Linux / Android；未知平台明确返回不支持，不再静默按其它平台规则处理。
+    if !os.is_empty() && !matches!(os, "windows" | "linux" | "android") {
+        return json!({
+            "ok": false,
+            "error": {
+                "code": "unsupported_platform",
+                "message": format!("unsupported platform: {}", os),
+            }
+        });
+    }
     match action {
         "info" => {
             let home = compute_home(p);
             json!({
                 "isWindows": os == "windows",
-                "isMacOS": os == "macos",
                 "isLinux": os == "linux",
                 "isAndroid": os == "android",
-                "isIOS": os == "ios",
-                "isMobile": os == "android" || os == "ios",
-                "isDesktop": os == "windows" || os == "macos" || os == "linux",
+                "isMobile": os == "android",
+                "isDesktop": os == "windows" || os == "linux",
                 "exeSuffix": if os == "windows" { ".exe" } else { "" },
                 "nativeLibFileName": native_lib_name(os),
                 "homeDir": home,
@@ -603,11 +587,9 @@ mod tests {
     }
 
     #[test]
-    fn mac_linux_defaults_join_and_env_case_insensitive() {
+    fn linux_defaults_join_and_env_case_insensitive() {
         let home_case = handle("info", &json!({"os": "windows", "env": {"UserProfile": "C:\\P"}, "pathSeparator": "\\"}));
         assert_eq!(home_case["homeDir"], "C:\\P");
-        let mac = handle("dataRoot", &json!({"os": "macos", "env": {"HOME": "/Users/a"}, "pathSeparator": "/", "folder": "Music"}));
-        assert_eq!(mac["path"], "/Users/a/Library/Application Support/Music");
         let linux = handle("dataRoot", &json!({"os": "linux", "env": {"HOME": "/home/a"}, "pathSeparator": "/", "folder": "Music"}));
         assert_eq!(linux["path"], "/home/a/.local/share/Music");
         let roots = handle("defaultMusicRoots", &json!({
@@ -621,4 +603,18 @@ mod tests {
         assert!(w["roots"].as_array().unwrap().contains(&json!("C:\\Users\\A\\音乐")));
         assert_eq!(handle("join", &json!({"a": "C:\\", "b": "x", "pathSeparator": "\\"}))["path"], "C:\\x");
     }
+    #[test]
+    fn unknown_platform_returns_unsupported_error() {
+        let info = handle("info", &json!({"os": "plan9", "env": {}, "pathSeparator": "/"}));
+        assert_eq!(info["ok"], false);
+        assert_eq!(info["error"]["code"], "unsupported_platform");
+        let lib = handle("info", &json!({"os": "plan9", "env": {}, "pathSeparator": "/"}));
+        assert!(lib["nativeLibFileName"].is_null());
+        assert!(handle("openDirCommand", &json!({"os": "plan9", "path": "/x"}))["error"]["code"] == "unsupported_platform");
+        // Android 仅保留读取/存储规则，不返回桌面打开命令或进程命令。
+        assert_eq!(handle("openDirCommand", &json!({"os": "android", "path": "/x"}))["command"], json!([]));
+        assert!(handle("killByNameCommand", &json!({"os": "android", "name": "x"}))["command"].is_null());
+        assert!(handle("unzipCommand", &json!({"os": "android", "zipPath": "a", "destPath": "b"}))["command"].is_null());
+    }
+
 }

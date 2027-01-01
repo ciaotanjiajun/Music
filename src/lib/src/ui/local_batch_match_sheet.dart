@@ -158,8 +158,8 @@ class _LocalBatchMatchSheetState extends State<LocalBatchMatchSheet> {
         title: const Text('确认批量匹配'),
         content: Text(
           _overwrite
-              ? '将处理 $ready 首歌曲并覆盖已有歌词与封面，不修改原音频文件。'
-              : '将处理 $ready 首歌曲，只补齐缺失的歌词或封面，不修改原音频文件。',
+              ? '将处理 $ready 首歌曲并覆盖已有歌词与封面。'
+              : '将处理 $ready 首歌曲，只补齐缺失的歌词或封面。',
         ),
         actions: [
           TextButton(
@@ -272,24 +272,7 @@ class _LocalBatchMatchSheetState extends State<LocalBatchMatchSheet> {
               value: _overwrite,
               onChanged: _running || _loading ? null : _setOverwrite,
               title: const Text('覆盖已有歌词与封面'),
-              subtitle: const Text('默认关闭，只补齐缺失项'),
             ),
-            if (_overwrite)
-              Container(
-                key: const ValueKey('local-batch-overwrite-warning'),
-                margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: scheme.errorContainer,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '打开后将覆盖已有歌词与封面，确认前不会写入任何内容。',
-                  style: TextStyle(
-                      fontSize: 12.5, color: scheme.onErrorContainer),
-                ),
-              ),
             Expanded(child: _buildBody(scheme)),
             const Divider(height: 1),
             Padding(
@@ -330,17 +313,17 @@ class _LocalBatchMatchSheetState extends State<LocalBatchMatchSheet> {
                                   fontWeight: FontWeight.w600),
                             ),
                           )
-                        else
+                        else if (ready == 0)
                           Expanded(
                             child: Text(
-                              ready == 0
-                                  ? '没有可匹配的歌曲'
-                                  : '确认后开始批量应用，不修改原音频文件',
+                              '没有可匹配的歌曲',
                               style: TextStyle(
                                   fontSize: 12.5,
                                   color: scheme.onSurfaceVariant),
                             ),
-                          ),
+                          )
+                        else
+                          const Spacer(),
                         const SizedBox(width: 10),
                         if (_result != null)
                           FilledButton(

@@ -57,21 +57,12 @@ Future<void> showLocalTrackMenu(
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
-                  if (tracks.length > 1)
-                    Text('${tracks.length} 首',
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant)),
                 ],
               ),
             ),
             ListTile(
               leading: const Icon(Icons.playlist_play_rounded),
               title: const Text('下一首播放'),
-              subtitle: Text(
-                tracks.length == 1
-                    ? '排到当前曲之后，不打断正在播的'
-                    : '${tracks.length} 首按顺序排到当前曲之后',
-              ),
               onTap:
                   TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('next')),
             ),
@@ -79,18 +70,12 @@ Future<void> showLocalTrackMenu(
               key: const ValueKey('local-menu-add-queue'),
               leading: const Icon(Icons.queue_music_rounded),
               title: const Text('添加到播放队列'),
-              subtitle: Text(
-                tracks.length == 1
-                    ? '加到队列末尾，不打断正在播的'
-                    : '${tracks.length} 首按顺序加到队列末尾',
-              ),
               onTap: TouchFeedback.onTap(
                   () => Navigator.of(sheetCtx).pop('queue')),
             ),
             ListTile(
               leading: const Icon(Icons.playlist_add_rounded),
               title: const Text('添加到歌单…'),
-              subtitle: const Text('已存在会自动跳过'),
               onTap:
                   TouchFeedback.onTap(() => Navigator.of(sheetCtx).pop('add')),
             ),
@@ -98,7 +83,6 @@ Future<void> showLocalTrackMenu(
               ListTile(
                 leading: const Icon(Icons.lyrics_outlined),
                 title: const Text('歌词文件…'),
-                subtitle: const Text('为这首歌指定外部 .lrc / .txt 歌词'),
                 onTap: TouchFeedback.onTap(
                     () => Navigator.of(sheetCtx).pop('lyric')),
               ),
@@ -107,7 +91,6 @@ Future<void> showLocalTrackMenu(
                 key: const ValueKey('local-menu-match'),
                 leading: const Icon(Icons.travel_explore_rounded),
                 title: const Text('匹配歌词与封面'),
-                subtitle: const Text('选择在线音源搜索候选，确认后再应用'),
                 onTap: TouchFeedback.onTap(
                     () => Navigator.of(sheetCtx).pop('match')),
               ),
@@ -116,7 +99,6 @@ Future<void> showLocalTrackMenu(
                 key: const ValueKey('local-menu-edit-tags'),
                 leading: const Icon(Icons.edit_note_rounded),
                 title: const Text('编辑标签'),
-                subtitle: const Text('标题、歌手、专辑、专辑艺人、年份、曲目号'),
                 onTap: TouchFeedback.onTap(
                     () => Navigator.of(sheetCtx).pop('tags')),
               ),
@@ -124,7 +106,6 @@ Future<void> showLocalTrackMenu(
               ListTile(
                 leading: const Icon(Icons.info_outline_rounded),
                 title: const Text('歌曲百科'),
-                subtitle: const Text('格式、码率、文件路径与复制 / 定位'),
                 onTap: TouchFeedback.onTap(
                     () => Navigator.of(sheetCtx).pop('info')),
               ),
@@ -132,11 +113,6 @@ Future<void> showLocalTrackMenu(
               key: const ValueKey('local-menu-delete'),
               leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
               title: Text('删除本地歌曲…', style: TextStyle(color: scheme.error)),
-              subtitle: Text(
-                tracks.length == 1
-                    ? '删除磁盘上的音频、同名歌词与封面'
-                    : '删除这 ${tracks.length} 首的音频、同名歌词与封面',
-              ),
               onTap: TouchFeedback.onTap(
                   () => Navigator.of(sheetCtx).pop('delete')),
             ),

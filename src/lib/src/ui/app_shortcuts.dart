@@ -69,7 +69,6 @@ class _AppShortcutsState extends State<AppShortcuts> {
         control: hw.isControlPressed,
         shift: hw.isShiftPressed,
         alt: hw.isAltPressed,
-        meta: hw.isMetaPressed,
       ),
       editingText: editing,
     );

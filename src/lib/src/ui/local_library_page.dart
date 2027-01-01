@@ -1280,7 +1280,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('清空播放记录？'),
-        content: const Text('只清掉「听了几次、什么时候听的」\n不会删歌曲文件，也不会动歌单。'),
+        content: const Text('只清掉「听了几次、什么时候听的」'),
         actions: [
           TextButton(
               onPressed: TouchFeedback.onTap(() => Navigator.pop(c, false)),
@@ -1584,7 +1584,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
 
   /// 导入 M3U（S1.4.2）：只收曲库里认得的文件，跳过的条数如实报出来。
   Future<void> _importM3u(BuildContext context) async {
-    // 没有原生对话框的平台（macOS/Linux）不能让按钮「点了没反应」：
+    // 没有原生对话框的平台（Linux）不能让按钮「点了没反应」：
     // 改成手动粘贴路径，功能照常成立（S2.3 第二批）。
     final String? path;
     if (PlatformShell.instance.hasNativeFileDialog) {

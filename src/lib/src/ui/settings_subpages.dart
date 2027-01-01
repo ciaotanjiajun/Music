@@ -113,7 +113,6 @@ class LyricsSettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final android = Theme.of(context).platform == TargetPlatform.android;
     return Scaffold(
       appBar: AppBar(title: const Text('歌词设置')),
       body: ListenableBuilder(
@@ -184,15 +183,6 @@ class LyricsSettingsPage extends StatelessWidget {
                   ],
                 ),
               ),
-              if (android)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-                  child: Text('首次开启悬浮歌词需授予「显示在其他应用上层」权限',
-                      style: TextStyle(
-                          fontSize: 13,
-                          color:
-                              Theme.of(context).colorScheme.onSurfaceVariant)),
-                ),
             ],
           );
         },
@@ -217,7 +207,7 @@ class _FloatStylePanel extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(20),
@@ -227,12 +217,6 @@ class _FloatStylePanel extends StatelessWidget {
         children: [
           const Text('悬浮歌词样式',
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 2),
-          Text('悬浮字号独立于上方「歌词字号」\n仅作用于悬浮歌词',
-              style: TextStyle(
-                  fontSize: 11.5,
-                  height: 1.35,
-                  color: scheme.onSurfaceVariant)),
           const SizedBox(height: 10),
           PageSubTabs(
             labels: styles,
@@ -335,19 +319,6 @@ class _FloatStylePanel extends StatelessWidget {
               await api.setFloatLocked(v);
               await refresh();
             },
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-            child: Text(
-                android
-                    ? '透明无底框，拖动松手自动吸附边缘与中线\n锁定后不拦截触摸，可穿透操作下方界面'
-                    : '透明无底框，拖动松手自动吸附边缘与中线\n锁定后鼠标穿透，可在悬停工具条「解锁」或在此关闭',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: 12.0,
-                    height: 1.4,
-                    color: scheme.onSurfaceVariant)),
           ),
         ],
       ),

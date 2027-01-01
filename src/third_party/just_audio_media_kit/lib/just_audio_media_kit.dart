@@ -90,8 +90,6 @@ class JustAudioMediaKit extends JustAudioPlatform {
     bool linux = true,
     bool windows = true,
     bool android = false,
-    bool iOS = false,
-    bool macOS = false,
 
     /// The path to the libmpv dynamic library.
     /// The name of the library is generally `libmpv.so` on GNU/Linux and `libmpv-2.dll` on Windows.
@@ -99,9 +97,7 @@ class JustAudioMediaKit extends JustAudioPlatform {
   }) {
     if ((UniversalPlatform.isLinux && linux) ||
         (UniversalPlatform.isWindows && windows) ||
-        (UniversalPlatform.isAndroid && android) ||
-        (UniversalPlatform.isIOS && iOS) ||
-        (UniversalPlatform.isMacOS && macOS)) {
+        (UniversalPlatform.isAndroid && android)) {
       registerWith();
       MediaKit.ensureInitialized(libmpv: libmpv);
     }

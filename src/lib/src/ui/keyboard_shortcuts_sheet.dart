@@ -48,12 +48,7 @@ class KeyboardShortcutsPanel extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
-              Text(
-                '在应用内任意页面生效；正在输入文字时自动停用。',
-                style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Flexible(
                 child: SingleChildScrollView(
                   child: Column(
@@ -91,11 +86,6 @@ class KeyboardShortcutsPanel extends StatelessWidget {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 14),
-                      Text(
-                        'macOS 上用 Command 代替 Ctrl\n窗口在后台时请使用系统媒体键或托盘菜单。',
-                        style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                      ),
                     ],
                   ),
                 ),

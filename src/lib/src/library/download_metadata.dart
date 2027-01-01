@@ -151,7 +151,7 @@ class DownloadMetadataWriter {
     if (decision.usesProxy && !NetworkRouter.isDirectUri(uri)) {
       proxy = rustProxyUrlFromFindProxy(decision.findProxy, uri);
     }
-    final id = rustHttpSubmitImageFetch({
+    final id = await rustHttpSubmitImageFetch({
       'url': url,
       'pathPrefix': stem,
       'headers': {

@@ -85,7 +85,7 @@ Future<void> main(List<String> args) async {
 
   // Android 15（targetSdk 36）默认强制 edge-to-edge；显式开启让旧系统同样
   // 画到系统栏下方，由 SafeArea + 页面 surface 色承担系统栏 scrim。
-  if (io.Platform.isAndroid || io.Platform.isIOS) {
+  if (io.Platform.isAndroid) {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -266,10 +266,7 @@ Future<void> main(List<String> args) async {
   unawaited(AudioCacheService.instance.init());
   // 插件在首帧之后陆续扫描并启动；在线入口随 host.changes 自动出现。
   unawaited(_bootPlugins());
-  // 托盘菜单与系统媒体键：Rust 侧把动作写进单槽队列，这里定时取走执行。
-  // 用轮询而不是原生回调，避免在 Win32 / COM 回调线程里碰 Dart isolate。
-  Timer.periodic(const Duration(milliseconds: 250), (_) {
-    final a = PlatformShell.instance.takeMediaAction();
+  void handleMediaAction(int a) {
     if (a == 0) return;
     switch (a) {
       case 1:
@@ -295,14 +292,14 @@ Future<void> main(List<String> args) async {
         if (ms > 0) player.seek(Duration(milliseconds: ms));
         break;
     }
-  });
+  }
 
   // 已有实例运行时，第二个实例会把「双击的音频文件」转发过来；Android 则把
   // 系统「用音乐打开」/分享的音频复制到缓存后送进待打开队列，这里按原顺序
   // 一次入队并从第一首开始播。空队列/全部失败时不动当前播放队列。
   String? lastOpenKey;
   var opening = false;
-  Timer.periodic(const Duration(milliseconds: 400), (_) async {
+  Future<void> processPendingOpenPaths() async {
     if (opening) return;
     opening = true;
     try {
@@ -335,7 +332,28 @@ Future<void> main(List<String> args) async {
     } finally {
       opening = false;
     }
-  });
+  }
+
+  final platformShell = PlatformShell.instance;
+  if (io.Platform.isAndroid) {
+    // Android：媒体键与外部音频都由 Kotlin 原生事件即时通知；没有事件时休眠，
+    // 不做 250ms / 400ms 的常驻 MethodChannel 轮询。
+    platformShell.mediaActions.listen(handleMediaAction);
+    platformShell.openPathsReady
+        .listen((_) => unawaited(processPendingOpenPaths()));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(processPendingOpenPaths());
+    });
+  } else {
+    // Windows / Linux：Rust 侧把动作写进单槽队列，桌面端低频取走执行。
+    // 用轮询而不是原生回调，避免在 Win32 / COM 回调线程里碰 Dart isolate。
+    Timer.periodic(const Duration(milliseconds: 250), (_) {
+      handleMediaAction(platformShell.takeMediaAction());
+    });
+    Timer.periodic(const Duration(milliseconds: 400), (_) {
+      unawaited(processPendingOpenPaths());
+    });
+  }
 
   // 托盘悬浮提示跟随当前歌曲；自动换源成功时弹一次性提示并提供返回原歌曲。
   player.addListener(() {
@@ -557,7 +575,7 @@ class MusicApp extends StatelessWidget {
             // 把当前主题歌词配色同步给悬浮歌词，保证两边颜色一致。
             _syncFloatLyricColors(Theme.of(context).colorScheme);
             // Edge-to-edge：状态栏 / 导航栏保持透明，底色由页面 surface 承担；
-            // 图标明暗随主题亮度切换（Android + iOS 同一套 token 语义）。
+            // 图标明暗随主题亮度切换（Android 使用同一套 token 语义）。
             final isDark = Theme.of(context).brightness == Brightness.dark;
             return Theme(
               data: adaptiveThemeData(context, Theme.of(context)),

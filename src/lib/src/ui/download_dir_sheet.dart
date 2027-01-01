@@ -111,7 +111,7 @@ class _DownloadDirSheetState extends State<DownloadDirSheet> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(const SnackBar(
-          content: Text('已保存下载位置\n后续下载的歌曲会存到这里'),
+          content: Text('已保存下载位置'),
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: 2),
         ));
@@ -163,17 +163,6 @@ class _DownloadDirSheetState extends State<DownloadDirSheet> {
                         _saving ? null : () => Navigator.of(context).pop(),
                   ),
                 ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: Text(
-                '下载的歌曲、同名封面与歌词会保存到这个文件夹\n并自动加入本地曲库。',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.4,
-                  color: scheme.onSurfaceVariant,
-                ),
               ),
             ),
             Padding(

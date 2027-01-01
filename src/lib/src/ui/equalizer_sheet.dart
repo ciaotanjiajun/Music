@@ -13,6 +13,7 @@ Future<void> showEqualizerSheet(BuildContext context, PlayerController player) {
   return showAdaptiveSheet<void>(
     context: context,
     isScrollControlled: true,
+    desktopMaxWidth: 500,
     desktopScrollable: false,
     backgroundColor: scheme.surfaceContainerHigh,
     builder: (ctx) => SafeArea(
@@ -82,137 +83,106 @@ class EqualizerPanel extends StatelessWidget {
     final presetId = matchEqPresetId(g);
     final eqError =
         (errorText?.trim().isNotEmpty ?? false) ? errorText!.trim() : null;
-    final bypassLabel = !enabled && eqError != null
-        ? eqError
-        : '已旁路，保留当前增益数值';
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 窄屏压缩水平内边距，把宽度尽量留给 10 段滑杆。
+        final horizontal = constraints.maxWidth < 380 ? 10.0 : 16.0;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(horizontal, 14, horizontal, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(
-                Icons.graphic_eq_rounded,
-                size: 26,
-                color: enabled ? scheme.primary : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '均衡器',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: enabled ? scheme.onSurface : scheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                eqSummary(enabled, g),
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            value: enabled,
-            title: const Text('开启均衡器'),
-            subtitle: Text(
-              enabled ? '正在处理本机播放输出' : bypassLabel,
-              style: TextStyle(
-                fontSize: 12,
-                color: (!enabled && eqError != null)
-                    ? scheme.error
-                    : scheme.onSurfaceVariant,
-              ),
-            ),
-            onChanged: onEnabledChanged,
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final p in kEqPresets)
-                ChoiceChip(
-                  label: Text(p.name),
-                  selected: presetId == p.id,
-                  onSelected: (_) => onPresetSelected(p.id),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '低音',
-                  style:
-                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                ),
-              ),
-              Text(
-                '单位 dB',
-                style:
-                    TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-              ),
-              Expanded(
-                child: Text(
-                  '高音',
-                  textAlign: TextAlign.end,
-                  style:
-                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (var i = 0; i < kEqBandCount; i++)
-                  _EqBandSlider(
-                    label: eqBandLabel(kEqFrequencies[i]),
-                    gain: g[i],
-                    active: enabled,
-                    onChanged: (v) => onGainChanged(i, v.round()),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 26,
+                    color: enabled ? scheme.primary : scheme.onSurfaceVariant,
                   ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                onPressed: (!enabled && isFlatEq(g)) ? null : onReset,
-                icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                label: const Text('恢复默认'),
+                  const SizedBox(width: 8),
+                  Text(
+                    '均衡器',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: enabled
+                          ? scheme.onSurface
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 12),
-              TextButton(
-                onPressed: onClose,
-                child: const Text('完成'),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                value: enabled,
+                title: const Text('开启均衡器'),
+                onChanged: onEnabledChanged,
+              ),
+              if (eqError != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    eqError,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.error,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final p in kEqPresets)
+                    ChoiceChip(
+                      label: Text(p.name),
+                      selected: presetId == p.id,
+                      onSelected: (_) => onPresetSelected(p.id),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              // 10 段等宽均分当前可用宽度，任何宽度都不横向滚动、不裁切。
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < kEqBandCount; i++)
+                    Expanded(
+                      child: _EqBandSlider(
+                        label: eqBandLabel(kEqFrequencies[i]),
+                        gain: g[i],
+                        active: enabled,
+                        onChanged: (v) => onGainChanged(i, v.round()),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: (!enabled && isFlatEq(g)) ? null : onReset,
+                    icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    label: const Text('恢复默认'),
+                  ),
+                  const SizedBox(width: 12),
+                  TextButton(
+                    onPressed: onClose,
+                    child: const Text('完成'),
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            '10 段均衡器 · -12…+12 dB\n仅影响本机播放输出，重启后保持',
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-                fontSize: 11, height: 1.4, color: scheme.onSurfaceVariant),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -234,56 +204,70 @@ class _EqBandSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final color = active ? scheme.primary : scheme.onSurfaceVariant;
-    return SizedBox(
-      width: 42,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: color,
-            ),
-          ),
-          SizedBox(
-            width: 42,
-            height: 156,
-            child: RotatedBox(
-              quarterTurns: 3,
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 3,
-                  thumbShape:
-                      const RoundSliderThumbShape(enabledThumbRadius: 7),
-                  overlayShape:
-                      const RoundSliderOverlayShape(overlayRadius: 14),
-                ),
-                child: Slider(
-                  value: gain.toDouble().clamp(
-                        kEqMinGain.toDouble(),
-                        kEqMaxGain.toDouble(),
-                      ),
-                  min: kEqMinGain.toDouble(),
-                  max: kEqMaxGain.toDouble(),
-                  divisions: kEqDivisions,
-                  label: '${eqSignedGain(gain)} dB',
-                  onChanged: onChanged,
-                ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: double.infinity,
+          height: 18,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: color,
               ),
             ),
           ),
-          Text(
-            eqSignedGain(gain),
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: color,
+        ),
+        SizedBox(
+          key: ValueKey('eq-band-$label'),
+          width: double.infinity,
+          height: 156,
+          child: RotatedBox(
+            quarterTurns: 3,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                thumbShape:
+                    const RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape:
+                    const RoundSliderOverlayShape(overlayRadius: 13),
+              ),
+              child: Slider(
+                value: gain.toDouble().clamp(
+                      kEqMinGain.toDouble(),
+                      kEqMaxGain.toDouble(),
+                    ),
+                min: kEqMinGain.toDouble(),
+                max: kEqMaxGain.toDouble(),
+                divisions: kEqDivisions,
+                label: '${eqSignedGain(gain)} dB',
+                onChanged: onChanged,
+              ),
             ),
           ),
-        ],
-      ),
+        ),
+        SizedBox(
+          width: double.infinity,
+          height: 18,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              eqSignedGain(gain),
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

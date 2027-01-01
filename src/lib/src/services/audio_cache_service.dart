@@ -219,7 +219,7 @@ class AudioCacheService extends ChangeNotifier {
         proxy = rustProxyUrlFromFindProxy(decision.findProxy, uri);
       }
       final old = _entries[job.key];
-      final id = rustHttpSubmitAudioCache({
+      final id = await rustHttpSubmitAudioCache({
         'key': job.key,
         'cacheDir': cacheDir,
         'url': job.url.trim(),
@@ -227,7 +227,7 @@ class AudioCacheService extends ChangeNotifier {
         'userAgent': _defaultUserAgent,
         'maxBytes': limitBytes > 0 ? limitBytes : 2 * 1024 * 1024 * 1024,
         if (old != null) 'oldFile': old.file,
-        if (job.song.coverUrl != null) 'coverUrl': job.song.coverUrl,
+        if (job.song.coverUrl.isNotEmpty) 'coverUrl': job.song.coverUrl,
         if (proxy.isNotEmpty) 'proxy': proxy,
         'connectMs': 10000,
         'responseMs': 20000,

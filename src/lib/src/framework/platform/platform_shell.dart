@@ -2,8 +2,8 @@
 ///
 /// 为什么要有这一层：现在 SMTC（Windows 媒体会话）、托盘、悬浮歌词、单实例转发
 /// 全是一套 Rust FFI，直接散在 `PlayerController` / `main` / `FloatLyricService`
-/// 里。这些能力**每个平台都不一样**（Linux 是 MPRIS + StatusNotifier，macOS 是
-/// MPNowPlayingInfoCenter + NSStatusItem，移动端是 `audio_service` 的通知栏），
+/// 里。这些能力**每个平台都不一样**（Windows 是 SMTC + 托盘，Linux 是 MPRIS +
+/// StatusNotifier，Android 是 MediaSession + 通知栏），
 /// 只要业务代码还在直连 FFI，跨平台就只能靠改业务代码。
 ///
 /// 契约的设计口径：
@@ -16,8 +16,6 @@ library;
 
 import 'dart:async';
 import 'dart:typed_data';
-
-import 'dart:io';
 
 import 'android_shell.dart';
 import 'linux_shell.dart';
@@ -51,8 +49,8 @@ class SystemEqualizerResult {
 }
 
 abstract class PlatformShell {
-  /// 选一个实现。Windows 走 Rust 原生壳，Android 走 Kotlin MethodChannel 壳；
-  /// 其它平台仍走 [NoopShell]。
+  /// 选一个实现。Windows 走 Rust 原生壳，Linux 走 MPRIS 壳，Android 走 Kotlin
+  /// MethodChannel 壳；仅未知平台回退 [NoopShell]（不支持状态）。
   static PlatformShell? _instance;
 
   static PlatformShell get instance => _instance ??= _create();
@@ -61,7 +59,6 @@ abstract class PlatformShell {
     if (windowsShellSupported) return WindowsShell();
     if (androidShellSupported) return AndroidShell();
     if (linuxShellSupported) return LinuxShell();
-    if (Platform.isMacOS) return MacosShell();
     return NoopShell();
   }
 
@@ -172,6 +169,14 @@ abstract class PlatformShell {
 
   /// 取走别的实例转发来的待打开文件路径（没有则 null）。
   String? takeOpenPath();
+
+  /// 原生事件通道：Android 的媒体键动作由 Kotlin 即时推送，主线程不再轮询。
+  /// 桌面端默认不产生事件，仍由主线程低频读取 [takeMediaAction]。
+  Stream<int> get mediaActions => const Stream<int>.empty();
+
+  /// 原生事件通道：Android 收到新的待打开音频时推送一次唤醒，随后调用
+  /// [takeOpenPaths] 原子取走路径；桌面端默认不产生事件。
+  Stream<void> get openPathsReady => const Stream<void>.empty();
 
   /// 取走一批待打开文件路径。桌面端默认兼容旧的 [takeOpenPath] 单路径接口，
   /// Android 端一次拉取系统打开 / 分享缓冲的全部音频路径。

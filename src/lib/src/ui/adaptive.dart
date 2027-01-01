@@ -53,16 +53,14 @@ const double kLayoutSidebarMinWidth = 840;
 const double kLayoutLargeScreenShortestSide = 600;
 
 /// 综合窗口宽高、shortestSide 与平台分类布局：
-/// - 真实桌面（Windows/Linux/macOS）或平板（shortestSide >= 600dp）：
+/// - 真实桌面（Windows/Linux）或平板（shortestSide >= 600dp）：
 ///   宽 >= 840 用 sidebar，600–840 用 rail；
 /// - 手机横屏（shortestSide < 600dp，宽 >= 600 且宽大于高）：用紧凑 rail，
 ///   仍保持移动密度；手机竖屏继续 compact。
 AppLayout resolveAppLayout(Size size, {TargetPlatform? platform}) {
   final p = platform ?? defaultTargetPlatform;
   final desktopPlatform = !kIsWeb &&
-      (p == TargetPlatform.windows ||
-          p == TargetPlatform.linux ||
-          p == TargetPlatform.macOS);
+      (p == TargetPlatform.windows || p == TargetPlatform.linux);
   final largeScreen = size.shortestSide >= kLayoutLargeScreenShortestSide;
   // 真实桌面与平板走宽布局分类；手机横屏（shortestSide < 600）不能
   // 因为宽度较大被误判成常驻侧边栏，只在宽度足够时使用紧凑 rail。

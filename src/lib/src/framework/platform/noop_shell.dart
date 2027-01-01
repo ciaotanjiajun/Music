@@ -1,4 +1,4 @@
-/// 无壳实现：给还没有原生壳的平台（Linux / macOS / Android / iOS）兜底。
+/// 无壳实现：仅给未知/不支持平台的兜底，不提供打开外部程序等平台命令。
 ///
 /// 契约要求「缺能力必须安全降级」，所以这里全是安全默认值：
 /// - [singleInstance] 恒为 true —— 缺壳层绝不能拦住用户启动；
@@ -10,7 +10,6 @@
 /// 业务代码一行不改。
 library;
 
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'platform_shell.dart';
@@ -36,19 +35,6 @@ class NoopShell extends PlatformShell {
 
   @override
   bool get hasSystemIdle => false;
-
-  Future<bool> _openWith(String executable, List<String> args) async {
-    try {
-      await Process.start(
-        executable,
-        args,
-        mode: ProcessStartMode.detached,
-      );
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
 
   @override
   bool singleInstance() => true;
@@ -143,22 +129,8 @@ class NoopShell extends PlatformShell {
   void quietA11y() {}
 
   @override
-  Future<bool> openExternalUrl(String url) async {
-    final target = url.trim();
-    if (target.isEmpty) return false;
-    return _openWith('open', <String>[target]);
-  }
+  Future<bool> openExternalUrl(String url) async => false;
 
   @override
-  Future<bool> openDirectory(String path) async {
-    final target = path.trim();
-    if (target.isEmpty) return false;
-    return _openWith('open', <String>[target]);
-  }
-}
-
-/// macOS 壳层：尚无原生媒体会话，但外部链接与目录用系统 `open` 打开。
-class MacosShell extends NoopShell {
-  @override
-  String get id => 'macos';
+  Future<bool> openDirectory(String path) async => false;
 }

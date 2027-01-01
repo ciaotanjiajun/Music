@@ -146,12 +146,6 @@ class _CrossSourceSheetState extends State<CrossSourceSheet> {
                     style: TextStyle(
                         fontSize: 12.5, color: scheme.onSurfaceVariant),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '选择一个候选后换源播放；原队列顺序保持不变，可随时返回原歌曲。',
-                    style:
-                        TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                  ),
                 ],
               ),
             ),
@@ -208,18 +202,9 @@ class _CrossSourceSheetState extends State<CrossSourceSheet> {
     }
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-      itemCount: result.candidates.length + (result.failedSources > 0 ? 1 : 0),
+      itemCount: result.candidates.length,
       separatorBuilder: (_, __) => const Divider(height: 1, indent: 12),
       itemBuilder: (context, i) {
-        if (i == result.candidates.length) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
-            child: Text(
-              '部分音源搜索失败，以上为已成功返回的候选',
-              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-            ),
-          );
-        }
         final c = result.candidates[i];
         return _CandidateTile(candidate: c, onTap: () => _choose(c));
       },

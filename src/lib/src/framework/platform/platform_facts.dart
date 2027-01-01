@@ -17,7 +17,13 @@ Map<String, dynamic> _platformCall(String action, Map<String, dynamic> payload) 
   if (env['ok'] != true) {
     throw StateError('platform.$action 失败：${env['error']}');
   }
-  return Map<String, dynamic>.from(env['result'] as Map);
+  final result = Map<String, dynamic>.from(env['result'] as Map);
+  if (result['ok'] == false) {
+    final error = result['error'];
+    final message = error is Map ? error['message'] : error;
+    throw UnsupportedError('platform.$action 不支持：$message');
+  }
+  return result;
 }
 
 /// 把 Android 公共存储的多个路径别名归一到 `/storage/emulated/0`。
@@ -74,12 +80,14 @@ class PlatformFacts {
   }
 
   bool get isWindows => _info['isWindows'] == true;
-  bool get isMacOS => _info['isMacOS'] == true;
   bool get isLinux => _info['isLinux'] == true;
   bool get isAndroid => _info['isAndroid'] == true;
-  bool get isIOS => _info['isIOS'] == true;
-  bool get isMobile => _info['isMobile'] == true;
-  bool get isDesktop => _info['isDesktop'] == true;
+
+  /// 仅 Android 属于移动端。
+  bool get isMobile => isAndroid;
+
+  /// 仅 Windows 与 Linux 属于桌面端。
+  bool get isDesktop => isWindows || isLinux;
 
   String get exeSuffix => _info['exeSuffix'].toString();
 

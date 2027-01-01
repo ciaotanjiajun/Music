@@ -20,7 +20,7 @@ dependencies:
   media_kit_libs_windows_audio: any
 ```
 
-**Note**: you can also use `just_audio_media_kit` for Android, iOS and macOS by including the required libs (see below) and enable them in `ensureInitialized()`. However, this is not required as they're natively supported by `just_audio`.
+**Note**: this project only targets Windows, Linux and Android.
 
 ### Use mimalloc (from [media-kit's README](https://github.com/media-kit/media-kit?tab=readme-ov-file#utilize-mimalloc))
 
@@ -45,8 +45,6 @@ JustAudioMediaKit.ensureInitialized(
     linux: true,            // default: true  - dependency: media_kit_libs_linux
     windows: true,          // default: true  - dependency: media_kit_libs_windows_audio
     android: true,          // default: false - dependency: media_kit_libs_android_audio
-    iOS: true,              // default: false - dependency: media_kit_libs_ios_audio
-    macOS: true,            // default: false - dependency: media_kit_libs_macos_audio
 );
 ```
 

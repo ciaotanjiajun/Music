@@ -4,7 +4,7 @@
 /// 不引入 file_picker / file_selector 之类需要联网拉取的依赖——这个项目要在
 /// 离线环境里也能 `dart analyze` 与 AOT 构建。
 ///
-/// **平台边界**：目前只实现 Windows。macOS / Linux 返回 null，调用方需按
+/// **平台边界**：目前只实现 Windows。Linux 返回 null，调用方需按
 /// 「当前平台不支持选择文件」提示用户手动把文件放进插件目录（见插件页说明）。
 library;
 

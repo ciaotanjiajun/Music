@@ -390,7 +390,8 @@ void main() {
       panelHintText: '剩余 04:50 后自动暂停播放',
     );
     bridge.current = current;
-    await tester.pump(const Duration(milliseconds: 250));
+    timer.debugPollSnapshot();
+    await tester.pump();
     expect(timer.remaining, const Duration(seconds: 290));
     expect(timer.statusCapsuleText, '04:50 后自动暂停');
     expect(bridge.ofType('tick'), isEmpty);
@@ -413,7 +414,8 @@ void main() {
 
     // 定时未开启但勾选项为 true：不是待暂停，绝不能拦截自然播完。
     bridge.current = _snapshot(finishCurrentTrack: true);
-    await tester.pump(const Duration(milliseconds: 250));
+    timer.debugPollSnapshot();
+    await tester.pump();
     expect(timer.finishCurrentTrack, isTrue);
     expect(timer.pendingFinishCurrentTrack, isFalse);
     expect(player.willInterceptTrackEnd?.call(), isFalse);
@@ -427,7 +429,8 @@ void main() {
       statusCapsuleText: '播完整首歌后暂停',
       panelHintText: '播完整首歌后暂停',
     );
-    await tester.pump(const Duration(milliseconds: 250));
+    timer.debugPollSnapshot();
+    await tester.pump();
     expect(timer.pendingFinishCurrentTrack, isTrue);
     expect(player.willInterceptTrackEnd?.call(), isTrue);
 

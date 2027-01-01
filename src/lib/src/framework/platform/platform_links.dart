@@ -1,7 +1,7 @@
 /// 外部链接 / 系统设置页的统一平台分发。
 ///
 /// 只有 Windows 允许调用 `explorer.exe`（打开 `ms-settings:` 或外部链接）；
-/// Android / Linux / macOS 一律交给 [PlatformShell.openExternalUrl]，由各平台
+/// Android / Linux 一律交给 [PlatformShell.openExternalUrl]，由各平台
 /// 壳层用 ACTION_VIEW / xdg-open / open 打开。Windows 失败时返回错误原因，
 /// 由界面提示用户，不吞异常。
 library;

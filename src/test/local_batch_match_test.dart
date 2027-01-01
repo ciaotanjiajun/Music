@@ -702,7 +702,7 @@ void main() {
     expect(refreshes, 1);
   });
 
-  testWidgets('批量面板先预览，覆盖开关默认关闭并显示覆盖提示', (tester) async {
+  testWidgets('批量面板先预览，覆盖开关默认关闭且无解释性小字', (tester) async {
     final beta = _buildSources()[1];
     final ready = BatchMatchPlanItem(
       track: _tA,
@@ -750,8 +750,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.lastOverwrite, isTrue);
     expect(find.byKey(const ValueKey('local-batch-overwrite-warning')),
-        findsOneWidget);
-    expect(find.textContaining('将覆盖已有歌词与封面'), findsOneWidget);
+        findsNothing);
+    expect(find.textContaining('将覆盖已有歌词与封面'), findsNothing);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     expect(tester.takeException(), isNull);
   });
 }

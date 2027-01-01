@@ -3,14 +3,13 @@
 /// 为什么从 `ui/theme.dart` 里挪出来：主题文件 import 了 `package:flutter/material.dart`，
 /// `dart run tool/verify_*.dart` 这类纯 Dart 自检脚本读不到它——于是「非 Windows 会不会
 /// 误用微软雅黑」这条只能靠人眼。抽成不依赖 Flutter 的纯函数后，可以直接拿
-/// `'linux'` / `'macos'` 断言字体链里没有 Windows 字体名。
+/// `'linux'` / `'android'` 断言字体链里没有 Windows 字体名。
 library;
 
 /// 主字体族：Windows 用启动时装入引擎的族名（`FontLoader` 装的就是这个名字），
-/// macOS 用系统中文黑体，其余落到 Noto Sans（Linux 发行版与 Android 都有）。
+/// Linux 与 Android 落到 Noto Sans。
 String systemFontFamilyFor(String os, {String windowsFamily = 'WinSysFont'}) {
   if (os == 'windows') return windowsFamily;
-  if (os == 'macos') return 'PingFang SC';
   return 'Noto Sans';
 }
 
@@ -31,10 +30,6 @@ List<String> systemFontFallbackFor(String os, {String? face}) {
     add('Microsoft YaHei');
     add('Segoe UI');
     add('SimSun');
-  } else if (os == 'macos') {
-    add('PingFang SC');
-    add('Hiragino Sans GB');
-    add('Helvetica Neue');
   } else {
     add('Noto Sans CJK SC');
     add('Noto Sans');

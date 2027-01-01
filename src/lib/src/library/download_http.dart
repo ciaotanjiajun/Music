@@ -127,7 +127,7 @@ class HttpFileDownloader {
     if (decision.usesProxy && !NetworkRouter.isDirectUri(uri)) {
       proxy = rustProxyUrlFromFindProxy(decision.findProxy, uri);
     }
-    final id = rustHttpSubmitDownload({
+    final id = await rustHttpSubmitDownload({
       'url': url.trim(),
       'directory': directory,
       'stem': stem,
@@ -140,6 +140,10 @@ class HttpFileDownloader {
       'timeoutMs': timeouts.total.inMilliseconds,
     });
     cancelToken._attach(id);
+    if (cancelToken.isCanceled) {
+      rustHttpCancel(id);
+      throw const DownloadCanceled();
+    }
     rustHttpRegisterProgress(id, onProgress);
     try {
       final result = await rustHttpWaitJob(id);

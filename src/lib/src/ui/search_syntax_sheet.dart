@@ -70,14 +70,6 @@ class SearchSyntaxSheet extends StatelessWidget {
                         Text('搜索语法',
                             style: text.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 3),
-                        Text(
-                          '在曲库搜索框里按 字段:值 筛选，空格并列，减号排除',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
                       ],
                     ),
                   ),
@@ -114,11 +106,6 @@ class SearchSyntaxSheet extends StatelessWidget {
                       const SizedBox(height: 6),
                       _fieldGrid(context),
                       const SizedBox(height: 14),
-                      Text('点一下示例即可填入搜索框',
-                          style: text.labelLarge?.copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
                       for (var i = 0; i < kLocalSearchExamples.length; i++) ...[
                         if (i > 0) const SizedBox(height: 8),
                         _exampleTile(context, kLocalSearchExamples[i]),

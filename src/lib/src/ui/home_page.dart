@@ -9,7 +9,6 @@ import '../app_version.dart';
 import '../framework/plugin/plugin_host.dart';
 import '../framework/source/music_source.dart';
 import '../services/profile_store.dart';
-import '../services/saved_cookie_store.dart';
 import '../services/app_settings.dart';
 import '../services/update_service.dart';
 import '../state/auth_controller.dart';
@@ -1689,14 +1688,11 @@ class UserMenu extends StatelessWidget {
               openLoginForAuth(context, auth);
             }
             if (v == 'logout') {
-              final hasSavedCookie = SavedCookieStore.load(auth.api.id) != null;
               showDialog<void>(
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('退出登录'),
-                  content: Text(hasSavedCookie
-                      ? '确定退出「${profile?.nickname ?? ''}」吗？\n已保存的 Cookie 仍会保留，需要时可在账号页清除。'
-                      : '确定退出「${profile?.nickname ?? ''}」吗？'),
+                  content: Text('确定退出「${profile?.nickname ?? ''}」吗？'),
                   actions: [
                     TextButton(
                         onPressed:

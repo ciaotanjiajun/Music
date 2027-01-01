@@ -1307,19 +1307,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             const SizedBox(height: 10),
             const Text('播放音质',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            Text('仅对在线流媒体插件生效；本地播放按歌曲文件本身音质',
-                style: TextStyle(
-                    fontSize: 11.5,
-                    color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
-            const SizedBox(height: 4),
-            for (final (br, label, desc) in kQualityTiers)
+            const SizedBox(height: 8),
+            for (final (br, label, _) in kQualityTiers)
               ListTile(
                 title: Text(label),
-                subtitle: Text(desc,
-                    style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
                 trailing: selected == br
                     ? Icon(Icons.check_rounded,
                         color: Theme.of(context).colorScheme.primary)

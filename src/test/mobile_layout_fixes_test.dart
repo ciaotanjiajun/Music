@@ -236,7 +236,7 @@ void main() {
           .visible,
       isFalse,
     );
-    expect(find.text('根据睡眠状况动态调整定时'), findsOneWidget);
+    expect(find.text('根据睡眠状况动态调整定时'), findsNothing);
     final mainBefore =
         tester.getRect(find.byKey(const ValueKey('sleep-main-card')));
     final smartBefore =
@@ -262,7 +262,7 @@ void main() {
           .visible,
       isTrue,
     );
-    expect(find.text('播放时自动检测睡眠状态'), findsOneWidget);
+    expect(find.text('播放时自动检测睡眠状态'), findsNothing);
     // 智能关闭接管面板：底部勾选项隐藏，不能与智能关闭同时显示。
     expect(find.byKey(const ValueKey('sleep-after-current')), findsNothing);
     expect(find.text('播完整首歌再停止播放'), findsNothing);
@@ -387,12 +387,12 @@ void main() {
     expect(timer.lastAction, isNull);
     expect(find.text('已取消定时关闭'), findsNothing);
 
-    // 关闭倒计时开关才真正取消并显示提示。
+    // 关闭倒计时开关才真正取消并更新状态字段（面板不再显示小字提示）。
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
     expect(timer.countdownActive, isFalse);
     expect(timer.lastAction, '已取消定时关闭');
-    expect(find.text('已取消定时关闭'), findsOneWidget);
+    expect(find.text('已取消定时关闭'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
