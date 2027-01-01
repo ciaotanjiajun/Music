@@ -105,7 +105,7 @@ fn canonical_android(raw: &str) -> String {
     p
 }
 
-fn canonical_storage_path(is_android: bool, path: &str) -> String {
+pub(crate) fn canonical_storage_path(is_android: bool, path: &str) -> String {
     if is_android {
         canonical_android(path)
     } else {

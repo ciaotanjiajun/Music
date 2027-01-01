@@ -956,36 +956,27 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
     final decodeDir = msg['decodeDir'] as String? ?? '';
     final kgmMaskPath = msg['kgmMaskPath'] as String? ?? '';
 
+    final scan = BusinessCore.instance.command('library', 'scanListFiles', {
+      'roots': roots,
+      'isAndroid': PlatformFacts.current().isAndroid,
+    });
+    if (scan['ok'] != true) {
+      throw StateError('library.scanListFiles 失败：${scan['error']}');
+    }
     final files = <String, List<int>>{}; // path key -> [size, mtimeMs]
-    final facts = PlatformFacts.current();
-    for (final root in roots) {
-      final dir = Directory(root);
-      if (!dir.existsSync()) continue;
-      try {
-        await for (final entity
-            in dir.list(recursive: true, followLinks: false)) {
-          if (entity is! File) continue;
-          final ext = _extOf(entity.path);
-          if (!AudioTagReader.extensions.contains(ext)) continue;
-          // Android 的 /sdcard 与 /storage/emulated/0 指向同一物理目录；
-          // 先归一别名再转小写做 key，避免同一文件被两个根各记一条。
-          final canonical = facts.canonicalStoragePath(entity.path);
-          final key = canonical.toLowerCase();
-          if (files.containsKey(key)) continue;
-          try {
-            final st = entity.statSync();
-            files[key] = [st.size, st.modified.millisecondsSinceEpoch];
-          } catch (_) {}
-        }
-      } catch (_) {
-        // 单个目录无权限 / 被占用：跳过，不让整盘扫描失败。
-      }
+    for (final raw in ((scan['result'] as Map)['files'] as List? ?? const [])) {
+      if (raw is! Map) continue;
+      final key = (raw['key'] ?? '').toString();
+      if (key.isEmpty) continue;
+      files[key] = [
+        (raw['sizeBytes'] as num?)?.toInt() ?? 0,
+        (raw['modifiedMs'] as num?)?.toInt() ?? 0,
+      ];
     }
 
     final total = files.length;
     reply.send({'type': 'progress', 'done': 0, 'total': total});
 
-    Directory(coverDir).createSync(recursive: true);
     final usedCovers = <String>{};
     final out = <Map<String, Object?>>[];
     var errors = 0;
@@ -1014,15 +1005,10 @@ Future<void> _scanWorker(Map<String, Object?> msg) async {
     }
 
     // 清掉不再被引用的封面缓存。
-    try {
-      for (final f in Directory(coverDir).listSync()) {
-        if (f is File && !usedCovers.contains(f.uri.pathSegments.last)) {
-          try {
-            f.deleteSync();
-          } catch (_) {}
-        }
-      }
-    } catch (_) {}
+    BusinessCore.instance.command('library', 'cleanupUnusedCovers', {
+      'coverDir': coverDir,
+      'usedCovers': usedCovers.toList(),
+    });
 
     reply.send({
       'type': 'done',
@@ -1046,9 +1032,6 @@ Future<void> _enrichWorker(Map<String, Object?> msg) async {
     final coverDir = msg['coverDir'] as String;
     final decodeDir = msg['decodeDir'] as String? ?? '';
     final kgmMaskPath = msg['kgmMaskPath'] as String? ?? '';
-    try {
-      Directory(coverDir).createSync(recursive: true);
-    } catch (_) {}
     final usedCovers = <String>{};
     for (final raw in rawTracks) {
       final track = LocalTrack.fromJson(raw);

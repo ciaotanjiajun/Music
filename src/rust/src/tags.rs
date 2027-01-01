@@ -1467,7 +1467,7 @@ fn read_tag(
     t
 }
 
-fn extensions() -> Vec<String> {
+pub(crate) fn extensions() -> Vec<String> {
     let mut exts = vec![
         ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wma",
     ]
@@ -1536,6 +1536,9 @@ pub(crate) fn build_local_track(
 ) -> Value {
     let tag = read_tag(path, decode_dir, mask_path, decode_encrypted);
     let tag_json = tag.to_json();
+    if !cover_dir.is_empty() {
+        let _ = std::fs::create_dir_all(cover_dir);
+    }
     let encrypted = encrypted::is_encrypted_path(path);
     let title_empty = tag.title.trim().is_empty();
     let tag_pending = encrypted && !decode_encrypted && title_empty && tag.artists.is_empty();

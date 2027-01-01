@@ -417,8 +417,108 @@ fn quality_label(br: i64) -> &'static str {
     }}
 }
 
+fn collect_audio_files(dir: &std::path::Path, exts: &[String], out: &mut Vec<(String, i64, i64)>) {
+    let Ok(read) = std::fs::read_dir(dir) else { return; };
+    let mut entries: Vec<_> = read.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else { continue; };
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            collect_audio_files(&path, exts, out);
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        let text = path.to_string_lossy().to_string();
+        let lower = text.to_lowercase();
+        let ext = match lower.rfind('.') {
+            Some(dot) => lower[dot..].to_string(),
+            None => String::new(),
+        };
+        if !exts.iter().any(|e| *e == ext) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue; };
+        let size = meta.len() as i64;
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        out.push((text, size, modified));
+    }
+}
+
+fn list_audio_files(roots: &[String], is_android: bool) -> Value {
+    let exts = crate::tags::extensions();
+    let mut files: Vec<(String, String, i64, i64)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for root in roots {
+        let mut found = Vec::new();
+        collect_audio_files(std::path::Path::new(root), &exts, &mut found);
+        for (path, size, modified) in found {
+            let canonical = crate::platform::canonical_storage_path(is_android, &path);
+            let key = canonical.to_lowercase();
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            files.push((key, path, size, modified));
+        }
+    }
+    json!({
+        "ok": true,
+        "files": files.iter().map(|(key, _path, size, modified)| json!({
+            "key": key,
+            "sizeBytes": size,
+            "modifiedMs": modified,
+        })).collect::<Vec<_>>()
+    })
+}
+
+fn cleanup_unused_covers(cover_dir: &str, used: &std::collections::HashSet<String>) -> Value {
+    let Ok(read) = std::fs::read_dir(cover_dir) else {
+        return json!({"ok": true, "deleted": 0});
+    };
+    let mut deleted = 0usize;
+    for entry in read.filter_map(|e| e.ok()) {
+        let Ok(ft) = entry.file_type() else { continue; };
+        if !ft.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !used.contains(&name) && std::fs::remove_file(entry.path()).is_ok() {
+            deleted += 1;
+        }
+    }
+    json!({"ok": true, "deleted": deleted})
+}
+
 pub fn handle(action: &str, p: &Value) -> Value {
     match action {
+        "scanListFiles" => {
+            let roots = p
+                .get("roots")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect::<Vec<_>>())
+                .unwrap_or_default();
+            let is_android = p.get("isAndroid").and_then(|v| v.as_bool()).unwrap_or(false);
+            list_audio_files(&roots, is_android)
+        }
+        "cleanupUnusedCovers" => {
+            let dir = p.get("coverDir").and_then(|v| v.as_str()).unwrap_or("");
+            let used: std::collections::HashSet<String> = p
+                .get("usedCovers")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            cleanup_unused_covers(dir, &used)
+        }
         "m3uBuild" => json!({"text": build_m3u(p.get("tracks").and_then(|v| v.as_array()).map(|v| v.as_slice()).unwrap_or(&[]))}),
         "m3uParse" => {
             let text = s(p, "text");
