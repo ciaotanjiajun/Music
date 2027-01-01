@@ -19,6 +19,7 @@ import 'package:music/src/state/monet_controller.dart';
 import 'package:music/src/state/player_controller.dart';
 import 'package:music/src/state/sleep_timer_controller.dart';
 import 'package:music/src/ui/home_page.dart';
+import 'package:music/src/ui/plugin_page.dart';
 import 'package:music/src/ui/plugins_page.dart';
 
 class _DummyPluginProcess implements PluginProcessHandle {
@@ -209,7 +210,7 @@ void main() {
       expect(sorted.map((e) => e.$1).toList(), ['c', 'a', 'z', 'b']);
     });
 
-    test('运行中优先，未运行/已停用/异常按同组首字母排序', () {
+    test('只按显示名称排序，运行状态变化不重排', () {
       final entries = _officialFive();
       entries.firstWhere((e) => e.id == 'kugou').state = PluginState.stopped;
       entries.firstWhere((e) => e.id == 'qqmusic').state = PluginState.failed;
@@ -218,13 +219,11 @@ void main() {
       final sorted = sortPluginEntries(entries);
       expect(_ids(sorted), [
         'bilibili',
-        'netease',
         'kugou',
         'qqmusic',
+        'netease',
         'ytmusic',
       ]);
-      expect(sorted.first.state, PluginState.ready);
-      expect(sorted.last.state, isNot(PluginState.ready));
     });
 
     test('旧入口 sortPluginNavOrder 与统一比较器结果一致', () {
@@ -251,7 +250,7 @@ void main() {
       );
     });
 
-    test('状态变化广播后宿主顺序实时重排，当前选中 id 不变', () async {
+    test('状态变化广播后顺序保持稳定，当前选中 id 不变', () async {
       final entries = _officialFive();
       PluginHost.instance.debugSetReadyEntriesForTest(entries);
       expect(_ids(PluginHost.instance.ready), [
@@ -267,11 +266,11 @@ void main() {
           .debugSetEntryStateForTest('bilibili', PluginState.stopped);
       await Future<void>.delayed(Duration.zero);
       expect(_ids(PluginHost.instance.entries), [
+        'bilibili',
         'kugou',
         'qqmusic',
         'netease',
         'ytmusic',
-        'bilibili',
       ]);
       expect(_ids(PluginHost.instance.ready), [
         'kugou',
@@ -280,7 +279,7 @@ void main() {
         'ytmusic',
       ]);
       expect(emitted, isNotEmpty);
-      expect(emitted.last.first.id, 'kugou');
+      expect(emitted.last.first.id, 'bilibili');
       await sub.cancel();
     });
   });
@@ -309,16 +308,16 @@ void main() {
       await tester.pump();
       await tester.pump();
       _expectVerticalOrder(tester, [
+        find.text('哔哩哔哩'),
         find.text('酷狗音乐'),
         find.text('QQ音乐'),
         find.text('网易云音乐'),
         find.text('YouTube Music'),
-        find.text('哔哩哔哩'),
       ]);
       expect(find.text('运行中'), findsNWidgets(4));
       expect(find.text('已停止'), findsOneWidget);
 
-      // 恢复 ready 后重新回到运行组首位。
+      // 恢复 ready 后仍在原位置，不重排。
       PluginHost.instance
           .debugSetEntryStateForTest('bilibili', PluginState.ready);
       await tester.pump();
@@ -469,6 +468,94 @@ void main() {
         'plugin:ytmusic',
       ]);
       expect(find.text('网易云音乐'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      h.dispose();
+    });
+
+    testWidgets('扫描后侧边栏立即显示全部已启用插件，状态变化只原地更新不重排',
+        (tester) async {
+      _setViewSize(tester, const Size(1200, 800));
+      PluginEntry raw(String id, String name) => PluginEntry(PluginManifest(
+            id: id,
+            name: name,
+            version: '1.0.0',
+            entry: 'plugin.js',
+          ));
+      final entries = [
+        raw('bilibili', '哔哩哔哩'),
+        raw('kugou', '酷狗音乐'),
+        raw('qqmusic', 'QQ音乐'),
+        raw('netease', '网易云音乐'),
+        raw('ytmusic', 'YouTube Music'),
+      ];
+      // scan 完成、startEnabled 尚未全部 ready：全部已启用插件都应立刻出现。
+      PluginHost.instance.debugSetEntriesForTest(entries);
+
+      Finder navText(String label) => find.descendant(
+            of: find.byKey(const ValueKey('home-sidebar')),
+            matching: find.text(label),
+          );
+      List<Finder> orderedNav() => [
+            navText('哔哩哔哩'),
+            navText('酷狗音乐'),
+            navText('QQ音乐'),
+            navText('网易云音乐'),
+            navText('YouTube Music'),
+          ];
+
+      final h = _SortHomeHarness();
+      await tester.pumpWidget(h.build());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      _expectVerticalOrder(tester, orderedNav());
+
+      // 点击正在启动的插件：保留在原位置，页面显示加载进度指示。
+      await tester.tap(navText('网易云音乐'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('plugin-loading-netease')),
+          findsOneWidget);
+      var rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
+      expect(rail.selectedIndex, 4);
+
+      // starting → failed：入口仍在原位置，页面显示可重试状态和「重试」按钮。
+      PluginHost.instance
+          .debugSetEntryStateForTest('netease', PluginState.failed);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('plugin-error-netease')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('plugin-retry-netease')),
+          findsOneWidget);
+      expect(find.text('重试'), findsOneWidget);
+      expect(find.textContaining('请'), findsNothing);
+      _expectVerticalOrder(tester, orderedNav());
+      rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
+      expect(rail.selectedIndex, 4);
+
+      // failed → ready（带 source）：就绪插件在原位置直接替换为正式页面。
+      final netease = entries.firstWhere((e) => e.id == 'netease');
+      netease.source = PluginMusicSource(
+        manifestId: 'netease',
+        displayName: '网易云音乐',
+        version: '1.0.0',
+        capabilities: const {},
+        process: _DummyPluginProcess(),
+      );
+      PluginHost.instance
+          .debugSetEntryStateForTest('netease', PluginState.ready);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.byKey(const ValueKey('plugin-loading-netease')),
+          findsNothing);
+      expect(
+          find.byKey(const ValueKey('plugin-error-netease')), findsNothing);
+      expect(find.byType(PluginPage), findsWidgets);
+      _expectVerticalOrder(tester, orderedNav());
+      rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
+      expect(rail.selectedIndex, 4);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox());

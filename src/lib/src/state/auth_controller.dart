@@ -31,8 +31,18 @@ class AuthController extends ChangeNotifier {
   DateTime? cookieSaveAt;
 
   Future<bool>? _cookieSaveFuture;
+  bool? _lastNotifiedSession;
 
   bool get isLoggedIn => profile != null;
+
+  /// 插件在 ready 之后异步同步本地会话状态完成时调用：只有会话标记变化才通知界面，
+  /// 让顶部头像 / 账号页从「未登录」刷新到正确的登录态。
+  void refreshSession() {
+    final current = hasSession;
+    if (_lastNotifiedSession == current) return;
+    _lastNotifiedSession = current;
+    notifyListeners();
+  }
 
   /// 本地是否还留着会话（cookie）。**不联网**。
   ///
@@ -55,6 +65,7 @@ class AuthController extends ChangeNotifier {
   Future<void> init() async {
     if (!initialized) {
       initialized = true;
+      _lastNotifiedSession = hasSession;
       notifyListeners();
     }
     await _resolveProfile();

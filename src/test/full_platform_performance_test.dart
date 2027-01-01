@@ -97,7 +97,7 @@ void main() {
     expect(identical(dark1, dark2), isTrue);
     expect(identical(light1, dark1), isFalse);
     expect(shell.faceCalls, 1);
-    expect(shell.fileCalls, 0);
+    expect(shell.fileCalls, 1);
 
     final other = AppTheme.light(accent: const Color(0xFF10B981));
     expect(identical(light1, other), isFalse);

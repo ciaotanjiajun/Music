@@ -65,11 +65,11 @@ class PluginEntry {
 bool pluginEntryRunning(PluginEntry entry) =>
     entry.state == PluginState.ready && entry.enabled;
 
-/// 使用统一比较器排序插件条目：运行中优先，再按显示名称首字母与稳定兜底。
+/// 使用统一比较器排序插件条目：稳定按显示名称排序，不随运行状态重排。
 List<PluginEntry> sortPluginEntries(Iterable<PluginEntry> entries) {
   return sortPluginDisplayOrder(
     entries,
-    runningOf: pluginEntryRunning,
+    runningOf: (_) => true,
     idOf: (e) => e.id,
     nameOf: (e) => e.manifest.name,
   );
@@ -146,6 +146,21 @@ class PluginHost {
   static void debugSetOfficialPluginsForTest(
       List<OfficialPluginInfo>? plugins) {
     _officialPlugins = plugins ?? builtinOfficialPlugins;
+  }
+
+  /// 测试用：注入任意状态的条目（不覆盖既有 state / process / source）。
+  void debugSetEntriesForTest(
+    List<PluginEntry> entries, {
+    bool notify = false,
+  }) {
+    _entries
+      ..clear()
+      ..addEntries(entries.map((e) => MapEntry(e.id, e)));
+    _order
+      ..clear()
+      ..addAll(entries);
+    _order.sort(_compareEntries);
+    if (notify) _emit();
   }
 
   /// 测试用：直接注入就绪插件条目，不扫描目录也不启动 JS 运行时。
@@ -265,11 +280,12 @@ class PluginHost {
   }
 
   int _compareEntries(PluginEntry a, PluginEntry b) {
+    // 稳定顺序：只按显示名称规则排序，运行状态变化不重排。
     return comparePluginDisplayOrder(
-      runningA: pluginEntryRunning(a),
+      runningA: true,
       idA: a.id,
       nameA: a.manifest.name,
-      runningB: pluginEntryRunning(b),
+      runningB: true,
       idB: b.id,
       nameB: b.manifest.name,
     );
@@ -332,6 +348,14 @@ class PluginHost {
   Future<bool> Function(bool force)? _debugRefreshCatalogForTest;
   Future<void> Function()? _debugScanForTest;
   Future<PluginUpdateSummary> Function()? _debugCheckAllPluginUpdatesForTest;
+  PluginProcessHandle Function(PluginManifest manifest)? _debugProcessFactory;
+
+  /// 测试用：替换插件启动时创建的进程句柄（不启动真实 QuickJS / 子进程）。
+  void debugSetProcessFactoryForTest(
+    PluginProcessHandle Function(PluginManifest manifest)? factory,
+  ) {
+    _debugProcessFactory = factory;
+  }
 
   /// 单次插件更新检查的总超时；网络异常时避免批量检查长期挂起。
   static const Duration pluginUpdateCheckTimeout = Duration(seconds: 15);
@@ -495,49 +519,71 @@ class PluginHost {
     _emit();
   }
 
-  /// 启动所有已启用插件；单个失败不影响其它。
+  /// 并行启动所有已启用插件；单个失败/超时抛错不影响其它插件。
+  ///
+  /// 每个插件独立 Future，启动总耗时接近最慢插件而不是各插件耗时之和。
   Future<void> startEnabled() async {
-    // 启动/就绪会触发 _emit 重排 _order，先快照避免迭代期间列表被排序打断。
-    for (final entry in List<PluginEntry>.of(_order)) {
-      if (!entry.enabled) continue;
-      if (entry.state == PluginState.ready && entry.process != null) continue;
+    final targets = <PluginEntry>[
+      for (final entry in _order)
+        if (entry.enabled &&
+            !(entry.state == PluginState.ready && entry.process != null))
+          entry,
+    ];
+    if (targets.isEmpty) {
+      _emit();
+      return;
+    }
+    await Future.wait(targets.map((entry) async {
       try {
         await start(entry);
       } catch (e) {
-        entry.state = PluginState.failed;
-        entry.error = '$e';
-        _log('启动失败 ${entry.id}: $e');
+        // start 内部已经标记 failed 并记录日志；这里再兜一层，防止
+        // 单个插件异常（或协议不兼容等 start 前失败）中断其它插件的 Future。
+        if (entry.state != PluginState.failed) {
+          entry.state = PluginState.failed;
+          entry.error = '$e';
+          entry.process = null;
+          _log('插件启动失败 ${entry.id}: $e');
+          _emit();
+        }
       }
-    }
+    }));
     _emit();
   }
 
   Future<void> start(PluginEntry entry) async {
     if (entry.state == PluginState.ready && entry.process != null) return;
-    // 协议主版本必须一致，否则拒绝启动，避免新版协议把旧宿主带崩。
-    if (entry.manifest.protocol != kPluginProtocolVersion) {
-      throw StateError(
-          '协议版本不兼容：插件 ${entry.manifest.protocol}，宿主 $kPluginProtocolVersion');
-    }
-    final PluginProcessHandle p;
-    if (entry.manifest.isScript) {
-      p = JsPluginProcess(
-        entry.manifest,
-        onLog: _log,
-        onEvent: (method, params) => _log('event ${entry.id} $method'),
-      );
-    } else {
-      p = PluginProcess(
-        entry.manifest,
-        onLog: _log,
-        onEvent: (method, params) => _log('event ${entry.id} $method'),
-      );
-    }
-    entry.process = p;
-    entry.state = PluginState.starting;
-    entry.error = null;
-    _emit();
+    final totalSw = Stopwatch()..start();
+    final phases = <String, int>{};
+    PluginProcessHandle? p;
     try {
+      // 协议主版本必须一致，否则拒绝启动，避免新版协议把旧宿主带崩。
+      if (entry.manifest.protocol != kPluginProtocolVersion) {
+        throw StateError(
+            '协议版本不兼容：插件 ${entry.manifest.protocol}，宿主 $kPluginProtocolVersion');
+      }
+      final factory = _debugProcessFactory;
+      if (factory != null) {
+        p = factory(entry.manifest);
+      } else if (entry.manifest.isScript) {
+        p = JsPluginProcess(
+          entry.manifest,
+          onLog: _log,
+          onEvent: (method, params) => _log('event ${entry.id} $method'),
+          onPhaseTiming: (phase, ms) => phases[phase] = ms,
+        );
+      } else {
+        p = PluginProcess(
+          entry.manifest,
+          onLog: _log,
+          onEvent: (method, params) => _log('event ${entry.id} $method'),
+        );
+      }
+      entry.process = p;
+      entry.state = PluginState.starting;
+      entry.error = null;
+      _emit();
+
       await p.start(dataDir: ProfileStore.instance.rootPath);
       final source = PluginMusicSource(
         manifestId: entry.manifest.id,
@@ -546,19 +592,47 @@ class PluginHost {
         capabilities: entry.manifest.capabilities,
         process: p,
       );
-      await source.syncSession();
+      // 就绪后立即发布可用源与 ready 状态，不等 syncSession。
       entry.source = source;
       entry.state = PluginState.ready;
       entry.error = null;
+      final readyMs = totalSw.elapsedMilliseconds;
+      _log('插件 ${entry.id} ready ${readyMs}ms '
+          'read=${phases['read'] ?? '-'}ms '
+          'runtime=${phases['runtime'] ?? '-'}ms '
+          'script=${phases['script'] ?? '-'}ms '
+          'handshake=${phases['handshake'] ?? '-'}ms');
+      _emit();
+      // 会话同步放到 ready 之后异步执行，短超时（≤2s），失败不影响插件 ready。
+      unawaited(_syncSessionAfterReady(entry, source));
     } catch (e) {
       entry.state = PluginState.failed;
       entry.error = '$e';
       entry.process = null;
-      try {
-        await p.stop();
-      } catch (_) {}
+      entry.source = null;
+      final failed = p;
+      if (failed != null) {
+        try {
+          await failed.stop();
+        } catch (_) {}
+      }
+      _log('插件启动失败 ${entry.id}: $e');
+      _emit();
       rethrow;
-    } finally {
+    }
+  }
+
+  /// 插件 ready 后在后台同步一次本地会话状态；完成后通知界面刷新登录态。
+  Future<void> _syncSessionAfterReady(
+    PluginEntry entry,
+    PluginMusicSource source,
+  ) async {
+    final sw = Stopwatch()..start();
+    await source.syncSession();
+    final ms = sw.elapsedMilliseconds;
+    _log('插件 ${entry.id} syncSession ${ms}ms '
+        'hasSession=${source.hasSession} timeout=${PluginMusicSource.syncSessionTimeout.inMilliseconds}ms');
+    if (identical(entry.source, source) && entry.state == PluginState.ready) {
       _emit();
     }
   }

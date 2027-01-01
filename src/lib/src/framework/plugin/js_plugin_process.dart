@@ -20,11 +20,19 @@ import 'plugin_process.dart';
 /// - 会话状态写入插件自己的文件夹 `<plugins>/<id>/state.json`（Windows / Android 同构），
 ///   卸载插件并勾选清理数据时一并删除；旧布局 `<数据根>/<id>/state.json` 仅作迁移回退。
 class JsPluginProcess implements PluginProcessHandle {
-  JsPluginProcess(this.manifest, {this.onLog, this.onEvent});
+  JsPluginProcess(
+    this.manifest, {
+    this.onLog,
+    this.onEvent,
+    this.onPhaseTiming,
+  });
 
   final PluginManifest manifest;
   final void Function(String line)? onLog;
   final void Function(String method, Object? params)? onEvent;
+
+  /// 启动各阶段耗时回调（read / runtime / script / handshake），用于定位启动瓶颈。
+  final void Function(String phase, int elapsedMs)? onPhaseTiming;
 
   QuickJsRuntime2? _runtime;
   PluginState _state = PluginState.discovered;
@@ -68,16 +76,19 @@ class JsPluginProcess implements PluginProcessHandle {
 
     final entry = manifest.entryPath;
     final file = File(entry);
-    if (!file.existsSync()) {
+    if (!await file.exists()) {
       _state = PluginState.failed;
       _lastError = '入口不存在：$entry';
       throw RpcException(RpcErrorCode.invalidRequest, _lastError!);
     }
 
+    final readSw = Stopwatch()..start();
     String script;
     try {
       script = await file.readAsString();
+      onPhaseTiming?.call('read', readSw.elapsedMilliseconds);
     } catch (e) {
+      onPhaseTiming?.call('read', readSw.elapsedMilliseconds);
       _state = PluginState.failed;
       _lastError = '读取插件脚本失败：$e';
       throw RpcException(RpcErrorCode.internalError, _lastError!);
@@ -114,7 +125,13 @@ class JsPluginProcess implements PluginProcessHandle {
       // 数据目录不可写不阻止插件启动，只是会话态不持久化。
     }
 
+    // 脚本读取是异步 I/O，但 QuickJS 运行时创建与脚本解析执行都在当前
+    // isolate 同步完成。让出一次事件循环，避免多个并行启动的插件把各自的
+    // 脚本求值堆在同一个事件循环批次里连续阻塞 UI 帧。
+    await Future<void>.delayed(Duration.zero);
+
     try {
+      final runtimeSw = Stopwatch()..start();
       final runtime = QuickJsRuntime2(
         memoryLimit: 64 * 1024 * 1024,
         timeout: 30000,
@@ -122,37 +139,45 @@ class JsPluginProcess implements PluginProcessHandle {
           _log('未处理的 Promise 异常：$reason');
         },
       );
+      onPhaseTiming?.call('runtime', runtimeSw.elapsedMilliseconds);
       _runtime = runtime;
       runtime.onMessage('musicHost', _handleHostMessage);
 
-      final boot = runtime.evaluate(_bootstrapScript(stateJson));
-      if (boot.isError) {
-        throw StateError('初始化运行桥失败：${boot.stringResult}');
-      }
-      runtime.evaluate(
-          'var module = { exports: {} }; var exports = module.exports; 1;');
-      final evaled = runtime.evaluate(script, sourceUrl: entry);
-      if (evaled.isError) {
-        throw StateError('插件脚本语法/运行错误：${evaled.stringResult}');
-      }
-      final bind = runtime.evaluate(
-          '(__musicHostBind(module.exports && typeof module.exports.dispatch === "function" '
-          '? module.exports : (module.exports && module.exports.default) || module.exports)); 1;');
-      if (bind.isError) {
-        throw StateError('绑定插件导出失败：${bind.stringResult}');
-      }
-      final ok = runtime.evaluate(
-          '!!(module.exports && (typeof module.exports.dispatch === "function" || '
-          'typeof module.exports === "function"))');
-      if (ok.stringResult != 'true') {
-        throw StateError('插件脚本必须导出 module.exports = { dispatch }');
+      final scriptSw = Stopwatch()..start();
+      try {
+        final boot = runtime.evaluate(_bootstrapScript(stateJson));
+        if (boot.isError) {
+          throw StateError('初始化运行桥失败：${boot.stringResult}');
+        }
+        runtime.evaluate(
+            'var module = { exports: {} }; var exports = module.exports; 1;');
+        final evaled = runtime.evaluate(script, sourceUrl: entry);
+        if (evaled.isError) {
+          throw StateError('插件脚本语法/运行错误：${evaled.stringResult}');
+        }
+        final bind = runtime.evaluate(
+            '(__musicHostBind(module.exports && typeof module.exports.dispatch === "function" '
+            '? module.exports : (module.exports && module.exports.default) || module.exports)); 1;');
+        if (bind.isError) {
+          throw StateError('绑定插件导出失败：${bind.stringResult}');
+        }
+        final ok = runtime.evaluate(
+            '!!(module.exports && (typeof module.exports.dispatch === "function" || '
+            'typeof module.exports === "function"))');
+        if (ok.stringResult != 'true') {
+          throw StateError('插件脚本必须导出 module.exports = { dispatch }');
+        }
+      } finally {
+        onPhaseTiming?.call('script', scriptSw.elapsedMilliseconds);
       }
 
+      final handshakeSw = Stopwatch()..start();
       final hello = await _callNow(
         'handshake',
         {'protocol': kPluginProtocolVersion, 'app': 'music'},
         timeout,
       );
+      onPhaseTiming?.call('handshake', handshakeSw.elapsedMilliseconds);
       _state = PluginState.ready;
       _lastError = null;
       return hello is Map

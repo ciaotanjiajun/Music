@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io' as io;
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import 'src/framework/plugin/plugin_host.dart';
 import 'src/framework/platform/android_permissions.dart';
+import 'src/framework/platform/system_font_runtime.dart';
 import 'src/framework/source/music_source.dart';
 import 'src/framework/source/host_music_source.dart';
 import 'src/framework/source/song_source_router.dart';
@@ -189,8 +189,8 @@ Future<void> main(List<String> args) async {
   // 在线歌曲自动缓存索引改到首帧后后台加载（见 runApp 之后），不阻塞进入首页。
   // 桌面壳层：托盘图标 + 关闭到托盘（关窗后音乐继续播，媒体会话不消失）。
   PlatformShell.instance.start(closeToTray: AppSettings.instance.closeToTray);
-  // 把「系统当前字体」装进引擎字体族（kWinSysFontFamily）：全部文字（含歌词）
-  // 跟随系统当前字体，换过系统字体（含一键替换工具）也走对。失败静默走回退链。
+  // 在 runApp 前解析并保存进程级系统字体：标准字体按真实族名、自定义字体
+  // 只有 FontLoader(kWinSysFontFamily) 确实成功才使用别名，失败回退真实系统字体名。
   await _loadSystemFont();
   // 界面与状态层只依赖 MusicSource 接口。
   auth = AuthController(source);
@@ -639,32 +639,18 @@ void _syncFloatLyricColors(ColorScheme cs) {
   }
 }
 
-/// Windows 自带的标准字体文件：按族名直接解析即可（还避免 .ttc 装载取错 face），
-/// 不需要装进引擎字体族。只有「换过系统字体」的机器才走文件装载。
-const _kStockFontFiles = {
-  'msyh.ttc', 'msyhbd.ttc', 'msyhl.ttc', // 微软雅黑 / 雅黑 UI
-  'simhei.ttf', 'simsun.ttc', 'simkai.ttf', 'simfang.ttf', 'simyou.ttf',
-  'segoeui.ttf', 'seguisb.ttf', 'segoeuib.ttf', 'segoeuisl.ttf', 'segoeuiz.ttf',
-  'deng.ttf', 'dengb.ttf', 'dengl.ttf', // 等线
-};
-
-/// 把 Windows 系统当前字体文件装进引擎字体族 [kWinSysFontFamily]。
-/// 核心库解析出「系统当前字体」对应的字体文件；标准系统字体跳过（走族名回退链），
-/// 任何失败都静默跳过，主题的字体回退链兜底。
+/// 在 runApp 之前完成一次进程级系统字体解析并缓存最终字体族 / 回退链。
+///
+/// Windows 标准字体按真实系统字体族解析（例如 msyh.ttc → Microsoft YaHei UI），
+/// 只有自定义字体文件确实通过 FontLoader(kWinSysFontFamily) 装入成功时才用别名；
+/// 失败回退真实系统字体名。解析结果写入启动日志，主题只读该结果。
 Future<void> _loadSystemFont() async {
   try {
-    final path = PlatformShell.instance.systemFontFile();
-    if (path == null) return;
-    final name = path.split(RegExp(r'[\\/]')).last.toLowerCase();
-    if (_kStockFontFiles.contains(name)) return;
-    final f = io.File(path);
-    if (!f.existsSync()) return;
-    final bytes = await f.readAsBytes();
-    final loader = FontLoader(kWinSysFontFamily);
-    loader.addFont(Future.value(
-        ByteData.view(bytes.buffer, bytes.offsetInBytes, bytes.lengthInBytes)));
-    await loader.load();
-  } catch (_) {}
+    final result = await SystemFontRuntime.instance.resolveForStartup();
+    _openLog(result.logLine);
+  } catch (e) {
+    _openLog('system font resolve failed: $e');
+  }
 }
 
 /// 首屏直接进主页（游客模式：不登录也能用）。

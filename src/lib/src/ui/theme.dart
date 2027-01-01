@@ -1,17 +1,12 @@
-import 'dart:io' as io;
-
 import 'package:flutter/material.dart';
 
-import '../framework/platform/font_stack.dart';
 import '../framework/platform/platform_shell.dart';
+import '../framework/platform/system_font_runtime.dart';
 import '../theme/brand_color.dart';
 import 'motion.dart';
 
 export 'motion.dart';
-
-/// 引擎字体族名：main() 启动时把「系统当前字体」文件装进该族，
-/// 全部文字（含歌词）因此走系统当前字体——换过系统字体也走对。
-const kWinSysFontFamily = 'WinSysFont';
+export '../framework/platform/font_stack.dart' show kWinSysFontFamily;
 
 /// 底部面板统一顶部圆角（与主题一致）。
 const double kBottomSheetTopRadius = 28;
@@ -26,36 +21,27 @@ class AppTheme {
   /// 默认种子色（靛紫）。
   static const seed = kBrandSeed;
 
-  /// 系统字体（主）：跟随「系统当前字体」。
-  /// Windows = [kWinSysFontFamily]（启动时装入的系统字体文件）；
-  /// 装入失败时靠回退链按族名找系统字体。
-  static String get _systemFont =>
-      systemFontFamilyFor(io.Platform.operatingSystem,
-          windowsFamily: kWinSysFontFamily);
-
-  /// 系统字体（回退）：补齐 CJK / 缺字，仍是系统自带字体。
-  /// 字体链的规则在 `framework/platform/font_stack.dart`（纯函数，可自检）；
-  /// 系统当前字体名只有 Windows 壳层能报，其它平台返回 null 会被规则层忽略。
-  /// 字体探测在进程内只做一次并缓存，主题重建不再触发 FFI。
+  /// 进程内只探测一次并缓存；主题重建不再触发 FFI。
+  /// 字体由进程级 [SystemFontRuntime] 在 runApp 前解析并保存：
+  /// Windows 使用真实系统字体名（仅自定义字体文件成功装入时才用 `WinSysFont`），
+  /// Linux / Android 使用 Noto Sans。缓存保留，启动解析结果刷新后会重新绑定
+  /// （主题缓存键也包含最终字体族与别名加载标记）。
   static final Expando<_FontProbe> _fontProbes = Expando('systemFontProbe');
 
   static _FontProbe _fontProbe() {
     final shell = PlatformShell.instance;
     final cached = _fontProbes[shell];
-    if (cached != null) return cached;
-    final face = shell.systemFontFace();
-    final probe = _FontProbe(
-      face: face,
-      fallback: systemFontFallbackFor(
-        io.Platform.operatingSystem,
-        face: face,
-      ),
-    );
+    final runtimeResult = SystemFontRuntime.instance.resolutionFor(shell);
+    if (cached != null &&
+        (runtimeResult == null || identical(cached.resolution, runtimeResult))) {
+      return cached;
+    }
+    final resolution = runtimeResult ??
+        SystemFontRuntime.instance.resolveWithoutAliasForShell(shell);
+    final probe = _FontProbe(resolution: resolution);
     _fontProbes[shell] = probe;
     return probe;
   }
-
-  static List<String> get _systemFontFallback => _fontProbe().fallback;
 
   static final Map<String, ThemeData> _themeCache = <String, ThemeData>{};
 
@@ -92,16 +78,27 @@ class AppTheme {
     Color? accent,
   }) {
     final probe = _fontProbe();
+    final resolution = probe.resolution;
+    final fontFamily = resolution.fontFamily;
+    final fontFamilyFallback = resolution.fontFamilyFallback;
     final cacheKey = <Object?>[
       brightness,
       dynamicScheme,
       accent,
-      _systemFont,
-      probe.fallback.join('\u0001'),
+      resolution.systemFontFace,
+      fontFamily,
+      resolution.loadedCustomAlias,
+      fontFamilyFallback.join('\u0001'),
     ].join('\u0002');
     final cached = _themeCache[cacheKey];
     if (cached != null) return cached;
     final s = _scheme(brightness, dynamicScheme: dynamicScheme, accent: accent);
+    final textTheme = _textTheme(
+      s,
+      brightness,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
+    );
 
     // MD3 表面层级（surface container）。
     final surfaceLow = s.surfaceContainerLow;
@@ -113,12 +110,12 @@ class AppTheme {
       brightness: brightness,
       colorScheme: s,
       // 对齐官方：直接用「系统字体」，不写死某一个字体名 —— 每个系统自动取
-      // 本机 UI 字体（Windows=Segoe UI + 微软雅黑，Linux/Android=Noto），
+      // 本机 UI 字体（Windows=真实系统字体，Linux/Android=Noto），
       // 观感与系统原生一致，跨系统统一。
-      fontFamily: _systemFont,
-      fontFamilyFallback: _systemFontFallback,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
       scaffoldBackgroundColor: s.surface,
-      textTheme: _textTheme(s, brightness),
+      textTheme: textTheme,
 
       // 统一页面转场：Android / Windows / Linux 共用同一套淡入 + 轻微上移。
       pageTransitionsTheme: const PageTransitionsTheme(
@@ -137,7 +134,7 @@ class AppTheme {
         centerTitle: false,
         foregroundColor: s.onSurface,
         iconTheme: IconThemeData(color: s.onSurface),
-        titleTextStyle: _textTheme(s, brightness).titleLarge,
+        titleTextStyle: textTheme.titleLarge,
       ),
 
       // —— 导航：三档（底栏 / 侧栏条 / 抽屉）统一语义色 ——
@@ -329,7 +326,14 @@ class AppTheme {
 
   /// MD3 Typography：默认 M3 字阶，正文行高 1.45，
   /// 主/次文字用 onSurface / onSurfaceVariant 区分层级。
-  static TextTheme _textTheme(ColorScheme s, Brightness brightness) {
+  /// 显式对整套字阶执行 `.apply(fontFamily, fontFamilyFallback)`，
+  /// 保证 AppBar、按钮、导航栏、列表、歌词等文本都继承同一个系统字体族。
+  static TextTheme _textTheme(
+    ColorScheme s,
+    Brightness brightness, {
+    required String fontFamily,
+    required List<String> fontFamilyFallback,
+  }) {
     final t = brightness == Brightness.dark
         ? Typography.material2021().white
         : Typography.material2021().black;
@@ -352,12 +356,14 @@ class AppTheme {
           ?.copyWith(color: s.onSurface, fontWeight: FontWeight.w600),
       labelMedium: t.labelMedium?.copyWith(color: s.onSurfaceVariant),
       labelSmall: t.labelSmall?.copyWith(color: s.onSurfaceVariant),
+    ).apply(
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
     );
   }
 }
 
 class _FontProbe {
-  const _FontProbe({required this.face, required this.fallback});
-  final String? face;
-  final List<String> fallback;
+  const _FontProbe({required this.resolution});
+  final SystemFontResolution resolution;
 }

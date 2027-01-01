@@ -112,6 +112,10 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   bool _hasSession = false;
   final Map<String, String> _qrUrls = {};
 
+  /// 启动后同步会话状态的短超时；只读插件本地凭据，绝不使用 30 秒默认 RPC 超时
+  /// 卡住插件 ready。测试可临时调短。
+  static Duration syncSessionTimeout = const Duration(seconds: 2);
+
   @override
   String get id => manifestId;
 
@@ -134,9 +138,14 @@ class PluginMusicSource implements MusicSource, CookieAuthSource {
   }
 
   /// 启动后同步一次会话状态（只读插件本地凭据，不联网）。
+  ///
+  /// 使用 [syncSessionTimeout]（默认 2 秒）而不是 30 秒默认 RPC 超时，
+  /// 由宿主在插件进入 ready 之后异步调用，失败不影响插件可用。
   Future<void> syncSession() async {
     try {
-      final r = _asMap(await _call('auth.state'));
+      final r = _asMap(await _process
+          .call('auth.state', null, syncSessionTimeout)
+          .timeout(syncSessionTimeout));
       _hasSession = r['hasSession'] == true || r['loggedIn'] == true;
     } catch (_) {
       _hasSession = false;

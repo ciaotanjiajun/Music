@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../app_version.dart';
 import '../framework/plugin/plugin_host.dart';
+import '../framework/plugin/plugin_manifest.dart';
 import '../framework/source/music_source.dart';
 import '../services/profile_store.dart';
 import '../services/app_settings.dart';
@@ -578,8 +579,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
-  /// 每个支持账号能力的插件拥有自己的 AuthController，互不串源。
+  /// 侧边栏 / 音源菜单统一使用的可见插件集合：
+  /// - 已启用插件在 scan() 完成后立即全部出现（discovered / starting / ready / failed）；
+  /// - 已停用或被显式停止（state=stopped）的插件不占导航入口；
+  /// - 固定按显示名称稳定排序，状态变化不重排。
+  bool _pluginEntryVisible(PluginEntry e) =>
+      e.enabled && e.state != PluginState.stopped;
+
+  List<PluginEntry> _visiblePlugins() => sortPluginEntries(
+        PluginHost.instance.entries.where(_pluginEntryVisible),
+      );
+
+  /// 每个支持账号能力的 ready 插件拥有自己的 AuthController，互不串源。
   AuthController? _authForEntry(PluginEntry e) {
+    if (e.state != PluginState.ready) return null;
     final source = e.source;
     if (source == null || !source.supports('auth')) return null;
     final existing = _authControllers[e.id];
@@ -595,9 +608,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _syncAuthControllers(List<PluginEntry> plugins) {
+    // 只给 ready 且有 source 的插件创建账号控制器；starting / failed 不创建空 source。
     final current = <String, MusicSource>{
       for (final e in plugins)
-        if (e.source != null) e.id: e.source!,
+        if (e.state == PluginState.ready && e.source != null)
+          e.id: e.source!,
     };
     final stale = <String>[];
     _authControllers.forEach((id, ctrl) {
@@ -648,7 +663,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 切换，页面保活不重载；不加整页淡入，避免切换音源时短暂空帧和掉帧。
   void _select(String key) {
     if (key == _tabKey) return;
-    final items = _buildNavItems(PluginHost.instance.ready);
+    final items = _buildNavItems(_visiblePlugins());
     final target = items.indexWhere((n) => n.key == key);
     if (target < 0) return;
     setState(() {
@@ -671,14 +686,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void _syncPageToTab() {
     if (!mounted || !_page.hasClients) return;
-    final items = _buildNavItems(PluginHost.instance.ready);
+    final items = _buildNavItems(_visiblePlugins());
     final target = items.indexWhere((n) => n.key == _tabKey);
     if (target < 0) return;
     if ((_page.page?.round() ?? 0) != target) _page.jumpToPage(target);
   }
 
   void _selectRelative(int delta) {
-    final items = _buildNavItems(PluginHost.instance.ready);
+    final items = _buildNavItems(_visiblePlugins());
     final cur = items.indexWhere((n) => n.key == _tabKey);
     if (cur < 0) return;
     final next = (cur + delta).clamp(0, items.length - 1);
@@ -760,7 +775,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 弹出音源列表供切换。
   void _onSourceTabTap() {
     if (!mounted) return;
-    final plugins = PluginHost.instance.ready;
+    final plugins = _visiblePlugins();
     final items = _pluginNavItems(plugins);
     if (items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -842,19 +857,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     final id = item.key.substring(_pluginPrefix.length);
     for (final e in plugins) {
+      if (e.id != id) continue;
       final source = e.source;
-      if (e.id != id || source == null) continue;
-      return PluginPage(
-        key: ValueKey(
-            'page:${e.id}:${e.manifest.version}:${identityHashCode(source)}'),
-        source: source,
-        auth: _authForEntry(e),
-        headerTrailing: pluginHeaderTrailing,
-        onSwipePrevious: () => _selectRelative(-1),
-        onSwipeNext: () => _selectRelative(1),
-      );
+      if (e.state == PluginState.ready && source != null) {
+        return PluginPage(
+          key: ValueKey(
+              'page:${e.id}:${e.manifest.version}:${identityHashCode(source)}'),
+          source: source,
+          auth: _authForEntry(e),
+          headerTrailing: pluginHeaderTrailing,
+          onSwipePrevious: () => _selectRelative(-1),
+          onSwipeNext: () => _selectRelative(1),
+        );
+      }
+      if (e.state == PluginState.failed) {
+        return _PluginFailedPage(entry: e, onRetry: () => _retryPlugin(e));
+      }
+      return _PluginLoadingPage(entry: e);
     }
     return const SizedBox.shrink();
+  }
+
+  void _retryPlugin(PluginEntry entry) {
+    if (!mounted) return;
+    unawaited(() async {
+      try {
+        await PluginHost.instance.start(entry);
+      } catch (_) {
+        // start 内部已切到 failed 并广播重试入口。
+      }
+    }());
   }
 
   Timer? _updateTimer;
@@ -871,15 +903,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _updateTimer = Timer(const Duration(seconds: 10), () {
       unawaited(_silentUpdateCheck());
     });
-    // 插件启停/安装/卸载时立即重算主导航；每个插件一个入口。
+    // 插件启停/安装/卸载/状态变化时立即重算主导航；所有已启用插件固定占位，
+    // 状态切换只原地更新页面内容，不新增、消失或重排导航项。
     _pluginSub = PluginHost.instance.changes.listen((_) {
       if (!mounted) return;
-      final ready = PluginHost.instance.ready;
-      _syncAuthControllers(ready);
+      final plugins = _visiblePlugins();
+      _syncAuthControllers(plugins);
+      for (final e in plugins) {
+        if (e.state == PluginState.ready && e.source != null) {
+          // 会话同步完成或登录态变化后通知对应账号控制器刷新界面。
+          _authControllers[e.id]?.refreshSession();
+        }
+      }
       final valid = <String>{
         _localKey,
         _settingsKey,
-        for (final e in ready) _pluginKey(e),
+        for (final e in plugins) _pluginKey(e),
       };
       setState(() {
         if (!valid.contains(_tabKey)) _tabKey = _localKey;
@@ -995,7 +1034,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final layout = appLayoutOf(context);
-    final plugins = PluginHost.instance.ready;
+    final plugins = _visiblePlugins();
     _syncAuthControllers(plugins);
     final navItems = _buildNavItems(plugins);
 
@@ -1729,6 +1768,57 @@ class UserMenu extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// 插件启动中的占位页：只显示明确的加载进度指示，不显示说明性小字。
+class _PluginLoadingPage extends StatelessWidget {
+  const _PluginLoadingPage({required this.entry});
+  final PluginEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      key: ValueKey('plugin-loading-${entry.id}'),
+      child: Semantics(
+        label: '${entry.manifest.name} 加载中',
+        child: const SizedBox(
+          width: 32,
+          height: 32,
+          child: CircularProgressIndicator(strokeWidth: 3),
+        ),
+      ),
+    );
+  }
+}
+
+/// 插件启动失败的可重试状态：保留入口，功能按钮文字为「重试」，不写说明小字。
+class _PluginFailedPage extends StatelessWidget {
+  const _PluginFailedPage({required this.entry, required this.onRetry});
+  final PluginEntry entry;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Center(
+      key: ValueKey('plugin-error-${entry.id}'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.error_outline_rounded, size: 44, color: scheme.error),
+          const SizedBox(height: 12),
+          Text('加载失败', style: textTheme.titleMedium),
+          const SizedBox(height: 16),
+          FilledButton(
+            key: ValueKey('plugin-retry-${entry.id}'),
+            onPressed: onRetry,
+            child: const Text('重试'),
+          ),
+        ],
+      ),
     );
   }
 }

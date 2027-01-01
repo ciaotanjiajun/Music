@@ -6,9 +6,12 @@
 /// `'linux'` / `'android'` 断言字体链里没有 Windows 字体名。
 library;
 
-/// 主字体族：Windows 用启动时装入引擎的族名（`FontLoader` 装的就是这个名字），
-/// Linux 与 Android 落到 Noto Sans。
-String systemFontFamilyFor(String os, {String windowsFamily = 'WinSysFont'}) {
+/// 引擎字体族别名：仅在自定义系统字体文件确实通过 FontLoader 装入后使用。
+const kWinSysFontFamily = 'WinSysFont';
+
+/// 主字体族：Windows 用启动时解析并保存的真实系统字体族（只有自定义字体文件
+/// 成功装入引擎别名时才使用 [kWinSysFontFamily]），Linux 与 Android 落到 Noto Sans。
+String systemFontFamilyFor(String os, {String windowsFamily = kWinSysFontFamily}) {
   if (os == 'windows') return windowsFamily;
   return 'Noto Sans';
 }
