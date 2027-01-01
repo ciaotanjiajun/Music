@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:music/src/library/local_lyrics.dart';
 import 'package:music/src/library/lyric_file.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _pass = 0;
 int _fail = 0;
@@ -42,6 +43,7 @@ List<int> _utf16be(String s) {
 }
 
 Future<void> main() async {
+  RustCore.ensureCoreAvailable();
   // 扩展名 / 路径
   _check('ext .lrc', lyricFileExtension(r'D:\Music\a.lrc') == '.lrc');
   _check('ext .LRC 小写归一', lyricFileExtension('/m/a.LRC') == '.lrc');

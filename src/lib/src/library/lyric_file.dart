@@ -1,9 +1,6 @@
 /// 本地歌词文件关联规则适配层：路径、扩展名校验、文案与绑定映射由 Rust `lyrics` 唯一实现。
 library;
 
-import 'dart:convert';
-import 'dart:io';
-
 import '../services/business_core.dart';
 
 const Set<String> kLyricFileExtensions = {'.lrc', '.txt'};
@@ -54,32 +51,17 @@ String sidecarLyricPath(String audioPath) =>
     _call('sidecarPath', {'path': audioPath})['path'] as String;
 
 /// 容错解码歌词字节：UTF-8 BOM / UTF-16 LE BOM / UTF-16 BE BOM / 普通 UTF-8。
-String decodeLyricBytes(List<int> bytes) {
-  if (bytes.isEmpty) return '';
-  if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
-    return _decodeUtf16(bytes, 2, littleEndian: true);
-  }
-  if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
-    return _decodeUtf16(bytes, 2, littleEndian: false);
-  }
-  if (bytes.length >= 3 &&
-      bytes[0] == 0xEF &&
-      bytes[1] == 0xBB &&
-      bytes[2] == 0xBF) {
-    return utf8.decode(bytes.sublist(3), allowMalformed: true);
-  }
-  return utf8.decode(bytes, allowMalformed: true);
-}
+String decodeLyricBytes(List<int> bytes) =>
+    _call('decodeLyricBytes', {'bytes': bytes})['text'] as String;
 
-String _decodeUtf16(List<int> bytes, int start, {required bool littleEndian}) {
-  final units = <int>[];
-  for (var i = start; i + 1 < bytes.length; i += 2) {
-    final a = bytes[i];
-    final b = bytes[i + 1];
-    units.add(littleEndian ? (a | (b << 8)) : ((a << 8) | b));
-  }
-  return String.fromCharCodes(units);
-}
+/// 容错读取文本文件（UTF-8 无效字节替换），不存在或读失败返回空串。
+String readLossyLyricText(String path) =>
+    _call('readLossyText', {'path': path})['text'] as String;
+
+/// 读取下载旁挂的译文或罗马音歌词，空串表示没有。
+String readAuxLyricText(String audioPath, String kind) =>
+    _call('auxLyricText', {'audioPath': audioPath, 'kind': kind})['text']
+        as String;
 
 class LyricFileReadResult {
   final LyricFileIssue issue;
@@ -94,56 +76,15 @@ class LyricFileReadResult {
 }
 
 Future<LyricFileReadResult> readLyricFile(String path) async {
-  final p = path.trim();
-  if (p.isEmpty) {
-    return const LyricFileReadResult(issue: LyricFileIssue.emptyPath);
-  }
-  if (!isSupportedLyricPath(p)) {
-    return const LyricFileReadResult(issue: LyricFileIssue.unsupportedFormat);
-  }
-  final f = File(p);
-  try {
-    final st = await f.stat();
-    if (st.type == FileSystemEntityType.notFound) {
-      return const LyricFileReadResult(issue: LyricFileIssue.missingFile);
-    }
-    if (st.type == FileSystemEntityType.directory) {
-      return const LyricFileReadResult(issue: LyricFileIssue.isDirectory);
-    }
-    final size = st.size;
-    if (size == 0) {
-      return const LyricFileReadResult(issue: LyricFileIssue.emptyFile);
-    }
-    if (size > kLyricFileMaxBytes) {
-      return LyricFileReadResult(
-        issue: LyricFileIssue.tooLarge,
-        sizeBytes: size,
-      );
-    }
-    final bytes = await f.readAsBytes();
-    if (bytes.length > kLyricFileMaxBytes) {
-      return LyricFileReadResult(
-        issue: LyricFileIssue.tooLarge,
-        sizeBytes: bytes.length,
-      );
-    }
-    final text = decodeLyricBytes(bytes);
-    if (text.trim().isEmpty) {
-      return LyricFileReadResult(
-        issue: LyricFileIssue.blankText,
-        sizeBytes: bytes.length,
-      );
-    }
-    return LyricFileReadResult(
-      issue: LyricFileIssue.none,
-      text: text,
-      sizeBytes: bytes.length,
-    );
-  } on FileSystemException {
-    return const LyricFileReadResult(issue: LyricFileIssue.unreadable);
-  } catch (_) {
-    return const LyricFileReadResult(issue: LyricFileIssue.unreadable);
-  }
+  final r = _call('readLyricFile', {'path': path});
+  final issue = LyricFileIssue.values.firstWhere(
+      (e) => e.name == r['issue'].toString(),
+      orElse: () => LyricFileIssue.unreadable);
+  return LyricFileReadResult(
+    issue: issue,
+    text: r['text']?.toString() ?? '',
+    sizeBytes: (r['sizeBytes'] as num?)?.toInt() ?? 0,
+  );
 }
 
 String lyricBindingKey(String audioPath) =>

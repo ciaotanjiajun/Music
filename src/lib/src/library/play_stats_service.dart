@@ -11,8 +11,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -51,8 +49,6 @@ class PlayStatsService extends ChangeNotifier {
   /// 每日打卡快照（`yyyy-MM-dd` → [PlayDay]）；只读，纯函数返回新表。
   PlayDays get days => _days;
 
-  File? get file => _dir == null ? null : File(_join(_dir!, 'play_stats.json'));
-
   /// 绑定曲库目录。重复调用同一个值无副作用。
   void bindDir(String dir) {
     final next = dir.trim();
@@ -68,17 +64,14 @@ class PlayStatsService extends ChangeNotifier {
 
   Future<void> ensureLoaded() async {
     if (_loaded) return;
-    final f = file;
-    if (f == null) return; // 还没 bind：什么都不做，等绑上来再读
+    if (_dir == null) return; // 还没 bind：什么都不做，等绑上来再读
     _loaded = true;
     PlayStats disk = <String, PlayStat>{};
     PlayDays diskDays = <String, PlayDay>{};
     try {
-      if (await f.exists()) {
-        final raw = jsonDecode(await f.readAsString());
-        disk = statsFromJson(raw);
-        diskDays = daysFromJson(raw);
-      }
+      final loaded = loadPlayStatsFile(_dir!);
+      disk = loaded.stats;
+      diskDays = loaded.days;
     } catch (_) {
       disk = <String, PlayStat>{};
       diskDays = <String, PlayDay>{};
@@ -213,32 +206,18 @@ class PlayStatsService extends ChangeNotifier {
       _dirtyAtMs = 0;
       return;
     }
-    final f = file;
-    if (f == null || !_loaded) return; // 没读完就写 = 把历史覆盖成半份
+    if (_dir == null || !_loaded) return; // 没读完就写 = 把历史覆盖成半份
     _dirty = false;
     _dirtyAtMs = 0;
     try {
-      final d = Directory(_dir!);
-      if (!await d.exists()) await d.create(recursive: true);
-      final tmp = File(_join(_dir!, 'play_stats.json.tmp'));
-      await tmp.writeAsString(jsonEncode(statsToJson(_stats, days: _days)),
-          flush: true);
-      if (await f.exists()) {
-        try {
-          await f.delete();
-        } catch (_) {}
+      if (!savePlayStatsFile(_dir!, _stats, _days)) {
+        _dirty = true;
+        _dirtyAtMs = DateTime.now().millisecondsSinceEpoch;
       }
-      await tmp.rename(f.path);
     } catch (_) {
       // 写失败不该影响播放：统计是「有了更好」，不是「没有就不行」。
       _dirty = true;
       if (_dirtyAtMs == 0) _dirtyAtMs = DateTime.now().millisecondsSinceEpoch;
     }
-  }
-
-  String _join(String a, String b) {
-    if (a.isEmpty) return b;
-    final sep = Platform.pathSeparator;
-    return a.endsWith(sep) ? '$a$b' : '$a$sep$b';
   }
 }

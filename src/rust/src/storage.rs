@@ -294,6 +294,98 @@ impl AppStore {
                 let total = p.get("totalBytes").and_then(|v| v.as_i64()).unwrap_or(0);
                 json!({ "progress": if total <= 0 { 0.0 } else if got <= 0 { 0.0 } else { (got as f64 / total as f64).min(1.0) } })
             }
+            "playStatsParse" => {
+                let raw = p.get("raw").cloned().unwrap_or(Value::Null);
+                let body = raw.get("stats").cloned().unwrap_or(Value::Null);
+                let mut out = serde_json::Map::new();
+                if let Some(map) = body.as_object() {
+                    for (k, v) in map {
+                        let key = k.trim().to_lowercase();
+                        if key.is_empty() { continue; }
+                        let Some(obj) = v.as_object() else { continue; };
+                        let int_of = |key: &str| -> i64 {
+                            match obj.get(key) {
+                                Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)).unwrap_or(0).max(0),
+                                Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0).max(0),
+                                Some(Value::Bool(b)) => if *b { 1 } else { 0 },
+                                _ => 0,
+                            }
+                        };
+                        let c = int_of("c");
+                        let t = int_of("t");
+                        let m = int_of("m");
+                        if c == 0 && t == 0 { continue; }
+                        let mut x = serde_json::Map::new();
+                        x.insert("c".into(), json!(c));
+                        x.insert("t".into(), json!(t));
+                        if m > 0 { x.insert("m".into(), json!(m)); }
+                        out.insert(key, Value::Object(x));
+                    }
+                }
+                json!({ "stats": out })
+            }
+            "playDaysParse" => {
+                let raw = p.get("raw").cloned().unwrap_or(Value::Null);
+                let body = raw.get("days").cloned().unwrap_or(Value::Null);
+                let mut out = serde_json::Map::new();
+                if let Some(map) = body.as_object() {
+                    for (k, v) in map {
+                        if parse_day_key(k).is_none() { continue; }
+                        let Some(obj) = v.as_object() else { continue; };
+                        let int_of = |key: &str| -> i64 {
+                            match obj.get(key) {
+                                Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)).unwrap_or(0).max(0),
+                                Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0).max(0),
+                                Some(Value::Bool(b)) => if *b { 1 } else { 0 },
+                                _ => 0,
+                            }
+                        };
+                        let plays = int_of("p").min(1_i64 << 30);
+                        let listened = int_of("m").min(1_i64 << 40);
+                        if plays == 0 && listened == 0 { continue; }
+                        let mut x = serde_json::Map::new();
+                        if plays > 0 { x.insert("p".into(), json!(plays)); }
+                        if listened > 0 { x.insert("m".into(), json!(listened)); }
+                        out.insert(k.clone(), Value::Object(x));
+                    }
+                }
+                json!({ "days": out })
+            }
+            "playStatsToJson" => {
+                let stats = parse_play_stats(p.get("stats"));
+                let mut out = serde_json::Map::new();
+                out.insert("schema".into(), json!(2));
+                out.insert("stats".into(), encode_play_stats(&stats));
+                if let Some(days) = p.get("days").and_then(|v| v.as_object()) {
+                    let mut dm = serde_json::Map::new();
+                    for (k, v) in days {
+                        let plays = v.get("p").and_then(|x| x.as_i64()).unwrap_or(0).max(0).min(1_i64 << 30);
+                        let listened = v.get("m").and_then(|x| x.as_i64()).unwrap_or(0).max(0).min(1_i64 << 40);
+                        if plays == 0 && listened == 0 { continue; }
+                        let mut x = serde_json::Map::new();
+                        if plays > 0 { x.insert("p".into(), json!(plays)); }
+                        if listened > 0 { x.insert("m".into(), json!(listened)); }
+                        dm.insert(k.clone(), Value::Object(x));
+                    }
+                    if !dm.is_empty() { out.insert("days".into(), Value::Object(dm)); }
+                }
+                json!({ "json": out })
+            }
+            "playStatsFileLoad" => {
+                let dir = p.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+                let path = Path::new(dir).join("play_stats.json");
+                let raw: Value = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+                let stats = self.handle("playStatsParse", &json!({"raw": raw}));
+                let days = self.handle("playDaysParse", &json!({"raw": raw}));
+                json!({ "stats": stats["stats"], "days": days["days"] })
+            }
+            "playStatsFileSave" => {
+                let dir = p.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+                let payload = self.handle("playStatsToJson", &json!({"stats": p.get("stats"), "days": p.get("days")}));
+                let path = Path::new(dir).join("play_stats.json");
+                let saved = fs::create_dir_all(dir).is_ok() && atomic_write(&path, &payload["json"].to_string()).is_ok();
+                json!({ "saved": saved })
+            }
             "playStatBump" => {
                 let mut stats = parse_play_stats(p.get("stats"));
                 let raw_path = p.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();

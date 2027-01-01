@@ -424,46 +424,30 @@ String relativePlayedAt(int ms, {int nowMs = 0}) {
 }
 
 /// 解析 `play_stats.json`。任何脏数据都只丢那一条，不整体失败。
-PlayStats statsFromJson(Object? raw) {
-  final out = <String, PlayStat>{};
-  if (raw is! Map) return out;
-  final body = raw['stats'];
-  if (body is! Map) return out;
-  for (final e in body.entries) {
-    final key = statKey(e.key.toString());
-    if (key.isEmpty) continue;
-    final s = PlayStat.fromJson(e.value);
-    if (s == null || s.isEmpty) continue;
-    out[key] = s;
-  }
-  return out;
-}
+PlayStats statsFromJson(Object? raw) =>
+    _statsFrom(_playCall('playStatsParse', {'raw': raw})['stats']);
 
 /// 解析 `days` 段（`play_stats.json` 的 `days`）。缺省/脏数据 → 空表；
 /// 日期键非法或单条脏只丢那条，不整体失败（与 [statsFromJson] 同口径）。
-PlayDays daysFromJson(Object? raw) {
-  final out = <String, PlayDay>{};
-  if (raw is! Map) return out;
-  final body = raw['days'];
-  if (body is! Map) return out;
-  for (final e in body.entries) {
-    final key = e.key.toString();
-    if (!_dayKeyValid(key)) continue;
-    final d = PlayDay.fromJson(e.value);
-    if (d == null || d.isEmpty) continue;
-    out[key] = d;
-  }
-  return out;
+PlayDays daysFromJson(Object? raw) =>
+    _daysFrom(_playCall('playDaysParse', {'raw': raw})['days']);
+
+Map<String, Object?> statsToJson(PlayStats stats, {PlayDays days = const {}}) =>
+    Map<String, Object?>.from(_playCall('playStatsToJson', {
+      'stats': _statsJson(stats),
+      'days': _daysJson(days),
+    })['json'] as Map);
+
+/// 从曲库目录读取 `play_stats.json`，由 Rust 完成文件读取与兼容解析。
+({PlayStats stats, PlayDays days}) loadPlayStatsFile(String dir) {
+  final r = _playCall('playStatsFileLoad', {'dir': dir});
+  return (stats: _statsFrom(r['stats']), days: _daysFrom(r['days']));
 }
 
-Map<String, Object?> statsToJson(PlayStats stats, {PlayDays days = const {}}) => {
-      'schema': kPlayStatsSchema,
-      'stats': {
-        for (final e in stats.entries) e.key: e.value.toJson(),
-      },
-      // `days` 为空不写：老版本读到未知键会忽略，但没必要多占一行。
-      if (days.isNotEmpty)
-        'days': {
-          for (final e in days.entries) e.key: e.value.toJson(),
-        },
-    };
+/// 原子写入 `play_stats.json`。
+bool savePlayStatsFile(String dir, PlayStats stats, PlayDays days) =>
+    _playCall('playStatsFileSave', {
+      'dir': dir,
+      'stats': _statsJson(stats),
+      'days': _daysJson(days),
+    })['saved'] == true;

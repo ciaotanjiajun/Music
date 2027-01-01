@@ -12,9 +12,6 @@
 /// 上一首下一首来回切），读盘没必要重复做。容量小、FIFO 淘汰，不做持久化。
 library;
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'lyric_file.dart';
 import 'encrypted_audio.dart';
 import 'tag_reader.dart';
@@ -63,23 +60,8 @@ class LocalLyrics {
   }
 
   static String _readVariant(String audioPath, String kind) {
-    final stem = _audioStem(audioPath);
-    if (stem == null) return '';
-    final path = '$stem.$kind.lrc';
-    try {
-      final f = File(path);
-      if (!f.existsSync()) return '';
-      return utf8.decode(f.readAsBytesSync(), allowMalformed: true);
-    } catch (_) {
-      return '';
-    }
-  }
-
-  static String? _audioStem(String path) {
-    final name = path.split(RegExp(r'[\\/]')).last;
-    final dot = name.lastIndexOf('.');
-    if (dot <= 0) return null;
-    return path.substring(0, path.length - (name.length - dot));
+    if (audioPath.isEmpty) return '';
+    return readAuxLyricText(audioPath, kind);
   }
 
   static Future<String> loadEmbedded(String audioPath) async {
@@ -165,15 +147,7 @@ class LocalLyrics {
     return _readSidecarText(path);
   }
 
-  static String _readSidecarText(String path) {
-    try {
-      final f = File(path);
-      if (!f.existsSync()) return '';
-      return utf8.decode(f.readAsBytesSync(), allowMalformed: true);
-    } catch (_) {
-      return '';
-    }
-  }
+  static String _readSidecarText(String path) => readLossyLyricText(path);
 
   static void _remember(String key, String text) {
     if (_cache.containsKey(key)) return;

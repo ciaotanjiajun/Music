@@ -3,6 +3,69 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+fn decode_lyric_bytes(bytes: &[u8]) -> String {
+    if bytes.is_empty() { return String::new(); }
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        return utf16_units(&bytes[2..], true);
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        return utf16_units(&bytes[2..], false);
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        return String::from_utf8_lossy(&bytes[3..]).to_string();
+    }
+    String::from_utf8_lossy(bytes).to_string()
+}
+
+fn utf16_units(bytes: &[u8], little: bool) -> String {
+    let mut units = Vec::with_capacity(bytes.len() / 2);
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        let (a, b) = (bytes[i] as u16, bytes[i + 1] as u16);
+        units.push(if little { a | (b << 8) } else { (a << 8) | b });
+        i += 2;
+    }
+    String::from_utf16_lossy(&units)
+}
+
+fn read_lyric_file_result(path: &str) -> Value {
+    let p = path.trim();
+    if p.is_empty() { return json!({"issue": "emptyPath", "text": "", "sizeBytes": 0}); }
+    if !is_supported_lyric_path(p) { return json!({"issue": "unsupportedFormat", "text": "", "sizeBytes": 0}); }
+    let meta = match fs::metadata(p) {
+        Ok(m) => m,
+        Err(_) => {
+            let issue = if Path::new(p).exists() { "unreadable" } else { "missingFile" };
+            return json!({"issue": issue, "text": "", "sizeBytes": 0});
+        }
+    };
+    if meta.is_dir() { return json!({"issue": "isDirectory", "text": "", "sizeBytes": 0}); }
+    let size = meta.len() as i64;
+    if size == 0 { return json!({"issue": "emptyFile", "text": "", "sizeBytes": 0}); }
+    if size > 2 * 1024 * 1024 { return json!({"issue": "tooLarge", "text": "", "sizeBytes": size}); }
+    let bytes = match fs::read(p) { Ok(b) => b, Err(_) => return json!({"issue": "unreadable", "text": "", "sizeBytes": 0}) };
+    if bytes.len() as i64 > 2 * 1024 * 1024 { return json!({"issue": "tooLarge", "text": "", "sizeBytes": bytes.len()}); }
+    let text = decode_lyric_bytes(&bytes);
+    if text.trim().is_empty() { return json!({"issue": "blankText", "text": "", "sizeBytes": bytes.len()}); }
+    json!({"issue": "none", "text": text, "sizeBytes": bytes.len()})
+}
+
+fn read_lossy_text(path: &str) -> String {
+    fs::read(path).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default()
+}
+
+fn aux_lyric_text(audio_path: &str, kind: &str) -> String {
+    let path = audio_path.trim();
+    if path.is_empty() { return String::new(); }
+    let idx = path.rfind(|c| c == '/' || c == '\\').map(|i| i + 1).unwrap_or(0);
+    let name = &path[idx..];
+    let dot = match name.rfind('.') { Some(d) if d > 0 => d, _ => return String::new() };
+    let stem = &path[..path.len() - (name.len() - dot)];
+    read_lossy_text(&format!("{}.{}.lrc", stem, kind))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LyricWord {
@@ -393,6 +456,13 @@ pub fn handle(action: &str, payload: &Value) -> Value {
         "parentDir" => json!({ "dir": lyric_parent_dir(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
         "supportedPath" => json!({ "supported": is_supported_lyric_path(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
         "sidecarPath" => json!({ "path": sidecar_lyric_path(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
+        "readLyricFile" => read_lyric_file_result(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")),
+        "readLossyText" => json!({ "text": read_lossy_text(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
+        "decodeLyricBytes" => {
+            let bytes: Vec<u8> = payload.get("bytes").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect()).unwrap_or_default();
+            json!({ "text": decode_lyric_bytes(&bytes) })
+        }
+        "auxLyricText" => json!({ "text": aux_lyric_text(payload.get("audioPath").and_then(|v| v.as_str()).unwrap_or(""), payload.get("kind").and_then(|v| v.as_str()).unwrap_or("")) }),
         "bindingKey" => json!({ "key": payload.get("path").and_then(|v| v.as_str()).unwrap_or("").trim() }),
         "decodeBindings" => {
             let raw = payload.get("raw").and_then(|v| v.as_str());
