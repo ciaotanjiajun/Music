@@ -414,10 +414,10 @@ impl PlaybackState {
                 let len = p.get("length").and_then(|v| v.as_i64()).unwrap_or(0);
                 let index = p.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
                 if len <= 0 {
-                    json!({ "ok": false })
+                    json!({ "valid": false })
                 } else {
                     let safe = index.max(0).min(len - 1);
-                    json!({ "ok": true, "index": safe, "length": len })
+                    json!({ "valid": true, "index": safe, "length": len })
                 }
             }
             "restoreClear" => {
@@ -1228,10 +1228,10 @@ mod tests {
     fn queue_clear_capture_restore_and_notices() {
         let mut s = PlaybackState::default();
         let (capture, _) = cmd(&mut s, "captureClear", json!({"length": 3, "index": 9}));
-        assert_eq!(capture["ok"], true);
+        assert_eq!(capture["valid"], true);
         assert_eq!(capture["index"], 2);
         let (empty, _) = cmd(&mut s, "captureClear", json!({"length": 0, "index": 0}));
-        assert_eq!(empty["ok"], false);
+        assert_eq!(empty["valid"], false);
         let (blocked, _) = cmd(&mut s, "restoreClear", json!({"snapshotLength": 3, "snapshotIndex": 5, "currentLength": 1, "currentIndex": 0}));
         assert_eq!(blocked["restored"], false);
         assert_eq!(blocked["message"], "队列已有内容，未撤销清空");

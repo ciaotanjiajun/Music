@@ -360,7 +360,138 @@ pub fn handle(action: &str, payload: &Value) -> Value {
             let off = normalize_offset(payload.get("offsetMs").and_then(|v| v.as_i64()));
             json!({"positionMs": pos - off})
         }
+        "fileIssueMessage" => {
+            let issue = payload.get("issue").and_then(|v| v.as_str()).unwrap_or("");
+            let msg = match issue {
+                "none" => "已设置歌词文件",
+                "emptyAudio" => "这首歌没有本地文件，无法关联歌词",
+                "emptyPath" => "请选择歌词文件 | .lrc 或 .txt",
+                "unsupportedFormat" => "只支持 .lrc 或 .txt 歌词文件",
+                "missingFile" => "找不到这个歌词文件",
+                "isDirectory" => "选中的是文件夹，不是歌词文件",
+                "emptyFile" => "这个歌词文件是空的",
+                "tooLarge" => "歌词文件太大 | 不能超过 2 MB",
+                "unreadable" => "读不到这个歌词文件 | 请检查权限",
+                "blankText" => "这个歌词文件里没有可显示的歌词",
+                _ => "",
+            };
+            json!({ "text": msg })
+        }
+        "originLabel" => {
+            let origin = payload.get("origin").and_then(|v| v.as_str()).unwrap_or("");
+            let text = match origin {
+                "custom" => "自定义歌词文件",
+                "sidecar" => "同名 .lrc",
+                "embedded" => "内嵌歌词",
+                "none" => "暂无歌词",
+                _ => "",
+            };
+            json!({ "text": text })
+        }
+        "fileExtension" => json!({ "ext": lyric_file_extension(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
+        "fileName" => json!({ "name": lyric_file_name(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
+        "parentDir" => json!({ "dir": lyric_parent_dir(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
+        "supportedPath" => json!({ "supported": is_supported_lyric_path(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
+        "sidecarPath" => json!({ "path": sidecar_lyric_path(payload.get("path").and_then(|v| v.as_str()).unwrap_or("")) }),
+        "bindingKey" => json!({ "key": payload.get("path").and_then(|v| v.as_str()).unwrap_or("").trim() }),
+        "decodeBindings" => {
+            let raw = payload.get("raw").and_then(|v| v.as_str());
+            let mut out = serde_json::Map::new();
+            if let Some(raw) = raw {
+                if !raw.trim().is_empty() {
+                    if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<Value>(raw) {
+                        for (k, v) in map {
+                            let Some(lyric_raw) = v.as_str() else { continue };
+                            let audio_raw = k.as_str();
+                            let audio = audio_raw.trim();
+                            let lyric = lyric_raw.trim();
+                            if audio.is_empty() || lyric.is_empty() || !is_supported_lyric_path(lyric) { continue; }
+                            out.insert(audio.to_string(), json!(lyric));
+                        }
+                    }
+                }
+            }
+            json!({ "bindings": Value::Object(out) })
+        }
+        "encodeBindings" => {
+            let mut out = serde_json::Map::new();
+            if let Some(map) = payload.get("bindings").and_then(|v| v.as_object()) {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                for k in keys {
+                    let audio = k.trim();
+                    let lyric = map[k].as_str().unwrap_or("").trim();
+                    if audio.is_empty() || lyric.is_empty() || !is_supported_lyric_path(lyric) { continue; }
+                    out.insert(audio.to_string(), json!(lyric));
+                }
+            }
+            json!({ "json": Value::Object(out).to_string() })
+        }
+        "pathForBinding" => {
+            let map = payload.get("bindings").and_then(|v| v.as_object());
+            let key = payload.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let path = if key.is_empty() { "" } else {
+                map.and_then(|m| m.get(key)).and_then(|v| v.as_str()).unwrap_or("")
+            };
+            json!({ "path": path })
+        }
+        "withBinding" => {
+            let mut out = payload.get("bindings").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            let key = payload.get("audioPath").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let lyric = payload.get("lyricPath").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if !key.is_empty() && !lyric.is_empty() && is_supported_lyric_path(lyric) {
+                out.insert(key.to_string(), json!(lyric));
+            }
+            json!({ "bindings": Value::Object(out) })
+        }
+        "withoutBinding" => {
+            let mut out = payload.get("bindings").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            let key = payload.get("audioPath").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if !key.is_empty() { out.remove(key); }
+            json!({ "bindings": Value::Object(out) })
+        }
         _ => json!({"error": "unknown lyrics action"}),
+    }
+}
+
+fn lyric_file_name(path: &str) -> String {
+    let p = path.trim();
+    if p.is_empty() { return String::new(); }
+    let cut = p.rfind(['/', '\\']).map(|i| i as i64).unwrap_or(-1);
+    if cut < 0 { p.to_string() } else { p[(cut + 1) as usize..].to_string() }
+}
+
+fn lyric_file_extension(path: &str) -> String {
+    let name = lyric_file_name(path);
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && dot + 1 < name.len() => name[dot..].to_lowercase(),
+        _ => String::new(),
+    }
+}
+
+fn is_supported_lyric_path(path: &str) -> bool {
+    matches!(lyric_file_extension(path).as_str(), ".lrc" | ".txt")
+}
+
+fn lyric_parent_dir(path: &str) -> String {
+    let p = path.trim();
+    let cut = p.rfind(['/', '\\']).map(|i| i as i64).unwrap_or(-1);
+    if cut < 0 { String::new() }
+    else if cut == 0 { p[..1].to_string() }
+    else { p[..cut as usize].to_string() }
+}
+
+fn sidecar_lyric_path(audio_path: &str) -> String {
+    let p = audio_path.trim();
+    if p.is_empty() { return String::new(); }
+    let cut = p.rfind(['/', '\\']).map(|i| i as i64).unwrap_or(-1);
+    let name = if cut < 0 { p } else { &p[(cut + 1) as usize..] };
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => {
+            let base = p[..p.len() - name.len() + dot].to_string();
+            format!("{}.lrc", base)
+        }
+        _ => String::new(),
     }
 }
 
@@ -399,6 +530,28 @@ mod tests {
         let snap = snapshot(&doc, 3300);
         assert_eq!(snap["activeLine"], 1);
         assert_eq!(snap["activeWord"], 1);
+    }
+
+    #[test]
+    fn lyric_file_paths_messages_and_bindings() {
+        assert_eq!(lyric_file_extension("C:\\A\\Song.LRC"), ".lrc");
+        assert_eq!(lyric_file_name("C:\\A\\Song.LRC"), "Song.LRC");
+        assert_eq!(lyric_parent_dir("C:\\A\\Song.LRC"), "C:\\A");
+        assert_eq!(lyric_parent_dir("/a.lrc"), "/");
+        assert!(is_supported_lyric_path("x.TXT"));
+        assert!(!is_supported_lyric_path("x.mp3"));
+        assert_eq!(sidecar_lyric_path("C:\\A\\Song.flac"), "C:\\A\\Song.lrc");
+        assert_eq!(handle("fileIssueMessage", &json!({"issue":"tooLarge"}))["text"], "歌词文件太大 | 不能超过 2 MB");
+        assert_eq!(handle("originLabel", &json!({"origin":"embedded"}))["text"], "内嵌歌词");
+        let decoded = handle("decodeBindings", &json!({"raw":"{\" a \":\" b.LRC \",\"\":\"x.lrc\",\"c\":\"d.mp3\"}"}));
+        assert_eq!(decoded["bindings"], json!({"a":"b.LRC"}));
+        let encoded = handle("encodeBindings", &json!({"bindings":{"b":"2.lrc","a":" 1.lrc ","c":"x.mp3"}}));
+        assert_eq!(encoded["json"], "{\"a\":\"1.lrc\",\"b\":\"2.lrc\"}");
+        let with = handle("withBinding", &json!({"bindings":{},"audioPath":" a ","lyricPath":" b.lrc "}));
+        assert_eq!(with["bindings"], json!({"a":"b.lrc"}));
+        let without = handle("withoutBinding", &json!({"bindings":{"a":"b.lrc"},"audioPath":" a "}));
+        assert_eq!(without["bindings"], json!({}));
+        assert_eq!(handle("pathForBinding", &json!({"bindings":{"a":"b.lrc"},"path":" a "}))["path"], "b.lrc");
     }
 
     #[test]

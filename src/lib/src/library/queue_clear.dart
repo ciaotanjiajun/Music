@@ -21,7 +21,7 @@ Map<String, dynamic> _call(String action, Map<String, dynamic> payload) {
 
 QueueClearSnapshot<T>? captureQueueClear<T>(List<T> items, int index) {
   final r = _call('captureClear', {'length': items.length, 'index': index});
-  if (r['ok'] != true) return null;
+  if (r['valid'] != true) return null;
   return QueueClearSnapshot<T>(
     items: List<T>.unmodifiable(items),
     index: (r['index'] as num).toInt(),
