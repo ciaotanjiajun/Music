@@ -12,6 +12,7 @@
 import 'dart:io';
 
 import 'package:music/src/library/completed_gate.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _pass = 0;
 int _fail = 0;
@@ -48,6 +49,7 @@ CompletedVerdict gate({
     );
 
 void main() {
+  RustCore.ensureCoreAvailable();
   // ------------------------------------------------ 正常播完（本机形态：pos=0）
   check('accept.eofPosZero', gate(pos: s(0), dur: s(30)).accepts);
   check('accept.atEnd', gate(pos: s(240), dur: s(240)).accepts);

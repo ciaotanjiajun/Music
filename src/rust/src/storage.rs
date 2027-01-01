@@ -444,6 +444,48 @@ impl AppStore {
                     .filter(|(k, _)| known.contains(k) || !under(k)).collect();
                 json!({ "stats": encode_play_stats(&out) })
             }
+            "listenTop" => {
+                let field = p.get("field").and_then(|v| v.as_str()).unwrap_or("artist");
+                let limit = p.get("limit").and_then(|v| v.as_i64()).unwrap_or(3);
+                let min_ms = p.get("minListenedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let mut agg: std::collections::BTreeMap<String, (i64, i64, i64)> = Default::default();
+                if limit > 0 {
+                    if let Some(entries) = p.get("entries").and_then(|v| v.as_array()) {
+                        for e in entries {
+                            let name = e.get(field).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                            let ms = e.get("listenedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                            if name.is_empty() || ms <= 0 { continue; }
+                            let plays = e.get("plays").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let cur = agg.get(&name).copied().unwrap_or((0, 0, 0));
+                            agg.insert(name, (cur.0 + ms, cur.1 + plays, cur.2 + 1));
+                        }
+                    }
+                }
+                let mut rows: Vec<(&String, &(i64, i64, i64))> = agg.iter().filter(|(_, v)| v.0 >= min_ms).collect();
+                rows.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| b.1.1.cmp(&a.1.1)).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+                let take = if limit <= 0 { 0 } else { rows.len().min(limit as usize) };
+                let groups: Vec<Value> = rows.into_iter().take(take).map(|(name, (ms, plays, count))| {
+                    json!({"name": name, "listenedMs": ms, "plays": plays, "trackCount": count})
+                }).collect();
+                json!({ "groups": groups })
+            }
+            "listenEntriesWithin" => {
+                let days = p.get("days").and_then(|v| v.as_i64()).unwrap_or(7);
+                let now = p.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let indices: Vec<usize> = if days <= 0 { Vec::new() } else {
+                    let since = now - days * 86_400_000;
+                    p.get("entries").and_then(|v| v.as_array()).map(|entries| entries.iter().enumerate()
+                        .filter(|(_, e)| e.get("lastMs").and_then(|v| v.as_i64()).unwrap_or(0) >= since)
+                        .map(|(i, _)| i).collect()).unwrap_or_default()
+                };
+                json!({ "indices": indices })
+            }
+            "listenSum" => {
+                let ms: i64 = p.get("entries").and_then(|v| v.as_array()).map(|entries| entries.iter()
+                    .filter_map(|e| e.get("listenedMs").and_then(|v| v.as_i64()))
+                    .filter(|m| *m > 0).sum()).unwrap_or(0);
+                json!({ "listenedMs": ms })
+            }
             "releaseNormalizeTag" => {
                 let raw = p.get("tag").and_then(|v| v.as_str()).unwrap_or("");
                 json!({ "tag": normalize_app_tag(raw) })
@@ -1931,5 +1973,24 @@ mod tests {
         let added = s.handle("searchHistoryAdd", &json!({"items": many, "query": "new"}));
         assert_eq!(added["items"].as_array().unwrap().len(), 12);
         assert_eq!(added["items"][0], "new");
+    }
+
+    #[test]
+    fn listen_review_groups_ranks_and_filters() {
+        let mut s = AppStore::default();
+        let entries = json!([
+            {"path": "a", "artist": "B", "album": "X", "listenedMs": 1000, "plays": 1, "lastMs": 100},
+            {"path": "b", "artist": "a", "album": "X", "listenedMs": 3000, "plays": 1, "lastMs": 50},
+            {"path": "c", "artist": "B", "album": "", "listenedMs": 500, "plays": 2, "lastMs": 10},
+            {"path": "d", "artist": "A", "album": "Y", "listenedMs": 0, "plays": 1, "lastMs": 500}
+        ]);
+        let grouped = s.handle("listenTop", &json!({"entries": entries, "field": "artist", "limit": 2}));
+        assert_eq!(grouped["groups"][0]["name"], "a");
+        assert_eq!(grouped["groups"][0]["listenedMs"], 3000);
+        assert_eq!(grouped["groups"][1]["name"], "B");
+        assert_eq!(grouped["groups"][1]["listenedMs"], 1500);
+        let within = s.handle("listenEntriesWithin", &json!({"entries": entries, "days": 1, "nowMs": 86_400_000 + 55}));
+        assert_eq!(within["indices"], json!([0, 3]));
+        assert_eq!(s.handle("listenSum", &json!({"entries": entries}))["listenedMs"], 4500);
     }
 }

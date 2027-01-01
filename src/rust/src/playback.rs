@@ -847,6 +847,60 @@ impl PlaybackState {
                 self.auto_source_attempted = true;
                 json!({"ok": true})
             }
+            "fadeProgress" => {
+                let elapsed = p.get("elapsedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let duration = p.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let value = if duration <= 0 { 1.0 } else if elapsed <= 0 { 0.0 } else if elapsed >= duration { 1.0 } else { elapsed as f64 / duration as f64 };
+                json!({ "progress": value })
+            }
+            "fadeTickMs" => {
+                let elapsed = p.get("elapsedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let duration = p.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let frame = p.get("frameMs").and_then(|v| v.as_i64()).unwrap_or(16).max(1);
+                let tick = if duration <= 0 || elapsed >= duration { 0 } else {
+                    let remain = duration - elapsed.max(0);
+                    remain.min(frame)
+                };
+                json!({ "tickMs": tick })
+            }
+            "fadeGain" => {
+                let unit = |v: f64, fallback: f64| if v.is_nan() { fallback } else { v.clamp(0.0, 1.0) };
+                let f = unit(p.get("from").and_then(|v| v.as_f64()).unwrap_or(0.0), 0.0);
+                let t = unit(p.get("to").and_then(|v| v.as_f64()).unwrap_or(0.0), 0.0);
+                let pr = unit(p.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0), 0.0);
+                let curve = p.get("curve").and_then(|v| v.as_str()).unwrap_or("equalPower");
+                let shaped = if curve == "linear" { pr } else { pr * pr * (3.0 - 2.0 * pr) };
+                let gain = if curve == "equalPower" {
+                    (f * f * (1.0 - shaped) + t * t * shaped).sqrt()
+                } else {
+                    f + (t - f) * shaped
+                };
+                json!({ "gain": gain })
+            }
+            "crossfadeGains" => {
+                let unit = |v: f64| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+                let pr = unit(p.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0));
+                let (outgoing, incoming) = if pr <= 0.0 { (1.0, 0.0) } else if pr >= 1.0 { (0.0, 1.0) } else {
+                    let angle = pr * std::f64::consts::PI / 2.0;
+                    (unit(angle.cos()), unit(angle.sin()))
+                };
+                json!({ "outgoing": outgoing, "incoming": incoming })
+            }
+            "gateCompleted" => {
+                let loading = p.get("loading").and_then(|v| v.as_bool()).unwrap_or(false);
+                let handoff = p.get("handoffBusy").and_then(|v| v.as_bool()).unwrap_or(false);
+                let elapsed = p.get("elapsedMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let pos = p.get("positionMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let dur = p.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let slack = p.get("slackMs").and_then(|v| v.as_i64()).unwrap_or(600);
+                let min_elapsed = p.get("minElapsedMs").and_then(|v| v.as_i64()).unwrap_or(400);
+                let verdict = if loading { "loading" }
+                    else if handoff { "handoffBusy" }
+                    else if elapsed < min_elapsed { "tooEarly" }
+                    else if dur > 0 && pos > 0 && pos < dur - slack { "notAtEnd" }
+                    else { "accept" };
+                json!({ "verdict": verdict })
+            }
             "queueAppendNotice" => {
                 let added = p.get("added").and_then(|v| v.as_i64()).unwrap_or(0);
                 let skipped = p.get("skipped").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1395,5 +1449,28 @@ mod tests {
         assert_eq!(v["action"], "downgrade_quality");
         assert_eq!(s.quality_br, 192000);
         assert!(fx.iter().any(|e| e.kind == "load_track"));
+    }
+
+    #[test]
+    fn fade_envelope_and_crossfade_match_curves() {
+        assert_eq!(cmd(&mut PlaybackState::default(), "fadeProgress", json!({"elapsedMs": 0, "durationMs": 0})).0["progress"], 1.0);
+        assert_eq!(cmd(&mut PlaybackState::default(), "fadeTickMs", json!({"elapsedMs": 90, "durationMs": 100, "frameMs": 16})).0["tickMs"], 10);
+        let mid = cmd(&mut PlaybackState::default(), "fadeGain", json!({"from": 0.0, "to": 1.0, "progress": 0.5, "curve": "equalPower"})).0["gain"].as_f64().unwrap();
+        assert!((mid - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        let x = cmd(&mut PlaybackState::default(), "crossfadeGains", json!({"progress": 0.5})).0;
+        let out = x["outgoing"].as_f64().unwrap();
+        let inc = x["incoming"].as_f64().unwrap();
+        assert!((out * out + inc * inc - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn completed_gate_rejects_stale_events_and_accepts_eof_zero() {
+        let gate = |p: Value| cmd(&mut PlaybackState::default(), "gateCompleted", p).0["verdict"].clone();
+        assert_eq!(gate(json!({"loading": true})), "loading");
+        assert_eq!(gate(json!({"handoffBusy": true})), "handoffBusy");
+        assert_eq!(gate(json!({"elapsedMs": 100})), "tooEarly");
+        assert_eq!(gate(json!({"elapsedMs": 1000, "positionMs": 5000, "durationMs": 30000})), "notAtEnd");
+        assert_eq!(gate(json!({"elapsedMs": 1000, "positionMs": 0, "durationMs": 30000})), "accept");
+        assert_eq!(gate(json!({"elapsedMs": 1000, "positionMs": 29900, "durationMs": 30000})), "accept");
     }
 }
