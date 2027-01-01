@@ -80,6 +80,30 @@ fn ext_of(path: &str) -> String {
     }
 }
 
+pub(crate) fn extension_of(path: &str) -> String {
+    ext_of(path)
+}
+
+pub(crate) fn is_encrypted_path(path: &str) -> bool {
+    is_encrypted_ext(&ext_of(path))
+}
+
+pub(crate) fn all_extensions() -> Vec<&'static str> {
+    EXTENSIONS.to_vec()
+}
+
+pub(crate) fn read_ncm_meta_value(path: &str) -> Value {
+    read_ncm_meta_impl(path)
+}
+
+pub(crate) fn ensure_decoded_for_tag(
+    path: &str,
+    cache_dir: &str,
+    kgm_mask_path: Option<&str>,
+) -> Result<String, String> {
+    ensure_decoded_impl(path, cache_dir, kgm_mask_path)
+}
+
 fn is_encrypted_ext(ext: &str) -> bool {
     EXTENSIONS.contains(&ext)
 }

@@ -28,6 +28,7 @@ mod search;
 mod library;
 mod sleep_timer;
 mod storage;
+mod tags;
 #[cfg(windows)]
 mod msvc_math;
 

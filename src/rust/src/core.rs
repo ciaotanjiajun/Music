@@ -126,6 +126,7 @@ impl MusicCore {
             "matching" => crate::matching::handle(action, &payload),
             "platform" => crate::platform::handle(action, &payload),
             "encrypted" => crate::encrypted::handle(action, &payload),
+            "tags" => crate::tags::handle(action, &payload),
             "media" => match action {
                 "resolveCover" => {
                     let cands = payload.get("candidates").and_then(|v| v.as_array()).cloned().unwrap_or_default();
@@ -269,7 +270,7 @@ impl MusicCore {
                 }
                 "version" => json!({"ok": true, "api": 2, "features": [
                     "playback", "network", "lyrics", "storage", "downloads", "cache",
-                    "replay_gain", "update", "effects", "media", "encrypted"
+                    "replay_gain", "update", "effects", "media", "encrypted", "tags"
                 ]}),
                 _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
             },
