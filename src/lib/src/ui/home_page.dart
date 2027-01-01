@@ -545,8 +545,7 @@ class _SourceMenuRow extends StatelessWidget {
   }
 }
 
-class _HomePageState extends State<HomePage>
-    with WidgetsBindingObserver, TickerProviderStateMixin {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   static const _localKey = 'local';
   static const _settingsKey = 'settings';
   static const _pluginPrefix = 'plugin:';
@@ -554,9 +553,6 @@ class _HomePageState extends State<HomePage>
   String _tabKey = _localKey;
   String? _lastPluginKey;
   final PageController _page = PageController();
-  late final AnimationController _pageFade;
-  late final CurvedAnimation _pageFadeCurve;
-  bool _disableAnimations = false;
   final SwipeEdgeHandle _localTabs = SwipeEdgeHandle();
   int? _swipePointer;
   Offset? _swipeStart;
@@ -650,7 +646,7 @@ class _HomePageState extends State<HomePage>
   }
 
   /// 点底部导航 / 音源菜单切大页签时立即跳转：选中态与目标页内容同一帧
-  /// 切换，页面保活不重载；不再等待 300ms 的翻页动画。
+  /// 切换，页面保活不重载；不加整页淡入，避免切换音源时短暂空帧和掉帧。
   void _select(String key) {
     if (key == _tabKey) return;
     final items = _buildNavItems(PluginHost.instance.ready);
@@ -660,8 +656,11 @@ class _HomePageState extends State<HomePage>
       _tabKey = key;
       if (key.startsWith(_pluginPrefix)) _lastPluginKey = key;
     });
-    _syncLikedForPluginKey(key);
-    if (!_disableAnimations) _pageFade.forward(from: 0.0);
+    // 喜欢列表同步涉及全局通知与网络请求，放到切换帧之后，避免阻塞
+    // 音源切换的第一帧。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncLikedForPluginKey(key);
+    });
     if (_page.hasClients) {
       _page.jumpToPage(target);
     } else {
@@ -867,15 +866,6 @@ class _HomePageState extends State<HomePage>
   @override
   void initState() {
     super.initState();
-    _pageFade = AnimationController(
-      vsync: this,
-      duration: AppMotion.pageReveal,
-      value: 1.0,
-    );
-    _pageFadeCurve = CurvedAnimation(
-      parent: _pageFade,
-      curve: AppCurve.decelerate,
-    );
     WidgetsBinding.instance.addObserver(this);
     // 启动后延迟静默检查一次主程序更新；失败不打扰用户。
     // 插件自动同步改为插件宿主 ready 后立即执行（见 main.dart），不再等这 10 秒。
@@ -903,18 +893,8 @@ class _HomePageState extends State<HomePage>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _disableAnimations =
-        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (_disableAnimations) _pageFade.value = 1.0;
-  }
-
-  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _pageFadeCurve.dispose();
-    _pageFade.dispose();
     _pluginSub?.cancel();
     _updateTimer?.cancel();
     _page.dispose();
@@ -1229,30 +1209,27 @@ class _HomePageState extends State<HomePage>
               child: AdaptiveContent(
                 kind: pageKind,
                 child: ClipRect(
-                  child: FadeTransition(
-                    opacity: _pageFadeCurve,
-                    child: PageView(
-                      controller: _page,
-                      // PageView 本身按视口懒构建，开 allowImplicitScrolling 后相邻页（首页 +
-                      // 第一个插件）会提前建好并保活：插件页在本地页停留时就开始拉
-                      // 发现页数据，首次点进插件页不再现建页面等网络转圈。
-                      allowImplicitScrolling: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      children: [
-                        for (final item in navItems)
-                          KeepAlivePage(
-                            key: ValueKey('slot:${item.key}'),
-                            child: _pageFor(
-                              item,
-                              plugins,
-                              pluginHeaderTrailing:
-                                  item.key == _tabKey && showSourceMenu
-                                      ? sourceMenuButton
-                                      : null,
-                            ),
+                  child: PageView(
+                    controller: _page,
+                    // PageView 本身按视口懒构建，开 allowImplicitScrolling 后相邻页（首页 +
+                    // 第一个插件）会提前建好并保活：插件页在本地页停留时就开始拉
+                    // 发现页数据，首次点进插件页不再现建页面等网络转圈。
+                    allowImplicitScrolling: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: [
+                      for (final item in navItems)
+                        KeepAlivePage(
+                          key: ValueKey('slot:${item.key}'),
+                          child: _pageFor(
+                            item,
+                            plugins,
+                            pluginHeaderTrailing:
+                                item.key == _tabKey && showSourceMenu
+                                    ? sourceMenuButton
+                                    : null,
                           ),
-                      ],
-                    ),
+                        ),
+                    ],
                   ),
                 ),
               ),

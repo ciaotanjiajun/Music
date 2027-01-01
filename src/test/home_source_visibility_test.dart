@@ -298,6 +298,20 @@ void main() {
     expect(
         find.byKey(const ValueKey('home-source-menu-panel')), findsOneWidget);
     await tester.tap(find.byKey(ValueKey('home-source-menu-item-${other.$1}')));
+    await tester.pump();
+    // 切换音源第一帧直接显示目标页，不再给整页套 0→1 淡入造成空帧卡顿。
+    final rootPageView = find.byType(PageView).first;
+    for (final element in find
+        .ancestor(of: rootPageView, matching: find.byType(FadeTransition))
+        .evaluate()) {
+      final fade = element.widget as FadeTransition;
+      expect(fade.opacity.value, closeTo(1.0, 0.001));
+    }
+    final targetIndex = 1 +
+        sortPluginEntries(PluginHost.instance.ready)
+            .indexWhere((e) => 'plugin:${e.id}' == other.$1);
+    final page = tester.widget<PageView>(rootPageView).controller!;
+    expect(page.page, targetIndex);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-source-menu-panel')), findsNothing);
     final updated =
