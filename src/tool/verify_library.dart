@@ -22,6 +22,7 @@ import 'package:music/src/library/library_index.dart';
 import 'package:music/src/library/local_lyrics.dart';
 import 'package:music/src/library/local_track.dart';
 import 'package:music/src/library/tag_reader.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _fail = 0;
 
@@ -38,6 +39,7 @@ void checkEq(String name, Object? got, Object? want) =>
     check(name, '$got' == '$want', 'got=$got want=$want');
 
 Future<void> main(List<String> argv) async {
+  RustCore.ensureCoreAvailable();
   AudioTagReader.verbose = Platform.environment['LIB_VERBOSE'] == '1';
 
   // 真实目录诊断：dart run tool/verify_library.dart --scan <目录>

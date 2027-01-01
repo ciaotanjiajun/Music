@@ -6,6 +6,7 @@ import 'package:music/src/framework/platform/noop_shell.dart';
 import 'package:music/src/framework/platform/platform_shell.dart';
 import 'package:music/src/framework/source/music_source.dart';
 import 'package:music/src/models/models.dart';
+import 'package:music/src/services/rust_core.dart';
 import 'package:music/src/services/app_settings.dart';
 import 'package:music/src/state/auth_controller.dart';
 import 'package:music/src/state/liked_controller.dart';
@@ -27,6 +28,7 @@ class _FakeSource implements MusicSource {
 }
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   setUp(() {
     PlatformShell.debugOverride(NoopShell());
   });

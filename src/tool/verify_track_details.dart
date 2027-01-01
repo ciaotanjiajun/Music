@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:music/src/library/local_track.dart';
 import 'package:music/src/library/track_details.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _pass = 0;
 int _fail = 0;
@@ -44,6 +45,7 @@ const _full = LocalTrack(
 const _bare = LocalTrack(path: '', title: '');
 
 void main() {
+  RustCore.ensureCoreAvailable();
   // formatInfoText
   _check('formatInfoText 空串', formatInfoText('') == '—');
   _check('formatInfoText 全空白', formatInfoText(' \t ') == '—');

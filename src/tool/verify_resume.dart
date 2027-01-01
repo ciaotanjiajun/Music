@@ -6,6 +6,7 @@
 library;
 
 import 'package:music/src/library/resume_point.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _fail = 0;
 int _pass = 0;
@@ -21,6 +22,7 @@ void check(String name, bool ok, [String extra = '']) {
 }
 
 void main() {
+  RustCore.ensureCoreAvailable();
   // ------------------------------------------------------------ clampPos
   check('clamp.negative', clampPos(-5, 1000) == 0);
   check('clamp.overEnd', clampPos(1200, 1000) == 1000);
@@ -207,7 +209,8 @@ void main() {
   // upsert：同键替换 + 挪到最前；位置随之更新。
   var list = <ResumePoint>[];
   list = upsertCandidate(list, album1);
-  check('upsert.first', list.length == 1 && identical(list.first, album1));
+  check('upsert.first',
+      list.length == 1 && candidateKey(list.first) == candidateKey(album1));
   list = upsertCandidate(list, album1b);
   check('upsert.replaceSameKey', list.length == 1 && list.first.posMs == 7000);
   check('upsert.notDuplicated', list.length == 1, '${list.length}');
@@ -216,7 +219,8 @@ void main() {
   final single2 = makeResumePoint(path: r'C:\M\x.wav', posMs: 4000)!;
   list = upsertCandidate(list, single2);
   check('upsert.accumulate', list.length == 2);
-  check('upsert.newestFirst', identical(list.first, single2));
+  check('upsert.newestFirst',
+      candidateKey(list.first) == candidateKey(single2));
   check('upsert.previousKept',
       list.any((p) => candidateKey(p) == candidateKey(album1)));
 
@@ -247,7 +251,8 @@ void main() {
     [tooShort, nearlyDone, gone, good],
     exists: (p) => p != r'C:\M\gone.wav',
   );
-  check('resumable.filtered', mixed.length == 1 && identical(mixed.first, good),
+  check('resumable.filtered',
+      mixed.length == 1 && candidateKey(mixed.first) == candidateKey(good),
       '${mixed.length}');
 
   // 列表 JSON：往返 + 老格式兼容 + 坏数据不抛。

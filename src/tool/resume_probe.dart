@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:music/src/library/resume_point.dart';
+import 'package:music/src/services/rust_core.dart';
 
 Future<void> main(List<String> args) async {
+  RustCore.ensureCoreAvailable();
   final env = Platform.environment;
   final root = args.isNotEmpty
       ? args.first

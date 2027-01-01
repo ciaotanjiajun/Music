@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:music/src/services/rust_core.dart';
 import 'package:music/src/utils/quality_labels.dart';
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
+
   test('取流顺序从用户选定档位逐级向下，不再按会员字段预判降级', () {
     expect(qualityFallbackOrder(999000), [999000, 320000, 192000, 128000]);
     expect(qualityFallbackOrder(320000), [320000, 192000, 128000]);

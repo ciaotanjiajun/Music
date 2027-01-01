@@ -309,8 +309,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
   /// 视觉上刻意**全文字**：这类行内组合（图标 + 文字按钮）在 release 有丢图前科
   /// （红线 27/32），所以不放图标、只用 `TextButton` 与可点的纯文字。
   Widget? _resumeCard(BuildContext context, ColorScheme scheme) {
-    final list = resumableCandidates(ResumeService.instance.points,
-        exists: (path) => File(path).existsSync());
+    final list = resumableCandidates(ResumeService.instance.points);
     if (list.isEmpty) return null;
     final p = list.first;
     final more = list.length - 1;
@@ -454,7 +453,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
   Future<void> _resumeFrom(BuildContext context, ResumePoint p) async {
     final player = context.read<PlayerController>();
     final messenger = ScaffoldMessenger.of(context);
-    final q = resumableQueue(p, exists: (path) => File(path).existsSync());
+    final q = resumableQueue(p);
     final List<LocalTrack> list;
     final int startAt;
     if (q != null && q.paths.length > 1) {

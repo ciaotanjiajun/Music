@@ -8,9 +8,6 @@
 ///   比少一条记录更让人恼火。
 library;
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 
 import 'library_service.dart';
@@ -512,7 +509,7 @@ class LocalPlaylistService extends ChangeNotifier {
       final t = lib.trackOf(path);
       list.add(t ?? LocalTrack(path: path, title: _fileNameOf(path)));
     }
-    await File(filePath).writeAsString(buildM3u(list), flush: true);
+    writeM3uFile(filePath, list);
     return list.length;
   }
 
@@ -522,9 +519,7 @@ class LocalPlaylistService extends ChangeNotifier {
   /// 会全部显示「暂不可用」，比直接说「跳过」更让人困惑。跳过的数量回传给界面，
   /// 让用户知道该不该先把目录加进扫描根。
   Future<M3uImportResult> importM3u(String filePath) async {
-    final f = File(filePath);
-    final text = utf8.decode(await f.readAsBytes(), allowMalformed: true);
-    final entries = parseM3u(text, baseDir: f.parent.path);
+    final entries = readM3uFile(filePath);
     final lib = LibraryService.instance;
     final keep = <String>[];
     var skipped = 0;

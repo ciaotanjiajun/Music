@@ -14,8 +14,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -42,8 +40,6 @@ class ResumeService extends ChangeNotifier {
   /// 全部候选，按「最近在前」排列。
   List<ResumePoint> get points => _points;
 
-  File? get file => _dir == null ? null : File(_join(_dir!, 'last_session.json'));
-
   void bindDir(String dir) {
     final next = dir.trim();
     if (next.isEmpty || next == _dir) return;
@@ -56,14 +52,11 @@ class ResumeService extends ChangeNotifier {
 
   Future<void> ensureLoaded() async {
     if (_loaded) return;
-    final f = file;
-    if (f == null) return;
+    if (_dir == null) return;
     _loaded = true;
     var disk = const <ResumePoint>[];
     try {
-      if (await f.exists()) {
-        disk = resumeListFromJson(jsonDecode(await f.readAsString()));
-      }
+      disk = loadResumePointsFile(_dir!);
     } catch (_) {
       disk = const <ResumePoint>[];
     }
@@ -156,33 +149,14 @@ class ResumeService extends ChangeNotifier {
   Future<void> flush() async {
     _flushTimer?.cancel();
     if (!_dirty) return;
-    final f = file;
-    if (f == null || !_loaded) return;
+    if (_dir == null || !_loaded) return;
     _dirty = false;
     try {
-      final d = Directory(_dir!);
-      if (!await d.exists()) await d.create(recursive: true);
-      if (_points.isEmpty) {
-        // 清空 = 删文件，别留个 `null` 让下次解析多一条分支。
-        if (await f.exists()) await f.delete();
-        return;
+      if (!saveResumePointsFile(_dir!, _points)) {
+        _dirty = true;
       }
-      final tmp = File(_join(_dir!, 'last_session.json.tmp'));
-      await tmp.writeAsString(jsonEncode(resumeListToJson(_points)), flush: true);
-      if (await f.exists()) {
-        try {
-          await f.delete();
-        } catch (_) {}
-      }
-      await tmp.rename(f.path);
     } catch (_) {
       _dirty = true; // 写失败不影响播放，下次 tick 再试
     }
-  }
-
-  String _join(String a, String b) {
-    if (a.isEmpty) return b;
-    final sep = Platform.pathSeparator;
-    return a.endsWith(sep) ? '$a$b' : '$a$sep$b';
   }
 }

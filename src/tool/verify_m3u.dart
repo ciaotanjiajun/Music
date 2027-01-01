@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:music/src/library/local_track.dart';
 import 'package:music/src/library/m3u.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _fail = 0;
 
@@ -22,6 +23,7 @@ void check(String name, bool ok, [String extra = '']) {
 }
 
 Future<void> main() async {
+  RustCore.ensureCoreAvailable();
   final sep = Platform.pathSeparator;
   final root = 'C:${sep}Music';
 
