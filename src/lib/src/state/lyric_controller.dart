@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
+import '../framework/platform/platform_facts.dart';
 import '../framework/source/music_source.dart';
 import '../library/local_lyrics.dart';
 import '../library/lyric_file.dart';
@@ -12,6 +12,7 @@ import '../services/app_settings.dart';
 import '../services/business_core.dart';
 import '../services/float_lyric_service.dart';
 import '../services/profile_store.dart';
+import '../services/rust_platform_io.dart';
 import '../services/saved_cookie_store.dart';
 import '../utils/lrc_parser.dart';
 import 'player_controller.dart';
@@ -21,7 +22,7 @@ import 'player_controller.dart';
 final String? _lyricLogPath = () {
   try {
     for (final key in const ['MUSIC_LYRIC_LOG', 'MUSIC_PLAYER_LOG']) {
-      final t = Platform.environment[key]?.trim();
+      final t = PlatformFacts.current().envValue(key)?.trim();
       if (t != null && t.isNotEmpty) return t;
     }
   } catch (_) {}
@@ -33,11 +34,7 @@ void _log(String message) {
   final path = _lyricLogPath;
   if (path == null) return;
   try {
-    File(path).writeAsStringSync(
-      '${DateTime.now().toIso8601String()}  $message\n',
-      mode: FileMode.append,
-      flush: true,
-    );
+    rustAppendLogLine(path, message);
   } catch (_) {}
 }
 

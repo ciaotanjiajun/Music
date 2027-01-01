@@ -16,6 +16,7 @@ import '../services/cross_source_service.dart';
 import '../services/cross_source_sources.dart';
 import '../services/network_router.dart';
 import '../services/replay_gain.dart';
+import '../services/rust_platform_io.dart';
 import '../framework/source/source_exception.dart';
 import '../library/ab_repeat.dart';
 import '../library/encrypted_audio.dart';
@@ -38,6 +39,7 @@ import '../library/first_sound.dart';
 import '../library/resume_service.dart';
 import '../ui/source_image.dart';
 import '../utils/quality_labels.dart';
+import '../framework/platform/platform_facts.dart';
 import '../framework/platform/platform_shell.dart';
 
 // 播放模式搬到纯文件里了（S1.13 起自检脚本要 import 它）。这里 re-export，
@@ -48,7 +50,7 @@ export '../library/play_mode.dart';
 /// 就把同一行日志追加到文件（诊断用，不设就不碰磁盘）。
 final String? _playerLogPath = () {
   try {
-    final p = Platform.environment['MUSIC_PLAYER_LOG'];
+    final p = PlatformFacts.current().envValue('MUSIC_PLAYER_LOG');
     final t = p?.trim();
     return (t == null || t.isEmpty) ? null : t;
   } catch (_) {
@@ -61,11 +63,7 @@ void _log(String m) {
   final path = _playerLogPath;
   if (path == null) return;
   try {
-    File(path).writeAsStringSync(
-      '${DateTime.now().toIso8601String()}  $m\n',
-      mode: FileMode.append,
-      flush: true,
-    );
+    rustAppendLogLine(path, m);
   } catch (_) {}
 }
 
@@ -966,7 +964,9 @@ class PlayerController extends ChangeNotifier {
     try {
       Uint8List bytes;
       if (isLocalImagePath(cover)) {
-        bytes = await File(cover).readAsBytes();
+        final read = rustReadFileBytes(cover);
+        if (read == null || read.isEmpty) return;
+        bytes = read;
       } else {
         final resp = await NetworkRouter.instance.get(
           Uri.parse(cover),
@@ -988,14 +988,8 @@ class PlayerController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// 归一化封面 URL 为绝对 https 地址（在线源常返回 `//host/path` 协议相对地址）。
-  String _normalizeCover(String url) {
-    var u = url.trim();
-    if (u.isEmpty) return '';
-    if (u.startsWith('//')) return 'https:$u';
-    if (u.startsWith('http://')) return 'https://${u.substring(7)}';
-    return u;
-  }
+  /// 归一化封面 URL 为绝对 https 地址（规则由 Rust `platform.normalizeCoverUrl` 实现）。
+  String _normalizeCover(String url) => rustNormalizeCoverUrl(url);
 
   void _handleFade(Duration pos) {
     final song = current;

@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
-import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../app_version.dart';
@@ -10,6 +10,7 @@ import '../library/app_release.dart' as app_release;
 import 'business_core.dart';
 import 'network_router.dart';
 import 'profile_store.dart';
+import 'rust_core.dart';
 
 /// 检查更新过程中的可预期错误（网络、限流、缺少资产等）。
 class UpdateException implements Exception {
@@ -313,16 +314,15 @@ class UpdateService {
     void Function(int received, int total)? onProgress,
     Duration timeout = const Duration(minutes: 10),
   }) async {
-    final dirPath = _join(
-        ProfileStore.instance.rootPath.isNotEmpty
-            ? ProfileStore.instance.rootPath
-            : Directory.systemTemp.path,
-        'update');
-    final dir = Directory(dirPath);
-    if (!dir.existsSync()) dir.createSync(recursive: true);
-
-    final target = File(_join(dirPath, asset.name));
-    if (target.existsSync()) target.deleteSync();
+    final root = ProfileStore.instance.rootPath;
+    final prepared = BusinessCore.instance.command('storage',
+        'updatePrepareDownload', {'root': root, 'assetName': asset.name});
+    final prepResult = prepared['result'];
+    if (prepared['ok'] != true || prepResult is! Map) {
+      throw UpdateException('无法准备更新下载目录：${prepared['error']}');
+    }
+    final targetPath = prepResult['path'].toString();
+    final target = File(targetPath);
 
     final expected =
         (expectedSha256 ?? _sha256FromDigest(asset.digest) ?? await _fetchSumsSha256(asset, info))
@@ -336,7 +336,7 @@ class UpdateService {
       return await NetworkRouter.instance.runWithGitHubRoutes<File>(
         uri: Uri.parse(asset.url),
         action: (client, routeUri) async {
-          if (target.existsSync()) target.deleteSync();
+          _removePath(targetPath);
           final sink = target.openWrite();
           try {
             final req = http.Request('GET', routeUri);
@@ -363,17 +363,14 @@ class UpdateService {
             try {
               await sink.close();
             } catch (_) {}
-            if (target.existsSync()) {
-              try {
-                target.deleteSync();
-              } catch (_) {}
-            }
+            try {
+              _removePath(targetPath);
+            } catch (_) {}
             rethrow;
           }
-          final actual =
-              (await sha256.bind(target.openRead()).first).toString().toLowerCase();
+          final actual = (await _fileSha256Async(targetPath)) ?? '';
           if (actual != expected) {
-            if (target.existsSync()) target.deleteSync();
+            _removePath(targetPath);
             throw RouteAttemptException(
               '安装包校验失败',
               retryable: true,
@@ -461,10 +458,12 @@ class UpdateService {
       );
       if (resp.statusCode != 200) return null;
       final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
-      final name = file.uri.pathSegments.last.toLowerCase();
+      final hashOut = await _fileSha256InfoAsync(file.path);
+      if (hashOut == null) return null;
+      final name = (hashOut['name'] as String).toLowerCase();
       final expect = parseSha256SumsEntry(text, name);
       if (expect == null) return null;
-      final actual = (await sha256.bind(file.openRead()).first).toString();
+      final actual = hashOut['sha256'] as String;
       return actual.toLowerCase() == expect;
     } catch (_) {
       return null;
@@ -555,7 +554,24 @@ class UpdateService {
     return value is String ? value : null;
   }
 
-  static String _join(String a, String b) => a.endsWith(r'\') || a.endsWith('/')
-      ? '$a$b'
-      : '$a${Platform.pathSeparator}$b';
+  static void _removePath(String path) {
+    BusinessCore.instance.command('platform', 'fileRemove', {'path': path});
+  }
+
+  static Future<Map<String, dynamic>?> _fileSha256InfoAsync(String path) {
+    return Isolate.run(() {
+      final env = RustCore.coreCommand('storage', 'fileSha256', {'path': path});
+      final result = env['result'];
+      if (env['ok'] != true || result is! Map) return null;
+      return {
+        'sha256': result['sha256']?.toString() ?? '',
+        'name': result['name']?.toString() ?? '',
+      };
+    });
+  }
+
+  static Future<String?> _fileSha256Async(String path) async {
+    final info = await _fileSha256InfoAsync(path);
+    return info?['sha256'] as String?;
+  }
 }

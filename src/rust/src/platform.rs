@@ -490,6 +490,61 @@ pub fn handle(action: &str, p: &Value) -> Value {
             json!({"text": format!("0x{:08X}", (v as u32))})
         }
         "diagReport" => json!({"report": build_diag_report(p)}),
+        "appendLogLine" => {
+            let path = str_of(p, "path");
+            let message = str_of(p, "message");
+            let date = p.get("date").cloned().unwrap_or(json!({}));
+            let ms = date.get("millisecond").and_then(|v| v.as_i64()).unwrap_or(0);
+            let stamp = diag_timestamp(&date);
+            let full = if ms > 0 {
+                format!("{}.{:03}  {}\n", stamp, ms, message)
+            } else {
+                format!("{}  {}\n", stamp, message)
+            };
+            match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    match f.write_all(full.as_bytes()) {
+                        Ok(_) => json!({"ok": true, "length": full.len()}),
+                        Err(e) => json!({"ok": false, "error": e.to_string()}),
+                    }
+                }
+                Err(e) => json!({"ok": false, "error": e.to_string()}),
+            }
+        }
+        "readFileBase64" => {
+            let path = str_of(p, "path");
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    use base64::Engine as _;
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    json!({"ok": true, "base64": encoded, "size": bytes.len()})
+                }
+                Err(e) => json!({"ok": false, "error": e.to_string()}),
+            }
+        }
+        "normalizeCoverUrl" => {
+            let raw = str_of(p, "url");
+            let u = raw.trim();
+            let out = if u.is_empty() {
+                String::new()
+            } else if let Some(rest) = u.strip_prefix("//") {
+                format!("https://{}", rest)
+            } else if let Some(rest) = u.strip_prefix("http://") {
+                format!("https://{}", rest)
+            } else {
+                u.to_string()
+            };
+            json!({"url": out})
+        }
+        "fileRemove" => {
+            let path = str_of(p, "path");
+            if path.is_empty() {
+                json!({"removed": false})
+            } else {
+                json!({"removed": std::fs::remove_file(path).is_ok()})
+            }
+        }
         _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
     }
 }

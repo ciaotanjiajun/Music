@@ -171,7 +171,30 @@ impl AppStore {
         settings.insert(key.into(), json!(clamped));
     }
 
-    pub fn handle(&mut self, action: &str, p: &Value) -> Value {
+    fn sha256_file(path: &str) -> Result<(String, u64), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut size: u64 = 0;
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        size += n as u64;
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{:02x}", b));
+    }
+    Ok((out, size))
+}
+
+pub fn handle(&mut self, action: &str, p: &Value) -> Value {
         match action {
             "metaStem" => {
                 let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
@@ -1048,6 +1071,48 @@ impl AppStore {
                     }
                 }
                 json!({ "path": found })
+            }
+            "fileSha256" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if path.is_empty() {
+                    return json!({"ok": false, "error": "empty_path"});
+                }
+                match Self::sha256_file(path) {
+                    Ok((sha, size)) => {
+                        let name = Path::new(path)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("")
+                            .to_string();
+                        json!({"ok": true, "sha256": sha, "size": size, "name": name})
+                    }
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
+            }
+            "updatePrepareDownload" => {
+                let root = p.get("root").and_then(|v| v.as_str()).unwrap_or("");
+                let asset_name = p.get("assetName").and_then(|v| v.as_str()).unwrap_or("");
+                let base = if root.is_empty() {
+                    std::env::temp_dir().to_string_lossy().to_string()
+                } else {
+                    root.to_string()
+                };
+                let dir = Path::new(&base).join("update");
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    return json!({"ok": false, "error": e.to_string()});
+                }
+                let name = Path::new(asset_name)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                if name.is_empty() || name != asset_name || asset_name.contains("..") {
+                    return json!({"ok": false, "error": "invalid_asset_name"});
+                }
+                let target = dir.join(name);
+                if target.exists() {
+                    let _ = std::fs::remove_file(&target);
+                }
+                json!({"ok": true, "path": target.to_string_lossy().to_string()})
             }
             "appSettingsSnapshot" => {
                 let debug = p.get("debug").and_then(|v| v.as_bool()).unwrap_or(false);
