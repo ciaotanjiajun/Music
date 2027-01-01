@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:music/src/services/release_manifest.dart';
+import 'package:music/src/services/rust_core.dart';
 import 'package:music/src/services/update_service.dart';
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   const version = '2026.12.24.2';
 
   test('发布清单固定为五类包 + SHA256SUMS.txt，名称大写 Music 并显式架构', () {

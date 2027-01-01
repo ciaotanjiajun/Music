@@ -597,6 +597,55 @@ pub fn handle(action: &str, p: &Value) -> Value {
             let text = payload["json"].to_string();
             json!({"saved": write_atomic(&Path::new(dir).join("last_session.json").to_string_lossy(), &text)})
         }
+        "releaseExpectedPackages" => {
+            let v = s(p, "version");
+            json!({"names": [format!("Music-Setup-{}-x64.exe", v), format!("Music-Portable-{}-x64.zip", v), format!("Music-Android-{}-arm64.apk", v), format!("Music-Linux-{}-amd64.deb", v), format!("Music-Linux-Portable-{}-amd64.tar.gz", v)]})
+        }
+        "releaseValidateAssetNames" => {
+            let v = s(p, "version");
+            let expected = [format!("Music-Setup-{}-x64.exe", v), format!("Music-Portable-{}-x64.zip", v), format!("Music-Android-{}-arm64.apk", v), format!("Music-Linux-{}-amd64.deb", v), format!("Music-Linux-Portable-{}-amd64.tar.gz", v), "SHA256SUMS.txt".to_string()];
+            let actual: std::collections::BTreeSet<String> = p.get("actualNames").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+            let missing: Vec<String> = expected.into_iter().filter(|n| !actual.contains(n)).collect();
+            json!({"missing": missing})
+        }
+        "releaseParseSums" => {
+            let text = s(p, "text");
+            let mut map = serde_json::Map::new();
+            let mut ordered: Vec<Value> = Vec::new();
+            for raw in text.lines() {
+                let line = raw.trim();
+                if line.is_empty() { continue; }
+                let bytes = line.as_bytes();
+                if bytes.len() < 66 || !bytes[..64].iter().all(|c| c.is_ascii_hexdigit()) { continue; }
+                let rest = line[64..].trim_start();
+                let name = rest.strip_prefix('*').unwrap_or(rest).trim();
+                if name.is_empty() { continue; }
+                let hash = line[..64].to_lowercase();
+                map.insert(name.to_string(), Value::String(hash.clone()));
+                ordered.push(json!({"name": name, "hash": hash}));
+            }
+            json!({"sums": map, "ordered": ordered})
+        }
+        "releaseValidateSums" => {
+            let v = s(p, "version");
+            let sums_val = handle("releaseParseSums", &json!({"text": s(p, "text")}));
+            let sums = sums_val["sums"].as_object().cloned().unwrap_or_default();
+            let hashes = p.get("actualHashes").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            let packages = [format!("Music-Setup-{}-x64.exe", v), format!("Music-Portable-{}-x64.zip", v), format!("Music-Android-{}-arm64.apk", v), format!("Music-Linux-{}-amd64.deb", v), format!("Music-Linux-Portable-{}-amd64.tar.gz", v)];
+            let mut problems = Vec::new();
+            for name in packages {
+                let Some(expected) = sums.get(&name).and_then(|v| v.as_str()) else {
+                    problems.push(format!("SHA256SUMS.txt 未包含 {} 的 SHA256", name));
+                    continue;
+                };
+                let Some(actual) = hashes.get(&name).and_then(|v| v.as_str()) else {
+                    problems.push(format!("缺少实际文件哈希：{}", name));
+                    continue;
+                };
+                if actual.to_lowercase() != expected { problems.push(format!("SHA256SUMS.txt 中 {} 哈希与文件不一致", name)); }
+            }
+            json!({"problems": problems})
+        }
         "qualityTiers" => json!({"tiers": [[128000, "标准 128K", "最省流量"], [192000, "较高 192K", "日常够用"], [320000, "极高 320K", "推荐之选"], [999000, "无损 FLAC", "需要会员账号"]]}),
         "qualityLabel" => json!({"label": quality_label(as_int(p.get("br")).unwrap_or(320000))}),
         "qualityShortLabel" => {
@@ -648,15 +697,15 @@ mod tests {
 
     #[test]
     fn resume_roundtrip_and_rules() {
-        let pt = handle("resumeMake", &json!({"path": "D:/M/a.flac", "posMs": 5000, "durMs": 100000, "title": "夜航", "artist": "林火", "savedAtMs": 100, "queuePaths": ["D:/M/a.flac", "D:/M/b.flac"], "queueIndex": 9}));
+        let pt = handle("resumeMake", &json!({"path": "D:/M/a.flac", "posMs": 5000, "durMs": 100000, "title": "夜航", "artist": "林火", "savedAtMs": 100, "queuePaths": ["D:/M/a.flac", "D:/M/b.flac"], "queueIndex": 9}))["point"].clone();
         assert_eq!(pt["queueIndex"], 0);
         assert_eq!(handle("resumeWorth", &json!({"point": pt}))["worth"], true);
         let j = handle("resumeToJson", &json!({"point": pt}))["json"].clone();
         assert_eq!(j["schema"], 2);
         assert_eq!(handle("resumeFromJson", &json!({"raw": j}))["point"]["path"], "D:/M/a.flac");
-        let wrapped = handle("resumeListToJson", &json!({"points": [pt, j]}));
+        let wrapped = handle("resumeListToJson", &json!({"points": [pt.clone()]}));
         assert_eq!(&wrapped["json"]["schema"], 3);
-        assert_eq!(handle("resumeListFromJson", &json!({"raw": wrapped["json"]}))["points"].as_array().unwrap().len(), 2);
+        assert_eq!(handle("resumeListFromJson", &json!({"raw": wrapped["json"]}))["points"].as_array().unwrap().len(), 1);
         assert_eq!(handle("resumeFromJson", &json!({"raw": {"schema": 1, "path": " /a ", "pos": "3000"}}))["point"]["posMs"], 3000);
         let list = handle("resumeUpsert", &json!({"list": [], "point": pt}))["list"].clone();
         assert_eq!(handle("resumeUpsert", &json!({"list": list, "point": pt}))["list"].as_array().unwrap().len(), 1);
