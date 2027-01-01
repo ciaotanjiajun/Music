@@ -7,14 +7,12 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../services/business_core.dart';
 import '../services/network_router.dart';
+import '../services/rust_http.dart';
 
 class DownloadMetadataOutcome {
   const DownloadMetadataOutcome({
@@ -87,9 +85,7 @@ class DownloadMetadataWriter {
           } catch (_) {}
         }
         if (!_isHttp(url)) return;
-        final fetched = await _fetchCover(url, song.sourceId);
-        if (fetched == null) return;
-        coverSaved = _writeBytesAtomic('$stem${fetched.ext}', fetched.bytes);
+        coverSaved = await _fetchCover(url, song.sourceId, stem);
       } catch (_) {}
     }
 
@@ -144,61 +140,36 @@ class DownloadMetadataWriter {
   static bool _writeStringAtomic(String path, String text) =>
       _callMeta('metaWriteAtomic', {'path': path, 'text': text})['ok'] == true;
 
-  static bool _writeBytesAtomic(String path, List<int> bytes) {
-    if (bytes.isEmpty) return false;
-    return _callMeta('metaWriteAtomic', {
-          'path': path,
-          'bytesBase64': base64Encode(bytes),
-        })['ok'] ==
-        true;
-  }
-
-  Future<_FetchedCover?> _fetchCover(String url, String sourceId) async {
+  Future<bool> _fetchCover(String url, String sourceId, String stem) async {
     final uri = Uri.tryParse(url);
-    if (uri == null) return null;
-    final client = NetworkRouter.instance.createHttpClient(
-      NetworkRouter.instance.purposeForSource(sourceId, url: uri),
-      sourceId: sourceId,
-    )..connectionTimeout = timeout;
+    if (uri == null) return false;
+    final purpose = NetworkRouter.instance.purposeForSource(sourceId, url: uri);
+    await NetworkRouter.instance.ensureDetected();
+    final decision =
+        NetworkRouter.instance.resolveRoute(purpose, sourceId: sourceId);
+    var proxy = '';
+    if (decision.usesProxy && !NetworkRouter.isDirectUri(uri)) {
+      proxy = rustProxyUrlFromFindProxy(decision.findProxy, uri);
+    }
+    final id = rustHttpSubmitImageFetch({
+      'url': url,
+      'pathPrefix': stem,
+      'headers': {
+        'User-Agent': _userAgent,
+        'Referer': 'https://music.163.com/',
+      },
+      'maxBytes': _maxCoverBytes,
+      if (proxy.isNotEmpty) 'proxy': proxy,
+      'connectMs': timeout.inMilliseconds,
+      'responseMs': timeout.inMilliseconds,
+      'readMs': timeout.inMilliseconds,
+      'timeoutMs': timeout.inMilliseconds,
+    });
     try {
-      final req = await client.getUrl(uri).timeout(timeout);
-      req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-      req.headers.set(HttpHeaders.refererHeader, 'https://music.163.com/');
-      final resp = await req.close().timeout(timeout);
-      if (resp.statusCode != 200) {
-        await resp.drain<void>().catchError((_) {});
-        return null;
-      }
-      final mime = (resp.headers.contentType?.mimeType ?? '').toLowerCase();
-      if (mime.contains('html') || mime.startsWith('text/')) {
-        await resp.drain<void>().catchError((_) {});
-        return null;
-      }
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in resp.timeout(timeout)) {
-        builder.add(chunk);
-        if (builder.length > _maxCoverBytes) return null;
-      }
-      final bytes = builder.takeBytes();
-      if (bytes.length < 32) return null;
-      final ext = _sniffImageExt(bytes);
-      if (ext == null) return null;
-      return _FetchedCover(bytes, ext);
+      final result = await rustHttpWaitJob(id);
+      return result['ok'] == true && _existingCover(stem) != null;
     } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
+      return false;
     }
   }
-
-  static String? _sniffImageExt(Uint8List b) {
-    final head = b.length > 12 ? b.sublist(0, 12) : b;
-    return _callMeta('metaSniffImage', {'bytes': head})['ext'] as String?;
-  }
-}
-
-class _FetchedCover {
-  const _FetchedCover(this.bytes, this.ext);
-  final Uint8List bytes;
-  final String ext;
 }

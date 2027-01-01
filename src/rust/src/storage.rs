@@ -1987,7 +1987,7 @@ fn format_listen_time(ms: i64) -> String {
     if rest_hour == 0 { format!("{} 天", day) } else { format!("{} 天 {} 小时", day, rest_hour) }
 }
 
-fn strip_bytes_unit(raw: &str) -> Option<&str> {
+pub(crate) fn strip_bytes_unit(raw: &str) -> Option<&str> {
     if raw.len() < 6 || !raw[..5].eq_ignore_ascii_case("bytes") {
         return None;
     }
@@ -2000,7 +2000,7 @@ fn strip_bytes_unit(raw: &str) -> Option<&str> {
     Some(tail.trim_start())
 }
 
-fn sniff_image_ext(b: &[u8]) -> Value {
+pub(crate) fn sniff_image_ext(b: &[u8]) -> Value {
     if b.len() >= 8 && b[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
         return json!(".png");
     }
@@ -2016,10 +2016,10 @@ fn sniff_image_ext(b: &[u8]) -> Value {
     Value::Null
 }
 
-const SUPPORTED_AUDIO_EXTENSIONS: [&str; 7] =
+pub(crate) const SUPPORTED_AUDIO_EXTENSIONS: [&str; 7] =
     [".mp3", ".flac", ".m4a", ".aac", ".ogg", ".wav", ".opus"];
 
-fn audio_extension_from_url(url: &str) -> Value {
+pub(crate) fn audio_extension_from_url(url: &str) -> Value {
     let t = url.trim();
     let Some((scheme, rest)) = t.split_once("://") else { return Value::Null };
     if scheme.is_empty() {
@@ -2052,7 +2052,7 @@ fn trim_trailing_dots_spaces(mut s: String) -> String {
     s
 }
 
-fn safe_download_stem(raw: &str) -> String {
+pub(crate) fn safe_download_stem(raw: &str) -> String {
     let mut cleaned = String::new();
     for c in raw.chars() {
         let illegal = (c as u32) <= 0x1F || "\\/:*?\"<>|".contains(c);
@@ -2080,7 +2080,7 @@ fn safe_download_stem(raw: &str) -> String {
     }
 }
 
-fn content_length_error(content_length: i64, received: i64) -> Value {
+pub(crate) fn content_length_error(content_length: i64, received: i64) -> Value {
     let msg = if received <= 0 || content_length == 0 {
         "下载内容为空".to_string()
     } else if content_length > 0 && received < content_length {

@@ -11,6 +11,7 @@ import 'business_core.dart';
 import 'network_router.dart';
 import 'profile_store.dart';
 import 'rust_core.dart';
+import 'rust_http.dart';
 
 /// 检查更新过程中的可预期错误（网络、限流、缺少资产等）。
 class UpdateException implements Exception {
@@ -333,40 +334,43 @@ class UpdateService {
     }
 
     try {
-      return await NetworkRouter.instance.runWithGitHubRoutes<File>(
+      return await NetworkRouter.instance.runWithRustGithubRoutes<File>(
         uri: Uri.parse(asset.url),
-        action: (client, routeUri) async {
-          _removePath(targetPath);
-          final sink = target.openWrite();
+        action: (routeUri) async {
+          final id = rustHttpSubmitDownload({
+            'url': routeUri.toString(),
+            'finalPath': targetPath,
+            'replaceExisting': true,
+            'headers': {'User-Agent': '$_ua/${AppVersion.full}'},
+            'connectMs': timeout.inMilliseconds,
+            'responseMs': timeout.inMilliseconds,
+            'readMs': timeout.inMilliseconds,
+            'timeoutMs': timeout.inMilliseconds,
+            'fallbackSize': asset.size,
+          });
+          rustHttpRegisterProgress(
+              id, (received, total) => onProgress?.call(received, total));
+          Map<String, dynamic> result;
           try {
-            final req = http.Request('GET', routeUri);
-            req.headers['User-Agent'] = '$_ua/${AppVersion.full}';
-            final resp = await client.send(req).timeout(timeout);
-            if (resp.statusCode != 200) {
-              await resp.stream.drain<void>().catchError((_) {});
+            result = await rustHttpWaitJob(id);
+          } finally {
+            rustHttpUnregisterProgress(id);
+          }
+          if (result['ok'] != true) {
+            final status = (result['statusCode'] as num?)?.toInt();
+            if (status != null) {
+              _removePath(targetPath);
               throw RouteAttemptException(
-                '下载失败：HTTP ${resp.statusCode}',
-                statusCode: resp.statusCode,
-                retryable: NetworkRouter.isRetryableStatus(resp.statusCode),
+                '下载失败：HTTP $status',
+                statusCode: status,
+                retryable: NetworkRouter.isRetryableStatus(status),
               );
             }
-            final total = resp.contentLength ?? asset.size;
-            var received = 0;
-            await for (final chunk in resp.stream.timeout(timeout)) {
-              sink.add(chunk);
-              received += chunk.length;
-              onProgress?.call(received, total);
-            }
-            await sink.flush();
-            await sink.close();
-          } catch (_) {
-            try {
-              await sink.close();
-            } catch (_) {}
-            try {
-              _removePath(targetPath);
-            } catch (_) {}
-            rethrow;
+            _removePath(targetPath);
+            throw RouteAttemptException(
+              result['message']?.toString() ?? NetworkRouter.networkErrorMessage,
+              retryable: true,
+            );
           }
           final actual = (await _fileSha256Async(targetPath)) ?? '';
           if (actual != expected) {

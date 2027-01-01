@@ -8,18 +8,16 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 
-import '../library/encrypted_audio.dart';
-import '../library/local_track.dart' show fnv1a;
 import '../models/models.dart';
 import 'app_settings.dart';
 import 'business_core.dart';
 import 'network_router.dart';
 import 'profile_store.dart';
+import 'rust_http.dart';
 
 Map<String, dynamic> _storage(String action, Map<String, dynamic> payload) {
   final env = BusinessCore.instance.command('storage', action, payload);
@@ -106,7 +104,7 @@ class AudioCacheService extends ChangeNotifier {
   final Map<String, AudioCacheEntry> _entries = <String, AudioCacheEntry>{};
   final Set<String> _inflight = <String>{};
   final List<_CacheJob> _queue = <_CacheJob>[];
-  final Map<String, HttpClient> _clients = <String, HttpClient>{};
+  final Map<String, int> _jobs = <String, int>{};
   int _active = 0;
   bool _loaded = false;
   int _generation = 0;
@@ -199,7 +197,7 @@ class AudioCacheService extends ChangeNotifier {
       unawaited(_runJob(job).whenComplete(() {
         _active--;
         _inflight.remove(job.key);
-        _clients.remove(job.key);
+        _jobs.remove(job.key);
         _pump();
       }));
     }
@@ -207,95 +205,59 @@ class AudioCacheService extends ChangeNotifier {
 
   Future<void> _runJob(_CacheJob job) async {
     final gen = _generation;
-    await NetworkRouter.instance.ensureDetected();
-    final dir = Directory(cacheDir);
     try {
-      if (!await dir.exists()) await dir.create(recursive: true);
-    } catch (_) {}
-    final hash = fnv1a(job.key).toRadixString(16).padLeft(8, '0');
-    final tmpPath =
-        '$cacheDir${Platform.pathSeparator}$hash.${DateTime.now().microsecondsSinceEpoch}.part';
-    final tmp = File(tmpPath);
-    HttpClient? client;
-    IOSink? sink;
-    try {
-      client = NetworkRouter.instance.createHttpClient(
-        NetworkRouter.instance.purposeForSource(
-          job.song.sourceId,
-          url: Uri.tryParse(job.url),
-        ),
-        sourceId: job.song.sourceId,
-      )..connectionTimeout = const Duration(seconds: 10);
-      if (gen == _generation) _clients[job.key] = client;
+      await NetworkRouter.instance.ensureDetected();
       final uri = Uri.tryParse(job.url.trim());
-      if (uri == null) throw const FormatException('缓存地址无效');
-      final req = await client.getUrl(uri).timeout(const Duration(seconds: 20));
-      req.followRedirects = true;
-      req.maxRedirects = 6;
-      req.headers.set(HttpHeaders.userAgentHeader, _defaultUserAgent);
-      job.headers.forEach((k, v) {
-        if (v.isNotEmpty) req.headers.set(k, v);
-      });
-      final resp = await req.close().timeout(const Duration(seconds: 20));
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        await resp.drain<void>().catchError((_) {});
-        throw HttpException('HTTP ${resp.statusCode}');
+      final purpose = NetworkRouter.instance.purposeForSource(
+        job.song.sourceId,
+        url: uri,
+      );
+      final decision =
+          NetworkRouter.instance.resolveRoute(purpose, sourceId: job.song.sourceId);
+      var proxy = '';
+      if (decision.usesProxy && uri != null && !NetworkRouter.isDirectUri(uri)) {
+        proxy = rustProxyUrlFromFindProxy(decision.findProxy, uri);
       }
-      final contentType = resp.headers.contentType?.mimeType ?? '';
-      if (contentType.startsWith('text/') || contentType.contains('json')) {
-        await resp.drain<void>().catchError((_) {});
-        throw const HttpException('缓存响应不是音频');
-      }
-      sink = tmp.openWrite();
-      var total = 0;
-      final maxBytes = limitBytes > 0 ? limitBytes : 2 * 1024 * 1024 * 1024;
-      await for (final chunk in resp.timeout(const Duration(seconds: 25))) {
-        total += chunk.length;
-        if (total > maxBytes) {
-          throw const HttpException('音频超过缓存容量上限');
-        }
-        sink.add(chunk);
-      }
-      await sink.flush();
-      await sink.close();
-      sink = null;
-      if (total <= 0) throw const HttpException('缓存内容为空');
-      if (gen != _generation) return;
-
-      final first = await _readHead(tmpPath, 16);
-      final fallback = _extFromContentType(contentType) ??
-          _extFromUrl(job.url) ??
-          _guessExtFromSong(job.song);
-      final ext = EncryptedAudio.sniffExtension(first, fallback: fallback);
-      final finalName = '$hash.${ext.isEmpty ? 'mp3' : ext}';
-      final finalFile = File('$cacheDir${Platform.pathSeparator}$finalName');
       final old = _entries[job.key];
-      if (old != null && old.file != finalName) {
-        try {
-          await File('$cacheDir${Platform.pathSeparator}${old.file}').delete();
-        } catch (_) {}
-      }
-      try {
-        if (await finalFile.exists()) await finalFile.delete();
-        await tmp.rename(finalFile.path);
-      } catch (_) {
-        // Windows 文件被占用时退回复制写入。
-        await finalFile.writeAsBytes(await tmp.readAsBytes(), flush: true);
-        try {
-          await tmp.delete();
-        } catch (_) {}
-      }
+      final id = rustHttpSubmitAudioCache({
+        'key': job.key,
+        'cacheDir': cacheDir,
+        'url': job.url.trim(),
+        'headers': job.headers,
+        'userAgent': _defaultUserAgent,
+        'maxBytes': limitBytes > 0 ? limitBytes : 2 * 1024 * 1024 * 1024,
+        if (old != null) 'oldFile': old.file,
+        if (job.song.coverUrl != null) 'coverUrl': job.song.coverUrl,
+        if (proxy.isNotEmpty) 'proxy': proxy,
+        'connectMs': 10000,
+        'responseMs': 20000,
+        'readMs': 25000,
+        'timeoutMs': 600000,
+      });
+      _jobs[job.key] = id;
       if (gen != _generation) {
-        try {
-          await finalFile.delete();
-        } catch (_) {}
+        rustHttpCancel(id);
+        return;
+      }
+      final result = await rustHttpWaitJob(id);
+      if (gen != _generation) {
+        final path = result['path']?.toString() ?? '';
+        if (path.isNotEmpty) {
+          BusinessCore.instance
+              .command('platform', 'fileRemove', {'path': path});
+        }
+        return;
+      }
+      if (result['ok'] != true) {
+        debugPrint(
+            '[audio-cache] download failed ${job.song.name}: ${result['message']}');
         return;
       }
       final now = DateTime.now().millisecondsSinceEpoch;
       _entries[job.key] = AudioCacheEntry(
         key: job.key,
-        file: finalName,
-        size: total,
+        file: result['file'].toString(),
+        size: (result['size'] as num?)?.toInt() ?? 0,
         br: job.br,
         savedAt: now,
         lastAccess: now,
@@ -307,43 +269,8 @@ class AudioCacheService extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       debugPrint('[audio-cache] download failed ${job.song.name}: $e');
-    } finally {
-      try {
-        await sink?.close();
-      } catch (_) {}
-      try {
-        if (await tmp.exists()) await tmp.delete();
-      } catch (_) {}
-      try {
-        client?.close(force: true);
-      } catch (_) {}
     }
   }
-
-  Future<Uint8List> _readHead(String path, int n) async {
-    RandomAccessFile? raf;
-    try {
-      raf = await File(path).open();
-      return await raf.read(n);
-    } catch (_) {
-      return Uint8List(0);
-    } finally {
-      try {
-        await raf?.close();
-      } catch (_) {}
-    }
-  }
-
-  static String? _extFromContentType(String mime) =>
-      _storage('audioCacheExtFromContentType', {'mime': mime})['ext']
-          as String?;
-
-  static String? _extFromUrl(String url) =>
-      _storage('audioCacheExtFromUrl', {'url': url})['ext'] as String?;
-
-  static String _guessExtFromSong(Song song) => _storage(
-          'audioCacheGuessExt', {'coverUrl': song.coverUrl})['ext']
-      as String;
 
   /// 删掉一条缓存（例如缓存文件损坏播放失败时）。
   void removeByKey(String key) {
@@ -383,12 +310,10 @@ class AudioCacheService extends ChangeNotifier {
   Future<void> clearAll() async {
     _generation++;
     _queue.clear();
-    for (final c in _clients.values) {
-      try {
-        c.close(force: true);
-      } catch (_) {}
+    for (final id in _jobs.values) {
+      rustHttpCancel(id);
     }
-    _clients.clear();
+    _jobs.clear();
     _entries.clear();
     _storage('clearFilesInDir', {'dir': cacheDir});
     await _persistNow();

@@ -18,6 +18,7 @@ mod audio_loudness;
 mod core;
 mod encrypted;
 mod equalizer;
+mod http;
 mod lyrics;
 mod matching;
 mod network;

@@ -7,6 +7,12 @@
 #[cfg(windows)]
 mod imp {
     #[no_mangle]
+    pub static mut __security_cookie: usize = 0x2B99_2DDF_A232;
+
+    #[no_mangle]
+    pub extern "C" fn __security_check_cookie(_cookie: usize) {}
+
+    #[no_mangle]
     pub extern "C" fn sinf(x: f32) -> f32 {
         (x as f64).sin() as f32
     }

@@ -5,13 +5,13 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
 import '../framework/source/music_source.dart';
 import '../models/models.dart';
 import '../services/business_core.dart';
 import '../services/cross_source_service.dart';
+import '../services/rust_http.dart';
 import 'local_lyrics.dart';
 import 'local_track.dart';
 
@@ -205,23 +205,23 @@ class LocalMatchService {
     if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
       return null;
     }
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client.getUrl(uri);
-      req.headers.set(HttpHeaders.userAgentHeader,
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
-      final res = await req.close();
+      final res = await rustHttpRequest(
+        url: uri.toString(),
+        headers: const {
+          'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        },
+        timeout: const Duration(seconds: 8),
+        connectTimeout: const Duration(seconds: 8),
+      );
       if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      if (res.bodyBytes.length > 8 * 1024 * 1024) return null;
       final builder = BytesBuilder(copy: false);
-      await for (final chunk in res) {
-        builder.add(chunk);
-        if (builder.length > 8 * 1024 * 1024) return null;
-      }
+      builder.add(res.bodyBytes);
       return builder.takeBytes();
     } catch (_) {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 }

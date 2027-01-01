@@ -102,6 +102,7 @@ impl MusicCore {
                 }
                 r
             }
+            "http" => crate::http::handle(action, &payload),
             "storage" => {
                 let r = self.storage.handle(action, &payload);
                 if let Some(e) = r.get("effect") {

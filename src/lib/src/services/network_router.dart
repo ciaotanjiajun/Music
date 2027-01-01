@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -7,6 +8,7 @@ import 'package:http/io_client.dart';
 
 import '../framework/plugin/plugin_manifest.dart';
 import 'business_core.dart';
+import 'rust_http.dart';
 
 Map<String, dynamic> _netCall(String action, Map<String, dynamic> payload) {
   final env = BusinessCore.instance.command('network', action, payload);
@@ -397,22 +399,20 @@ class NetworkRouter extends ChangeNotifier {
 
   static Future<bool> _defaultProbe(
       Uri uri, String? proxy, Duration timeout) async {
-    final client = HttpClient()..connectionTimeout = timeout;
-    client.findProxy = (url) {
-      if (isDirectUri(url)) return 'DIRECT';
-      return proxy == null ? 'DIRECT' : 'PROXY $proxy';
-    };
     try {
-      final req = await client.getUrl(uri).timeout(timeout);
-      req.headers.set(HttpHeaders.userAgentHeader, 'Music-Network-Probe');
-      final resp = await req.close().timeout(timeout);
-      await resp.drain<void>().catchError((_) {});
+      await rustHttpRequest(
+        url: uri.toString(),
+        headers: const {'User-Agent': 'Music-Network-Probe'},
+        timeout: timeout,
+        connectTimeout: timeout,
+        readTimeout: timeout,
+        proxy: (proxy == null || isDirectUri(uri)) ? '' : 'http://$proxy',
+        followRedirects: true,
+      );
       // 收到任何 HTTP 响应都说明路线可达；4xx/5xx 只说明服务端可达。
       return true;
     } catch (_) {
       return false;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -751,9 +751,143 @@ class NetworkRouter extends ChangeNotifier {
     throw http.ClientException(networkErrorMessage, uri);
   }
 
+  /// Rust 后台任务版 GitHub 多线路入口：每条线路交给 [action]，失败按
+  /// [RouteAttemptException.retryable] 或网络错误切换下一线路。
+  Future<T> runWithRustGithubRoutes<T>({
+    required Uri uri,
+    required Future<T> Function(Uri requestUri) action,
+  }) async {
+    final routes = _orderedGithubRoutes(uri);
+    Object? lastError;
+    StackTrace? lastStack;
+    RouteAttemptException? firstAttemptError;
+    StackTrace? firstAttemptStack;
+    for (final route in routes) {
+      try {
+        final result = await action(route.uri);
+        _rememberGithubRoute(uri, route.id);
+        return result;
+      } on RouteAttemptException catch (e, st) {
+        _forgetGithubRoute(uri, route.id);
+        firstAttemptError ??= e;
+        firstAttemptStack ??= st;
+        lastError = e;
+        lastStack = st;
+        if (!e.retryable) {
+          Error.throwWithStackTrace(e, st);
+        }
+      } catch (e, st) {
+        _forgetGithubRoute(uri, route.id);
+        if (!isNetworkError(e)) rethrow;
+        lastError = e;
+        lastStack = st;
+      }
+    }
+    if (firstAttemptError != null) {
+      Error.throwWithStackTrace(
+          firstAttemptError, firstAttemptStack ?? StackTrace.current);
+    }
+    if (lastError != null) {
+      Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
+    }
+    throw http.ClientException(networkErrorMessage, uri);
+  }
+
   /// GitHub GET：直连优先，遇到网络错误/超时/403/429/5xx 自动切换内置镜像
   /// 与静态 CDN 重试；404 等明确结果立即返回，不做无意义循环。
   Future<http.Response> _getGithub(
+    Uri original, {
+    required Map<String, String> headers,
+    required Duration timeout,
+  }) {
+    if (_httpClientFactory == null) {
+      return _getGithubRust(original, headers: headers, timeout: timeout);
+    }
+    return _getGithubWithClient(original, headers: headers, timeout: timeout);
+  }
+
+  Future<http.Response> _rustGet(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Duration timeout,
+    String proxy = '',
+    String method = 'GET',
+    Uint8List? bodyBytes,
+    String? bodyText,
+    Duration? connectTimeout,
+    Duration? readTimeout,
+    bool followRedirects = true,
+  }) async {
+    try {
+      final resp = await rustHttpRequest(
+        method: method,
+        url: uri.toString(),
+        headers: headers,
+        timeout: timeout,
+        connectTimeout: connectTimeout,
+        readTimeout: readTimeout,
+        proxy: proxy,
+        followRedirects: followRedirects,
+        bodyBytes: bodyBytes,
+        bodyText: bodyText,
+      );
+      return http.Response.bytes(
+        resp.bodyBytes,
+        resp.statusCode,
+        headers: resp.headers,
+        request: http.Request(method, uri),
+      );
+    } on RustHttpException catch (e) {
+      throw http.ClientException(e.message, uri);
+    }
+  }
+
+  String _proxyForDecision(NetworkRouteDecision decision, Uri uri) {
+    if (isDirectUri(uri)) return '';
+    return rustProxyUrlFromFindProxy(decision.findProxy, uri);
+  }
+
+  Future<http.Response> _getGithubRust(
+    Uri original, {
+    required Map<String, String> headers,
+    required Duration timeout,
+  }) async {
+    final routes = _orderedGithubRoutes(original);
+    http.Response? directResponse;
+    http.Response? firstResponse;
+    Object? lastError;
+    StackTrace? lastStack;
+    for (final route in routes) {
+      try {
+        final resp = await _rustGet(route.uri, headers: headers, timeout: timeout);
+        if (resp.statusCode >= 200 && resp.statusCode < 400) {
+          _rememberGithubRoute(original, route.id);
+          return resp;
+        }
+        if (!isRetryableStatus(resp.statusCode)) {
+          _forgetGithubRoute(original, route.id);
+          if (route.id == 'direct' || firstResponse == null) return resp;
+          return directResponse ?? firstResponse;
+        }
+        _forgetGithubRoute(original, route.id);
+        if (route.id == 'direct') directResponse ??= resp;
+        firstResponse ??= resp;
+      } catch (e, st) {
+        _forgetGithubRoute(original, route.id);
+        if (!isNetworkError(e)) rethrow;
+        lastError = e;
+        lastStack = st;
+      }
+    }
+    final primary = directResponse ?? firstResponse;
+    if (primary != null) return primary;
+    if (lastError != null) {
+      Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
+    }
+    throw http.ClientException(networkErrorMessage, original);
+  }
+
+  Future<http.Response> _getGithubWithClient(
     Uri original, {
     required Map<String, String> headers,
     required Duration timeout,
@@ -808,11 +942,54 @@ class NetworkRouter extends ChangeNotifier {
     required Duration timeout,
     String? sourceId,
   }) {
-    return runWithFallback<http.Response>(
+    if (_httpClientFactory != null) {
+      return runWithFallback<http.Response>(
+        purpose: purpose,
+        sourceId: sourceId,
+        action: (client) => client.get(uri, headers: headers).timeout(timeout),
+      );
+    }
+    return _getViaDecisionsRust(
+      uri,
       purpose: purpose,
+      headers: headers,
+      timeout: timeout,
       sourceId: sourceId,
-      action: (client) => client.get(uri, headers: headers).timeout(timeout),
     );
+  }
+
+  Future<http.Response> _getViaDecisionsRust(
+    Uri uri, {
+    required NetworkPurpose purpose,
+    required Map<String, String> headers,
+    required Duration timeout,
+    String? sourceId,
+  }) async {
+    await ensureDetected();
+    NetworkRouteDecision? decision = resolveRoute(purpose, sourceId: sourceId);
+    final visited = <String>{};
+    Object? lastError;
+    StackTrace? lastStack;
+    while (decision != null && visited.add(decision.findProxy)) {
+      try {
+        return await _rustGet(
+          uri,
+          headers: headers,
+          timeout: timeout,
+          proxy: _proxyForDecision(decision, uri),
+        );
+      } catch (e, st) {
+        if (!isNetworkError(e) || decision.fallback == null) rethrow;
+        lastError = e;
+        lastStack = st;
+        if (decision.usesProxy) _markProxyUnreachable();
+        decision = decision.fallback;
+      }
+    }
+    if (lastError != null) {
+      Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
+    }
+    throw StateError('网络请求没有可用路线');
   }
 
   /// 统一请求入口：返回 [http.Response]。GitHub 用途自动走内置多线路，

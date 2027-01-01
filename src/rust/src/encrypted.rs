@@ -187,7 +187,7 @@ fn latin1_decode(raw: &[u8]) -> String {
     raw.iter().map(|&b| b as char).collect()
 }
 
-fn sniff_audio_ext(bytes: &[u8], offset: usize, fallback: &str) -> String {
+pub(crate) fn sniff_audio_ext(bytes: &[u8], offset: usize, fallback: &str) -> String {
     if bytes.len() <= offset {
         return fallback.into();
     }
