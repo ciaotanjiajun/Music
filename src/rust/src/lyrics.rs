@@ -361,9 +361,515 @@ pub fn offset_description(ms: i64) -> String {
     }
 }
 
+fn parse_offset_ms_full(lrc: &str) -> i64 {
+    for raw in lrc.split('\n') {
+        let lower = raw.to_ascii_lowercase();
+        let Some(start) = lower.find("[offset") else { continue; };
+        let Some(colon_rel) = lower[start..].find(':') else { continue; };
+        let colon = start + colon_rel;
+        let Some(close_rel) = lower[colon..].find(']') else { continue; };
+        let close = colon + close_rel;
+        let inner = raw[colon + 1..close].trim();
+        if let Ok(v) = inner.parse::<i64>() {
+            return v;
+        }
+        return 0;
+    }
+    0
+}
+
+fn shift_lrc_time_ms(time_ms: i64, offset_ms: i64) -> i64 {
+    if offset_ms == 0 {
+        return time_ms;
+    }
+    (time_ms - offset_ms).max(0)
+}
+
+/// 扫描一行里的 `[mm:ss(.|:)frac]` 时间标签，返回 (起始字节, 结束字节, 毫秒)。
+fn scan_lrc_tags(raw: &str) -> Vec<(usize, usize, i64)> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'[' {
+            i += 1;
+            continue;
+        }
+        let mut p = i + 1;
+        let Some((min, np)) = read_digits(bytes, p, 1, 2) else { i += 1; continue; };
+        p = np;
+        if p >= bytes.len() || bytes[p] != b':' {
+            i += 1;
+            continue;
+        }
+        p += 1;
+        let Some((sec, np2)) = read_digits(bytes, p, 2, 2) else { i += 1; continue; };
+        p = np2;
+        let mut frac = 0i64;
+        if p < bytes.len() && (bytes[p] == b'.' || bytes[p] == b':') {
+            p += 1;
+            let Some((f, np3)) = read_digits(bytes, p, 1, 3) else { i += 1; continue; };
+            let len = np3 - p;
+            frac = match len {
+                1 => f * 100,
+                2 => f * 10,
+                _ => f,
+            };
+            p = np3;
+        }
+        if p >= bytes.len() || bytes[p] != b']' {
+            i += 1;
+            continue;
+        }
+        out.push((i, p + 1, min * 60_000 + sec * 1000 + frac));
+        i = p + 1;
+    }
+    out
+}
+
+fn read_digits(bytes: &[u8], start: usize, min: usize, max: usize) -> Option<(i64, usize)> {
+    let mut p = start;
+    let mut value = 0i64;
+    while p < bytes.len() && p - start < max && bytes[p].is_ascii_digit() {
+        value = value * 10 + (bytes[p] - b'0') as i64;
+        p += 1;
+    }
+    let count = p - start;
+    if count < min || count > max {
+        return None;
+    }
+    Some((value, p))
+}
+
+fn by_time_full(raw: &str) -> Vec<(i64, String)> {
+    let mut out: Vec<(i64, String)> = Vec::new();
+    if raw.trim().is_empty() {
+        return out;
+    }
+    for line in parse_lrc_full(raw, &[], &[], 0) {
+        let at = line.0;
+        let text = line.1;
+        if let Some(existing) = out.iter_mut().find(|(t, _)| *t == at) {
+            existing.1 = text;
+        } else {
+            out.push((at, text));
+        }
+    }
+    out
+}
+
+fn near_text(pairs: &[(i64, String)], ms: i64, tolerance: i64) -> String {
+    let mut best_diff = tolerance + 1;
+    let mut best = String::new();
+    for (t, text) in pairs {
+        let diff = (*t - ms).abs();
+        if diff <= tolerance && diff < best_diff {
+            best_diff = diff;
+            best = text.clone();
+        }
+    }
+    best
+}
+
+fn parse_lrc_full(
+    lrc: &str,
+    trans: &[(i64, String)],
+    romaji: &[(i64, String)],
+    offset_ms: i64,
+) -> Vec<(i64, String, String, String)> {
+    let mut lines: Vec<(i64, String, String, String)> = Vec::new();
+    for raw in lrc.split('\n') {
+        let tags = scan_lrc_tags(raw);
+        if tags.is_empty() {
+            continue;
+        }
+        let last_end = tags.last().map(|t| t.1).unwrap_or(0);
+        let text = raw.get(last_end..).unwrap_or("").trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        for (_, _, at) in &tags {
+            let tr = trans
+                .iter()
+                .find(|(t, _)| t == at)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| near_text(trans, *at, 80));
+            let ro = romaji
+                .iter()
+                .find(|(t, _)| t == at)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| near_text(romaji, *at, 80));
+            lines.push((shift_lrc_time_ms(*at, offset_ms), text.clone(), tr, ro));
+        }
+    }
+    lines.sort_by_key(|l| l.0);
+    lines
+}
+
+struct FullWord {
+    start_ms: i64,
+    duration_ms: i64,
+    text: String,
+}
+
+struct FullYrcLine {
+    time_ms: i64,
+    source_start_ms: i64,
+    duration_ms: i64,
+    text: String,
+    words: Vec<FullWord>,
+}
+
+struct RawWordToken {
+    start: usize,
+    end: usize,
+    content_end: usize,
+    start_ms: i64,
+    duration_ms: i64,
+}
+
+fn scan_yrc_words(rest: &str) -> Vec<RawWordToken> {
+    let bytes = rest.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'(' {
+            i += 1;
+            continue;
+        }
+        let mut p = i + 1;
+        let Some((start_ms, np)) = read_digits(bytes, p, 1, 18) else { i += 1; continue; };
+        p = np;
+        if p >= bytes.len() || bytes[p] != b',' {
+            i += 1;
+            continue;
+        }
+        p += 1;
+        let Some((dur_ms, np2)) = read_digits(bytes, p, 1, 18) else { i += 1; continue; };
+        p = np2;
+        if p < bytes.len() && bytes[p] == b',' {
+            p += 1;
+            while p < bytes.len() && bytes[p] != b')' {
+                p += 1;
+            }
+        }
+        if p >= bytes.len() || bytes[p] != b')' {
+            i += 1;
+            continue;
+        }
+        out.push(RawWordToken {
+            start: i,
+            end: p + 1,
+            content_end: p + 1,
+            start_ms,
+            duration_ms: dur_ms,
+        });
+        i = p + 1;
+    }
+    out
+}
+
+fn parse_yrc_full(raw: &str) -> Vec<FullYrcLine> {
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for raw_line in raw.split('\n') {
+        let line = raw_line.replace('\r', "").trim().to_string();
+        if line.is_empty() {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        if bytes.first() != Some(&b'[') {
+            continue;
+        }
+        let Some((line_start, p1)) = read_digits(bytes, 1, 1, 18) else { continue; };
+        if p1 >= bytes.len() || bytes[p1] != b',' {
+            continue;
+        }
+        let Some((line_dur, p2)) = read_digits(bytes, p1 + 1, 1, 18) else { continue; };
+        if p2 >= bytes.len() || bytes[p2] != b']' {
+            continue;
+        }
+        let rest = &line[p2 + 1..];
+        let matches = scan_yrc_words(rest);
+        if matches.is_empty() {
+            let text = rest.trim().to_string();
+            if text.is_empty() {
+                continue;
+            }
+            out.push(FullYrcLine {
+                time_ms: line_start,
+                source_start_ms: line_start,
+                duration_ms: line_dur,
+                text: text.clone(),
+                words: vec![FullWord { start_ms: line_start, duration_ms: line_dur, text }],
+            });
+            continue;
+        }
+        let mut raw_words: Vec<FullWord> = Vec::new();
+        let first = &matches[0];
+        if first.start > 0 {
+            let leading = &rest[..first.start];
+            if !leading.trim().is_empty() {
+                raw_words.push(FullWord {
+                    start_ms: line_start,
+                    duration_ms: line_dur,
+                    text: leading.to_string(),
+                });
+            }
+        }
+        for (i, m) in matches.iter().enumerate() {
+            let text_end = if i + 1 < matches.len() { matches[i + 1].start } else { rest.len() };
+            if m.end > text_end || m.end > rest.len() {
+                continue;
+            }
+            raw_words.push(FullWord {
+                start_ms: m.start_ms,
+                duration_ms: m.duration_ms,
+                text: rest[m.end..text_end].to_string(),
+            });
+        }
+        if raw_words.is_empty() {
+            continue;
+        }
+        let full_text: String = raw_words.iter().map(|w| w.text.as_str()).collect();
+        let trimmed = full_text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let leading_chars = full_text[..full_text.len() - full_text.trim_start().len()].chars().count();
+        let trimmed_chars = trimmed.chars().count();
+        let trail_end = leading_chars + trimmed_chars;
+        let mut words: Vec<FullWord> = Vec::new();
+        let mut cursor = 0usize;
+        for w in &raw_words {
+            let weight = w.text.chars().count();
+            let token_start = cursor;
+            let token_end = cursor + weight;
+            cursor = token_end;
+            let a = token_start.max(leading_chars);
+            let b = token_end.min(trail_end);
+            if b <= a {
+                continue;
+            }
+            let chars: Vec<char> = w.text.chars().collect();
+            let text: String = chars[a - token_start..b - token_start].iter().collect();
+            if text.is_empty() {
+                continue;
+            }
+            words.push(FullWord { start_ms: w.start_ms, duration_ms: w.duration_ms, text });
+        }
+        if words.is_empty() {
+            continue;
+        }
+        let activation = words[0].start_ms;
+        let line_end = line_start + line_dur;
+        let active_duration = (line_end - activation).max(0);
+        out.push(FullYrcLine {
+            time_ms: activation,
+            source_start_ms: line_start,
+            duration_ms: active_duration,
+            text: trimmed.to_string(),
+            words,
+        });
+    }
+    out.sort_by_key(|l| l.time_ms);
+    out
+}
+
+fn pick_line_text_full(preferred: &[(i64, String)], fallback: &[(i64, String)], at_ms: i64) -> String {
+    if !preferred.is_empty() {
+        if let Some((_, v)) = preferred.iter().find(|(t, _)| *t == at_ms) {
+            if !v.is_empty() {
+                return v.clone();
+            }
+        }
+        let near = near_text(preferred, at_ms, 150);
+        if !near.is_empty() {
+            return near;
+        }
+    }
+    if fallback.is_empty() {
+        return String::new();
+    }
+    near_text(fallback, at_ms, 400)
+}
+
+fn yrc_line_to_value(y: &FullYrcLine, translation: String, romaji: String, offset_ms: i64) -> Value {
+    let words: Vec<Value> = y
+        .words
+        .iter()
+        .map(|w| {
+            json!({
+                "startMs": shift_lrc_time_ms(w.start_ms, offset_ms),
+                "durationMs": w.duration_ms,
+                "text": w.text,
+            })
+        })
+        .collect();
+    json!({
+        "timeMs": shift_lrc_time_ms(y.time_ms, offset_ms),
+        "durationMs": y.duration_ms,
+        "text": y.text,
+        "translation": translation,
+        "romaji": romaji,
+        "words": words,
+    })
+}
+
+fn parse_lyrics_full(
+    lrc: &str,
+    translated: &str,
+    romaji: &str,
+    yrc: &str,
+    ytlrc: &str,
+    yromalrc: &str,
+) -> Vec<Value> {
+    let offset_ms = parse_offset_ms_full(lrc);
+    let base_trans = by_time_full(translated);
+    let base_roma = by_time_full(romaji);
+    let base = parse_lrc_full(lrc, &base_trans, &base_roma, offset_ms);
+    let yrc_lines = parse_yrc_full(yrc);
+    if yrc_lines.is_empty() {
+        return base
+            .into_iter()
+            .map(|(time_ms, text, translation, romaji)| {
+                json!({
+                    "timeMs": time_ms,
+                    "text": text,
+                    "translation": translation,
+                    "romaji": romaji,
+                    "words": [],
+                })
+            })
+            .collect();
+    }
+    let yt = by_time_full(ytlrc);
+    let yr = by_time_full(yromalrc);
+    let mut out: Vec<Value> = Vec::new();
+    for y in &yrc_lines {
+        let at = y.source_start_ms;
+        let translation = pick_line_text_full(&yt, &base_trans, at);
+        let romaji = pick_line_text_full(&yr, &base_roma, at);
+        out.push(yrc_line_to_value(y, translation, romaji, offset_ms));
+    }
+    const COVER_WINDOW_MS: i64 = 400;
+    const SAME_TEXT_WINDOW_MS: i64 = 2500;
+    let norm = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
+    for (b_time, b_text, b_tr, b_ro) in base {
+        let b_norm = norm(&b_text);
+        let covered = yrc_lines.iter().any(|y| {
+            let y_source_at = shift_lrc_time_ms(y.source_start_ms, offset_ms);
+            let diff = (y_source_at - b_time).abs();
+            if diff <= COVER_WINDOW_MS {
+                return true;
+            }
+            diff <= SAME_TEXT_WINDOW_MS && norm(&y.text) == b_norm
+        });
+        if !covered {
+            out.push(json!({
+                "timeMs": b_time,
+                "text": b_text,
+                "translation": b_tr,
+                "romaji": b_ro,
+                "words": [],
+            }));
+        }
+    }
+    out.sort_by_key(|l| l.get("timeMs").and_then(|v| v.as_i64()).unwrap_or(0));
+    out
+}
+
+fn parse_yrc_only(yrc: &str, translated: &str, romaji: &str, offset_ms: i64) -> Vec<Value> {
+    let parsed = parse_yrc_full(yrc);
+    if parsed.is_empty() {
+        return Vec::new();
+    }
+    let yt = by_time_full(translated);
+    let yr = by_time_full(romaji);
+    parsed
+        .iter()
+        .map(|y| {
+            let tr = yt
+                .iter()
+                .find(|(t, _)| *t == y.source_start_ms)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| near_text(&yt, y.source_start_ms, 400));
+            let ro = yr
+                .iter()
+                .find(|(t, _)| *t == y.source_start_ms)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| near_text(&yr, y.source_start_ms, 400));
+            yrc_line_to_value(y, tr, ro, offset_ms)
+        })
+        .collect()
+}
+
+fn line_progress_value(payload: &Value) -> f64 {
+    let position_us = payload
+        .get("positionUs")
+        .and_then(|v| v.as_i64())
+        .or_else(|| payload.get("positionMs").and_then(|v| v.as_i64()).map(|v| v * 1000))
+        .unwrap_or(0);
+    let words = payload.get("words").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let weights: Vec<i64> = words
+        .iter()
+        .map(|w| w.get("text").and_then(|v| v.as_str()).unwrap_or("").chars().count() as i64)
+        .collect();
+    let total: i64 = weights.iter().sum();
+    if total <= 0 {
+        return 0.0;
+    }
+    let mut before = 0i64;
+    for (i, word) in words.iter().enumerate() {
+        let weight = weights[i];
+        if weight <= 0 {
+            continue;
+        }
+        let start_ms = word.get("startMs").and_then(|v| v.as_i64()).unwrap_or(0);
+        let dur_ms = word.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
+        let start_us = start_ms * 1000;
+        let dur_us = dur_ms * 1000;
+        let end_us = start_us + dur_us;
+        if position_us >= end_us {
+            before += weight;
+            continue;
+        }
+        if position_us <= start_us {
+            return (before as f64 / total as f64).clamp(0.0, 1.0);
+        }
+        let fraction = if dur_us <= 0 {
+            1.0
+        } else {
+            ((position_us - start_us) as f64 / dur_us as f64).clamp(0.0, 1.0)
+        };
+        return ((before as f64 + weight as f64 * fraction) / total as f64).clamp(0.0, 1.0);
+    }
+    1.0
+}
+
 pub fn handle(action: &str, payload: &Value) -> Value {
     let raw = payload.get("raw").and_then(|v| v.as_str()).unwrap_or("");
     match action {
+        "parseLyrics" => {
+            let lrc = payload.get("lrc").and_then(|v| v.as_str()).unwrap_or("");
+            let translated = payload.get("translated").and_then(|v| v.as_str()).unwrap_or("");
+            let romaji = payload.get("romaji").and_then(|v| v.as_str()).unwrap_or("");
+            let yrc = payload.get("yrc").and_then(|v| v.as_str()).unwrap_or("");
+            let ytlrc = payload.get("ytlrc").and_then(|v| v.as_str()).unwrap_or("");
+            let yromalrc = payload.get("yromalrc").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"lines": parse_lyrics_full(lrc, translated, romaji, yrc, ytlrc, yromalrc)})
+        }
+        "parseYrc" => {
+            let yrc = payload.get("yrc").and_then(|v| v.as_str()).unwrap_or("");
+            let translated = payload.get("translated").and_then(|v| v.as_str()).unwrap_or("");
+            let romaji = payload.get("romaji").and_then(|v| v.as_str()).unwrap_or("");
+            let offset_ms = payload.get("offsetMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            json!({"lines": parse_yrc_only(yrc, translated, romaji, offset_ms)})
+        }
+        "parseOffsetMs" => json!({"offsetMs": parse_offset_ms_full(raw)}),
+        "lineProgress" => json!({"progress": line_progress_value(payload)}),
         "parse" => {
             let mut doc = parse(raw);
             if let Some(t) = payload.get("translation").and_then(|v| v.as_str()) {
@@ -659,5 +1165,91 @@ mod tests {
         assert_eq!(shifted["positionMs"], 3800);
         let shifted = handle("shiftedPosition", &json!({"playbackMs": 5000, "offsetMs": -1200}));
         assert_eq!(shifted["positionMs"], 6200);
+    }
+
+    #[test]
+    fn full_lrc_multiple_tags_translation_near_match_and_offset() {
+        let lrc = "[offset:+500]\n[00:01.00][00:03.5]Hello\n[00:05.123]World\n[ar:歌手]\n";
+        assert_eq!(handle("parseOffsetMs", &json!({"raw": lrc}))["offsetMs"], 500);
+        let lines = handle("parseLyrics", &json!({
+            "lrc": lrc,
+            "translated": "[00:01.00]你好\n[00:03.53]你好二\n[00:05.10]世界\n",
+            "romaji": "[00:01.02]haro\n"
+        }))["lines"].clone();
+        let arr = lines.as_array().unwrap();
+        assert_eq!(arr.len(), 3);
+        // 正 offset 让整行提前：1000-500=500；3500-500=3000；5123-500=4623。
+        assert_eq!(arr[0]["timeMs"], 500);
+        assert_eq!(arr[1]["timeMs"], 3000);
+        assert_eq!(arr[2]["timeMs"], 4623);
+        assert_eq!(arr[0]["text"], "Hello");
+        assert_eq!(arr[1]["text"], "Hello");
+        assert_eq!(arr[1]["translation"], "你好二");
+        assert_eq!(arr[0]["romaji"], "haro");
+        assert_eq!(arr[2]["translation"], "世界");
+    }
+
+    #[test]
+    fn full_yrc_words_activation_trim_merge_and_fallback_lines() {
+        let lrc = "[00:00.00]前奏\n[00:02.00]你好世界\n[00:05.00]普通行\n[00:08.00]未覆盖\n";
+        let yrc = "[1500,2000](1500,500,0)你(2000,700,0)好(2700,800,0)世(3500,500,0)界\n\
+                   [4000,2500](4000,400,0)普(4400,500,0)通(4900,600,0)行\n";
+        let lines = handle("parseLyrics", &json!({
+            "lrc": lrc,
+            "translated": "[00:02.00]你好世界译\n[00:05.00]普通译\n",
+            "ytlrc": "[00:01.50]YRC译文\n",
+            "yrc": yrc
+        }))["lines"].clone();
+        let arr = lines.as_array().unwrap();
+        assert_eq!(arr.len(), 4);
+        // 按时间排序后：LRC 前奏 0、YRC 1500、YRC 4000、未覆盖 LRC 8000。
+        assert_eq!(arr[0]["timeMs"], 0);
+        assert_eq!(arr[0]["text"], "前奏");
+        // 首词 1500 激活，行起点 1500，行时长 1500+2000-1500=2000。
+        assert_eq!(arr[1]["timeMs"], 1500);
+        assert_eq!(arr[1]["text"], "你好世界");
+        assert_eq!(arr[1]["durationMs"], 2000);
+        assert_eq!(arr[1]["translation"], "YRC译文");
+        let words = arr[1]["words"].as_array().unwrap();
+        assert_eq!(words.len(), 4);
+        assert_eq!(words[0]["startMs"], 1500);
+        assert_eq!(words[1]["startMs"], 2000);
+        assert_eq!(words[1]["durationMs"], 700);
+        // LRC 2000 与 LRC 5000 都因文本相同在 2500ms 窗口内被对应 YRC 去重。
+        assert_eq!(arr[2]["timeMs"], 4000);
+        assert_eq!(arr[2]["text"], "普通行");
+        assert_eq!(arr[2]["translation"], "");
+        assert_eq!(arr[3]["timeMs"], 8000);
+        assert_eq!(arr[3]["text"], "未覆盖");
+    }
+
+    #[test]
+    fn full_yrc_ignores_leading_spaces_and_computes_word_progress() {
+        let lines = handle("parseYrc", &json!({
+            "yrc": "[1000,2000]  (1000,500,0)你(1500,500,0)好  \n",
+            "translated": "[1000]译",
+            "offsetMs": 0
+        }))["lines"].clone();
+        let arr = lines.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["text"], "你好");
+        let words = arr[0]["words"].as_array().unwrap();
+        assert_eq!(words[0]["text"], "你");
+        assert_eq!(words[1]["text"], "好");
+        let r = handle("lineProgress", &json!({
+            "positionUs": 1_750_000,
+            "words": [
+                {"startMs": 1000, "durationMs": 1000, "text": "ab"},
+                {"startMs": 2000, "durationMs": 1000, "text": "cd"}
+            ]
+        }));
+        assert!((r["progress"].as_f64().unwrap() - 0.375).abs() < 1e-9);
+        let full = handle("lineProgress", &json!({"positionUs": 1000, "words": []}));
+        assert_eq!(full["progress"], 0.0);
+        let done = handle("lineProgress", &json!({
+            "positionUs": 9_000_000,
+            "words": [{"startMs": 0, "durationMs": 1000, "text": "ab"}]
+        }));
+        assert_eq!(done["progress"], 1.0);
     }
 }

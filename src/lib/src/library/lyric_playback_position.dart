@@ -27,7 +27,7 @@ class LyricPlaybackPosition {
       _call('lyricPosCanExtrapolate', {
         'playing': playing,
         'state': state.name,
-      })['ok'] ==
+      })['canExtrapolate'] ==
       true;
 
   void reset() {

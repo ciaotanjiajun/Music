@@ -968,7 +968,7 @@ impl PlaybackState {
             "lyricPosCanExtrapolate" => {
                 let playing = p.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
                 let ready = p.get("state").and_then(|v| v.as_str()) == Some("ready");
-                json!({ "ok": playing && ready })
+                json!({ "ok": true, "canExtrapolate": playing && ready })
             }
             "lyricPosOnState" => {
                 let was_can = p.get("wasPlaying").and_then(|v| v.as_bool()).unwrap_or(false)

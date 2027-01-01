@@ -73,14 +73,13 @@ void main() {
   check('parse.index.plusDelayed', LrcParser.indexAt(lines, effPlus) == 0);
   final effMinus = shiftedLyricPosition(const Duration(seconds: 9), -1500);
   check('parse.index.minusEarly', LrcParser.indexAt(lines, effMinus) == 1);
+  // 无逐词时间时整句高亮：lineProgress 返回 1.0，不做匀速假逐字动画。
   check('parse.progress.plus',
-      LrcParser.lineProgress(lines, 1, effPlus) == 0.0);
+      LrcParser.lineProgress(lines, 1, effPlus) == 1.0);
   check('parse.progress.shifted',
-      (LrcParser.lineProgress(
-                  lines, 0, shiftedLyricPosition(const Duration(seconds: 5), -500)) -
-              0.1)
-          .abs() <
-      1e-9);
+      LrcParser.lineProgress(
+              lines, 0, shiftedLyricPosition(const Duration(seconds: 5), -500)) ==
+          1.0);
 
   stdout.writeln(_fail == 0 ? '\nALL DONE  PASS=$_pass' : '\n$_fail CHECK(S) FAILED');
   if (_fail != 0) exitCode = 1;
