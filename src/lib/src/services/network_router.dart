@@ -467,6 +467,16 @@ class NetworkRouter extends ChangeNotifier {
     );
   }
 
+  /// 是否处于 `http.runWithClient` 注入的自定义/测试客户端作用域。
+  bool _hasZoneHttpClient() {
+    try {
+      final zoneClient = http.Client();
+      if (zoneClient is! IOClient) return true;
+      zoneClient.close();
+    } catch (_) {}
+    return false;
+  }
+
   http.Client _buildHttpClient(NetworkRouteDecision decision) {
     final factory = _httpClientFactory;
     if (factory != null) return factory(decision);
@@ -705,7 +715,7 @@ class NetworkRouter extends ChangeNotifier {
     required Map<String, String> headers,
     required Duration timeout,
   }) {
-    if (_httpClientFactory == null) {
+    if (_httpClientFactory == null && !_hasZoneHttpClient()) {
       return _getGithubRust(original, headers: headers, timeout: timeout);
     }
     return _getGithubWithClient(original, headers: headers, timeout: timeout);
@@ -847,7 +857,7 @@ class NetworkRouter extends ChangeNotifier {
     required Duration timeout,
     String? sourceId,
   }) {
-    if (_httpClientFactory != null) {
+    if (_httpClientFactory != null || _hasZoneHttpClient()) {
       return runWithFallback<http.Response>(
         purpose: purpose,
         sourceId: sourceId,

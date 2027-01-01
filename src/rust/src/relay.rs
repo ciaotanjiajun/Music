@@ -91,11 +91,16 @@ fn handle_client(mut stream: TcpStream) {
         let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     }
+    let direct = url.starts_with("http://127.")
+        || url.starts_with("http://localhost")
+        || url.starts_with("http://[::1]")
+        || url.starts_with("https://127.")
+        || url.starts_with("https://localhost");
     let agent_cfg = json!({
         "timeoutMs": 30000,
         "connectMs": 15000,
         "responseMs": 15000,
-        "proxy": target.get("proxy").and_then(|v| v.as_str()).unwrap_or(""),
+        "proxy": if direct { "" } else { target.get("proxy").and_then(|v| v.as_str()).unwrap_or("") },
         "followRedirects": true,
     });
     let agent = match crate::http::build_agent(&agent_cfg, 30_000) {
@@ -192,6 +197,7 @@ fn start_server() -> Option<u16> {
         while !stop_thread.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
                     thread::spawn(move || handle_client(stream));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

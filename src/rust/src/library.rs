@@ -419,15 +419,20 @@ fn quality_label(br: i64) -> &'static str {
 
 fn collect_audio_files(dir: &std::path::Path, exts: &[String], out: &mut Vec<(String, i64, i64)>) {
     let Ok(read) = std::fs::read_dir(dir) else { return; };
-    let mut entries: Vec<_> = read.filter_map(|e| e.ok()).collect();
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
+    for entry in read.filter_map(|e| e.ok()) {
         let path = entry.path();
         let Ok(ft) = entry.file_type() else { continue; };
         if ft.is_symlink() {
             continue;
         }
         if ft.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let lower = name.to_lowercase();
+            if name.starts_with('.')
+                || matches!(lower.as_str(), "target" | "node_modules" | "build" | "dist" | "__pycache__")
+            {
+                continue;
+            }
             collect_audio_files(&path, exts, out);
             continue;
         }

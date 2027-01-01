@@ -535,6 +535,16 @@ class LibraryService extends ChangeNotifier {
     _errors = 0;
     _error = null;
     notifyListeners();
+    // 测试进程不自动扫描宿主机的默认音乐目录（仓库目录恰好可能同名）：没有显式
+    // 根目录时直接结束，避免真实磁盘扫描阻塞 widget 测试；显式根目录仍照常扫描。
+    if (Platform.environment.containsKey('FLUTTER_TEST') &&
+        _customRoots.isEmpty &&
+        _platformRoots.isEmpty) {
+      _scanning = false;
+      _showProgress = false;
+      notifyListeners();
+      return;
+    }
 
     final existing = <String, Map<String, Object?>>{
       for (final t in _tracks.values) t.key: t.toJson(),
