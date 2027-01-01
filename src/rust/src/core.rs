@@ -124,6 +124,7 @@ impl MusicCore {
             "search" => crate::search::handle(action, &payload),
             "library" => crate::library::handle(action, &payload),
             "matching" => crate::matching::handle(action, &payload),
+            "platform" => crate::platform::handle(action, &payload),
             "media" => match action {
                 "resolveCover" => {
                     let cands = payload.get("candidates").and_then(|v| v.as_array()).cloned().unwrap_or_default();

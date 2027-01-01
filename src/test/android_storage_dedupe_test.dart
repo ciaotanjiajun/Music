@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music/src/framework/platform/platform_facts.dart';
+import 'package:music/src/services/rust_core.dart';
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   group('Android 公共存储路径归一', () {
     test('别名前缀统一为 /storage/emulated/0', () {
       expect(

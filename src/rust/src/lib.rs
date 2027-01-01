@@ -22,6 +22,7 @@ mod matching;
 mod network;
 mod playback;
 mod playlists;
+mod platform;
 mod search;
 mod library;
 mod sleep_timer;

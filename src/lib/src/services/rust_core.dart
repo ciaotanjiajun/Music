@@ -535,7 +535,13 @@ class RustCore {
   static DynamicLibrary _open() {
     // 库文件名由 PlatformFacts 统一给（S2.3）：Windows `music_core.dll`、
     // Linux/Android `libmusic_core.so`、macOS/iOS `libmusic_core.dylib`。
-    final name = PlatformFacts.current().nativeLibFileName;
+    // 加载前的系统桥接：此时 Rust 尚未打开，不能反向调用 platform 命令。
+    // Windows 只有两种运行时平台需要动态库，名称直接由操作系统决定。
+    final name = Platform.isWindows
+        ? 'music_core.dll'
+        : (Platform.isMacOS || Platform.isIOS
+            ? 'libmusic_core.dylib'
+            : 'libmusic_core.so');
     final candidates = <String>[name];
     // 开发/测试环境：flutter test 常从 src/ 运行，cargo build 产物位于
     // src/rust/target/release/<lib>；仅作为未安装时的开发回退，打包环境仍优先按

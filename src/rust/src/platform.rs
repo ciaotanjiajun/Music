@@ -1,0 +1,446 @@
+//! 平台事实规则：环境变量读取、数据根目录、默认音乐扫描目录、路径规范化、系统命令构造。
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+fn str_of<'a>(p: &'a Value, key: &str) -> &'a str {
+    p.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+fn bool_of(p: &Value, key: &str) -> bool {
+    p.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+fn env_map(p: &Value) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if let Some(obj) = p.get("env").and_then(|v| v.as_object()) {
+        for (k, v) in obj {
+            if let Some(s) = v.as_str() {
+                out.insert(k.clone(), s.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn env_value(env: &HashMap<String, String>, is_windows: bool, key: &str) -> Option<String> {
+    if let Some(v) = env.get(key) {
+        if !v.is_empty() {
+            return Some(v.clone());
+        }
+    }
+    if !is_windows {
+        return None;
+    }
+    if let Some(v) = env.get(&key.to_uppercase()) {
+        if !v.is_empty() {
+            return Some(v.clone());
+        }
+    }
+    let lower = key.to_lowercase();
+    for (k, v) in env {
+        if k.to_lowercase() == lower && !v.is_empty() {
+            return Some(v.clone());
+        }
+    }
+    None
+}
+
+fn home_dir(env: &HashMap<String, String>, is_windows: bool) -> String {
+    if is_windows {
+        if let Some(profile) = env_value(env, true, "USERPROFILE") {
+            return profile;
+        }
+        let drive = env_value(env, true, "HOMEDRIVE").unwrap_or_default();
+        let path = env_value(env, true, "HOMEPATH").unwrap_or_default();
+        return format!("{}{}", drive, path);
+    }
+    env_value(env, false, "HOME")
+        .or_else(|| env_value(env, false, "USERPROFILE"))
+        .unwrap_or_default()
+}
+
+fn join(a: &str, b: &str, sep: &str) -> String {
+    if a.is_empty() {
+        return b.to_string();
+    }
+    if a.ends_with(sep) {
+        format!("{}{}", a, b)
+    } else {
+        format!("{}{}{}", a, sep, b)
+    }
+}
+
+fn canonical_android(raw: &str) -> String {
+    let mut p = raw.trim().replace('\\', "/");
+    if p.is_empty() {
+        return p;
+    }
+    let mut collapsed = String::with_capacity(p.len());
+    let mut prev_slash = false;
+    for c in p.chars() {
+        if c == '/' {
+            if !prev_slash {
+                collapsed.push(c);
+            }
+            prev_slash = true;
+        } else {
+            collapsed.push(c);
+            prev_slash = false;
+        }
+    }
+    p = collapsed;
+    if p.len() > 1 && p.ends_with('/') {
+        p.pop();
+    }
+    const CANONICAL: &str = "/storage/emulated/0";
+    for alias in ["/sdcard", "/mnt/sdcard", "/storage/self/primary"] {
+        if p == alias {
+            return CANONICAL.to_string();
+        }
+        if p.starts_with(&format!("{}/", alias)) {
+            return format!("{}{}", CANONICAL, &p[alias.len()..]);
+        }
+    }
+    p
+}
+
+fn canonical_storage_path(is_android: bool, path: &str) -> String {
+    if is_android {
+        canonical_android(path)
+    } else {
+        path.to_string()
+    }
+}
+
+fn storage_key(os: &str, path: &str) -> String {
+    if os == "android" {
+        return canonical_android(path).to_lowercase();
+    }
+    if os == "windows" {
+        return path.replace('/', "\\").to_lowercase();
+    }
+    path.to_string()
+}
+
+fn compute_home(p: &Value) -> String {
+    let env = env_map(p);
+    home_dir(&env, str_of(p, "os") == "windows")
+}
+
+fn native_lib_name(os: &str) -> &'static str {
+    match os {
+        "windows" => "music_core.dll",
+        "macos" | "ios" => "libmusic_core.dylib",
+        _ => "libmusic_core.so",
+    }
+}
+
+fn data_root(p: &Value) -> String {
+    let os = str_of(p, "os");
+    let sep = str_of(p, "pathSeparator");
+    let folder = str_of(p, "folder");
+    if folder.is_empty() {
+        return String::new();
+    }
+    let env = env_map(p);
+    let is_windows = os == "windows";
+    if is_windows {
+        if let Some(base) = env_value(&env, true, "LOCALAPPDATA") {
+            return join(&base, folder, sep);
+        }
+        if let Some(profile) = env_value(&env, true, "USERPROFILE") {
+            return join(&join(&join(&profile, "AppData", sep), "Local", sep), folder, sep);
+        }
+        return String::new();
+    }
+    if os == "macos" {
+        let home = home_dir(&env, false);
+        if home.is_empty() {
+            return String::new();
+        }
+        return join(&join(&join(&home, "Library", sep), "Application Support", sep), folder, sep);
+    }
+    if os == "linux" {
+        if let Some(xdg) = env_value(&env, false, "XDG_DATA_HOME") {
+            return join(&xdg, folder, sep);
+        }
+        let home = home_dir(&env, false);
+        if home.is_empty() {
+            return String::new();
+        }
+        return join(&join(&join(&home, ".local", sep), "share", sep), folder, sep);
+    }
+    String::new()
+}
+
+fn default_music_roots(p: &Value, probe: bool) -> Vec<String> {
+    let os = str_of(p, "os");
+    let sep = str_of(p, "pathSeparator");
+    let env = env_map(p);
+    let is_windows = os == "windows";
+    let is_android = os == "android";
+    let is_ios = os == "ios";
+    let is_linux = os == "linux";
+    let home = home_dir(&env, is_windows);
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut add = |raw: &str| {
+        if raw.is_empty() {
+            return;
+        }
+        let canonical = canonical_storage_path(is_android, raw);
+        let key = if is_android || is_windows {
+            canonical.to_lowercase()
+        } else {
+            canonical.clone()
+        };
+        if seen.contains(&key) {
+            return;
+        }
+        seen.push(key);
+        if probe && !std::path::Path::new(&canonical).exists() {
+            return;
+        }
+        out.push(canonical);
+    };
+
+    if is_android {
+        if let Some(external) = env_value(&env, false, "EXTERNAL_STORAGE") {
+            add(&join(&external, "Music", sep));
+            add(&join(&external, "音乐", sep));
+        }
+        add("/storage/emulated/0/Music");
+        add("/storage/emulated/0/音乐");
+        if !home.is_empty() {
+            add(&join(&home, "Music", sep));
+            add(&join(&home, "音乐", sep));
+        }
+        return out;
+    }
+    if is_ios {
+        if !home.is_empty() {
+            add(&join(&join(&home, "Documents", sep), "Music", sep));
+            add(&join(&join(&home, "Documents", sep), "音乐", sep));
+            add(&join(
+                &join(
+                    &join(&join(&home, "Library", sep), "Mobile Documents", sep),
+                    "com~apple~CloudDocs",
+                    sep,
+                ),
+                "Music",
+                sep,
+            ));
+        }
+        return out;
+    }
+    if is_linux {
+        if let Some(xdg_music) = env_value(&env, false, "XDG_MUSIC_DIR") {
+            add(&xdg_music);
+        }
+    }
+    if !home.is_empty() {
+        add(&join(&home, "Music", sep));
+        add(&join(&home, "音乐", sep));
+    }
+    if is_windows {
+        for drive in ['C', 'D', 'E', 'F', 'G', 'H'] {
+            for name in ["Music", "音乐", "歌曲"] {
+                add(&format!("{}:{}{}", drive, sep, name));
+            }
+        }
+    }
+    out
+}
+
+fn open_dir_command(p: &Value) -> Vec<String> {
+    let path = str_of(p, "path");
+    match str_of(p, "os") {
+        "windows" => vec!["explorer.exe".into(), path.into()],
+        "macos" => vec!["open".into(), path.into()],
+        _ => vec!["xdg-open".into(), path.into()],
+    }
+}
+
+fn kill_by_name_command(p: &Value) -> Option<Vec<String>> {
+    let name = str_of(p, "name");
+    if name.is_empty() {
+        return None;
+    }
+    match str_of(p, "os") {
+        "windows" => Some(vec![
+            "taskkill".into(),
+            "/F".into(),
+            "/T".into(),
+            "/IM".into(),
+            name.into(),
+        ]),
+        "macos" | "linux" => Some(vec!["pkill".into(), "-f".into(), name.into()]),
+        _ => None,
+    }
+}
+
+fn strip_trailing_seps(s: &str) -> String {
+    let mut out = s.to_string();
+    while out.ends_with('\\') || out.ends_with('/') {
+        out.pop();
+    }
+    out
+}
+
+fn unzip_command(p: &Value) -> Option<Vec<String>> {
+    let zip = str_of(p, "zipPath");
+    let dest = str_of(p, "destPath");
+    if zip.is_empty() || dest.is_empty() || zip.contains('"') || dest.contains('"') {
+        return None;
+    }
+    let os = str_of(p, "os");
+    if os == "windows" {
+        let env = env_map(p);
+        let root = env_value(&env, true, "SystemRoot")
+            .or_else(|| env_value(&env, true, "WINDIR"))
+            .unwrap_or_else(|| "C:\\Windows".to_string());
+        let root = strip_trailing_seps(&root);
+        let ps = format!("{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", root);
+        return Some(vec![
+            ps,
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-Command".into(),
+            format!(
+                "Expand-Archive -LiteralPath \"{}\" -DestinationPath \"{}\" -Force",
+                zip, dest
+            ),
+        ]);
+    }
+    if os == "macos" || os == "linux" {
+        return Some(vec![
+            "unzip".into(),
+            "-oq".into(),
+            zip.into(),
+            "-d".into(),
+            dest.into(),
+        ]);
+    }
+    None
+}
+
+pub fn handle(action: &str, p: &Value) -> Value {
+    let os = str_of(p, "os");
+    let sep = str_of(p, "pathSeparator");
+    match action {
+        "info" => {
+            let home = compute_home(p);
+            json!({
+                "isWindows": os == "windows",
+                "isMacOS": os == "macos",
+                "isLinux": os == "linux",
+                "isAndroid": os == "android",
+                "isIOS": os == "ios",
+                "isMobile": os == "android" || os == "ios",
+                "isDesktop": os == "windows" || os == "macos" || os == "linux",
+                "exeSuffix": if os == "windows" { ".exe" } else { "" },
+                "nativeLibFileName": native_lib_name(os),
+                "homeDir": home,
+            })
+        }
+        "dataRoot" => json!({"path": data_root(p)}),
+        "envValue" => {
+            let env = env_map(p);
+            json!({"value": env_value(&env, os == "windows", str_of(p, "key"))})
+        }
+        "defaultMusicRoots" => {
+            let probe = bool_of(p, "probe");
+            json!({"roots": default_music_roots(p, probe)})
+        }
+        "canonicalPath" => {
+            let raw = str_of(p, "path");
+            let canonical = if os == "android" { canonical_android(raw) } else { raw.to_string() };
+            json!({"path": canonical})
+        }
+        "storageKey" => json!({"key": storage_key(os, str_of(p, "path"))}),
+        "openDirCommand" => json!({"command": open_dir_command(p)}),
+        "killByNameCommand" => json!({"command": kill_by_name_command(p)}),
+        "unzipCommand" => json!({"command": unzip_command(p)}),
+        "dirExists" => {
+            let path = str_of(p, "path");
+            json!({"exists": !path.is_empty() && std::path::Path::new(path).exists()})
+        }
+        "join" => json!({"path": join(str_of(p, "a"), str_of(p, "b"), sep)}),
+        _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn win_env() -> Value {
+        json!({"USERPROFILE": "C:\\Users\\A", "LOCALAPPDATA": "C:\\Users\\A\\AppData\\Local", "SystemRoot": "C:\\Windows"})
+    }
+
+    #[test]
+    fn info_data_root_and_commands_on_windows() {
+        let base = json!({"os": "windows", "env": win_env(), "pathSeparator": "\\"});
+        let info = handle("info", &base);
+        assert_eq!(info["homeDir"], "C:\\Users\\A");
+        assert_eq!(info["exeSuffix"], ".exe");
+        assert_eq!(info["nativeLibFileName"], "music_core.dll");
+        let d = handle("dataRoot", &json!({"os": "windows", "env": win_env(), "pathSeparator": "\\", "folder": "Music"}));
+        assert_eq!(d["path"], "C:\\Users\\A\\AppData\\Local\\Music");
+        let o = handle("openDirCommand", &json!({"os": "windows", "path": "D:\\M"}));
+        assert_eq!(o["command"], json!(["explorer.exe", "D:\\M"]));
+        let k = handle("killByNameCommand", &json!({"os": "windows", "name": "Music.exe"}));
+        assert_eq!(k["command"], json!(["taskkill", "/F", "/T", "/IM", "Music.exe"]));
+        assert!(handle("killByNameCommand", &json!({"os": "android", "name": "x"}))["command"].is_null());
+        let u = handle("unzipCommand", &json!({
+            "os": "windows", "env": win_env(), "zipPath": "D:\\a.zip", "destPath": "D:\\out"
+        }));
+        assert_eq!(u["command"][0], "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        assert_eq!(u["command"][4], "Expand-Archive -LiteralPath \"D:\\a.zip\" -DestinationPath \"D:\\out\" -Force");
+        assert!(handle("unzipCommand", &json!({"os": "windows", "zipPath": "a\"", "destPath": "b"}))["command"].is_null());
+    }
+
+    #[test]
+    fn android_canonical_storage_and_default_roots() {
+        assert_eq!(canonical_android("/sdcard//Music/"), "/storage/emulated/0/Music");
+        assert_eq!(canonical_android("/storage/self/primary/A"), "/storage/emulated/0/A");
+        let c = handle("canonicalPath", &json!({"os": "android", "path": "/mnt/sdcard/音乐"}));
+        assert_eq!(c["path"], "/storage/emulated/0/音乐");
+        let k = handle("storageKey", &json!({"os": "windows", "path": "C:/Music/A"}));
+        assert_eq!(k["key"], "c:\\music\\a");
+        let roots = handle("defaultMusicRoots", &json!({
+            "os": "android", "env": {"HOME": "/data/user/0/app"}, "pathSeparator": "/", "probe": false
+        }));
+        let arr = roots["roots"].as_array().unwrap();
+        assert_eq!(arr[0], "/storage/emulated/0/Music");
+        assert!(arr.contains(&json!("/storage/emulated/0/音乐")));
+        assert!(arr.contains(&json!("/data/user/0/app/Music")));
+        // 模拟别名与尾斜杠归一后去重。
+        let dedupe = handle("defaultMusicRoots", &json!({
+            "os": "android", "env": {"EXTERNAL_STORAGE": "/storage/self/primary/"}, "pathSeparator": "/", "probe": false
+        }));
+        let arr2 = dedupe["roots"].as_array().unwrap();
+        assert_eq!(arr2.iter().filter(|x| *x == "/storage/emulated/0/Music").count(), 1);
+    }
+
+    #[test]
+    fn mac_linux_defaults_join_and_env_case_insensitive() {
+        let home_case = handle("info", &json!({"os": "windows", "env": {"UserProfile": "C:\\P"}, "pathSeparator": "\\"}));
+        assert_eq!(home_case["homeDir"], "C:\\P");
+        let mac = handle("dataRoot", &json!({"os": "macos", "env": {"HOME": "/Users/a"}, "pathSeparator": "/", "folder": "Music"}));
+        assert_eq!(mac["path"], "/Users/a/Library/Application Support/Music");
+        let linux = handle("dataRoot", &json!({"os": "linux", "env": {"HOME": "/home/a"}, "pathSeparator": "/", "folder": "Music"}));
+        assert_eq!(linux["path"], "/home/a/.local/share/Music");
+        let roots = handle("defaultMusicRoots", &json!({
+            "os": "linux", "env": {"HOME": "/home/a", "XDG_MUSIC_DIR": "/data/music"}, "pathSeparator": "/", "probe": false
+        }));
+        assert_eq!(roots["roots"][0], "/data/music");
+        let w = handle("defaultMusicRoots", &json!({
+            "os": "windows", "env": {"USERPROFILE": "C:\\Users\\A"}, "pathSeparator": "\\", "probe": false
+        }));
+        assert!(w["roots"].as_array().unwrap().contains(&json!("D:\\Music")));
+        assert!(w["roots"].as_array().unwrap().contains(&json!("C:\\Users\\A\\音乐")));
+        assert_eq!(handle("join", &json!({"a": "C:\\", "b": "x", "pathSeparator": "\\"}))["path"], "C:\\x");
+    }
+}
