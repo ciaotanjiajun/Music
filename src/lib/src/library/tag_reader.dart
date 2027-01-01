@@ -99,7 +99,7 @@ class AudioTagReader {
   ///
   /// 刻意**不含 `.mp4`**：mp4 绝大多数是视频，扫进音乐库会把「聊天软件缓存 /
   /// 录屏」全当歌。音频型的 mp4（M4A 容器）正常命名为 `.m4a`，解析器同一套。
-  static const extensions = <String>{
+  static final extensions = <String>{
     '.mp3',
     '.flac',
     '.wav',

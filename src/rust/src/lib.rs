@@ -16,6 +16,7 @@ use std::os::raw::c_char;
 
 mod audio_loudness;
 mod core;
+mod encrypted;
 mod equalizer;
 mod lyrics;
 mod matching;
