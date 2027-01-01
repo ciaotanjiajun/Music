@@ -20,6 +20,7 @@ mod equalizer;
 mod lyrics;
 mod network;
 mod playback;
+mod playlists;
 mod sleep_timer;
 mod storage;
 #[cfg(windows)]

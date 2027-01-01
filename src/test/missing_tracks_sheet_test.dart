@@ -28,6 +28,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music/src/services/rust_core.dart';
 
 import 'font_paths.dart';
 import 'package:music/src/library/local_playlist.dart' show RemovedTrack;
@@ -77,6 +78,7 @@ void _expectAbove(WidgetTester tester, String a, String b) {
 }
 
 void main() {
+  setUpAll(RustCore.ensureCoreAvailable);
   setUpAll(() async {
     await _loadFont('TestCN', testChineseFontPath());
     await _loadFont('MaterialIcons', materialIconsFontPath());

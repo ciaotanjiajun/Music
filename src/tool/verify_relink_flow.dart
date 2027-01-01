@@ -9,6 +9,7 @@ library;
 import 'dart:io';
 
 import 'package:music/src/library/local_playlist.dart';
+import 'package:music/src/services/rust_core.dart';
 import 'package:music/src/library/relink_flow.dart';
 
 int _fail = 0;
@@ -73,6 +74,7 @@ RelinkFlow flowWith(
 }
 
 Future<void> main() async {
+  RustCore.ensureCoreAvailable();
   const oldA = r'D:\Old\专辑甲\01 第一首.flac';
   const oldB = r'D:\Old\专辑甲\02 第二首.flac';
   const newA = r'E:\New\专辑甲\01 第一首.flac';

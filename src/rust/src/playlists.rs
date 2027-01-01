@@ -1,0 +1,641 @@
+use serde_json::{json, Map, Value};
+
+fn now_bump(p: &mut Value, now: i64) {
+    if now > 0 {
+        if let Some(o) = p.as_object_mut() {
+            o.insert("updatedAtMs".into(), json!(now));
+        }
+    }
+}
+
+fn tracks(p: &Value) -> Vec<String> {
+    p.get("tracks")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default()
+}
+
+fn set_tracks(p: &mut Value, list: Vec<String>) {
+    if let Some(o) = p.as_object_mut() {
+        o.insert("tracks".into(), json!(list));
+    }
+}
+
+fn snaps(p: &Value) -> Map<String, Value> {
+    p.get("snapshots").and_then(|v| v.as_object()).cloned().unwrap_or_default()
+}
+
+fn set_snaps(p: &mut Value, map: Map<String, Value>) {
+    if let Some(o) = p.as_object_mut() {
+        if map.is_empty() {
+            o.remove("snapshots");
+        } else {
+            o.insert("snapshots".into(), Value::Object(map));
+        }
+    }
+}
+
+fn contains(tracks: &[String], path: &str) -> bool {
+    let k = path.to_lowercase();
+    tracks.iter().any(|t| t.to_lowercase() == k)
+}
+
+fn snap_empty(v: &Value) -> bool {
+    let size = v.get("sizeBytes").and_then(|x| x.as_i64()).unwrap_or(0);
+    let dur = v.get("durationMs").and_then(|x| x.as_i64()).unwrap_or(0);
+    let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("");
+    size == 0 && dur == 0 && title.is_empty()
+}
+
+fn file_name(path: &str) -> String {
+    let s = path.trim();
+    if s.is_empty() { return String::new(); }
+    match s.rfind(|c| c == '\\' || c == '/') {
+        Some(i) if i == s.len() - 1 => s.to_string(),
+        Some(i) => s[i + 1..].to_string(),
+        None => s.to_string(),
+    }
+}
+
+fn parent_dir(path: &str) -> String {
+    let s = path.trim();
+    match s.rfind(|c| c == '\\' || c == '/') {
+        None => String::new(),
+        Some(0) => s[..1].to_string(),
+        Some(i) => s[..i].to_string(),
+    }
+}
+
+fn base36(mut v: i64) -> String {
+    if v <= 0 { return "0".into(); }
+    const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut out = Vec::new();
+    while v > 0 {
+        out.push(DIGITS[(v % 36) as usize]);
+        v /= 36;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+fn clean_name(raw: &str) -> String {
+    let n = raw.trim();
+    if n.is_empty() { "新建歌单".into() } else { n.to_string() }
+}
+
+fn cover_file_base(id: &str) -> String {
+    let raw = id.trim();
+    if raw.is_empty() { return "pl_empty".into(); }
+    let mut out = String::from("pl_");
+    for c in raw.chars() {
+        let safe = c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        out.push(if safe { c } else { '_' });
+    }
+    out
+}
+
+fn join_path(a: &str, b: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    if a.ends_with(sep) || a.ends_with('/') { format!("{}{}", a, b) } else { format!("{}{}{}", a, sep, b) }
+}
+
+fn cover_issue_message(issue: &str) -> &'static str {
+    match issue {
+        "none" => "已设置歌单封面",
+        "emptyPath" => "没有选择图片",
+        "unsupportedFormat" => "封面仅支持 PNG、JPG、WebP 图片",
+        "missingSource" => "找不到这张图片",
+        "emptyFile" => "这张图片是空文件，换一张试试",
+        "tooLarge" => "图片超过 20 MB，换一张小一点的吧",
+        "copyFailed" => "封面保存失败，请检查磁盘空间后重试",
+        "playlistMissing" => "歌单已经不在了",
+        _ => "",
+    }
+}
+
+pub fn handle(action: &str, payload: &Value) -> Value {
+    match action {
+        "contains" => {
+            let path = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"contains": contains(&tracks(payload.get("playlist").unwrap_or(&Value::Null)), path)})
+        }
+        "addTracks" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let mut list = tracks(&p);
+            let mut added = Vec::new();
+            if let Some(input) = payload.get("paths").and_then(|v| v.as_array()) {
+                for raw in input {
+                    let path = raw.as_str().unwrap_or("").trim();
+                    if path.is_empty() || contains(&list, path) { continue; }
+                    list.push(path.to_string());
+                    added.push(path.to_string());
+                }
+            }
+            set_tracks(&mut p, list);
+            if !added.is_empty() { now_bump(&mut p, now); }
+            json!({"playlist": p, "added": added})
+        }
+        "removeTrackAt" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let index = payload.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let mut list = tracks(&p);
+            if index < 0 || index as usize >= list.len() {
+                json!({"playlist": p, "removed": null})
+            } else {
+                let gone = list.remove(index as usize);
+                let mut sm = snaps(&p);
+                let snap = sm.remove(&gone.to_lowercase());
+                set_tracks(&mut p, list);
+                set_snaps(&mut p, sm);
+                now_bump(&mut p, now);
+                json!({"playlist": p, "removed": {"index": index, "path": gone, "snapshot": snap}})
+            }
+        }
+        "moveTrack" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let from = payload.get("from").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let to = payload.get("to").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let mut list = tracks(&p);
+            let n = list.len() as i64;
+            if from < 0 || from >= n || to < 0 || to >= n || from == to {
+                return json!({"playlist": p, "moved": false});
+            }
+            let item = list.remove(from as usize);
+            list.insert(to as usize, item);
+            set_tracks(&mut p, list);
+            now_bump(&mut p, now);
+            json!({"playlist": p, "moved": true})
+        }
+        "removePaths" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let mut keys = std::collections::BTreeSet::new();
+            if let Some(arr) = payload.get("paths").and_then(|v| v.as_array()) {
+                for raw in arr {
+                    let k = raw.as_str().unwrap_or("").trim().to_lowercase();
+                    if !k.is_empty() { keys.insert(k); }
+                }
+            }
+            let list = tracks(&p);
+            let mut sm = snaps(&p);
+            let mut keep = Vec::new();
+            let mut removed = Vec::new();
+            for (i, t) in list.iter().enumerate() {
+                let k = t.to_lowercase();
+                if keys.contains(&k) {
+                    removed.push(json!({"index": i, "path": t, "snapshot": sm.get(&k).cloned()}));
+                } else {
+                    keep.push(t.clone());
+                }
+            }
+            if removed.is_empty() {
+                return json!({"playlist": p, "removed": []});
+            }
+            set_tracks(&mut p, keep);
+            for r in &removed {
+                if let Some(path) = r.get("path").and_then(|v| v.as_str()) {
+                    sm.remove(&path.to_lowercase());
+                }
+            }
+            set_snaps(&mut p, sm);
+            now_bump(&mut p, now);
+            json!({"playlist": p, "removed": removed})
+        }
+        "restoreRemoved" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let mut list = tracks(&p);
+            let mut sm = snaps(&p);
+            let mut removed: Vec<Value> = payload.get("removed").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            removed.sort_by_key(|r| r.get("index").and_then(|v| v.as_i64()).unwrap_or(0));
+            let mut restored = Vec::new();
+            for r in removed {
+                let path = r.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                if path.is_empty() || contains(&list, &path) { continue; }
+                let idx = r.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
+                let at = idx.clamp(0, list.len() as i64) as usize;
+                list.insert(at, path.clone());
+                if let Some(snap) = r.get("snapshot") {
+                    if !snap.is_null() && !snap_empty(snap) {
+                        sm.insert(path.to_lowercase(), snap.clone());
+                    }
+                }
+                restored.push(path);
+            }
+            set_tracks(&mut p, list);
+            set_snaps(&mut p, sm);
+            if !restored.is_empty() { now_bump(&mut p, now); }
+            json!({"playlist": p, "restored": restored})
+        }
+        "applyVisibleOrder" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let raw_order = payload.get("ordered").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let mut order = Vec::new();
+            for raw in &raw_order {
+                let k = raw.as_str().unwrap_or("").trim().to_lowercase();
+                if k.is_empty() { return json!({"playlist": p, "applied": false}); }
+                if order.contains(&k) { return json!({"playlist": p, "applied": false}); }
+                order.push(k);
+            }
+            if let Some(res) = payload.get("resolvable").and_then(|v| v.as_array()) {
+                let mut set = std::collections::BTreeSet::new();
+                for raw in res {
+                    let k = raw.as_str().unwrap_or("").trim().to_lowercase();
+                    if !k.is_empty() { set.insert(k); }
+                }
+                if set.len() != order.len() || !order.iter().all(|k| set.contains(k)) {
+                    return json!({"playlist": p, "applied": false});
+                }
+            }
+            let list = tracks(&p);
+            let mut original: std::collections::BTreeMap<String, String> = Default::default();
+            for t in &list {
+                original.entry(t.to_lowercase()).or_insert_with(|| t.clone());
+            }
+            let mut next = Vec::new();
+            for k in &order {
+                match original.get(k) {
+                    Some(o) => next.push(o.clone()),
+                    None => return json!({"playlist": p, "applied": false}),
+                }
+            }
+            let wanted: std::collections::BTreeSet<String> = order.iter().cloned().collect();
+            let slots: Vec<usize> = list.iter().enumerate().filter(|(_, t)| wanted.contains(&t.to_lowercase())).map(|(i, _)| i).collect();
+            if slots.len() != next.len() {
+                return json!({"playlist": p, "applied": false});
+            }
+            let mut new_list = list.clone();
+            let mut changed = false;
+            for (j, i) in slots.iter().enumerate() {
+                if new_list[*i] != next[j] { changed = true; }
+                new_list[*i] = next[j].clone();
+            }
+            set_tracks(&mut p, new_list);
+            if changed { now_bump(&mut p, now); }
+            json!({"playlist": p, "applied": true})
+        }
+        "restoreTracksOrder" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let prev = payload.get("previousOrder").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let list = tracks(&p);
+            if prev.len() != list.len() {
+                return json!({"playlist": p, "restored": false});
+            }
+            let mut current: std::collections::BTreeMap<String, String> = Default::default();
+            for t in &list {
+                if current.contains_key(&t.to_lowercase()) {
+                    return json!({"playlist": p, "restored": false});
+                }
+                current.insert(t.to_lowercase(), t.clone());
+            }
+            let mut keys = Vec::new();
+            for raw in &prev {
+                let k = raw.as_str().unwrap_or("").trim().to_lowercase();
+                if k.is_empty() || !current.contains_key(&k) {
+                    return json!({"playlist": p, "restored": false});
+                }
+                if keys.contains(&k) {
+                    return json!({"playlist": p, "restored": false});
+                }
+                keys.push(k);
+            }
+            let next: Vec<String> = keys.iter().map(|k| current[k].clone()).collect();
+            if next != list {
+                set_tracks(&mut p, next);
+                now_bump(&mut p, now);
+            }
+            json!({"playlist": p, "restored": true})
+        }
+        "detach" => {
+            let mut items = payload.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let pos = items.iter().position(|p| p.get("id").and_then(|v| v.as_str()) == Some(id));
+            match pos {
+                Some(i) => {
+                    let p = items.remove(i);
+                    json!({"items": items, "deleted": {"index": i, "playlist": p}})
+                }
+                None => json!({"items": items, "deleted": null}),
+            }
+        }
+        "attach" => {
+            let mut items = payload.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let del = payload.get("deleted").cloned().unwrap_or(Value::Null);
+            let pl = del.get("playlist").cloned().unwrap_or(Value::Null);
+            let id = pl.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if items.iter().any(|p| p.get("id").and_then(|v| v.as_str()) == Some(id)) {
+                return json!({"items": items, "attached": false, "at": -1});
+            }
+            let idx = del.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
+            let at = idx.clamp(0, items.len() as i64) as usize;
+            items.insert(at, pl);
+            json!({"items": items, "attached": true, "at": at})
+        }
+        "cleanName" => json!({"name": clean_name(payload.get("raw").and_then(|v| v.as_str()).unwrap_or(""))}),
+        "rename" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let n = clean_name(payload.get("name").and_then(|v| v.as_str()).unwrap_or(""));
+            let old = p.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if n == old { return json!({"playlist": p, "rename": null}); }
+            if let Some(o) = p.as_object_mut() { o.insert("name".into(), json!(n)); }
+            now_bump(&mut p, now);
+            let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            json!({"playlist": p, "rename": {"playlistId": id, "oldName": old, "newName": n}})
+        }
+        "restoreName" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let rn = payload.get("rename").cloned().unwrap_or(json!({}));
+            let new_name = rn.get("newName").and_then(|v| v.as_str()).unwrap_or("");
+            let cur = p.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if cur != new_name { return json!({"playlist": p, "restored": false}); }
+            let old = rn.get("oldName").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(o) = p.as_object_mut() { o.insert("name".into(), json!(old)); }
+            now_bump(&mut p, now);
+            json!({"playlist": p, "restored": true})
+        }
+        "createdOf" => {
+            let p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            json!({"created": {
+                "playlistId": p.get("id").cloned().unwrap_or(json!("")),
+                "name": p.get("name").cloned().unwrap_or(json!("")),
+                "count": tracks(&p).len(),
+                "updatedAtMs": p.get("updatedAtMs").cloned().unwrap_or(json!(0)),
+            }})
+        }
+        "undoCreated" => {
+            let mut items = payload.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let created = payload.get("created").cloned().unwrap_or(json!({}));
+            let id = created.get("playlistId").and_then(|v| v.as_str()).unwrap_or("");
+            let pos = items.iter().position(|p| p.get("id").and_then(|v| v.as_str()) == Some(id));
+            match pos {
+                None => json!({"items": items, "outcome": "missing"}),
+                Some(i) => {
+                    let p = &items[i];
+                    let name_ok = p.get("name").and_then(|v| v.as_str()) == created.get("name").and_then(|v| v.as_str());
+                    let count_ok = tracks(p).len() as i64 == created.get("count").and_then(|v| v.as_i64()).unwrap_or(-1);
+                    let time_ok = p.get("updatedAtMs").and_then(|v| v.as_i64()).unwrap_or(0) == created.get("updatedAtMs").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if name_ok && count_ok && time_ok {
+                        items.remove(i);
+                        json!({"items": items, "outcome": "undone"})
+                    } else {
+                        json!({"items": items, "outcome": "changed"})
+                    }
+                }
+            }
+        }
+        "nextUndoneCreateId" => {
+            let outcome = payload.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+            let id = payload.get("playlistId").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"id": if outcome == "undone" { Value::String(id.to_string()) } else { Value::Null }})
+        }
+        "shouldLeaveMissing" => {
+            let undone = payload.get("undoneCreateId").and_then(|v| v.as_str()).unwrap_or("");
+            let id = payload.get("playlistId").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"leave": !id.is_empty() && undone == id})
+        }
+        "unresolvedTracks" => {
+            let list = payload.get("tracks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let flags = payload.get("resolved").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let mut out = Vec::new();
+            for (i, t) in list.iter().enumerate() {
+                let ok = flags.get(i).and_then(|v| v.as_bool()).unwrap_or(false);
+                if !ok { out.push(t.clone()); }
+            }
+            json!({"unresolved": out})
+        }
+        "fileName" => json!({"name": file_name(payload.get("path").and_then(|v| v.as_str()).unwrap_or(""))}),
+        "parentDir" => json!({"dir": parent_dir(payload.get("path").and_then(|v| v.as_str()).unwrap_or(""))}),
+        "newId" => {
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let seq = payload.get("seq").and_then(|v| v.as_i64()).unwrap_or(0);
+            json!({"id": format!("p{}{}", base36(now), base36(seq))})
+        }
+        "matchRelink" => {
+            let missing: Vec<String> = payload.get("missing").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+            let picked: Vec<String> = payload.get("picked").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+            let existing: Vec<String> = payload.get("existing").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+            let name_lc = |p: &str| file_name(p).trim().to_lowercase();
+            let ext_lc = |p: &str| {
+                let n = file_name(p);
+                match n.rfind('.') {
+                    Some(dot) if dot > 0 => n[dot..].to_lowercase(),
+                    _ => String::new(),
+                }
+            };
+            let mut by_name: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+            for raw in &picked {
+                let key = name_lc(raw);
+                if key.is_empty() { continue; }
+                by_name.entry(key).or_default().push(raw.trim().to_string());
+            }
+            let mut counts: std::collections::BTreeMap<String, i64> = Default::default();
+            for raw in &missing {
+                let key = name_lc(raw);
+                if key.is_empty() { continue; }
+                *counts.entry(key).or_default() += 1;
+            }
+            let mut taken: std::collections::BTreeSet<String> = existing.iter().map(|p| p.trim().to_lowercase()).collect();
+            let mut pairs = Vec::new();
+            for old in &missing {
+                let key = name_lc(old);
+                if key.is_empty() || counts.get(&key).copied().unwrap_or(0) != 1 { continue; }
+                let candidates = match by_name.get(&key) { Some(c) if c.len() == 1 => c, _ => continue };
+                let next = &candidates[0];
+                if ext_lc(old) != ext_lc(next) { continue; }
+                if taken.contains(&next.to_lowercase()) { continue; }
+                pairs.push(json!({"old": old, "new": next}));
+                taken.insert(next.to_lowercase());
+            }
+            json!({"pairs": pairs})
+        }
+        "replacePath" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let old_key = payload.get("oldPath").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+            let next = payload.get("newPath").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if old_key.is_empty() || next.is_empty() { return json!({"playlist": p, "replaced": false}); }
+            let next_key = next.to_lowercase();
+            let mut list = tracks(&p);
+            let index = match list.iter().position(|t| t.to_lowercase() == old_key) {
+                Some(i) => i,
+                None => return json!({"playlist": p, "replaced": false}),
+            };
+            if list.iter().enumerate().any(|(i, t)| i != index && t.to_lowercase() == next_key) {
+                return json!({"playlist": p, "replaced": false});
+            }
+            if list[index] == next { return json!({"playlist": p, "replaced": false}); }
+            let mut sm = snaps(&p);
+            let moved = sm.remove(&old_key);
+            list[index] = next;
+            if let Some(m) = moved { sm.insert(next_key, m); }
+            set_tracks(&mut p, list);
+            set_snaps(&mut p, sm);
+            now_bump(&mut p, now);
+            json!({"playlist": p, "replaced": true})
+        }
+        "putSnapshot" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let key = payload.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+            let snap = payload.get("snapshot").cloned().unwrap_or(Value::Null);
+            if !key.is_empty() && !snap.is_null() && !snap_empty(&snap) {
+                let mut sm = snaps(&p);
+                sm.insert(key, snap);
+                set_snaps(&mut p, sm);
+            }
+            json!({"playlist": p})
+        }
+        "snapshotOf" => {
+            let key = payload.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+            let snap = snaps(payload.get("playlist").unwrap_or(&Value::Null)).get(&key).cloned();
+            json!({"snapshot": snap})
+        }
+        "sizeDelta" => {
+            let old = payload.get("snapshot").and_then(|s| s.get("sizeBytes")).and_then(|v| v.as_i64()).unwrap_or(0);
+            let new_size = payload.get("newSizeBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+            let out = if old <= 0 || new_size <= 0 { Value::Null } else {
+                let diff = (new_size - old).abs();
+                json!(((diff as f64 * 100.0) / old as f64).round() as i64)
+            };
+            json!({"percent": out})
+        }
+        "revertRelink" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let entries = payload.get("applied").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let mut restored = Vec::new();
+            for e in entries {
+                let old = e.get("old").and_then(|v| v.as_str()).unwrap_or("");
+                let new = e.get("new").and_then(|v| v.as_str()).unwrap_or("");
+                let r = handle("replacePath", &json!({"playlist": p, "oldPath": new, "newPath": old, "nowMs": now}));
+                let replaced = r.get("replaced").and_then(|v| v.as_bool()).unwrap_or(false);
+                p = r.get("playlist").cloned().unwrap_or(p);
+                if replaced { restored.push(old.to_string()); }
+            }
+            json!({"playlist": p, "restored": restored})
+        }
+        "backfillSnapshots" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let lookups = payload.get("lookups").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            let list = tracks(&p);
+            let mut sm = snaps(&p);
+            let mut added = 0;
+            for raw in list {
+                let k = raw.to_lowercase();
+                if sm.contains_key(&k) { continue; }
+                if let Some(s) = lookups.get(&raw) {
+                    if !s.is_null() && !snap_empty(s) {
+                        sm.insert(k, s.clone());
+                        added += 1;
+                    }
+                }
+            }
+            set_snaps(&mut p, sm);
+            json!({"playlist": p, "added": added})
+        }
+        "resolveCover" => {
+            let c = payload.get("customCover").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let first = payload.get("firstTrackCover").and_then(|v| v.as_str()).unwrap_or("").trim();
+            json!({"cover": if c.is_empty() { first } else { c }})
+        }
+        "setCover" => {
+            let mut p = payload.get("playlist").cloned().unwrap_or(json!({}));
+            let now = payload.get("nowMs").and_then(|v| v.as_i64()).unwrap_or(0);
+            let next = payload.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let cur = p.get("cover").or_else(|| p.get("coverPath")).and_then(|v| v.as_str()).unwrap_or("").trim();
+            if cur == next { return json!({"playlist": p, "changed": false}); }
+            if let Some(o) = p.as_object_mut() {
+                o.remove("coverPath");
+                o.insert("cover".into(), json!(next));
+            }
+            now_bump(&mut p, now);
+            json!({"playlist": p, "changed": true})
+        }
+        "validateCover" => {
+            let src = payload.get("sourcePath").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+            let exists = payload.get("exists").and_then(|v| v.as_bool()).unwrap_or(false);
+            let size = payload.get("sizeBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+            let issue = if src.is_empty() { "emptyPath" } else {
+                let dot = src.rfind('.');
+                let ext = dot.map(|d| &src[d + 1..]).unwrap_or("");
+                if !matches!(ext, "png" | "jpg" | "jpeg" | "webp") { "unsupportedFormat" }
+                else if !exists { "missingSource" }
+                else if size <= 0 { "emptyFile" }
+                else if size > 20 * 1024 * 1024 { "tooLarge" }
+                else { "none" }
+            };
+            json!({"issue": issue})
+        }
+        "coverIssueMessage" => {
+            let issue = payload.get("issue").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"message": cover_issue_message(issue)})
+        }
+        "coverFileBase" => json!({"base": cover_file_base(payload.get("playlistId").and_then(|v| v.as_str()).unwrap_or(""))}),
+        "coverDirPath" => {
+            let data = payload.get("dataDir").and_then(|v| v.as_str()).unwrap_or("");
+            json!({"dir": join_path(data, "playlist_covers")})
+        }
+        "coverTargetPath" => {
+            let data = payload.get("dataDir").and_then(|v| v.as_str()).unwrap_or("");
+            let id = payload.get("playlistId").and_then(|v| v.as_str()).unwrap_or("");
+            let stamp = payload.get("stampMicros").and_then(|v| v.as_i64()).unwrap_or(0);
+            let dir = join_path(data, "playlist_covers");
+            json!({"path": join_path(&dir, &format!("{}_{}.img", cover_file_base(id), stamp))})
+        }
+        _ => json!({"error": format!("unknown_action: {}", action)}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pl(tracks: &[&str]) -> Value {
+        json!({"id": "p1", "name": " 旧名 ", "tracks": tracks, "updatedAtMs": 10})
+    }
+
+    #[test]
+    fn playlist_tracks_add_remove_move_and_restore() {
+        let p = pl(&["A.mp3", "b.flac"]);
+        let r = handle("addTracks", &json!({"playlist": p, "paths": [" a.mp3 ", "C.mp3", "C.mp3", " "], "nowMs": 20}));
+        assert_eq!(r["added"], json!(["C.mp3"]));
+        assert_eq!(r["playlist"]["updatedAtMs"], 20);
+        let p = r["playlist"].clone();
+        let r = handle("removeTrackAt", &json!({"playlist": p, "index": 0, "nowMs": 30}));
+        assert_eq!(r["removed"]["path"], "A.mp3");
+        let p = r["playlist"].clone();
+        let r = handle("restoreRemoved", &json!({"playlist": p, "removed": [r["removed"]], "nowMs": 40}));
+        assert_eq!(r["restored"], json!(["A.mp3"]));
+        assert_eq!(r["playlist"]["tracks"], json!(["A.mp3", "b.flac", "C.mp3"]));
+        let r = handle("moveTrack", &json!({"playlist": r["playlist"], "from": 2, "to": 0}));
+        assert_eq!(r["playlist"]["tracks"], json!(["C.mp3", "A.mp3", "b.flac"]));
+    }
+
+    #[test]
+    fn playlist_visible_order_freeze_missing_slots() {
+        let p = json!({"tracks": ["a4", "missing", "a1", "a3", "a2"], "updatedAtMs": 1});
+        let r = handle("applyVisibleOrder", &json!({"playlist": p, "ordered": ["A1", "A2", "A3", "A4"], "resolvable": ["a1", "a2", "a3", "a4"], "nowMs": 5}));
+        assert_eq!(r["applied"], true);
+        assert_eq!(r["playlist"]["tracks"], json!(["a1", "missing", "a2", "a3", "a4"]));
+    }
+
+    #[test]
+    fn playlist_cover_and_relink_rules() {
+        let p = json!({"id": "p 1/x", "tracks": ["C:\\m\\01.flac"], "snapshots": {"c:\\m\\01.flac": {"sizeBytes": 100}}});
+        let r = handle("replacePath", &json!({"playlist": p, "oldPath": "c:\\m\\01.flac", "newPath": "D:\\n\\01.flac"}));
+        assert_eq!(r["replaced"], true);
+        assert_eq!(r["playlist"]["tracks"], json!(["D:\\n\\01.flac"]));
+        assert_eq!(r["playlist"]["snapshots"]["d:\\n\\01.flac"]["sizeBytes"], 100);
+        let m = handle("matchRelink", &json!({"missing": ["C:\\m\\01.flac"], "picked": ["D:\\n\\01.flac"]}));
+        assert_eq!(m["pairs"][0]["new"], "D:\\n\\01.flac");
+        assert_eq!(handle("coverFileBase", &json!({"playlistId": "p 1/x"}))["base"], "pl_p_1_x");
+        assert_eq!(handle("validateCover", &json!({"sourcePath": "a.gif", "exists": true, "sizeBytes": 1}))["issue"], "unsupportedFormat");
+        assert_eq!(handle("coverIssueMessage", &json!({"issue": "tooLarge"}))["message"], "图片超过 20 MB，换一张小一点的吧");
+    }
+}

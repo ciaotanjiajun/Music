@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:music/src/library/local_playlist.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _fail = 0;
 
@@ -21,6 +22,7 @@ void check(String name, bool ok, [String extra = '']) {
 }
 
 Future<void> main() async {
+  RustCore.ensureCoreAvailable();
   final tmp = await Directory.systemTemp.createTemp('music_playlists_');
 
   // ---------------------------------------------------------------- 纯函数
