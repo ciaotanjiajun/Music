@@ -5,6 +5,7 @@ library;
 
 import 'package:music/src/library/local_search.dart';
 import 'package:music/src/library/local_track.dart';
+import 'package:music/src/services/rust_core.dart';
 
 int _pass = 0;
 int _fail = 0;
@@ -62,6 +63,7 @@ const LocalTrack _noExt = LocalTrack(
 );
 
 void main() {
+  RustCore.ensureCoreAvailable();
   // ------------------------------------------------------------ 字段字典
   _check('字段 artist', localSearchFieldOf('artist') == LocalSearchField.artist);
   _check('字段 ARTIST 大写', localSearchFieldOf(' ARTIST ') == LocalSearchField.artist);

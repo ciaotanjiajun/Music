@@ -21,6 +21,7 @@ mod lyrics;
 mod network;
 mod playback;
 mod playlists;
+mod search;
 mod sleep_timer;
 mod storage;
 #[cfg(windows)]

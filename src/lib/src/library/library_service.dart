@@ -757,13 +757,11 @@ class LibraryService extends ChangeNotifier {
   /// 普通关键词口径不变（标题 / 歌手 / 专辑 / 艺术家 / 文件名）；续84 起另支持
   /// `歌手:`、`专辑:`、`格式:` 等字段筛选与 `-` 排除，语法见 [local_search.dart]。
   List<LocalTrack> search(String keyword) {
-    final query = parseLocalSearchQuery(keyword);
     final all = tracks;
-    if (query.isEmpty) return all;
-    return [
-      for (final t in all)
-        if (matchesLocalSearchQuery(t, query)) t,
-    ];
+    if (all.isEmpty) return all;
+    final hits = filterLocalSearchTracks(keyword, all);
+    if (hits.length == all.length) return all;
+    return [for (final i in hits) all[i]];
   }
 
   List<AlbumBucket> get albums {
