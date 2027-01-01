@@ -1,6 +1,8 @@
 //! 本地曲库通用业务：M3U 互转、曲库索引读写、断点续播规则与文件、曲目详情文案、音质档位。
 
+use base64::Engine as _;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -646,6 +648,97 @@ pub fn handle(action: &str, p: &Value) -> Value {
             }
             json!({"problems": problems})
         }
+        "coverBindingsEncode" => {
+            let mut normalized: BTreeMap<String, String> = BTreeMap::new();
+            if let Some(obj) = p.get("bindings").and_then(|v| v.as_object()) {
+                for (k, v) in obj {
+                    let key = k.trim().to_lowercase();
+                    let val = v.as_str().unwrap_or("").trim().to_string();
+                    if !key.is_empty() && !val.is_empty() {
+                        normalized.insert(key, val);
+                    }
+                }
+            }
+            json!({"raw": serde_json::to_string(&normalized).unwrap_or_else(|_| "{}".into())})
+        }
+        "coverBindingsDecode" => {
+            let mut out = serde_json::Map::new();
+            let raw = s(p, "raw").trim();
+            if !raw.is_empty() {
+                if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(raw) {
+                    for (k, v) in obj {
+                        if let Value::String(val) = v {
+                            let key = k.trim().to_lowercase();
+                            let val = val.trim().to_string();
+                            if !key.is_empty() && !val.is_empty() {
+                                out.insert(key, json!(val));
+                            }
+                        }
+                    }
+                }
+            }
+            json!({"bindings": out})
+        }
+        "coverWriteMatched" => {
+            let audio_path = s(p, "audioPath").trim().to_lowercase();
+            let mime_or_path = s(p, "mimeOrPath").to_lowercase();
+            let cover_dir = s(p, "coverDir");
+            let old = s(p, "oldPath");
+            if audio_path.is_empty() || cover_dir.trim().is_empty() {
+                return json!({"path": ""});
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(s(p, "bytesBase64"))
+                .unwrap_or_default();
+            if bytes.is_empty() {
+                return json!({"path": ""});
+            }
+            let ext = if mime_or_path.contains("png") {
+                ".png"
+            } else if mime_or_path.contains("webp") {
+                ".webp"
+            } else {
+                ".jpg"
+            };
+            let dir = Path::new(cover_dir);
+            if fs::create_dir_all(dir).is_err() {
+                return json!({"path": ""});
+            }
+            let name = format!("{:x}{}", fnv1a_utf16(&audio_path), ext);
+            let target = dir.join(name);
+            if fs::write(&target, &bytes).is_err() {
+                return json!({"path": ""});
+            }
+            let mut deleted_old = false;
+            if !old.trim().is_empty() && old != target.to_string_lossy() {
+                let old_path = Path::new(old);
+                let same_parent = old_path
+                    .parent()
+                    .map(|par| par.to_string_lossy().to_lowercase() == dir.to_string_lossy().to_lowercase())
+                    .unwrap_or(false);
+                if same_parent && old_path.is_file() && fs::remove_file(old_path).is_ok() {
+                    deleted_old = true;
+                }
+            }
+            json!({"path": target.to_string_lossy(), "deletedOld": deleted_old})
+        }
+        "fileExists" => {
+            let path = s(p, "path").trim();
+            json!({"exists": !path.is_empty() && Path::new(path).exists()})
+        }
+        "mergeRefreshedTrack" => {
+            let previous = p.get("previous").cloned().unwrap_or(json!({}));
+            let mut refreshed = p.get("refreshed").cloned().unwrap_or(json!({}));
+            let bound = s(p, "coverBinding").trim();
+            let bound_exists = !bound.is_empty() && Path::new(bound).exists();
+            if let Some(obj) = refreshed.as_object_mut() {
+                obj.insert("sourceId".into(), previous.get("sourceId").cloned().unwrap_or(json!("")));
+                if bound_exists {
+                    obj.insert("coverPath".into(), json!(bound));
+                }
+            }
+            json!({"track": refreshed})
+        }
         "qualityTiers" => json!({"tiers": [[128000, "标准 128K", "最省流量"], [192000, "较高 192K", "日常够用"], [320000, "极高 320K", "推荐之选"], [999000, "无损 FLAC", "需要会员账号"]]}),
         "qualityLabel" => json!({"label": quality_label(as_int(p.get("br")).unwrap_or(320000))}),
         "qualityShortLabel" => {
@@ -674,6 +767,15 @@ pub fn handle(action: &str, p: &Value) -> Value {
         "formatLyrics" => json!({"text": if p.get("hasLyrics").and_then(|v| v.as_bool()).unwrap_or(false) { "有可用歌词" } else { "未找到歌词" }}),
         _ => json!({"error": format!("unknown_action: {}", action)}),
     }
+}
+
+fn fnv1a_utf16(s: &str) -> u32 {
+    let mut hash: u32 = 0x811C9DC5;
+    for unit in s.encode_utf16() {
+        hash ^= unit as u32;
+        hash = hash.wrapping_mul(0x01000193);
+    }
+    hash & 0x7FFFFFFF
 }
 
 #[cfg(test)]
@@ -728,5 +830,49 @@ mod tests {
         assert_eq!(handle("qualityLabel", &json!({"br": 999000}))["label"], "无损 FLAC");
         assert_eq!(handle("qualityLabel", &json!({"br": 100000}))["label"], "标准 128K");
         assert_eq!(handle("qualityShortLabel", &json!({"br": 192000}))["label"], "较高");
+    }
+
+    #[test]
+    fn cover_bindings_write_and_merge_rules() {
+        let encoded = handle("coverBindingsEncode", &json!({"bindings": {
+            " B ": " /c/2.jpg ", "a": "/c/1.jpg", "empty": " ", "n": 1
+        }}));
+        let raw = encoded["raw"].as_str().unwrap();
+        assert_eq!(raw, r#"{"a":"/c/1.jpg","b":"/c/2.jpg"}"#);
+        let decoded = handle("coverBindingsDecode", &json!({"raw": raw}));
+        assert_eq!(decoded["bindings"]["a"], "/c/1.jpg");
+        assert!(handle("coverBindingsDecode", &json!({"raw": "bad"}))["bindings"].as_object().unwrap().is_empty());
+        let root = std::env::temp_dir().join(format!("music_cover_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cover_dir = root.join("covers");
+        let first = handle("coverWriteMatched", &json!({
+            "audioPath": " A.flac ", "bytesBase64": "aGVsbG8=", "mimeOrPath": "image/PNG",
+            "coverDir": cover_dir.to_string_lossy()
+        }));
+        let first_path = first["path"].as_str().unwrap().to_string();
+        assert!(first_path.ends_with(".png"));
+        assert_eq!(fs::read(&first_path).unwrap(), b"hello");
+        let second = handle("coverWriteMatched", &json!({
+            "audioPath": "A.flac", "bytesBase64": "d29ybGQ=", "mimeOrPath": "cover.webp",
+            "coverDir": cover_dir.to_string_lossy(), "oldPath": first_path
+        }));
+        let second_path = second["path"].as_str().unwrap().to_string();
+        assert!(second_path.ends_with(".webp"));
+        assert_eq!(second["deletedOld"], true);
+        assert!(!Path::new(&first_path).exists());
+        assert_eq!(handle("fileExists", &json!({"path": second_path}))["exists"], true);
+        assert_eq!(handle("coverWriteMatched", &json!({"audioPath": "", "bytesBase64": "x"}))["path"], "");
+        let previous = json!({"sourceId": "local", "coverPath": "/old.jpg"});
+        let refreshed = json!({"sourceId": "", "coverPath": "/scan.jpg", "name": "A"});
+        let merged = handle("mergeRefreshedTrack", &json!({
+            "previous": previous, "refreshed": refreshed, "coverBinding": second_path
+        }));
+        assert_eq!(merged["track"]["sourceId"], "local");
+        assert_eq!(merged["track"]["coverPath"], second_path);
+        let merged2 = handle("mergeRefreshedTrack", &json!({
+            "previous": previous, "refreshed": refreshed, "coverBinding": "/missing/x.jpg"
+        }));
+        assert_eq!(merged2["track"]["coverPath"], "/scan.jpg");
+        let _ = fs::remove_dir_all(&root);
     }
 }

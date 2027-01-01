@@ -16,6 +16,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 
 import '../framework/platform/platform_facts.dart';
+import '../services/business_core.dart';
 import '../services/profile_store.dart';
 import 'encrypted_audio.dart';
 import 'library_index.dart';
@@ -34,6 +35,17 @@ class LocalDeleteOutcome {
 
   bool get ok => failed.isEmpty;
 }
+
+Map<String, dynamic> _libraryCall(String action, Map<String, dynamic> payload) {
+  final env = BusinessCore.instance.command('library', action, payload);
+  if (env['ok'] != true) {
+    throw StateError('library.$action 失败：${env['error']}');
+  }
+  return Map<String, dynamic>.from(env['result'] as Map);
+}
+
+bool _pathExists(String path) =>
+    _libraryCall('fileExists', {'path': path})['exists'] == true;
 
 class LibraryService extends ChangeNotifier {
   LibraryService._();
@@ -80,32 +92,19 @@ class LibraryService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  static String encodeCoverBindings(Map<String, String> bindings) {
-    final normalized = <String, String>{};
-    bindings.forEach((key, value) {
-      final k = key.trim().toLowerCase();
-      final v = value.trim();
-      if (k.isNotEmpty && v.isNotEmpty) normalized[k] = v;
-    });
-    final keys = normalized.keys.toList()..sort();
-    return jsonEncode({for (final k in keys) k: normalized[k]});
-  }
+  static String encodeCoverBindings(Map<String, String> bindings) =>
+      _libraryCall('coverBindingsEncode', {'bindings': bindings})['raw']
+          .toString();
 
   static Map<String, String> decodeCoverBindings(String? raw) {
+    final r = _libraryCall('coverBindingsDecode', {'raw': raw ?? ''});
     final out = <String, String>{};
-    if (raw == null || raw.trim().isEmpty) return out;
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return out;
-      decoded.forEach((k, v) {
-        if (k is String &&
-            v is String &&
-            k.trim().isNotEmpty &&
-            v.trim().isNotEmpty) {
-          out[k.trim().toLowerCase()] = v.trim();
-        }
+    final bindings = r['bindings'];
+    if (bindings is Map) {
+      bindings.forEach((k, v) {
+        out[k.toString()] = v.toString();
       });
-    } catch (_) {}
+    }
     return out;
   }
 
@@ -113,7 +112,7 @@ class LibraryService extends ChangeNotifier {
     final bound = _coverBindings[t.key];
     if (bound == null || bound.trim().isEmpty) return t;
     try {
-      if (!File(bound).existsSync()) return t;
+      if (!_pathExists(bound)) return t;
     } catch (_) {
       return t;
     }
@@ -128,36 +127,25 @@ class LibraryService extends ChangeNotifier {
   ) async {
     final key = audioPath.trim().toLowerCase();
     if (key.isEmpty || bytes.isEmpty) return '';
-    final lower = mimeOrPath.toLowerCase();
-    final ext = lower.contains('png')
-        ? '.png'
-        : (lower.contains('webp') ? '.webp' : '.jpg');
-    final dir = Directory(matchedCoverDir);
-    await dir.create(recursive: true);
-    final out = File(
-      '${dir.path}${Platform.pathSeparator}${fnv1a(key).toRadixString(16)}$ext',
-    );
-    await out.writeAsBytes(bytes, flush: true);
-    final old = _coverBindings[key];
-    if (old != null && old != out.path) {
-      try {
-        final f = File(old);
-        if (f.parent.path.toLowerCase() == dir.path.toLowerCase() &&
-            await f.exists()) {
-          await f.delete();
-        }
-      } catch (_) {}
-    }
-    _coverBindings[key] = out.path;
+    final r = _libraryCall('coverWriteMatched', {
+      'audioPath': audioPath,
+      'bytesBase64': base64Encode(bytes),
+      'mimeOrPath': mimeOrPath,
+      'coverDir': matchedCoverDir,
+      'oldPath': _coverBindings[key] ?? '',
+    });
+    final path = r['path'].toString();
+    if (path.isEmpty) return '';
+    _coverBindings[key] = path;
     await _saveCoverBindings();
     final cur = _tracks[key];
     if (cur != null) {
-      _tracks[key] = cur.copyWith(coverPath: out.path);
+      _tracks[key] = cur.copyWith(coverPath: path);
       _rev++;
       await _saveIndex();
       notifyListeners();
     }
-    return out.path;
+    return path;
   }
 
   /// 批量匹配结束后的统一刷新入口：只触发一次索引落盘与列表通知。
@@ -210,12 +198,17 @@ class LibraryService extends ChangeNotifier {
     required LocalTrack refreshed,
     String coverBinding = '',
   }) {
-    final hasBound = coverBinding.trim().isNotEmpty &&
-        File(coverBinding.trim()).existsSync();
-    return refreshed.copyWith(
-      sourceId: previous.sourceId,
-      coverPath: hasBound ? coverBinding.trim() : refreshed.coverPath,
-    );
+    final r = _libraryCall('mergeRefreshedTrack', {
+      'previous': previous.toJson(),
+      'refreshed': refreshed.toJson(),
+      'coverBinding': coverBinding,
+    });
+    final raw = r['track'];
+    if (raw is Map) {
+      final parsed = LocalTrack.fromJson(Map<String, dynamic>.from(raw));
+      if (parsed != null) return parsed;
+    }
+    return refreshed;
   }
 
   /// 加密格式解码缓存目录（扫描读标签与播放共用，同一文件只解一次）。
