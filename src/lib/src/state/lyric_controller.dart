@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +9,7 @@ import '../library/local_lyrics.dart';
 import '../library/lyric_file.dart';
 import '../library/lyric_offset.dart';
 import '../services/app_settings.dart';
+import '../services/business_core.dart';
 import '../services/float_lyric_service.dart';
 import '../services/profile_store.dart';
 import '../services/saved_cookie_store.dart';
@@ -120,20 +120,30 @@ class LyricController extends ChangeNotifier {
   int offsetMs = 0;
 
   String _keyFor(Song song) {
-    final path = song.filePath;
-    if (path != null && path.isNotEmpty) return 'file:$path';
-    return 'id:${song.id}';
+    final env = BusinessCore.instance.command('lyrics', 'lyricOffsetKey', {
+      'filePath': song.filePath ?? '',
+      'id': song.id,
+    });
+    final result = env['result'];
+    if (env['ok'] == true && result is Map) {
+      return result['key'].toString();
+    }
+    throw StateError('lyrics.lyricOffsetKey 失败：${env['error']}');
   }
 
   void _loadOffsets() {
     try {
       final raw = ProfileStore.instance.getString(_kOffsetsKey);
       if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return;
-      decoded.forEach((k, v) {
+      final env = BusinessCore.instance
+          .command('lyrics', 'lyricOffsetsDecode', {'raw': raw});
+      final result = env['result'];
+      if (env['ok'] != true || result is! Map) return;
+      final offsets = result['offsets'];
+      if (offsets is! Map) return;
+      offsets.forEach((k, v) {
         if (k is String && v is num) {
-          _offsetBySong[k] = normalizeLyricOffsetMs(v.round());
+          _offsetBySong[k] = v.round();
         }
       });
     } catch (_) {}
@@ -153,8 +163,13 @@ class LyricController extends ChangeNotifier {
         _offsetBySong[key] = next;
       }
       try {
-        await ProfileStore.instance
-            .setString(_kOffsetsKey, jsonEncode(_offsetBySong));
+        final env = BusinessCore.instance
+            .command('lyrics', 'lyricOffsetsEncode', {'offsets': _offsetBySong});
+        final result = env['result'];
+        if (env['ok'] == true && result is Map) {
+          await ProfileStore.instance
+              .setString(_kOffsetsKey, result['raw'].toString());
+        }
       } catch (_) {}
     }
     index = LrcParser.indexAt(lines, shiftedLyricPosition(_lastPos, offsetMs));

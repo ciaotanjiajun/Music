@@ -924,6 +924,44 @@ pub fn handle(action: &str, payload: &Value) -> Value {
             let ms = normalize_offset(payload.get("offsetMs").and_then(|v| v.as_i64()));
             json!({"text": offset_description(ms)})
         }
+        "lyricOffsetKey" => {
+            let path = payload.get("filePath").and_then(|v| v.as_str()).unwrap_or("");
+            let id = payload.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            json!({"key": if !path.is_empty() { format!("file:{}", path) } else { format!("id:{}", id) }})
+        }
+        "lyricOffsetsDecode" => {
+            let mut offsets = serde_json::Map::new();
+            if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(raw) {
+                for (k, v) in obj {
+                    let num = match v {
+                        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64)),
+                        _ => None,
+                    };
+                    if let Some(n) = num {
+                        offsets.insert(k, json!(normalize_offset(Some(n))));
+                    }
+                }
+            }
+            json!({"offsets": offsets})
+        }
+        "lyricOffsetsEncode" => {
+            let mut offsets = serde_json::Map::new();
+            if let Some(obj) = payload.get("offsets").and_then(|v| v.as_object()) {
+                for (k, v) in obj {
+                    let n = match v {
+                        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64)),
+                        _ => None,
+                    };
+                    if let Some(n) = n {
+                        let normalized = normalize_offset(Some(n));
+                        if normalized != 0 {
+                            offsets.insert(k.clone(), json!(normalized));
+                        }
+                    }
+                }
+            }
+            json!({"raw": Value::Object(offsets).to_string()})
+        }
         "shiftedPosition" => {
             let pos = payload.get("playbackMs").and_then(|v| v.as_i64()).unwrap_or(0);
             let off = normalize_offset(payload.get("offsetMs").and_then(|v| v.as_i64()));
@@ -1251,5 +1289,20 @@ mod tests {
             "words": [{"startMs": 0, "durationMs": 1000, "text": "ab"}]
         }));
         assert_eq!(done["progress"], 1.0);
+    }
+
+    #[test]
+    fn lyric_offset_persistence_key_and_codec_rules() {
+        assert_eq!(handle("lyricOffsetKey", &json!({"filePath": "D:/a.flac", "id": 1}))["key"], "file:D:/a.flac");
+        assert_eq!(handle("lyricOffsetKey", &json!({"filePath": "", "id": 7}))["key"], "id:7");
+        let encoded = handle("lyricOffsetsEncode", &json!({"offsets": {
+            "file:a": 150.4, "id:1": 99999, "id:2": 0, "bad": "x"
+        }}));
+        assert_eq!(encoded["raw"], "{\"file:a\":150,\"id:1\":10000}");
+        let decoded = handle("lyricOffsetsDecode", &json!({"raw": "{\"file:a\":150,\"id:1\":99999,\"bad\":\"x\"}"}));
+        assert_eq!(decoded["offsets"]["file:a"], 150);
+        assert_eq!(decoded["offsets"]["id:1"], 10000);
+        assert!(decoded["offsets"].get("bad").is_none());
+        assert!(handle("lyricOffsetsDecode", &json!({"raw": "bad"}))["offsets"].as_object().unwrap().is_empty());
     }
 }
