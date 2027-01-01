@@ -294,6 +294,219 @@ impl AppStore {
                 let total = p.get("totalBytes").and_then(|v| v.as_i64()).unwrap_or(0);
                 json!({ "progress": if total <= 0 { 0.0 } else if got <= 0 { 0.0 } else { (got as f64 / total as f64).min(1.0) } })
             }
+            "audioCacheExtFromContentType" => {
+                let m = p.get("mime").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+                let ext = if m.contains("flac") { Some("flac") }
+                    else if m.contains("mpeg") || m.contains("mp3") { Some("mp3") }
+                    else if m.contains("mp4") || m.contains("m4a") { Some("m4a") }
+                    else if m.contains("ogg") || m.contains("opus") { Some("ogg") }
+                    else if m.contains("wav") { Some("wav") }
+                    else if m.contains("aac") { Some("aac") } else { None };
+                json!({"ext": ext})
+            }
+            "audioCacheExtFromUrl" => {
+                let url = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let path = url.split(['?', '#']).next().unwrap_or("");
+                let seg = path.rsplit('/').next().unwrap_or("");
+                let ext = seg.rsplit_once('.').map(|(_, e)| e.to_lowercase()).filter(|e| matches!(e.as_str(), "mp3" | "flac" | "m4a" | "aac" | "ogg" | "oga" | "opus" | "wav"));
+                json!({"ext": ext})
+            }
+            "audioCacheGuessExt" => {
+                let u = p.get("coverUrl").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+                json!({"ext": if u.ends_with(".flac") { "flac" } else { "mp3" }})
+            }
+            "audioCacheLoad" => {
+                let dir = p.get("cacheDir").and_then(|v| v.as_str()).unwrap_or("");
+                let limit = p.get("limitBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+                let clean_orphans = p.get("canCleanOrphans").and_then(|v| v.as_bool()).unwrap_or(true);
+                let root = PathBuf::from(dir);
+                let _ = fs::create_dir_all(&root);
+                let index_path = root.join("index.json");
+                let mut entries: Vec<Value> = Vec::new();
+                if let Some(raw) = fs::read_to_string(&index_path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+                    if let Some(list) = raw.get("entries").and_then(|v| v.as_array()) {
+                        for e in list {
+                            let key = e.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                            let file = e.get("file").and_then(|v| v.as_str()).unwrap_or("");
+                            if key.is_empty() || file.is_empty() { continue; }
+                            let fpath = root.join(file);
+                            let Ok(meta) = fs::metadata(&fpath) else { continue; };
+                            if !meta.is_file() { continue; }
+                            let len = meta.len() as i64;
+                            if len <= 0 { continue; }
+                            let mut o = e.clone();
+                            if let Some(m) = o.as_object_mut() {
+                                m.insert("size".into(), json!(len));
+                                m.entry("br").or_insert(json!(0));
+                                m.entry("savedAt").or_insert(json!(0));
+                                m.entry("lastAccess").or_insert(json!(0));
+                                m.entry("title").or_insert(json!(""));
+                                m.entry("artist").or_insert(json!(""));
+                            }
+                            entries.push(o);
+                        }
+                    }
+                }
+                if clean_orphans {
+                    let referenced: std::collections::BTreeSet<String> = entries.iter().filter_map(|e| e.get("file").and_then(|v| v.as_str()).map(|s| s.to_string())).collect();
+                    if let Ok(rd) = fs::read_dir(&root) {
+                        for item in rd.flatten() {
+                            let path = item.path();
+                            if !path.is_file() { continue; }
+                            let name = item.file_name().to_string_lossy().to_string();
+                            if name == "index.json" || name.ends_with(".part") { continue; }
+                            if !referenced.contains(&name) { let _ = fs::remove_file(&path); }
+                        }
+                    }
+                }
+                let kept = trim_cache_entries(&root, entries, limit);
+                let payload = json!({"version": 1, "entries": kept});
+                let _ = fs::create_dir_all(&root);
+                let _ = atomic_write(&index_path, &payload.to_string());
+                json!({"entries": kept})
+            }
+            "audioCacheTrim" => {
+                let dir = p.get("cacheDir").and_then(|v| v.as_str()).unwrap_or("");
+                let limit = p.get("limitBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+                let entries = p.get("entries").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                json!({"entries": trim_cache_entries(Path::new(dir), entries, limit)})
+            }
+            "audioCachePersist" => {
+                let dir = p.get("cacheDir").and_then(|v| v.as_str()).unwrap_or("");
+                let entries = p.get("entries").cloned().unwrap_or(json!([]));
+                let root = Path::new(dir);
+                let _ = fs::create_dir_all(root);
+                let payload = json!({"version": 1, "entries": entries});
+                json!({"saved": atomic_write(&root.join("index.json"), &payload.to_string()).is_ok()})
+            }
+            "audioCacheCheckFile" => {
+                let dir = p.get("cacheDir").and_then(|v| v.as_str()).unwrap_or("");
+                let file = p.get("file").and_then(|v| v.as_str()).unwrap_or("");
+                let path = Path::new(dir).join(file);
+                let ok = fs::metadata(&path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
+                json!({"ok": ok})
+            }
+            "audioCacheRemoveFile" => {
+                let dir = p.get("cacheDir").and_then(|v| v.as_str()).unwrap_or("");
+                let file = p.get("file").and_then(|v| v.as_str()).unwrap_or("");
+                json!({"removed": fs::remove_file(Path::new(dir).join(file)).is_ok()})
+            }
+            "clearFilesInDir" => {
+                let dir = p.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+                let root = Path::new(dir);
+                if root.is_dir() {
+                    if let Ok(rd) = fs::read_dir(root) {
+                        for item in rd.flatten() {
+                            if item.path().is_file() { let _ = fs::remove_file(item.path()); }
+                        }
+                    }
+                }
+                json!({"cleared": true})
+            }
+            "downloadTasksEncode" => {
+                let tasks = p.get("tasks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let list: Vec<Value> = tasks.into_iter().filter(|t| t.get("status").and_then(|v| v.as_str()) != Some("done")).collect();
+                let payload = json!({"version": 1, "tasks": list});
+                json!({"json": payload.to_string()})
+            }
+            "downloadTasksDecode" => {
+                let raw = p.get("raw").and_then(|v| v.as_str()).unwrap_or("");
+                let parsed: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+                let mut out: Vec<Value> = Vec::new();
+                let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+                if let Some(list) = parsed.get("tasks").and_then(|v| v.as_array()) {
+                    for item in list {
+                        let Some(song) = item.get("song").and_then(|v| v.as_object()) else { continue; };
+                        if song.contains_key("filePath") && !song.get("filePath").is_none() { continue; }
+                        let id = song.get("id").and_then(|v| v.as_i64()).or_else(|| song.get("id").and_then(|v| v.as_str()).and_then(|s| s.parse().ok())).unwrap_or(0);
+                        let name = song.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        if id == 0 && name.trim().is_empty() { continue; }
+                        let source_id = song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+                        let key = format!("{}\u{0000}{}", source_id, id);
+                        if !seen.insert(key) { continue; }
+                        let status = match item.get("status").and_then(|v| v.as_str()).unwrap_or("") {
+                            "waiting" | "downloading" => "waiting",
+                            "error" => "error",
+                            "canceled" => "canceled",
+                            _ => continue,
+                        };
+                        let progress = match item.get("progress") {
+                            Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0).clamp(0.0, 1.0),
+                            Some(Value::String(s)) => s.parse::<f64>().unwrap_or(0.0).clamp(0.0, 1.0),
+                            _ => 0.0,
+                        };
+                        let error = item.get("error").and_then(|v| v.as_str()).map(|s| json!(s)).unwrap_or(Value::Null);
+                        let path = item.get("path").and_then(|v| v.as_str()).map(|s| json!(s)).unwrap_or(Value::Null);
+                        out.push(json!({"song": song, "status": status, "progress": progress, "error": error, "path": path}));
+                    }
+                }
+                json!({"tasks": out})
+            }
+            "downloadDefaultDir" => {
+                let android = p.get("isAndroid").and_then(|v| v.as_bool()).unwrap_or(false);
+                if android { return json!({"dir": "/storage/emulated/0/Music"}); }
+                json!({"dir": home_dir().join("Music").to_string_lossy()})
+            }
+            "downloadLegacyDefaultDir" => json!({"dir": home_dir().join("Music").join("音乐下载").to_string_lossy()}),
+            "downloadIsLegacyDefaultPath" => {
+                let saved = p.get("saved").and_then(|v| v.as_str()).unwrap_or("");
+                let android = p.get("isAndroid").and_then(|v| v.as_bool()).unwrap_or(false);
+                let legacy = home_dir().join("Music").join("音乐下载");
+                let mut yes = Path::new(saved) == legacy;
+                if !yes && android {
+                    let s = saved.replace('\\', "/").to_lowercase();
+                    yes = s.ends_with("/android/data/com.rinagi.music/files/music/音乐下载") || s == "/music/音乐下载";
+                }
+                json!({"legacy": yes})
+            }
+            "downloadNeedsAllFiles" => {
+                let dir = p.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+                let lower = dir.replace('\\', "/").to_lowercase();
+                let needs = lower.starts_with("/storage/") && !lower.contains("/android/data/") && !lower.contains("/android/obb/");
+                json!({"needs": needs})
+            }
+            "downloadValidateDir" => {
+                let is_windows = p.get("isWindows").and_then(|v| v.as_bool()).unwrap_or(false);
+                let sep = if is_windows { '\\' } else { '/' };
+                let raw = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let mut normalized = String::new();
+                let mut last_sep = false;
+                for c in raw.trim().chars() {
+                    if c == '/' || c == '\\' {
+                        if !last_sep { normalized.push(sep); last_sep = true; }
+                    } else { normalized.push(c); last_sep = false; }
+                }
+                if normalized.chars().count() > 1 && normalized.ends_with(sep) { normalized.pop(); }
+                if normalized.trim().is_empty() {
+                    return json!({"ok": false, "error": "保存位置不能为空"});
+                }
+                let b = normalized.as_bytes();
+                let absolute = if is_windows {
+                    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\') || normalized.starts_with("\\\\")
+                } else { normalized.starts_with('/') };
+                if !absolute {
+                    return json!({"ok": false, "error": "请输入完整路径 | 例如 D:\\音乐 或 /storage/emulated/0/Music"});
+                }
+                json!({"ok": true, "path": normalized})
+            }
+            "downloadProbeDir" => {
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let root = Path::new(path);
+                if fs::create_dir_all(root).is_err() || !root.is_dir() {
+                    return json!({"ok": false, "error": "无法创建保存目录"});
+                }
+                let probe = root.join(".doubao_write_probe");
+                let ok = fs::write(&probe, b"ok").is_ok() && fs::remove_file(&probe).is_ok();
+                if ok { json!({"ok": true}) } else { json!({"ok": false, "error": "目录不可写"}) }
+            }
+            "downloadCleanupPartial" => {
+                let final_path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if !final_path.is_empty() {
+                    let _ = fs::remove_file(format!("{}.part", final_path));
+                    let _ = fs::remove_file(format!("{}.part.meta", final_path));
+                }
+                json!({"cleaned": true})
+            }
             "playStatsParse" => {
                 let raw = p.get("raw").cloned().unwrap_or(Value::Null);
                 let body = raw.get("stats").cloned().unwrap_or(Value::Null);
@@ -1345,6 +1558,31 @@ pub fn replay_gain_db(lufs: f64, peak: f64) -> f64 {
     gain.clamp(-12.0, 12.0)
 }
 
+fn home_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+fn trim_cache_entries(root: &Path, entries: Vec<Value>, limit: i64) -> Vec<Value> {
+    let mut total: i64 = entries.iter().map(|e| e.get("size").and_then(|v| v.as_i64()).unwrap_or(0)).filter(|n| *n > 0).sum();
+    if limit <= 0 || total <= limit { return entries; }
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by_key(|&i| entries[i].get("lastAccess").and_then(|v| v.as_i64()).unwrap_or(0));
+    let mut removed = vec![false; entries.len()];
+    for i in order {
+        if total <= limit { break; }
+        let size = entries[i].get("size").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+        if let Some(file) = entries[i].get("file").and_then(|v| v.as_str()) {
+            let _ = fs::remove_file(root.join(file));
+        }
+        removed[i] = true;
+        total -= size;
+    }
+    entries.into_iter().enumerate().filter(|(i, _)| !removed[*i]).map(|(_, e)| e).collect()
+}
+
 fn parse_play_stats(v: Option<&Value>) -> std::collections::BTreeMap<String, (i64, i64, i64)> {
     let mut out = std::collections::BTreeMap::new();
     if let Some(map) = v.and_then(|x| x.as_object()) {
@@ -2270,5 +2508,93 @@ mod tests {
         let now = days_from_civil(2026, 1, 2) * 86_400_000 + 10 * 3600_000;
         let prev = days_from_civil(2026, 1, 1) * 86_400_000 + 21 * 3600_000 + 12 * 60_000;
         assert_eq!(s.handle("playRelativePlayedAt", &json!({"ms": prev, "nowMs": now, "offsetMinutes": 0, "nowOffsetMinutes": 0}))["text"], "昨天 21:12");
+    }
+
+    #[test]
+    fn audio_cache_load_prunes_orphans_and_evicts_lru() {
+        let root = temp_root("audio_cache");
+        fs::write(root.join("a.bin"), vec![1u8; 800]).unwrap();
+        fs::write(root.join("b.bin"), vec![2u8; 800]).unwrap();
+        fs::write(root.join("orphan.bin"), b"x").unwrap();
+        fs::write(root.join("keep.part"), b"x").unwrap();
+        let index = json!({"version": 1, "entries": [
+            {"key": "a", "file": "a.bin", "br": 128, "lastAccess": 1},
+            {"key": "missing", "file": "gone.bin"},
+            {"key": "b", "file": "b.bin", "br": 320, "lastAccess": 2}
+        ]});
+        fs::write(root.join("index.json"), index.to_string()).unwrap();
+        let mut s = AppStore::default();
+        let r = s.handle("audioCacheLoad", &json!({"cacheDir": root.to_string_lossy(), "limitBytes": 1000, "canCleanOrphans": true}));
+        let entries = r["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["key"], "b");
+        assert_eq!(entries[0]["size"], 800);
+        assert!(!root.join("a.bin").exists());
+        assert!(!root.join("orphan.bin").exists());
+        assert!(root.join("b.bin").exists());
+        assert!(root.join("keep.part").exists());
+        let check = s.handle("audioCacheCheckFile", &json!({"cacheDir": root.to_string_lossy(), "file": "b.bin"}));
+        assert_eq!(check["ok"], true);
+        let removed = s.handle("audioCacheRemoveFile", &json!({"cacheDir": root.to_string_lossy(), "file": "b.bin"}));
+        assert_eq!(removed["removed"], true);
+        let cleared = s.handle("clearFilesInDir", &json!({"dir": root.to_string_lossy()}));
+        assert_eq!(cleared["cleared"], true);
+        assert!(root.read_dir().unwrap().next().is_none());
+    }
+
+    #[test]
+    fn download_tasks_encode_and_decode_migrates_legacy_tasks() {
+        let mut s = AppStore::default();
+        let enc = s.handle("downloadTasksEncode", &json!({"tasks": [
+            {"song": {"id": 1, "name": "A", "sourceId": "ncm"}, "status": "done"},
+            {"song": {"id": 2, "name": "B", "sourceId": "ncm"}, "status": "downloading", "progress": 0.5}
+        ]}));
+        let parsed: Value = serde_json::from_str(enc["json"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed["version"], 1);
+        assert_eq!(parsed["tasks"].as_array().unwrap().len(), 1);
+        let raw = json!({"version": 1, "tasks": [
+            {"song": {"id": 1, "name": "A", "sourceId": "ncm"}, "status": "downloading", "progress": 0.4},
+            {"song": {"id": 1, "name": "A dup", "sourceId": "ncm"}, "status": "waiting"},
+            {"song": {"id": 2, "name": "B", "sourceId": "ncm"}, "status": "error", "progress": 2.0, "error": "timeout", "path": "x.flac"},
+            {"song": {"id": 3, "name": "C", "sourceId": "ncm", "filePath": "local.flac"}, "status": "waiting"},
+            {"song": {"id": 0, "name": "  ", "sourceId": "ncm"}, "status": "waiting"},
+            {"song": {"id": 4, "name": "D", "sourceId": "ncm"}, "status": "done"},
+            {"song": {"id": 5, "name": "E", "sourceId": "ncm"}, "status": "canceled", "progress": -1}
+        ]});
+        let dec = s.handle("downloadTasksDecode", &json!({"raw": raw.to_string()}));
+        let tasks = dec["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[0]["status"], "waiting");
+        assert_eq!(tasks[0]["progress"], 0.4);
+        assert_eq!(tasks[1]["status"], "error");
+        assert_eq!(tasks[1]["progress"], 1.0);
+        assert_eq!(tasks[2]["status"], "canceled");
+        assert_eq!(tasks[2]["progress"], 0.0);
+        assert_eq!(s.handle("downloadTasksDecode", &json!({"raw": "bad"}))["tasks"], json!([]));
+    }
+
+    #[test]
+    fn download_dir_rules_probe_and_partial_cleanup() {
+        let mut s = AppStore::default();
+        let v = s.handle("downloadValidateDir", &json!({"path": " D:\\音乐\\ ", "isWindows": true}));
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["path"], "D:\\音乐");
+        assert_eq!(s.handle("downloadValidateDir", &json!({"path": "relative", "isWindows": true}))["ok"], false);
+        assert_eq!(s.handle("downloadValidateDir", &json!({"path": "", "isWindows": false}))["ok"], false);
+        assert_eq!(s.handle("downloadNeedsAllFiles", &json!({"dir": "/storage/emulated/0/Music"}))["needs"], true);
+        assert_eq!(s.handle("downloadNeedsAllFiles", &json!({"dir": "/storage/emulated/0/Android/data/x/files"}))["needs"], false);
+        assert_eq!(s.handle("downloadDefaultDir", &json!({"isAndroid": true}))["dir"], "/storage/emulated/0/Music");
+        let root = temp_root("download_probe");
+        let target = root.join("sub");
+        let probe = s.handle("downloadProbeDir", &json!({"path": target.to_string_lossy()}));
+        assert_eq!(probe["ok"], true);
+        assert!(target.is_dir());
+        let final_path = target.join("song.flac");
+        fs::write(format!("{}.part", final_path.to_string_lossy()), b"p").unwrap();
+        fs::write(format!("{}.part.meta", final_path.to_string_lossy()), b"m").unwrap();
+        s.handle("downloadCleanupPartial", &json!({"path": final_path.to_string_lossy()}));
+        assert!(!Path::new(&format!("{}.part", final_path.to_string_lossy())).exists());
+        assert!(!Path::new(&format!("{}.part.meta", final_path.to_string_lossy())).exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -13,7 +12,16 @@ import '../library/download_rules.dart';
 import '../library/library_service.dart';
 import '../models/models.dart';
 import 'app_settings.dart';
+import 'business_core.dart';
 import 'profile_store.dart';
+
+Map<String, dynamic> _storage(String action, Map<String, dynamic> payload) {
+  final env = BusinessCore.instance.command('storage', action, payload);
+  if (env['ok'] != true) {
+    throw StateError('storage.$action 失败：${env['error']}');
+  }
+  return Map<String, dynamic>.from(env['result'] as Map);
+}
 
 /// 下载任务状态。
 enum DownloadStatus { waiting, downloading, done, error, canceled }
@@ -142,29 +150,18 @@ class DownloadManager extends ChangeNotifier {
   int get activeCount => tasks.where((t) => t.isActive).length;
 
   /// 当前平台默认下载目录：系统用户的 Music 文件夹。
-  static String defaultDir() {
-    if (Platform.isAndroid) return '/storage/emulated/0/Music';
-    final env = Platform.environment;
-    final home = env['USERPROFILE'] ?? env['HOME'] ?? Directory.current.path;
-    return [home, 'Music'].join(Platform.pathSeparator);
-  }
+  static String defaultDir() => _storage(
+      'downloadDefaultDir', {'isAndroid': Platform.isAndroid})['dir']
+      .toString();
 
-  /// 历史默认目录（桌面 `用户\Music\音乐下载`；Android 旧版还有应用专属
-  /// 外部目录与 `/Music/音乐下载`）。仅用于把未自定义过的旧默认值迁移到
-  /// 新的系统 Music 目录，用户手动选过的自定义目录不受影响。
-  static String legacyDefaultDir() {
-    final env = Platform.environment;
-    final home = env['USERPROFILE'] ?? env['HOME'] ?? Directory.current.path;
-    return [home, 'Music', '音乐下载'].join(Platform.pathSeparator);
-  }
+  static String legacyDefaultDir() =>
+      _storage('downloadLegacyDefaultDir', const {})['dir'].toString();
 
-  static bool isLegacyDefaultPath(String saved) {
-    if (saved == legacyDefaultDir()) return true;
-    if (!Platform.isAndroid) return false;
-    final s = saved.replaceAll('\\', '/').toLowerCase();
-    return s.endsWith('/android/data/com.rinagi.music/files/music/音乐下载') ||
-        s == '/music/音乐下载';
-  }
+  static bool isLegacyDefaultPath(String saved) =>
+      _storage('downloadIsLegacyDefaultPath', {
+        'saved': saved,
+        'isAndroid': Platform.isAndroid,
+      })['legacy'] == true;
 
   /// 当前平台默认下载目录（Android 为公共 Music 文件夹）。
   static Future<String> resolveDefaultDir() async => defaultDir();
@@ -173,10 +170,8 @@ class DownloadManager extends ChangeNotifier {
   /// 授权页并返回最终结果。其它平台或应用专属目录直接放行。
   Future<bool> ensureWritableAccess() async {
     if (!Platform.isAndroid) return true;
-    final lower = _dir.replaceAll('\\', '/').toLowerCase();
-    final needsAllFiles = lower.startsWith('/storage/') &&
-        !lower.contains('/android/data/') &&
-        !lower.contains('/android/obb/');
+    final needsAllFiles = _storage(
+        'downloadNeedsAllFiles', {'dir': _dir})['needs'] == true;
     if (!needsAllFiles) return true;
     try {
       final shell = PlatformShell.instance;
@@ -224,36 +219,17 @@ class DownloadManager extends ChangeNotifier {
   ///
   /// 校验失败抛 [DownloadException]（消息可直接展示），不改动当前设置。
   Future<void> setDir(String v) async {
-    final sep = Platform.pathSeparator;
-    var p = v.trim();
-    if (p.isEmpty) throw const DownloadException('保存位置不能为空');
-    p = p.replaceAll(RegExp(r'[\\/]+'), sep);
-    if (p.length > 1 && p.endsWith(sep)) {
-      p = p.substring(0, p.length - 1);
+    final validated = _storage('downloadValidateDir', {
+      'path': v,
+      'isWindows': Platform.isWindows,
+    });
+    if (validated['ok'] != true) {
+      throw DownloadException(validated['error'].toString());
     }
-    final absolute = Platform.isWindows
-        ? RegExp(r'^([a-zA-Z]:\\|\\\\)').hasMatch(p)
-        : p.startsWith('/');
-    if (!absolute) {
-      throw const DownloadException(
-          '请输入完整路径 | 例如 D:\\音乐 或 /storage/emulated/0/Music');
-    }
-    final dir = Directory(p);
-    try {
-      await dir.create(recursive: true);
-      if (!await dir.exists()) {
-        throw const DownloadException('无法创建保存目录');
-      }
-      final probe = File(
-          '$p$sep.doubao_write_probe_${DateTime.now().microsecondsSinceEpoch}');
-      await probe.writeAsString('ok', flush: true);
-      await probe.delete();
-    } on DownloadException {
-      rethrow;
-    } on FileSystemException catch (e) {
-      throw DownloadException('目录不可写 | ${e.osError?.message ?? e.message}');
-    } catch (e) {
-      throw DownloadException('目录不可写 | $e');
+    final p = validated['path'].toString();
+    final probed = _storage('downloadProbeDir', {'path': p});
+    if (probed['ok'] != true) {
+      throw DownloadException(probed['error'].toString());
     }
     // 目录变更不迁移旧 `.part`：之后按新目录重新计算目标路径从头下载。
     _dir = p;
@@ -335,7 +311,6 @@ class DownloadManager extends ChangeNotifier {
   String _encodeTasks() {
     final list = <Map<String, Object?>>[];
     for (final t in tasks) {
-      // 已完成任务不需要恢复，也不写入持久化列表。
       if (t.status == DownloadStatus.done) continue;
       list.add({
         'song': t.song.toSourceJson(),
@@ -346,7 +321,7 @@ class DownloadManager extends ChangeNotifier {
         'partialPath': t.partialPath,
       });
     }
-    return jsonEncode({'version': 1, 'tasks': list});
+    return _storage('downloadTasksEncode', {'tasks': list})['json'] as String;
   }
 
   void _persistNow() {
@@ -367,42 +342,23 @@ class DownloadManager extends ChangeNotifier {
     final raw = ProfileStore.instance.getString(_tasksKey);
     if (raw == null || raw.trim().isEmpty) return;
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return;
-      final list = decoded['tasks'];
-      if (list is! List) return;
-      final seen = <String>{};
+      final r = _storage('downloadTasksDecode', {'raw': raw});
       final restored = <DownloadTask>[];
-      for (final item in list) {
-        if (item is! Map) continue;
+      for (final item in (r['tasks'] as List).cast<Map>()) {
         final songMap = item['song'];
         if (songMap is! Map) continue;
         final song = Song.fromJson(Map<String, dynamic>.from(songMap));
-        if (song.filePath != null) continue;
-        if (song.id == 0 && song.name.trim().isEmpty) continue;
-        final key = _taskKey(song);
-        if (!seen.add(key)) continue;
-        final statusName = (item['status'] ?? '').toString();
-        DownloadStatus status;
-        switch (statusName) {
-          case 'waiting':
-          case 'downloading':
-            status = DownloadStatus.waiting;
-            break;
-          case 'error':
-            status = DownloadStatus.error;
-            break;
-          case 'canceled':
-            status = DownloadStatus.canceled;
-            break;
-          default:
-            // done 或未知状态：不恢复。
-            continue;
-        }
+        final status = switch (item['status'].toString()) {
+          'waiting' => DownloadStatus.waiting,
+          'error' => DownloadStatus.error,
+          'canceled' => DownloadStatus.canceled,
+          _ => null,
+        };
+        if (status == null) continue;
         final t = DownloadTask(song)
           ..status = status
-          ..progress =
-              ((item['progress'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0)
+          ..progress = ((item['progress'] as num?)?.toDouble() ?? 0)
+              .clamp(0.0, 1.0)
           ..error = item['error'] is String ? item['error'] as String : null
           ..path = item['path'] is String ? item['path'] as String : null;
         restored.add(t);
@@ -413,21 +369,11 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
-  String _taskKey(Song song) => '${song.sourceId}\u0000${song.id}';
-
   Future<void> _cleanupPartial(DownloadTask t) => _cleanupPartialPath(t.path);
 
   Future<void> _cleanupPartialPath(String? finalPath) async {
     if (finalPath == null || finalPath.isEmpty) return;
-    for (final p in [
-      partialPathFor(finalPath),
-      partialMetaPathFor(finalPath)
-    ]) {
-      try {
-        final f = File(p);
-        if (await f.exists()) await f.delete();
-      } catch (_) {}
-    }
+    _storage('downloadCleanupPartial', {'path': finalPath});
   }
 
   // ------------------------------------------------------------ 下载队列

@@ -8,7 +8,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -18,8 +17,17 @@ import '../library/encrypted_audio.dart';
 import '../library/local_track.dart' show fnv1a;
 import '../models/models.dart';
 import 'app_settings.dart';
+import 'business_core.dart';
 import 'network_router.dart';
 import 'profile_store.dart';
+
+Map<String, dynamic> _storage(String action, Map<String, dynamic> payload) {
+  final env = BusinessCore.instance.command('storage', action, payload);
+  if (env['ok'] != true) {
+    throw StateError('storage.$action 失败：${env['error']}');
+  }
+  return Map<String, dynamic>.from(env['result'] as Map);
+}
 
 class AudioCacheHit {
   const AudioCacheHit(this.key, this.path);
@@ -111,8 +119,6 @@ class AudioCacheService extends ChangeNotifier {
   String get decodedCacheDir =>
       '${ProfileStore.instance.rootPath}${Platform.pathSeparator}cache${Platform.pathSeparator}decoded';
 
-  String get _indexPath => '$cacheDir${Platform.pathSeparator}index.json';
-
   bool get enabled => AppSettings.instance.audioCacheEnabled;
   int get limitBytes => AppSettings.instance.audioCacheLimitMb * 1024 * 1024;
   int get limitMb => AppSettings.instance.audioCacheLimitMb;
@@ -127,44 +133,16 @@ class AudioCacheService extends ChangeNotifier {
     if (_loaded) return;
     _loaded = true;
     try {
-      final dir = Directory(cacheDir);
-      if (!await dir.exists()) await dir.create(recursive: true);
-      final indexFile = File(_indexPath);
-      if (await indexFile.exists()) {
-        final raw = jsonDecode(await indexFile.readAsString());
-        if (raw is Map && raw['entries'] is List) {
-          for (final e in raw['entries'] as List) {
-            final entry = AudioCacheEntry.fromJson(e);
-            if (entry == null) continue;
-            final f = File('$cacheDir${Platform.pathSeparator}${entry.file}');
-            try {
-              if (!await f.exists()) continue;
-              final len = await f.length();
-              if (len <= 0) continue;
-              entry.size = len;
-              _entries[entry.key] = entry;
-            } catch (_) {}
-          }
-        }
+      final r = _storage('audioCacheLoad', {
+        'cacheDir': cacheDir,
+        'limitBytes': limitBytes,
+        'canCleanOrphans': _inflight.isEmpty && _active == 0,
+      });
+      _entries.clear();
+      for (final raw in r['entries'] as List) {
+        final entry = AudioCacheEntry.fromJson(raw);
+        if (entry != null) _entries[entry.key] = entry;
       }
-      // 清理缓存目录里无主残留（.part / 索引里没有的旧文件）。
-      try {
-        final referenced = _entries.values.map((e) => e.file).toSet();
-        await for (final entity in dir.list(followLinks: false)) {
-          if (entity is! File) continue;
-          final name = entity.uri.pathSegments.last;
-          if (name == 'index.json') continue;
-          if (name.endsWith('.part')) continue;
-          if (_inflight.isNotEmpty || _active > 0) break;
-          if (!referenced.contains(name)) {
-            try {
-              await entity.delete();
-            } catch (_) {}
-          }
-        }
-      } catch (_) {}
-      await _trim();
-      await _persistNow();
     } catch (e) {
       debugPrint('[audio-cache] init failed: $e');
     }
@@ -178,14 +156,13 @@ class AudioCacheService extends ChangeNotifier {
     final entry = _entries[key];
     if (entry == null) return null;
     final path = '$cacheDir${Platform.pathSeparator}${entry.file}';
-    try {
-      final f = File(path);
-      if (!f.existsSync() || f.lengthSync() <= 0) {
-        _entries.remove(key);
-        _schedulePersist();
-        return null;
-      }
-    } catch (_) {
+    final ok = _storage('audioCacheCheckFile', {
+      'cacheDir': cacheDir,
+      'file': entry.file,
+    })['ok'] == true;
+    if (!ok) {
+      _entries.remove(key);
+      _schedulePersist();
       return null;
     }
     entry.lastAccess = DateTime.now().millisecondsSinceEpoch;
@@ -357,54 +334,25 @@ class AudioCacheService extends ChangeNotifier {
     }
   }
 
-  static String? _extFromContentType(String mime) {
-    final m = mime.toLowerCase();
-    if (m.contains('flac')) return 'flac';
-    if (m.contains('mpeg') || m.contains('mp3')) return 'mp3';
-    if (m.contains('mp4') || m.contains('m4a')) return 'm4a';
-    if (m.contains('ogg') || m.contains('opus')) return 'ogg';
-    if (m.contains('wav')) return 'wav';
-    if (m.contains('aac')) return 'aac';
-    return null;
-  }
+  static String? _extFromContentType(String mime) =>
+      _storage('audioCacheExtFromContentType', {'mime': mime})['ext']
+          as String?;
 
-  static String? _extFromUrl(String url) {
-    try {
-      final uri = Uri.parse(url);
-      if (uri.pathSegments.isEmpty) return null;
-      final seg = uri.pathSegments.last;
-      final dot = seg.lastIndexOf('.');
-      if (dot < 0) return null;
-      final ext = seg.substring(dot + 1).toLowerCase();
-      const allowed = <String>{
-        'mp3',
-        'flac',
-        'm4a',
-        'aac',
-        'ogg',
-        'oga',
-        'opus',
-        'wav',
-      };
-      return allowed.contains(ext) ? ext : null;
-    } catch (_) {
-      return null;
-    }
-  }
+  static String? _extFromUrl(String url) =>
+      _storage('audioCacheExtFromUrl', {'url': url})['ext'] as String?;
 
-  static String _guessExtFromSong(Song song) {
-    final u = song.coverUrl.toLowerCase();
-    if (u.endsWith('.flac')) return 'flac';
-    return 'mp3';
-  }
+  static String _guessExtFromSong(Song song) => _storage(
+          'audioCacheGuessExt', {'coverUrl': song.coverUrl})['ext']
+      as String;
 
   /// 删掉一条缓存（例如缓存文件损坏播放失败时）。
   void removeByKey(String key) {
     final entry = _entries.remove(key);
     if (entry == null) return;
-    try {
-      File('$cacheDir${Platform.pathSeparator}${entry.file}').deleteSync();
-    } catch (_) {}
+    _storage('audioCacheRemoveFile', {
+      'cacheDir': cacheDir,
+      'file': entry.file,
+    });
     _schedulePersist();
     notifyListeners();
   }
@@ -419,17 +367,15 @@ class AudioCacheService extends ChangeNotifier {
   Future<void> _trim() async {
     final limit = limitBytes;
     if (limit <= 0) return;
-    final list = _entries.values.toList()
-      ..sort((a, b) => a.lastAccess.compareTo(b.lastAccess));
-    var total = list.fold<int>(0, (s, e) => s + e.size);
-    var idx = 0;
-    while (total > limit && idx < list.length) {
-      final e = list[idx++];
-      try {
-        await File('$cacheDir${Platform.pathSeparator}${e.file}').delete();
-      } catch (_) {}
-      _entries.remove(e.key);
-      total -= e.size;
+    final r = _storage('audioCacheTrim', {
+      'cacheDir': cacheDir,
+      'limitBytes': limit,
+      'entries': [for (final e in _entries.values) e.toJson()],
+    });
+    _entries.clear();
+    for (final raw in r['entries'] as List) {
+      final e = AudioCacheEntry.fromJson(raw);
+      if (e != null) _entries[e.key] = e;
     }
   }
 
@@ -443,43 +389,15 @@ class AudioCacheService extends ChangeNotifier {
       } catch (_) {}
     }
     _clients.clear();
-    final files = _entries.values.map((e) => e.file).toList();
     _entries.clear();
-    for (final name in files) {
-      try {
-        await File('$cacheDir${Platform.pathSeparator}$name').delete();
-      } catch (_) {}
-    }
-    try {
-      final dir = Directory(cacheDir);
-      if (await dir.exists()) {
-        await for (final entity in dir.list(followLinks: false)) {
-          if (entity is File) {
-            try {
-              await entity.delete();
-            } catch (_) {}
-          }
-        }
-      }
-    } catch (_) {}
+    _storage('clearFilesInDir', {'dir': cacheDir});
     await _persistNow();
     notifyListeners();
   }
 
   /// 清空本地加密格式解码缓存（下次播放/扫描时按需重解）。
   Future<void> clearDecodedCache() async {
-    try {
-      final dir = Directory(decodedCacheDir);
-      if (await dir.exists()) {
-        await for (final entity in dir.list(followLinks: false)) {
-          if (entity is File) {
-            try {
-              await entity.delete();
-            } catch (_) {}
-          }
-        }
-      }
-    } catch (_) {}
+    _storage('clearFilesInDir', {'dir': decodedCacheDir});
     notifyListeners();
   }
 
@@ -491,25 +409,13 @@ class AudioCacheService extends ChangeNotifier {
   }
 
   Future<void> _persistNow() {
-    final payload = jsonEncode(<String, Object?>{
-      'version': 1,
-      'entries': [for (final e in _entries.values) e.toJson()],
-    });
+    final entries = [for (final e in _entries.values) e.toJson()];
     _persistChain = _persistChain.then((_) async {
       try {
-        final dir = Directory(cacheDir);
-        if (!await dir.exists()) await dir.create(recursive: true);
-        final tmp =
-            File('$_indexPath.${DateTime.now().microsecondsSinceEpoch}.part');
-        await tmp.writeAsString(payload, flush: true);
-        try {
-          await tmp.rename(_indexPath);
-        } catch (_) {
-          await File(_indexPath).writeAsString(payload, flush: true);
-          try {
-            await tmp.delete();
-          } catch (_) {}
-        }
+        _storage('audioCachePersist', {
+          'cacheDir': cacheDir,
+          'entries': entries,
+        });
       } catch (_) {}
     });
     return _persistChain;
