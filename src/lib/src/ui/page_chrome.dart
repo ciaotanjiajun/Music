@@ -152,6 +152,26 @@ class PageHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = !density.isDesktop && constraints.maxWidth < 520;
+        final titleFontSize = compact
+            ? kPageTitleCompact
+            : (density.isDesktop ? density.titleSize : kPageTitleWide);
+        final titleWeight = FontWeight.w800;
+        // 中英混排会触发系统字体回退，若行盒由字形指标决定，回退字体的更高行高
+        // 会把页签栏和整页内容一起往下推。固定 strut 让所有标题只由字号和行高
+        // 决定，不受实际字形和回退字体影响。
+        final titleStyle = TextStyle(
+          fontSize: titleFontSize,
+          height: 1.12,
+          letterSpacing: compact ? -0.6 : -0.3,
+          fontWeight: titleWeight,
+        );
+        final titleStrut = StrutStyle(
+          fontSize: titleFontSize,
+          height: 1.12,
+          leading: 0,
+          forceStrutHeight: true,
+          fontWeight: titleWeight,
+        );
         final block = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -160,14 +180,8 @@ class PageHeader extends StatelessWidget {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: compact
-                    ? kPageTitleCompact
-                    : (density.isDesktop ? density.titleSize : kPageTitleWide),
-                height: 1.12,
-                letterSpacing: compact ? -0.6 : -0.3,
-                fontWeight: FontWeight.w800,
-              ),
+              style: titleStyle,
+              strutStyle: titleStrut,
             ),
             if (subtitle != null && subtitle!.isNotEmpty) ...[
               SizedBox(height: compact ? 4 : 2),
