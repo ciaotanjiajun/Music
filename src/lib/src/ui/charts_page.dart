@@ -171,6 +171,7 @@ class _ChartsPageState extends State<ChartsPage> {
                                   fit: StackFit.expand,
                                   children: [
                                     sourceImage(p.coverUrl,
+                                        maxDecodeWidth: 600,
                                         fit: BoxFit.cover,
                                         errorBuilder: (_, __, ___) =>
                                             appIconFallback()),

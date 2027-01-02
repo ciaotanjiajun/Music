@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
@@ -14,15 +13,15 @@ import '../framework/source/music_source.dart';
 import '../services/app_settings.dart';
 import '../services/cross_source_service.dart';
 import '../services/cross_source_sources.dart';
-import '../services/network_router.dart';
-import '../services/replay_gain.dart';
 import '../services/rust_platform_io.dart';
+import '../services/replay_gain.dart';
 import '../framework/source/source_exception.dart';
 import '../library/ab_repeat.dart';
 import '../library/encrypted_audio.dart';
 import '../services/audio_cache_service.dart';
 import '../library/play_stats.dart';
 import '../library/play_stats_service.dart';
+import '../library/playback_tracking.dart';
 import '../library/queue_append.dart';
 import '../library/queue_clear.dart';
 import '../library/queue_order.dart';
@@ -36,7 +35,6 @@ import '../library/completed_gate.dart';
 import '../library/equalizer.dart';
 import '../library/fade_envelope.dart';
 import '../library/first_sound.dart';
-import '../library/resume_service.dart';
 import '../ui/source_image.dart';
 import '../utils/quality_labels.dart';
 import '../framework/platform/platform_facts.dart';
@@ -965,21 +963,9 @@ class PlayerController extends ChangeNotifier {
   Future<void> _pushCoverThumb(String cover) async {
     if (cover.isEmpty) return;
     try {
-      Uint8List bytes;
-      if (isLocalImagePath(cover)) {
-        final read = await rustReadFileBytes(cover);
-        if (read == null || read.isEmpty) return;
-        bytes = read;
-      } else {
-        final resp = await NetworkRouter.instance.get(
-          Uri.parse(cover),
-          purpose: NetworkRouter.instance.purposeForUrl(cover),
-          headers: sourceImgHeaders,
-          timeout: const Duration(seconds: 8),
-        );
-        if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return;
-        bytes = resp.bodyBytes;
-      }
+      // 与封面显示/取色共用同一份字节缓存与进行中 Future：本地读盘与网络下载都只做一次。
+      final bytes = await SourceImageProvider.loadBytes(cover);
+      if (bytes.isEmpty) return;
       // 切歌后旧封面的异步抓取可能才返回：只上报当前曲目对应的封面，避免
       // 桌面媒体卡的缩略图被上一首覆盖。
       final currentCover = _normalizeCover(current?.coverUrl ?? '');
@@ -1042,7 +1028,21 @@ class PlayerController extends ChangeNotifier {
           paths.add(f);
         }
       }
-      ResumeService.instance.noteLocal(
+      // 听了多久（S1.7 第三批）：只累加「同一首、位置自然前进 ≤2.5 秒」的差值。
+      // 首次进歌、切歌、拖进度条、从暂停恢复跳了位置，都会落在这条判据之外。
+      final anchor = _listenAnchorMs;
+      final sameSong = _listenPath == localPath;
+      var realDelta = 0;
+      if (sameSong) {
+        final delta = pos.inMilliseconds - anchor;
+        if (delta > 0 && delta <= kListenDeltaGuardMs * _playbackSpeed) {
+          // 倍速播放时曲目时间轴走得快，换算成真实听歌时长再记账。
+          final computed = (delta / _playbackSpeed).round();
+          if (computed > 0) realDelta = computed;
+        }
+      }
+      // 单次轻量标量 C ABI 同时增量更新续播点与播放统计，不进出整表 JSON。
+      PlaybackTracking.note(
         path: localPath,
         posMs: pos.inMilliseconds,
         durMs: total.inMilliseconds,
@@ -1050,21 +1050,8 @@ class PlayerController extends ChangeNotifier {
         artist: song.artistText,
         queuePaths: allLocal ? paths : const <String>[],
         queueIndex: allLocal ? index : 0,
+        listenDeltaMs: realDelta,
       );
-      // 听了多久（S1.7 第三批）：只累加「同一首、位置自然前进 ≤2.5 秒」的差值。
-      // 首次进歌、切歌、拖进度条、从暂停恢复跳了位置，都会落在这条判据之外。
-      final anchor = _listenAnchorMs;
-      final sameSong = _listenPath == localPath;
-      if (sameSong) {
-        final delta = pos.inMilliseconds - anchor;
-        if (delta > 0 && delta <= kListenDeltaGuardMs * _playbackSpeed) {
-          // 倍速播放时曲目时间轴走得快，换算成真实听歌时长再记账。
-          final realDelta = (delta / _playbackSpeed).round();
-          if (realDelta > 0) {
-            PlayStatsService.instance.noteListened(localPath, realDelta);
-          }
-        }
-      }
       _listenPath = localPath;
       _listenAnchorMs = pos.inMilliseconds;
     }
@@ -2125,9 +2112,9 @@ class PlayerController extends ChangeNotifier {
   Future<void> _playCurrent() async {
     final song = current;
     if (song == null) return;
-    // 提前缓存后面两首的封面字节，切歌时封面立即跟上。
-    for (var i = 1; i <= 2 && index + i < queue.length; i++) {
-      SourceImageProvider.prefetch(queue[index + i].coverUrl);
+    // 只预取下一首封面字节，切歌时封面能立即跟上且不会一次预取整列列表。
+    if (index + 1 < queue.length) {
+      SourceImageProvider.prefetch(queue[index + 1].coverUrl);
     }
     final epoch = ++_playEpoch;
     _loadingMedia = true;

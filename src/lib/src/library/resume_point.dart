@@ -3,6 +3,7 @@
 library;
 
 import '../services/business_core.dart';
+import '../services/rust_scalar.dart';
 import 'play_stats.dart' show relativePlayedAt;
 
 const int kResumeSchema = 3;
@@ -43,14 +44,11 @@ class ResumePoint {
   int get queueLength => queuePaths.isEmpty ? 1 : queuePaths.length;
 
   String get queueText =>
-      _call('resumeQueueText', {'point': _pointMap(this)})['text']
-          .toString();
+      RustScalar.resumeQueueText(queueLength, queueIndex);
 
-  String get clock =>
-      _call('resumeClock', {'point': _pointMap(this)})['text'].toString();
+  String get clock => RustScalar.resumeClock(posMs, durMs);
 
-  String get label =>
-      _call('resumeLabel', {'point': _pointMap(this)})['text'].toString();
+  String get label => RustScalar.resumeLabel(path, title, artist);
 
   Map<String, Object?> toJson() => resumeToJson(this);
 }

@@ -1,7 +1,8 @@
 //! 统一音乐核心入口：模块路由、快照、可确认效果队列与 C ABI。
 //!
 //! 命令格式：`{"module":"playback|network|storage|lyrics|media|effects|core","action":"...","payload":{...}}`
-//! 返回：`{"ok":bool,"module":"...","result":...,"snapshot":{...},"error":...}`
+//! 返回：`{"ok":bool,"module":"...","action":"...","result":...}`；普通命令不附带
+//! 完整 snapshot 与 effects，需要完整状态时显式调用 `core.snapshot`，常规刷新用 `core.summary`。
 
 use crate::lyrics::LyricDoc;
 use crate::network::NetworkState;
@@ -53,6 +54,13 @@ impl MusicCore {
             payload,
             acknowledged: false,
         });
+        // 有界效果队列：生产路径应定期消费并清理；极端情况下丢弃最旧的一半，
+        // 避免网络请求持续增加导致每次响应/快照无限膨胀。
+        const MAX_EFFECTS: usize = 256;
+        if self.effects.len() > MAX_EFFECTS {
+            let drop_count = self.effects.len() - MAX_EFFECTS / 2;
+            self.effects.drain(0..drop_count);
+        }
     }
 
     pub fn snapshot(&self) -> Value {
@@ -74,6 +82,43 @@ impl MusicCore {
             "storage": self.storage.snapshot_value(),
             "lyrics": lyric,
             "effects": self.effects,
+            "commandCount": self.command_count,
+            "schemaVersion": 2,
+        })
+    }
+
+    /// 轻量摘要：只包含常规界面刷新需要的状态计数与标量，不含队列、历史、
+    /// 设置全表、喜欢列表、下载列表等大字段。
+    pub fn summary(&self) -> Value {
+        let playback = &self.playback;
+        let current = playback.current();
+        json!({
+            "playback": {
+                "index": playback.index,
+                "status": playback.status,
+                "mode": playback.mode,
+                "speed": playback.speed,
+                "volume": playback.volume,
+                "muted": playback.muted,
+                "queueLength": playback.queue.len(),
+                "currentId": current.and_then(|c| c.get("id")).cloned().unwrap_or(Value::Null),
+                "currentName": current.and_then(|c| c.get("name")).cloned().unwrap_or(Value::Null),
+                "playedCount": playback.played_count,
+                "crossfadeEnabled": playback.crossfade_enabled,
+            },
+            "storage": {
+                "settingsCount": self.storage.settings.len(),
+                "likedCount": self.storage.liked_ids.len(),
+                "downloadsCount": self.storage.downloads.len(),
+                "cacheEntries": self.storage.cache_index.len(),
+            },
+            "network": {
+                "activeSource": self.network.active_source,
+                "hasCookies": !self.network.cookies.is_empty(),
+                "lastRoute": self.network.last_route,
+            },
+            "lyricsLineCount": self.lyrics_docs.get(&self.last_lyric_id).map(|d| d.lines.len()).unwrap_or(0),
+            "pendingEffects": self.effects.len(),
             "commandCount": self.command_count,
             "schemaVersion": 2,
         })
@@ -243,18 +288,20 @@ impl MusicCore {
             "effects" => match action {
                 "ack" => {
                     let id = payload.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
-                    let mut found = false;
-                    for e in &mut self.effects {
-                        if e.id == id {
-                            e.acknowledged = true;
-                            found = true;
-                        }
-                    }
-                    json!({"ok": found})
+                    let before = self.effects.len();
+                    self.effects.retain(|e| e.id != id);
+                    json!({"ok": self.effects.len() < before})
                 }
                 "ackAll" => {
-                    for e in &mut self.effects {
-                        e.acknowledged = true;
+                    let ids: std::collections::HashSet<u64> = payload
+                        .get("ids")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_u64()).collect())
+                        .unwrap_or_default();
+                    if ids.is_empty() {
+                        self.effects.clear();
+                    } else {
+                        self.effects.retain(|e| !ids.contains(&e.id));
                     }
                     json!({"ok": true})
                 }
@@ -262,18 +309,24 @@ impl MusicCore {
                     self.effects.clear();
                     json!({"ok": true})
                 }
+                "drain" | "take" => {
+                    let batch: Vec<Effect> = self.effects.drain(..).collect();
+                    json!({"ok": true, "effects": batch})
+                }
                 "pending" => json!({"effects": self.effects.iter().filter(|e| !e.acknowledged).cloned().collect::<Vec<_>>()}),
                 _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
             },
             "core" => match action {
-                "snapshot" => json!({"ok": true}),
+                "snapshot" => json!({"ok": true, "snapshot": self.snapshot()}),
+                "summary" => json!({"ok": true, "summary": self.summary()}),
                 "reset" => {
                     *self = MusicCore::default();
                     json!({"ok": true})
                 }
                 "version" => json!({"ok": true, "api": 2, "features": [
                     "playback", "network", "lyrics", "storage", "downloads", "cache",
-                    "replay_gain", "update", "effects", "media", "encrypted", "tags", "tag_write"
+                    "replay_gain", "update", "effects", "media", "encrypted", "tags", "tag_write",
+                    "core.snapshot", "core.summary", "effects.drain"
                 ]}),
                 _ => json!({"ok": false, "error": {"code": "unknown_action", "message": action}}),
             },
@@ -282,13 +335,13 @@ impl MusicCore {
         let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or_else(|| {
             !result.get("error").is_some() && result.get("error").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true)
         });
+        // 普通命令只返回本次操作结果：不附带完整 snapshot 与 effects 列表。
+        // 需要完整状态时显式调用 core.snapshot；常规刷新使用 core.summary。
         json!({
             "ok": ok,
             "module": module,
             "action": action,
             "result": result,
-            "snapshot": self.snapshot(),
-            "effects": self.effects.iter().filter(|e| !e.acknowledged).cloned().collect::<Vec<_>>(),
         })
     }
 
@@ -408,6 +461,37 @@ pub extern "C" fn music_core_command(command_json: *const c_char) -> *mut c_char
             });
             return string_to_c(out.to_string());
         }
+        // 无共享状态的模块全部绕过全局 MusicCore 锁：文件扫描、标签解析、哈希、
+        // 加解密与写盘等重活不再阻塞播放控制等核心命令。
+        let lock_free_result = match module {
+            "library" => Some(crate::library::handle(action, &payload)),
+            "tags" => Some(crate::tags::handle(action, &payload)),
+            "tag_write" => Some(crate::tag_write::handle(action, &payload)),
+            "platform" => Some(crate::platform::handle(action, &payload)),
+            "encrypted" => Some(crate::encrypted::handle(action, &payload)),
+            "search" => Some(crate::search::handle(action, &payload)),
+            "playlists" => Some(crate::playlists::handle(action, &payload)),
+            "matching" => Some(crate::matching::handle(action, &payload)),
+            "equalizer" => Some(crate::equalizer::handle(action, &payload)),
+            _ => None,
+        };
+        if let Some(result) = lock_free_result {
+            let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or_else(|| {
+                result.get("error").is_none()
+                    || result
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.is_empty())
+                        .unwrap_or(true)
+            });
+            let out = json!({
+                "ok": ok,
+                "module": module,
+                "action": action,
+                "result": result,
+            });
+            return string_to_c(out.to_string());
+        }
         let out = match core().lock() {
             Ok(mut c) => c.command(&parsed),
             Err(_) => json!({"ok": false, "error": {"code": "lock_poisoned"}}),
@@ -444,12 +528,25 @@ mod tests {
         let mut c = MusicCore::default();
         let r = c.command(&json!({"module":"playback","action":"setQueue","payload":{"songs":[{"id":"1","sourceId":"ncm"},{"id":"2","sourceId":"ncm"}],"start":0}}));
         assert_eq!(r["ok"], true);
-        assert!(!r["effects"].as_array().unwrap().is_empty());
-        let ids: Vec<u64> = r["effects"].as_array().unwrap().iter().map(|e| e["id"].as_u64().unwrap()).collect();
+        // 普通命令响应只含本次结果信封，不再附带完整 snapshot / effects。
+        assert!(r.get("snapshot").is_none());
+        assert!(r.get("effects").is_none());
+        assert!(!c.effects.is_empty());
+        let ids: Vec<u64> = c.effects.iter().map(|e| e.id).collect();
+        let pending = c.command(&json!({"module":"effects","action":"pending"}));
+        assert_eq!(pending["result"]["effects"].as_array().unwrap().len(), ids.len());
         let a = c.command(&json!({"module":"effects","action":"ack","payload":{"id":ids[0]}}));
-        assert_eq!(a["ok"], true);
-        let snap = c.snapshot();
-        assert_eq!(snap["playback"]["index"], 0);
+        assert_eq!(a["result"]["ok"], true);
+        assert_eq!(c.effects.len(), ids.len() - 1);
+        let drained = c.command(&json!({"module":"effects","action":"drain"}));
+        assert_eq!(drained["result"]["effects"].as_array().unwrap().len(), ids.len() - 1);
+        assert!(c.effects.is_empty());
+        let snap = c.command(&json!({"module":"core","action":"snapshot"}));
+        assert_eq!(snap["result"]["snapshot"]["playback"]["index"], 0);
+        assert_eq!(snap["result"]["snapshot"]["playback"]["queue"].as_array().unwrap().len(), 2);
+        let summary = c.command(&json!({"module":"core","action":"summary"}));
+        assert_eq!(summary["result"]["summary"]["playback"]["queueLength"], 2);
+        assert!(summary["result"]["summary"]["playback"].get("queue").is_none());
         assert!(c.command(&json!({"module":"nope","action":"x"})).get("error").is_some() || c.command(&json!({"module":"nope","action":"x"}))["ok"] == false);
     }
 
@@ -489,10 +586,71 @@ mod tests {
         let l = c.command(&json!({"module":"lyrics","action":"parse","payload":{"id":"s1","raw":"[00:01.00]hello","positionMs":1000}}));
         assert_eq!(l["result"]["activeLine"], 0);
         let s = c.command(&json!({"module":"storage","action":"setSetting","payload":{"key":"k","value":7}}));
-        assert_eq!(s["snapshot"]["storage"]["settings"]["k"], 7);
+        assert!(s.get("snapshot").is_none());
+        assert_eq!(s["ok"], true);
+        let snap = c.command(&json!({"module":"core","action":"snapshot"}));
+        assert_eq!(snap["result"]["snapshot"]["storage"]["settings"]["k"], 7);
         let n = c.command(&json!({"module":"network","action":"request","payload":{"endpoint":"song.urls","url":"https://music.163.com/api","requestId":"r1"}}));
         assert_eq!(n["ok"], true);
-        assert_eq!(n["effects"][0]["type"], "http_request");
+        assert!(n.get("effects").is_none());
+        let drained = c.command(&json!({"module":"effects","action":"drain"}));
+        let fx = drained["result"]["effects"].as_array().unwrap();
+        assert!(fx.iter().any(|e| e["type"] == "http_request"));
+        assert!(c.effects.is_empty());
+    }
+
+    #[test]
+    fn large_state_command_response_has_no_snapshot_or_effects() {
+        let mut c = MusicCore::default();
+        let songs: Vec<Value> = (0..1000)
+            .map(|i| json!({"id": format!("s{i}"), "sourceId": "ncm", "name": format!("Song {i}"), "artist": "A"}))
+            .collect();
+        let r = c.command(&json!({"module":"playback","action":"setQueue","payload":{"songs":songs,"start":0}}));
+        assert_eq!(r["ok"], true);
+        for i in 0..500 {
+            let _ = c.command(&json!({"module":"storage","action":"addLiked","payload":{"id": format!("l{i}"), "sourceId":"ncm"}}));
+        }
+        for i in 0..1000 {
+            c.storage.settings.insert(format!("key_{i}"), json!(i));
+        }
+        for i in 0..200 {
+            c.push_effect("http_request".into(), json!({"i": i}));
+        }
+        // effects 队列有界：超过上限时丢弃最旧一半，不会无界增长。
+        assert!(c.effects.len() <= 256);
+        let r = c.command(&json!({"module":"playback","action":"setVolume","payload":{"volume":0.5}}));
+        let raw = r.to_string();
+        assert!(r.get("snapshot").is_none());
+        assert!(r.get("effects").is_none());
+        assert!(raw.len() < 2048, "ordinary command response too large: {}", raw.len());
+        let snap = c.command(&json!({"module":"core","action":"snapshot"}));
+        assert_eq!(snap["result"]["snapshot"]["playback"]["queue"].as_array().unwrap().len(), 1000);
+        assert_eq!(snap["result"]["snapshot"]["storage"]["settings"].as_object().unwrap().len() >= 1000, true);
+        let summary = c.command(&json!({"module":"core","action":"summary"}));
+        assert!(summary.to_string().len() < 2048);
+        assert_eq!(summary["result"]["summary"]["playback"]["queueLength"], 1000);
+        let clear = c.command(&json!({"module":"effects","action":"clear"}));
+        assert_eq!(clear["ok"], true);
+        assert!(c.effects.is_empty());
+    }
+
+    #[test]
+    fn scalar_ffi_10000_calls_do_not_touch_core_lock_or_json() {
+        // 标量 ABI 不获取全局 CORE 锁：即使别处持有 CORE 锁也能立刻返回。
+        let held = core().lock().unwrap();
+        let start = std::time::Instant::now();
+        let mut acc = 0i64;
+        for i in 0..10000 {
+            let pos = 1000 + i as i64;
+            acc += crate::scalar::music_scalar_lyric_estimate(pos, 0, 1, 16, 1.0, 1, 200000);
+            acc += crate::scalar::music_scalar_volume_level(0.5, 0) as i64;
+            acc += crate::scalar::music_scalar_normalize_speed(1.25) as i64;
+            assert!(crate::scalar::music_scalar_fade_progress(100, 500) > 0.0);
+            assert_ne!(crate::scalar::music_scalar_fade_gain(0.0, 1.0, 0.5, 0), 0.0);
+        }
+        drop(held);
+        assert!(acc != 0);
+        assert!(start.elapsed().as_millis() < 3000, "scalar calls too slow");
     }
 
     #[test]

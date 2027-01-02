@@ -1,31 +1,26 @@
-/// 播放淡入淡出包络适配层：进度、定时器间隔与各曲线增益由 Rust `playback` 唯一实现。
+/// 播放淡入淡出包络适配层：进度、定时器间隔与各曲线增益由 Rust 高频标量 C ABI 实现。
 library;
 
-import '../services/business_core.dart';
+import '../services/rust_scalar.dart';
 
 enum FadeCurve { equalPower, smooth, linear }
 
-Map<String, dynamic> _playCall(String action, Map<String, dynamic> payload) {
-  final env = BusinessCore.instance.command('playback', action, payload);
-  if (env['ok'] != true) {
-    throw StateError('playback.$action 失败：${env['error']}');
-  }
-  return Map<String, dynamic>.from(env['result'] as Map);
-}
-
 double fadeProgress(int elapsedMs, int durationMs) =>
-    (_playCall('fadeProgress', {
-      'elapsedMs': elapsedMs,
-      'durationMs': durationMs,
-    })['progress'] as num)
-        .toDouble();
+    RustScalar.fadeProgress(elapsedMs, durationMs);
 
 int fadeTickMs(int elapsedMs, int durationMs, {int frameMs = 16}) =>
-    _playCall('fadeTickMs', {
-      'elapsedMs': elapsedMs,
-      'durationMs': durationMs,
-      'frameMs': frameMs,
-    })['tickMs'] as int;
+    RustScalar.fadeTickMs(elapsedMs, durationMs, frameMs: frameMs);
+
+int fadeCurveCode(FadeCurve curve) {
+  switch (curve) {
+    case FadeCurve.equalPower:
+      return 0;
+    case FadeCurve.smooth:
+      return 1;
+    case FadeCurve.linear:
+      return 2;
+  }
+}
 
 double fadeGain({
   required double from,
@@ -33,13 +28,7 @@ double fadeGain({
   required double progress,
   FadeCurve curve = FadeCurve.equalPower,
 }) =>
-    (_playCall('fadeGain', {
-      'from': from,
-      'to': to,
-      'progress': progress,
-      'curve': curve.name,
-    })['gain'] as num)
-        .toDouble();
+    RustScalar.fadeGain(from, to, progress, fadeCurveCode(curve));
 
 class CrossfadeGains {
   const CrossfadeGains(this.outgoing, this.incoming);
@@ -49,10 +38,7 @@ class CrossfadeGains {
   String toString() => 'CrossfadeGains(outgoing=$outgoing, incoming=$incoming)';
 }
 
-CrossfadeGains crossfadeGains(double progress) {
-  final r = _playCall('crossfadeGains', {'progress': progress});
-  return CrossfadeGains(
-    (r['outgoing'] as num).toDouble(),
-    (r['incoming'] as num).toDouble(),
-  );
-}
+CrossfadeGains crossfadeGains(double progress) => CrossfadeGains(
+      RustScalar.crossfadeOutgoing(progress),
+      RustScalar.crossfadeIncoming(progress),
+    );

@@ -163,7 +163,9 @@ void main() {
     final playerPage = _repoFile('lib/src/ui/player_page.dart');
     expect(playerPage.contains('RepaintBoundary'), isTrue);
     final rustIo = _repoFile('lib/src/services/rust_platform_io.dart');
-    expect(rustIo.contains('Isolate.run(() => _readFileBytesInIsolate'), isTrue);
+    // 本地图片读取改用真正的异步 File.readAsBytes，不再每个文件启动 Isolate.run。
+    expect(rustIo.contains('Isolate.run(() => _readFileBytesInIsolate'), isFalse);
+    expect(rustIo.contains('File(trimmed).readAsBytes()'), isTrue);
     expect(rustIo.contains('Isolate.run(() => _appendLogsInIsolate'), isTrue);
     final lrc = _repoFile('lib/src/utils/lrc_parser.dart');
     expect(lrc.contains("_lyricsCall('parseLyrics'"), isTrue);

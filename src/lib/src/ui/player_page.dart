@@ -120,7 +120,7 @@ class PlayerPage extends StatefulWidget {
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
-class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
+class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, WidgetsBindingObserver {
   double _lyricExtent = lyricLineExtent(kLyricFontSizeDefault);
 
   int _lastLyricIdx = -1;
@@ -143,6 +143,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   StreamSubscription<Duration>? _seekSub;
   final LyricPlaybackPosition _playbackPos = LyricPlaybackPosition();
   bool _wasPlaying = false;
+  bool _extrapolating = false;
   ProcessingState? _lastProcessingState;
   String? _lastSongKey;
 
@@ -159,7 +160,15 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _posTicker = createTicker(_onPositionTick);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) return;
+    _extrapolating = false;
+    _posTicker?.stop();
   }
 
   void _enterLyrics() {
@@ -209,6 +218,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   void _onSeek(Duration target) {
     // seek 后旧锚点立即作废，等新的真实 position 回调重新锚定，期间不按墙钟外推。
     _playbackPos.onSeek(target);
+    _extrapolating = false;
     _posTicker?.stop();
     _pos.value = _playbackPos.lastRaw;
   }
@@ -220,9 +230,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     if (player != null && _canExtrapolate(player)) {
       // 每次真实位置都作为新锚点，重新起算补间时钟（ticker 使用帧时间，
       // 避免墙钟在卡顿/测试环境下导致进度无谓越跑）。
+      _extrapolating = true;
       _posTicker?.stop();
       _posTicker?.start();
     } else {
+      _extrapolating = false;
       _posTicker?.stop();
     }
   }
@@ -247,6 +259,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final canExtrapolate =
         LyricPlaybackPosition.canExtrapolate(nowPlaying, proc);
     if (!canExtrapolate) {
+      _extrapolating = false;
       // 暂停/缓冲/loading/seeking/completed/idle：冻结在最近一次真实 position。
       _playbackPos.onPlaybackStateChanged(
         wasPlaying: wasPlaying,
@@ -268,6 +281,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       state: proc,
     );
     if (!active) {
+      _extrapolating = false;
       // 起播、暂停恢复或缓冲恢复：旧锚点作废，等真实回调重新锚定后再外推。
       _posTicker?.stop();
       if (_pos.value != _playbackPos.lastRaw) {
@@ -275,6 +289,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       }
       return;
     }
+    _extrapolating = true;
     _ensurePosTicker();
   }
 
@@ -286,8 +301,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   void _onPositionTick(Duration elapsed) {
     final player = _boundPlayer;
     if (player == null ||
-        !_canExtrapolate(player) ||
-        !_playbackPos.hasFreshAnchor) {
+        !_extrapolating ||
+        !_playbackPos.hasFreshAnchor ||
+        !(TickerMode.of(context))) {
       _posTicker?.stop();
       return;
     }
@@ -320,6 +336,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     CoverResolver.instance.resolver.removeListener(_onCoverResolved);
     _boundPlayer?.removeListener(_onPlaybackStateChanged);
     _rawPosSub?.cancel();
@@ -2751,18 +2768,10 @@ class _CoverBackdropState extends State<_CoverBackdrop>
       _replaceImage(null);
       return;
     }
-    final remote = raw.startsWith('https://') || raw.startsWith('http://');
-    final ImageProvider base;
-    if (remote) {
-      base = SourceImageProvider(raw);
-    } else {
-      base = FileImage(io.File(raw));
-    }
-    final provider = ResizeImage(
-      base,
-      width: 360,
-      allowUpscaling: false,
-      policy: ResizeImagePolicy.fit,
+    // 模糊背景最多按 360px 解码，并与封面显示/取色共用同一份字节缓存。
+    final provider = sourceImageProviderFor(
+      raw,
+      maxDecodeWidth: 360,
     );
     final stream = provider.resolve(const ImageConfiguration());
     late final ImageStreamListener listener;

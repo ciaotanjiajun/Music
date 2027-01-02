@@ -6,7 +6,6 @@ library;
 
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -107,30 +106,14 @@ Future<void> flushRustLogs() async {
   }
 }
 
-/// 读取本地封面/图片字节：Rust base64 读取与解码全部在后台 isolate。
+/// 读取本地封面/图片字节：直接使用 dart:io 的异步 [File.readAsBytes]，
+/// 不再为每个文件启动 Isolate.run；调用方若已有共享字节缓存可优先复用。
 Future<Uint8List?> rustReadFileBytes(String path) async {
   final trimmed = path.trim();
   if (trimmed.isEmpty) return null;
   try {
-    if (!_useIsolateForIo) {
-      return _readFileBytesInIsolate(trimmed);
-    }
-    return await Isolate.run(() => _readFileBytesInIsolate(trimmed));
-  } catch (_) {
-    return null;
-  }
-}
-
-Uint8List? _readFileBytesInIsolate(String path) {
-  final env = BusinessCore.instance.command('platform', 'readFileBase64', {
-    'path': path,
-  });
-  final result = env['result'];
-  if (env['ok'] != true || result is! Map) return null;
-  final raw = result['base64'];
-  if (raw is! String || raw.isEmpty) return null;
-  try {
-    return base64Decode(raw);
+    final bytes = await File(trimmed).readAsBytes();
+    return bytes.isEmpty ? null : bytes;
   } catch (_) {
     return null;
   }

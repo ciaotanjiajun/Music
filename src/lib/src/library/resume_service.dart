@@ -1,22 +1,16 @@
-/// 断点续播服务（S1.10 / S1.14 多条候选）：把 [resume_point.dart] 的纯规则接到运行期。
+/// 断点续播服务：内存态由 Rust 持有并按增量参数更新，写盘在常驻后台 worker 完成。
 ///
-/// 口径与 [PlayStatsService] 保持一致：
-/// - 落盘位置由 [bindDir] 注入（曲库目录），不反向 import 曲库服务；
-/// - 原子写（临时文件 → 改名）；
-/// - 读坏了就当没有上次（返回空列表，不抛）。
-///
-/// 唯一不同的是写入节奏：播放位置每秒都在动，**不能每次都落盘**。
-/// 内存里的 [points] 实时更新（界面要显示当前时间），磁盘最多每 3 秒写一次；
-/// 切歌时立刻写一次——用户下一首听两秒就关机，也要留下「上次听的是哪首」。
-///
-/// 多条候选（S1.14）：[point] 永远是「最近那条」，[points] 全量（最多 5 条）。
-/// 同一场收听（同一队列签名 / 同一文件）只会占一个位置，位置随听随更新。
+/// UI 线程只做一次轻量 C ABI 调用，不读写整张表 JSON、不执行同步磁盘 IO。
+/// 候选规则、队列校验、排序与兼容解析仍由 Rust 唯一实现。
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../services/rust_scalar.dart';
+import '../services/tracking_worker.dart';
 import 'resume_point.dart';
 
 class ResumeService extends ChangeNotifier {
@@ -29,15 +23,12 @@ class ResumeService extends ChangeNotifier {
   Timer? _flushTimer;
   bool _dirty = false;
   String? _dir;
+  Future<void>? _inFlightFlush;
 
   bool get loaded => _loaded;
-
   String? get dir => _dir;
 
-  /// 最近的那条（卡片显示的就是它）；一条都没有时 null。
   ResumePoint? get point => _points.isEmpty ? null : _points.first;
-
-  /// 全部候选，按「最近在前」排列。
   List<ResumePoint> get points => _points;
 
   void bindDir(String dir) {
@@ -47,25 +38,65 @@ class ResumeService extends ChangeNotifier {
     if (_loaded) {
       _loaded = false;
       _points = const <ResumePoint>[];
+      try {
+        RustTracking.resumeReset();
+      } catch (_) {}
     }
+  }
+
+  static List<ResumePoint> _parsePoints(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const <ResumePoint>[];
+      final list = decoded['points'];
+      if (list is! List) return const <ResumePoint>[];
+      final out = <ResumePoint>[];
+      for (final e in list) {
+        if (e is! Map) continue;
+        final q = e['queuePaths'];
+        out.add(ResumePoint(
+          path: e['path']?.toString() ?? '',
+          posMs: (e['posMs'] as num?)?.toInt() ?? 0,
+          durMs: (e['durMs'] as num?)?.toInt() ?? 0,
+          title: e['title']?.toString() ?? '',
+          artist: e['artist']?.toString() ?? '',
+          savedAtMs: (e['savedAtMs'] as num?)?.toInt() ?? 0,
+          queuePaths: List<String>.unmodifiable(
+              [for (final x in (q as List? ?? const [])) x.toString()]),
+          queueIndex: (e['queueIndex'] as num?)?.toInt() ?? 0,
+        ));
+      }
+      return List<ResumePoint>.unmodifiable(out);
+    } catch (_) {
+      return const <ResumePoint>[];
+    }
+  }
+
+  void _syncFromNative() {
+    try {
+      _points = _parsePoints(RustTracking.resumePointsJson());
+    } catch (_) {}
   }
 
   Future<void> ensureLoaded() async {
     if (_loaded) return;
-    if (_dir == null) return;
+    final dir = _dir;
+    if (dir == null) return;
     _loaded = true;
-    var disk = const <ResumePoint>[];
     try {
-      disk = loadResumePointsFile(_dir!);
+      final raw = await TrackingWorker.instance.loadResume(dir);
+      if (_dir != dir) return;
+      final loaded = _parsePoints(raw);
+      // 读盘期间可能已经开始播了（noteLocal 已写入 Rust 内存）：Rust 已做合并，
+      // 这里拿到的是内存优先的最终候选表。
+      _points = loaded;
     } catch (_) {
-      disk = const <ResumePoint>[];
+      if (_points.isEmpty) _points = const <ResumePoint>[];
     }
-    // 读盘期间可能已经开始播了（noteLocal 已写入内存）：内存优先。
-    if (_points.isEmpty) _points = disk;
     notifyListeners();
   }
 
-  /// 记录播放位置。高频调用（每秒一次）——内部自己做节流。
+  /// 记录播放位置（心跳）。每次只调用一次标量 C ABI，由 Rust 内存态增量更新。
   void noteLocal({
     required String path,
     required int posMs,
@@ -76,23 +107,90 @@ class ResumeService extends ChangeNotifier {
     List<String> queuePaths = const <String>[],
     int queueIndex = 0,
   }) {
-    final next = makeResumePoint(
-      path: path,
-      posMs: posMs,
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return;
+    final savedAt = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final List<int> r;
+    try {
+      r = RustTracking.resumeNote(
+        path: trimmed,
+        posMs: posMs,
+        durMs: durMs,
+        title: title,
+        artist: artist,
+        savedAtMs: savedAt,
+        queuePaths: queuePaths,
+        queueIndex: queueIndex,
+      );
+    } catch (_) {
+      return;
+    }
+    if (r.length < 3 || r[2] == 0) return;
+    final switched = r[1] != 0;
+    notePositionApplied(
+      path: trimmed,
+      clampedPosMs: r[0],
       durMs: durMs,
       title: title,
       artist: artist,
-      savedAtMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
-      queuePaths: queuePaths,
-      queueIndex: queueIndex,
+      savedAtMs: savedAt,
+      switched: switched,
+      valid: true,
     );
-    if (next == null) return;
-    final prevKey = _points.isEmpty ? null : candidateKey(_points.first);
-    final switched = prevKey != candidateKey(next);
-    _points = upsertCandidate(_points, next);
+  }
+
+  // 实际入口拆成可被合并追踪复用的应用函数。
+  void notePositionApplied({
+    required String path,
+    required int clampedPosMs,
+    required int durMs,
+    required String title,
+    required String artist,
+    required int savedAtMs,
+    required bool switched,
+    required bool valid,
+  }) {
+    if (!valid) return;
+    _applyNativeResult(
+      path: path.trim(),
+      posMs: clampedPosMs,
+      durMs: durMs,
+      title: title,
+      artist: artist,
+      savedAtMs: savedAtMs,
+      switched: switched,
+    );
+  }
+
+  void _applyNativeResult({
+    required String path,
+    required int posMs,
+    required int durMs,
+    required String title,
+    required String artist,
+    required int savedAtMs,
+    required bool switched,
+  }) {
+    if (switched) {
+      _syncFromNative();
+    } else if (_points.isNotEmpty) {
+      final first = _points.first;
+      final updated = ResumePoint(
+        path: first.path,
+        posMs: posMs,
+        durMs: durMs < 0 ? 0 : durMs,
+        title: title.trim(),
+        artist: artist.trim(),
+        savedAtMs: savedAtMs,
+        queuePaths: first.queuePaths,
+        queueIndex: first.queueIndex,
+      );
+      _points = List<ResumePoint>.unmodifiable([updated, ..._points.skip(1)]);
+    } else {
+      _syncFromNative();
+    }
     _dirty = true;
     if (switched) {
-      // 换了一场收听（换了专辑/文件）：先让界面知道（卡片文案要跟着变），再尽快落盘。
       notifyListeners();
       _flushTimer?.cancel();
       _flushTimer = Timer(const Duration(milliseconds: 500), () {
@@ -106,9 +204,11 @@ class ResumeService extends ChangeNotifier {
     });
   }
 
-  /// 丢弃全部续播记录（用户点了「忽略」）。
   Future<void> clear() async {
     _flushTimer?.cancel();
+    try {
+      RustTracking.resumeClear();
+    } catch (_) {}
     if (_points.isEmpty) return;
     _points = const <ResumePoint>[];
     _dirty = true;
@@ -116,47 +216,61 @@ class ResumeService extends ChangeNotifier {
     await flush();
   }
 
-  /// 续播过一条就把它从这里拿掉，**别的候选留着**——
-  /// 续播 A 不该顺手把 B、C 变成再也不会出现。
   Future<void> consume(ResumePoint p) async {
     _flushTimer?.cancel();
-    final next = removeCandidate(_points, p);
-    if (next.length == _points.length) return;
-    _points = next;
+    int removed = 0;
+    try {
+      removed = RustTracking.resumeConsume(p.path, p.queuePaths);
+    } catch (_) {}
+    if (removed == 0) return;
+    _syncFromNative();
     _dirty = true;
     notifyListeners();
     await flush();
   }
 
-  /// 删除本地文件后清掉指向它的续播候选。
   Future<void> forgetPaths(Iterable<String> paths) async {
-    final keys = <String>{
+    final list = <String>[
       for (final p in paths)
-        if (p.trim().isNotEmpty) p.trim().toLowerCase(),
-    };
-    if (keys.isEmpty) return;
-    final next = _points
-        .where((p) => !keys.contains(p.path.trim().toLowerCase()))
-        .toList();
-    if (next.length == _points.length) return;
+        if (p.trim().isNotEmpty) p.trim(),
+    ];
+    if (list.isEmpty) return;
+    int removed = 0;
+    try {
+      removed = RustTracking.resumeForget(list);
+    } catch (_) {}
+    if (removed <= 0) return;
     _flushTimer?.cancel();
-    _points = next;
+    _syncFromNative();
     _dirty = true;
     notifyListeners();
     await flush();
   }
 
+  /// 冲刷移到后台 worker：UI 线程不等待磁盘完成，后台原子替换写文件。
   Future<void> flush() async {
     _flushTimer?.cancel();
-    if (!_dirty) return;
-    if (_dir == null || !_loaded) return;
-    _dirty = false;
-    try {
-      if (!saveResumePointsFile(_dir!, _points)) {
+    final dir = _dir;
+    if (!_dirty || dir == null || !_loaded) return;
+    final existing = _inFlightFlush;
+    if (existing != null) {
+      await existing;
+      if (!_dirty) return;
+    }
+    final future = () async {
+      _dirty = false;
+      try {
+        final ok = await TrackingWorker.instance.flushResume(dir);
+        if (!ok) _dirty = true;
+      } catch (_) {
         _dirty = true;
       }
-    } catch (_) {
-      _dirty = true; // 写失败不影响播放，下次 tick 再试
+    }();
+    _inFlightFlush = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_inFlightFlush, future)) _inFlightFlush = null;
     }
   }
 }

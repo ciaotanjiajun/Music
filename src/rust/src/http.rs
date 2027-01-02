@@ -54,7 +54,6 @@ fn timeout_ms(p: &Value, key: &str, default_ms: u64) -> u64 {
 }
 
 pub(crate) fn build_agent(p: &Value, default_timeout_ms: u64) -> Result<ureq::Agent, (String, String)> {
-    install_crypto_provider();
     let total = timeout_ms(p, "timeoutMs", default_timeout_ms);
     let connect = timeout_ms(p, "connectMs", total.min(15_000));
     let read = timeout_ms(p, "readMs", total);
@@ -62,6 +61,23 @@ pub(crate) fn build_agent(p: &Value, default_timeout_ms: u64) -> Result<ureq::Ag
         .get("followRedirects")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+    let response_ms = p.get("responseMs").and_then(|v| v.as_u64()).filter(|v| *v > 0);
+    let proxy_url = p
+        .get("proxy")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("DIRECT"))
+        .map(normalize_proxy_url);
+    let key = format!("{}|{}|{}|{}|{}|{}", total, connect, read, follow as u8,
+        response_ms.unwrap_or(0), proxy_url.as_deref().unwrap_or(""));
+    static AGENTS: OnceLock<Mutex<HashMap<String, ureq::Agent>>> = OnceLock::new();
+    let cache = AGENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(agent) = guard.get(&key) {
+            return Ok(agent.clone());
+        }
+    }
+    install_crypto_provider();
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::WebPki)
@@ -73,20 +89,21 @@ pub(crate) fn build_agent(p: &Value, default_timeout_ms: u64) -> Result<ureq::Ag
         .timeout_global(Some(Duration::from_millis(total)))
         .timeout_connect(Some(Duration::from_millis(connect)))
         .timeout_per_read(Some(Duration::from_millis(read)));
-    if let Some(resp_ms) = p.get("responseMs").and_then(|v| v.as_u64()).filter(|v| *v > 0) {
+    if let Some(resp_ms) = response_ms {
         builder = builder.timeout_recv_response(Some(Duration::from_millis(resp_ms)));
     }
-    if let Some(raw) = p.get("proxy").and_then(|v| v.as_str()) {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("DIRECT") {
-            let url = normalize_proxy_url(trimmed);
-            match ureq::Proxy::new(&url) {
-                Ok(proxy) => builder = builder.proxy(Some(proxy)),
-                Err(e) => return Err(("proxy".into(), e.to_string())),
-            }
+    if let Some(url) = proxy_url.as_deref() {
+        match ureq::Proxy::new(url) {
+            Ok(proxy) => builder = builder.proxy(Some(proxy)),
+            Err(e) => return Err(("proxy".into(), e.to_string())),
         }
     }
-    Ok(ureq::Agent::new_with_config(builder.build()))
+    let agent = ureq::Agent::new_with_config(builder.build());
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 32 { guard.clear(); }
+        guard.insert(key, agent.clone());
+    }
+    Ok(agent)
 }
 
 fn normalize_proxy_url(raw: &str) -> String {

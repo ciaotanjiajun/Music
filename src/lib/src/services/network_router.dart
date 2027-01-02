@@ -8,17 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import '../framework/plugin/plugin_manifest.dart';
-import 'business_core.dart';
 import 'rust_core.dart';
 import 'rust_http.dart';
-
-Map<String, dynamic> _netCall(String action, Map<String, dynamic> payload) {
-  final env = BusinessCore.instance.command('network', action, payload);
-  if (env['ok'] != true) {
-    throw StateError('network.$action 失败：${env['error']}');
-  }
-  return Map<String, dynamic>.from(env['result'] as Map);
-}
 
 /// 在后台 isolate 读取系统代理，避免 Windows 上同步启动 reg/netsh 子进程
 /// 或编码环境变量表阻塞 UI isolate。
@@ -255,14 +246,96 @@ class NetworkRouter extends ChangeNotifier {
 
   // ------------------------------------------------------------ 代理规范化
 
+  static String? _normalizeProxyDart(String? raw) {
+    if (raw == null) return null;
+    var text = raw.trim();
+    if (text.isEmpty) return null;
+    final lower = text.toLowerCase();
+    if (const <String>{
+      'direct', 'none', 'off', 'direct://', 'proxy', 'false',
+    }.contains(lower)) {
+      return null;
+    }
+    for (final prefix in const <String>['proxy ', 'direct ']) {
+      if (lower.startsWith(prefix)) {
+        text = text.substring(prefix.length).trim();
+        break;
+      }
+    }
+    if (text.contains('=') && !text.contains('://')) {
+      String? https;
+      String? http;
+      for (final part in text.split(RegExp(r'[;,]'))) {
+        final p = part.trim();
+        if (p.isEmpty) continue;
+        final i = p.indexOf('=');
+        if (i <= 0) continue;
+        final key = p.substring(0, i).trim().toLowerCase();
+        final value = p.substring(i + 1).trim();
+        if (key == 'https' || key == 'socks' || key == 'socks5') {
+          https ??= value;
+        } else if (key == 'http') {
+          http ??= value;
+        }
+      }
+      text = https ?? http ?? '';
+      if (text.isEmpty) return null;
+    }
+    if (text.startsWith('//')) text = 'http:$text';
+    if (text.contains('://')) {
+      final scheme = text.substring(0, text.indexOf('://')).toLowerCase();
+      final uri = Uri.tryParse(text);
+      if (uri == null) return null;
+      final host = uri.host.toLowerCase();
+      if (host.isEmpty) return null;
+      final port = uri.hasPort ? uri.port : (scheme == 'https' ? 443 : 80);
+      if (port <= 0 || port > 65535) return null;
+      final cleanHost = host.startsWith('[') && host.endsWith(']')
+          ? host.substring(1, host.length - 1)
+          : host;
+      return cleanHost.contains(':') ? '[$cleanHost]:$port' : '$cleanHost:$port';
+    }
+    final first = text.split('/').first.trim();
+    if (first.isEmpty || first.contains(' ')) return null;
+    if (first.startsWith('[')) {
+      final end = first.indexOf(']');
+      if (end <= 1) return null;
+      final host = first.substring(1, end);
+      final rest = first.substring(end + 1);
+      final portText = rest.startsWith(':') ? rest.substring(1) : '80';
+      final port = int.tryParse(portText);
+      if (port == null || port <= 0 || port > 65535) return null;
+      return '[$host]:$port';
+    }
+    final colon = first.lastIndexOf(':');
+    if (colon > 0) {
+      final host = first.substring(0, colon).trim();
+      final port = int.tryParse(first.substring(colon + 1).trim());
+      if (host.isEmpty || port == null || port <= 0 || port > 65535) {
+        return null;
+      }
+      return host.contains(':') ? '[$host]:$port' : '$host:$port';
+    }
+    return first.contains(':') ? '[$first]:80' : '$first:80';
+  }
+
   /// 把环境变量 / 系统代理规范成 `host:port`；无效或 DIRECT 返回 null。
+  /// 纯 Dart 查表规则：图片和 Widget build 路径零核心 FFI。
   static String? normalizeProxy(String? raw) {
     if (_normalizeProxyCache.containsKey(raw)) {
       return _normalizeProxyCache[raw];
     }
-    final value = _netCall('normalizeProxy', {'raw': raw})['proxy'] as String?;
+    final value = _normalizeProxyDart(raw);
     _normalizeProxyCache[raw] = value;
     return value;
+  }
+
+  static String _normalizeHost(String host) {
+    var h = host.trim().toLowerCase();
+    if (h.startsWith('[') && h.endsWith(']') && h.length > 2) {
+      h = h.substring(1, h.length - 1);
+    }
+    return h;
   }
 
   /// localhost、127.0.0.1、内网地址与常见局域网段永远 DIRECT。
@@ -270,24 +343,109 @@ class NetworkRouter extends ChangeNotifier {
     final key = host.toLowerCase();
     final cached = _directHostCache[key];
     if (cached != null) return cached;
-    final value = _netCall('isDirectHost', {'host': host})['direct'] == true;
-    _directHostCache[key] = value;
-    return value;
+    final h = _normalizeHost(host);
+    bool direct;
+    if (h.isEmpty) {
+      direct = true;
+    } else if (h == 'localhost' ||
+        h.endsWith('.localhost') ||
+        h.endsWith('.local') ||
+        h == '::1' ||
+        h == '0:0:0:0:0:0:0:1') {
+      direct = true;
+    } else if (h.contains(':')) {
+      direct = h.startsWith('fe80:') ||
+          h.startsWith('fc') ||
+          h.startsWith('fd') ||
+          h.startsWith('::ffff:127.');
+    } else {
+      final parts = h.split('.');
+      if (parts.length != 4) {
+        direct = !h.contains('.');
+      } else {
+        final nums = <int>[];
+        var valid = true;
+        for (final p in parts) {
+          final n = int.tryParse(p);
+          if (n == null || n < 0 || n > 255) {
+            valid = false;
+            break;
+          }
+          nums.add(n);
+        }
+        if (!valid) {
+          direct = false;
+        } else {
+          final a = nums[0];
+          final b = nums[1];
+          direct = a == 127 ||
+              a == 10 ||
+              a == 0 ||
+              (a == 172 && b >= 16 && b <= 31) ||
+              (a == 192 && b == 168) ||
+              (a == 169 && b == 254) ||
+              (a == 100 && b >= 64 && b <= 127);
+        }
+      }
+    }
+    _directHostCache[key] = direct;
+    return direct;
+  }
+
+  static String _hostForDirect(String url) {
+    final idx = url.indexOf('://');
+    if (idx < 0) return '';
+    var rest = url.substring(idx + 3);
+    final end = rest.indexOf(RegExp(r'[/?#]'));
+    if (end >= 0) rest = rest.substring(0, end);
+    final at = rest.lastIndexOf('@');
+    if (at >= 0) rest = rest.substring(at + 1);
+    if (rest.startsWith('[')) {
+      final close = rest.indexOf(']');
+      return close >= 0 ? rest.substring(0, close + 1).toLowerCase() : '';
+    }
+    final colon = rest.indexOf(':');
+    return (colon >= 0 ? rest.substring(0, colon) : rest).toLowerCase();
   }
 
   static bool isDirectUri(Uri uri) {
     final key = uri.toString();
     final cached = _directUriCache[key];
     if (cached != null) return cached;
-    final value = _netCall('isDirectUri', {'url': key})['direct'] == true;
+    final host = _hostForDirect(key);
+    final direct = host.isEmpty || isDirectHost(host);
     if (_directUriCache.length > 1024) _directUriCache.clear();
-    _directUriCache[key] = value;
-    return value;
+    _directUriCache[key] = direct;
+    return direct;
   }
 
   // ------------------------------------------------------------ 音源归类
 
+  static bool _looksOverseas(String text) {
+    final s = text.toLowerCase();
+    for (final m in const <String>[
+      'ytmusic', 'yt-music', 'youtube', 'youtubemusic',
+    ]) {
+      if (s.contains(m)) return true;
+    }
+    return false;
+  }
+
+  static bool _looksOverseasHost(String host) {
+    final h = _normalizeHost(host);
+    if (h.isEmpty) return false;
+    const markers = <String>[
+      'youtube.com', 'youtu.be', 'googlevideo.com', 'googleapis.com',
+      'gstatic.com', 'ytimg.com', 'ggpht.com', 'google.com',
+    ];
+    for (final m in markers) {
+      if (h == m || h.endsWith('.$m')) return true;
+    }
+    return false;
+  }
+
   /// 插件业务请求按插件来源归类：YouTube Music 等海外源走海外路由，其余按国内源。
+  /// 纯 Dart 内存规则，不触碰任何同步核心命令。
   NetworkPurpose purposeForSource(
     String? sourceId, {
     String? sourceName,
@@ -297,12 +455,12 @@ class NetworkRouter extends ChangeNotifier {
         '\u0000${url?.host ?? ''}';
     final cached = _purposeCache[cacheKey];
     if (cached != null) return cached;
-    final name = _netCall('purposeForSource', {
-      'sourceId': sourceId,
-      'sourceName': sourceName,
-      'url': url?.toString(),
-    })['purpose'] as String;
-    final value = name == 'overseasSource'
+    final label = '${sourceId ?? ''} ${sourceName ?? ''}';
+    var overseas = _looksOverseas(label);
+    if (!overseas && url != null) {
+      overseas = _looksOverseasHost(url.host);
+    }
+    final value = overseas
         ? NetworkPurpose.overseasSource
         : NetworkPurpose.domesticSource;
     if (_purposeCache.length > 256) _purposeCache.clear();
@@ -581,8 +739,11 @@ class NetworkRouter extends ChangeNotifier {
 
   /// 403/408/425/429/5xx 视为可换线路重试；404/410/400/401 等明确结果不重试。
   static bool isRetryableStatus(int statusCode) =>
-      _netCall('isRetryableStatus', {'statusCode': statusCode})['retryable'] ==
-      true;
+      statusCode == 403 ||
+      statusCode == 408 ||
+      statusCode == 425 ||
+      statusCode == 429 ||
+      statusCode >= 500;
 
   // ------------------------------------------------------------ GitHub 多线路
 
@@ -590,20 +751,56 @@ class NetworkRouter extends ChangeNotifier {
 
   /// 为 GitHub 请求生成候选线路：直连优先，其次多个内置镜像；
   /// raw.githubusercontent.com 静态文件再追加 jsDelivr 备用节点。
+  /// 纯 Dart 规则并复用既定路由优先级，不在图片/启动路径进入核心命令。
   List<GitHubRouteCandidate> githubRoutesFor(Uri original) {
-    final r = _netCall('githubRoutes', {
-      'url': original.toString(),
-      'prefixes': _githubProxyPrefixes,
-      'staticCdnHosts': _githubStaticCdnHosts,
-    });
-    return [
-      for (final m in (r['routes'] as List).cast<Map>())
-        GitHubRouteCandidate(
-          id: m['id'].toString(),
-          uri: Uri.parse(m['uri'].toString()),
-          isMirror: m['isMirror'] == true,
-        ),
+    final url = original.toString();
+    final host = original.host.toLowerCase();
+    final out = <GitHubRouteCandidate>[
+      GitHubRouteCandidate(id: 'direct', uri: original, isMirror: false),
     ];
+    const canMirror = <String>{
+      'api.github.com',
+      'github.com',
+      'raw.githubusercontent.com',
+      'objects.githubusercontent.com',
+      'codeload.github.com',
+    };
+    if (canMirror.contains(host)) {
+      final seen = <String>{'direct'};
+      for (final rawPrefix in _githubProxyPrefixes) {
+        final prefix = rawPrefix.endsWith('/') ? rawPrefix : '$rawPrefix/';
+        final mirror = '$prefix$url';
+        final parsed = Uri.tryParse(mirror);
+        final mhost = parsed?.host.toLowerCase() ?? '';
+        if (mhost.isEmpty) continue;
+        final id = 'mirror:$mhost';
+        if (!seen.add(id)) continue;
+        out.add(GitHubRouteCandidate(
+          id: id,
+          uri: Uri.parse(mirror),
+          isMirror: true,
+        ));
+      }
+    }
+    if (host == 'raw.githubusercontent.com') {
+      final segs = original.path.replaceFirst(RegExp(r'^/+'), '').split('/');
+      if (segs.length >= 4 && segs.isNotEmpty && segs[0].isNotEmpty) {
+        final owner = segs[0];
+        final repo = segs[1];
+        final ref = segs[2];
+        final rest = segs.sublist(3).join('/');
+        for (final cdnHost in _githubStaticCdnHosts) {
+          final cdn =
+              'https://$cdnHost/gh/$owner/$repo@$ref/$rest';
+          out.add(GitHubRouteCandidate(
+            id: 'static:$cdnHost',
+            uri: Uri.parse(cdn),
+            isMirror: true,
+          ));
+        }
+      }
+    }
+    return out;
   }
 
   String? _cachedGithubRouteId(Uri uri) {
@@ -926,8 +1123,19 @@ class NetworkRouter extends ChangeNotifier {
     required Map<String, String> headers,
     required Duration timeout,
     String? sourceId,
+    bool triggerDetection = true,
   }) {
     if (_httpClientFactory != null || _hasZoneHttpClient()) {
+      if (!triggerDetection) {
+        return _getViaDecisionsRust(
+          uri,
+          purpose: purpose,
+          headers: headers,
+          timeout: timeout,
+          sourceId: sourceId,
+          triggerDetection: false,
+        );
+      }
       return runWithFallback<http.Response>(
         purpose: purpose,
         sourceId: sourceId,
@@ -940,6 +1148,7 @@ class NetworkRouter extends ChangeNotifier {
       headers: headers,
       timeout: timeout,
       sourceId: sourceId,
+      triggerDetection: triggerDetection,
     );
   }
 
@@ -949,8 +1158,9 @@ class NetworkRouter extends ChangeNotifier {
     required Map<String, String> headers,
     required Duration timeout,
     String? sourceId,
+    bool triggerDetection = true,
   }) async {
-    await ensureDetected();
+    if (triggerDetection) await ensureDetected();
     NetworkRouteDecision? decision = resolveRoute(purpose, sourceId: sourceId);
     final visited = <String>{};
     Object? lastError;
@@ -985,6 +1195,7 @@ class NetworkRouter extends ChangeNotifier {
     Map<String, String> headers = const {},
     Duration timeout = const Duration(seconds: 15),
     String? sourceId,
+    bool triggerDetection = true,
   }) {
     if (purpose == NetworkPurpose.github && !isDirectUri(uri)) {
       return _getGithub(uri, headers: headers, timeout: timeout);
@@ -995,6 +1206,7 @@ class NetworkRouter extends ChangeNotifier {
       headers: headers,
       timeout: timeout,
       sourceId: sourceId,
+      triggerDetection: triggerDetection,
     );
   }
 }

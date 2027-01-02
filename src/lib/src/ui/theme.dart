@@ -72,6 +72,19 @@ class AppTheme {
   static ThemeData dark({ColorScheme? dynamicScheme, Color? accent}) =>
       _build(Brightness.dark, dynamicScheme: dynamicScheme, accent: accent);
 
+  /// 按 5 bit/通道量化强调色：封面主色细微抖动不会生成新的 ThemeData，
+  /// 同一色系可直接命中缓存，避免每次封面加载都重新 fromSeed 两套主题。
+  static Color? _quantizedAccent(Color? accent) {
+    if (accent == null) return null;
+    final argb = accent.toARGB32();
+    return Color.fromARGB(
+      255,
+      ((argb >> 16) & 0xFF) & 0xF8,
+      ((argb >> 8) & 0xFF) & 0xF8,
+      (argb & 0xFF) & 0xF8,
+    );
+  }
+
   static ThemeData _build(
     Brightness brightness, {
     ColorScheme? dynamicScheme,
@@ -81,10 +94,11 @@ class AppTheme {
     final resolution = probe.resolution;
     final fontFamily = resolution.fontFamily;
     final fontFamilyFallback = resolution.fontFamilyFallback;
+    final effectiveAccent = accent;
     final cacheKey = <Object?>[
       brightness,
       dynamicScheme,
-      accent,
+      effectiveAccent,
       resolution.systemFontFace,
       fontFamily,
       resolution.loadedCustomAlias,
@@ -92,7 +106,11 @@ class AppTheme {
     ].join('\u0002');
     final cached = _themeCache[cacheKey];
     if (cached != null) return cached;
-    final s = _scheme(brightness, dynamicScheme: dynamicScheme, accent: accent);
+    final s = _scheme(
+      brightness,
+      dynamicScheme: dynamicScheme,
+      accent: effectiveAccent,
+    );
     final textTheme = _textTheme(
       s,
       brightness,

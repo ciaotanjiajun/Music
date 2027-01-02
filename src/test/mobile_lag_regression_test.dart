@@ -129,7 +129,10 @@ void main() {
     expect(source.contains('Duration(milliseconds: 8)'), isFalse);
     expect(source.contains('httpWaitEvents(60000)'), isTrue);
     expect(source.contains('ReceivePort'), isTrue);
-    expect(source.contains('Isolate.run'), isTrue);
+    // 图片与普通 HTTP 请求改为常驻后台 worker 池，不再每个请求 Isolate.run 新建 isolate。
+    expect(source.contains('Isolate.run'), isFalse);
+    expect(source.contains('_PersistentWorkerPool'), isTrue);
+    expect(source.contains('kRustHttpRequestWorkers'), isTrue);
   });
 
   test('主线程高频轮询回归约束：Android 入口使用原生事件，播放器音量刷新为 50ms', () {

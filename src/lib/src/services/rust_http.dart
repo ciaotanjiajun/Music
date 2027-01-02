@@ -199,32 +199,159 @@ class _ProgressReporter {
 }
 
 // ---------------------------------------------------------------------------
-// 后台 isolate 批量执行提交/取消等 FFI，主 isolate 不编码大 JSON。
+// 常驻后台 HTTP worker 池：每个 worker 只初始化一次 RustCore，
+// 请求按并发上限排队执行；不再为每张图片/每次取消新建 Isolate。
 // ---------------------------------------------------------------------------
 
-Map<String, dynamic> _submitInIsolate(String kind, Map<String, dynamic> payload) {
+/// 图片/请求下载并发上限（常驻 worker 数量）。
+const int kRustHttpRequestWorkers = 4;
+
+/// 诊断计数：常驻 worker 启动总数与已分发请求任务数（测试断言用）。
+int debugRustHttpWorkersSpawned = 0;
+int debugRustHttpRequestTasks = 0;
+int debugRustHttpRequestIsolateRuns = 0;
+
+Future<void> _httpWorkerEntry(List<Object?> args) async {
+  final mainReply = args[0] as SendPort;
+  final handshake = args.length > 1 ? args[1] as SendPort : mainReply;
+  final commands = ReceivePort();
   try {
-    final env = RustCore.coreCommand('http', kind, payload);
-    final result = env['result'];
-    final id = result is Map ? (result['id'] as num?)?.toInt() : null;
-    if (env['ok'] != true || id == null) {
-      return <String, dynamic>{
+    RustCore.ensureCoreAvailable();
+  } catch (_) {}
+  handshake.send(commands.sendPort);
+  commands.listen((raw) {
+    if (raw is! Map) return;
+    final taskId = (raw['taskId'] as num?)?.toInt() ?? 0;
+    final op = raw['op']?.toString() ?? '';
+    try {
+      if (op == 'command') {
+        final module = raw['module']?.toString() ?? '';
+        final action = raw['action']?.toString() ?? '';
+        final payloadRaw = raw['payload'];
+        final payload = payloadRaw is Map
+            ? Map<String, dynamic>.from(payloadRaw)
+            : <String, dynamic>{};
+        final env = RustCore.coreCommand(module, action, payload);
+        mainReply.send(<String, Object?>{
+          'taskId': taskId,
+          'ok': true,
+          'env': env,
+        });
+      } else if (op == 'requestSync') {
+        final payloadRaw = raw['payload'];
+        final p = payloadRaw is Map
+            ? Map<String, dynamic>.from(payloadRaw)
+            : <String, dynamic>{};
+        final out = _requestSyncInIsolate(p);
+        mainReply.send(<String, Object?>{
+          'taskId': taskId,
+          'ok': true,
+          'result': out,
+        });
+      } else {
+        mainReply.send(<String, Object?>{
+          'taskId': taskId,
+          'ok': false,
+          'error': 'unknown op',
+        });
+      }
+    } catch (e) {
+      mainReply.send(<String, Object?>{
+        'taskId': taskId,
         'ok': false,
-        'error': env['error']?.toString() ?? '未知错误',
-        'id': null,
-      };
+        'error': e.toString(),
+      });
     }
-    return <String, dynamic>{'ok': true, 'id': id};
-  } catch (e) {
-    return <String, dynamic>{'ok': false, 'error': e.toString(), 'id': null};
+  });
+}
+
+class _PersistentWorkerPool {
+  _PersistentWorkerPool(this.size, {required this.debugName});
+  final int size;
+  final String debugName;
+
+  final List<SendPort> _commands = <SendPort>[];
+  Future<void>? _starting;
+  int _nextWorker = 0;
+  int _nextTask = 1;
+  final Map<int, Completer<Map<String, dynamic>>> _pending =
+      <int, Completer<Map<String, dynamic>>>{};
+
+  Future<void> _ensureStarted() {
+    if (_commands.length >= size) return Future<void>.value();
+    final starting = _starting;
+    if (starting != null) return starting;
+    final future = _startAll();
+    _starting = future;
+    return future;
+  }
+
+  Future<void> _startAll() async {
+    final replies = ReceivePort();
+    replies.listen((message) {
+      if (message is! Map) return;
+      final taskId = (message['taskId'] as num?)?.toInt() ?? 0;
+      final completer = _pending.remove(taskId);
+      if (completer != null && !completer.isCompleted) {
+        completer.complete(Map<String, dynamic>.from(message));
+      }
+    });
+    for (var i = 0; i < size; i++) {
+      final handshake = ReceivePort();
+      await Isolate.spawn<List<Object?>>(
+        _httpWorkerEntry,
+        <Object?>[replies.sendPort, handshake.sendPort],
+        debugName: '$debugName-$i',
+      );
+      debugRustHttpWorkersSpawned++;
+      final commands = await handshake.first.timeout(const Duration(seconds: 15));
+      handshake.close();
+      if (commands is SendPort) _commands.add(commands);
+    }
+    _starting = null;
+  }
+
+  Future<Map<String, dynamic>> call(Map<String, Object?> message,
+      {bool control = false}) async {
+    await _ensureStarted();
+    final workerIndex =
+        control ? 0 : (_nextWorker++ % _commands.length);
+    final commands = _commands[workerIndex];
+    final taskId = _nextTask++;
+    final completer = Completer<Map<String, dynamic>>();
+    _pending[taskId] = completer;
+    commands.send(<String, Object?>{
+      ...message,
+      'taskId': taskId,
+    });
+    return completer.future;
   }
 }
 
+final _PersistentWorkerPool _requestPool = _PersistentWorkerPool(
+  kRustHttpRequestWorkers,
+  debugName: 'music-http-request',
+);
+final _PersistentWorkerPool _controlPool = _PersistentWorkerPool(
+  1,
+  debugName: 'music-http-control',
+);
+
 Future<int> _submit(String kind, Map<String, dynamic> payload) async {
-  final out = await Isolate.run(() => _submitInIsolate(kind, payload));
-  final id = (out['id'] as num?)?.toInt();
-  if (out['ok'] != true || id == null) {
-    throw StateError('http.$kind 失败：${out['error']}');
+  final msg = await _controlPool.call(<String, Object?>{
+    'op': 'command',
+    'module': 'http',
+    'action': kind,
+    'payload': payload,
+  });
+  final env = msg['env'];
+  final result = env is Map ? env['result'] : null;
+  final id = result is Map ? (result['id'] as num?)?.toInt() : null;
+  if (msg['ok'] != true || env is! Map || env['ok'] != true || id == null) {
+    final err = msg['error'] ??
+        (env is Map ? env['error']?.toString() : null) ??
+        '未知错误';
+    throw StateError('http.$kind 失败：$err');
   }
   return id;
 }
@@ -261,42 +388,47 @@ Future<Map<String, dynamic>> rustHttpWaitJob(int id) {
 
 Future<Map<String, dynamic>> rustHttpSubmitRequest(
     Map<String, dynamic> payload) async {
-  final out = await Isolate.run(() {
-    try {
-      final env = RustCore.coreCommand('http', 'requestSync', payload);
-      final result = env['result'];
-      if (result is Map) return Map<String, dynamic>.from(result);
-      return <String, dynamic>{
-        'ok': false,
-        'errorKind': 'engine',
-        'retryable': false,
-        'message': env['error']?.toString() ?? 'Rust HTTP 核心不可用',
-      };
-    } catch (e) {
-      return <String, dynamic>{
-        'ok': false,
-        'errorKind': 'engine',
-        'retryable': false,
-        'message': e.toString(),
-      };
-    }
+  final msg = await _requestPool.call(<String, Object?>{
+    'op': 'requestSync',
+    'payload': payload,
   });
-  return out;
+  if (msg['ok'] != true) {
+    return <String, dynamic>{
+      'ok': false,
+      'errorKind': 'engine',
+      'retryable': false,
+      'message': msg['error']?.toString() ?? 'Rust HTTP worker 失败',
+    };
+  }
+  final result = msg['result'];
+  return result is Map
+      ? Map<String, dynamic>.from(result)
+      : <String, dynamic>{
+          'ok': false,
+          'errorKind': 'engine',
+          'retryable': false,
+          'message': 'Rust HTTP 核心不可用',
+        };
 }
 
 void rustHttpCancel(int id) {
-  // 取消也放到后台 isolate，避免在主线程做 JSON 编解码或等待 Rust 锁。
-  unawaited(Isolate.run(() {
-    try {
-      RustCore.coreCommand('http', 'cancel', <String, dynamic>{'id': id});
-    } catch (_) {}
+  // 取消走常驻控制 worker，排在长请求之外，不新建 isolate。
+  unawaited(_controlPool.call(<String, Object?>{
+    'op': 'command',
+    'module': 'http',
+    'action': 'cancel',
+    'payload': <String, dynamic>{'id': id},
   }));
 }
 
-/// 在后台 isolate 内完成请求体 base64 编码、Rust 请求与响应体解码。
+/// 在后台 worker 内完成请求体 base64 编码、Rust 请求与响应体解码；
+/// 响应字节以 TransferableTypedData 零拷贝传回主 isolate。
 Map<String, dynamic> _requestSyncInIsolate(Map<String, dynamic> args) {
   try {
-    final body = args['bodyBytes'];
+    var body = args['bodyBytes'];
+    if (body is TransferableTypedData) {
+      body = body.materialize().asUint8List();
+    }
     final payload = <String, dynamic>{
       'method': args['method'] as String,
       'url': args['url'] as String,
@@ -325,9 +457,8 @@ Map<String, dynamic> _requestSyncInIsolate(Map<String, dynamic> args) {
     final out = Map<String, dynamic>.from(result);
     if (out['ok'] == true) {
       final raw = out.remove('bodyBase64')?.toString() ?? '';
-      out['bodyBytes'] = raw.isEmpty
-          ? Uint8List(0)
-          : base64Decode(raw);
+      final bytes = raw.isEmpty ? Uint8List(0) : base64Decode(raw);
+      out['bodyBytes'] = TransferableTypedData.fromList([bytes]);
     }
     return out;
   } catch (e) {
@@ -352,6 +483,7 @@ Future<RustHttpResponse> rustHttpRequest({
   String proxy = '',
   bool followRedirects = true,
 }) async {
+  debugRustHttpRequestTasks++;
   final args = <String, dynamic>{
     'method': method,
     'url': url,
@@ -361,10 +493,12 @@ Future<RustHttpResponse> rustHttpRequest({
     if (readTimeout != null) 'readMs': readTimeout.inMilliseconds,
     if (proxy.isNotEmpty) 'proxy': proxy,
     'followRedirects': followRedirects,
-    if (bodyBytes != null) 'bodyBytes': bodyBytes,
-    if (bodyBytes == null && bodyText != null) 'bodyText': bodyText,
+    if (bodyBytes != null)
+      'bodyBytes': TransferableTypedData.fromList([bodyBytes])
+    else if (bodyText != null)
+      'bodyText': bodyText,
   };
-  final result = await Isolate.run(() => _requestSyncInIsolate(args));
+  final result = await rustHttpSubmitRequest(args);
   if (result['ok'] != true) {
     final kind = result['errorKind']?.toString() ?? 'network';
     final message = result['message']?.toString() ?? '网络请求失败';
@@ -379,11 +513,19 @@ Future<RustHttpResponse> rustHttpRequest({
   if (rawHeaders is Map) {
     rawHeaders.forEach((k, v) => headersOut[k.toString()] = v.toString());
   }
-  final bytes = result['bodyBytes'];
+  final rawBytes = result['bodyBytes'];
+  Uint8List bytes;
+  if (rawBytes is TransferableTypedData) {
+    bytes = rawBytes.materialize().asUint8List();
+  } else if (rawBytes is Uint8List) {
+    bytes = rawBytes;
+  } else {
+    bytes = Uint8List(0);
+  }
   return RustHttpResponse(
     statusCode: (result['statusCode'] as num?)?.toInt() ?? 0,
     headers: headersOut,
-    bodyBytes: bytes is Uint8List ? bytes : Uint8List(0),
+    bodyBytes: bytes,
     finalUrl: result['finalUrl']?.toString() ?? url,
   );
 }

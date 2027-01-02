@@ -24,6 +24,8 @@ mod lyrics;
 mod matching;
 mod network;
 mod playback;
+mod scalar;
+mod tracking;
 mod playlists;
 mod platform;
 mod search;

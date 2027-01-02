@@ -251,6 +251,12 @@ class RustCore {
     }
   }
 
+  /// 释放由其它 JSON 导出 C ABI（如续播/统计内存态）返回的字符串。
+  static void freeNativeString(Pointer<Utf8> ptr) {
+    _ensure();
+    if (ptr != nullptr) _coreFree?.call(ptr);
+  }
+
   /// 阻塞等待 Rust HTTP 运行时事件，只允许在后台 isolate 调用。
   ///
   /// 返回 `{completed:[...], progress:[...]}`；等待在 Rust Condvar 上完成，
@@ -359,9 +365,22 @@ class RustCore {
     return _floatStart != null;
   }
 
+  static DynamicLibrary? _scalarLib;
+
+  /// 高频标量/追踪 C ABI 所在的动态库；仅在原生核心可用时非空。
+  static DynamicLibrary? get nativeLibrary {
+    _ensure();
+    return _scalarLib;
+  }
+
   static void _ensure() {
     if (_tried) return;
     _tried = true;
+    try {
+      _scalarLib = _open();
+    } catch (_) {
+      _scalarLib = null;
+    }
     try {
       final lib = _open();
       _weapiEncrypt =

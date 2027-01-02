@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io' as io;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -25,60 +26,218 @@ String sourceImgUrl(String url) {
   return u;
 }
 
+/// 简单的异步并发闸门：超出的任务排队，避免一页封面同时发起大量下载/解码。
+class _AsyncGate {
+  _AsyncGate(this.limit);
+  final int limit;
+  int _active = 0;
+  final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
+
+  int get active => _active;
+
+  Future<T> run<T>(Future<T> Function() action) async {
+    if (_active >= limit) {
+      final c = Completer<void>();
+      _waiters.add(c);
+      await c.future;
+    }
+    _active++;
+    try {
+      return await action();
+    } finally {
+      _active--;
+      if (_waiters.isNotEmpty) {
+        _waiters.removeFirst().complete();
+      }
+    }
+  }
+}
+
 /// 用 `http` 显式拉取字节再解码的图片 Provider。
 ///
 /// 直接用 `Image.network` / `NetworkImage` 在 Windows 上加载远程封面常不稳定，
-/// 这里改走 `http` 客户端取字节，再交给 Flutter 解码。
+/// 这里改走统一 Rust HTTP 常驻 worker 取字节，再交给 Flutter 解码。
+/// 显示、预取与封面取色共用同一份进行中 Future 和同一份字节 LRU。
 class SourceImageProvider extends ImageProvider<SourceImageProvider> {
   final String url;
   const SourceImageProvider(this.url);
 
-  /// 原始字节缓存：解决「解码缓存被挤掉 → 又重新下载」的反复刷新。
-  ///
-  /// Flutter 的 ImageCache 只存解码后的图（默认 100MB），封面一多就被挤掉；
-  /// 被挤掉后同一张封面再出现又要走一次网络。这里按 URL 留最近 48 张原图字节
-  /// （歌单封面一般 50–150KB），命中就直接解码，不再发请求。
-  static const int _bytesCacheLimit = 48;
-  static final Map<String, Uint8List> _bytesCache = <String, Uint8List>{};
-  static final Set<String> _prefetching = <String>{};
+  /// 原图字节按总字节数做 LRU（命中会刷新最近使用顺序），避免仅按插入顺序淘汰。
+  static int bytesCacheLimitBytes = 32 * 1024 * 1024;
+  static const int defaultBytesCacheLimitBytes = 32 * 1024 * 1024;
+  static const int bytesCacheMaxEntries = 512;
+  static const int downloadConcurrency = 3;
+  static const int decodeConcurrency = 3;
 
-  static Uint8List? _cachedBytes(String url) => _bytesCache[url];
+  static final LinkedHashMap<String, Uint8List> _bytesCache =
+      LinkedHashMap<String, Uint8List>();
+  static int _bytesCacheSize = 0;
+  static final Map<String, Future<Uint8List>> _inflight =
+      <String, Future<Uint8List>>{};
+  static final _AsyncGate _downloadGate = _AsyncGate(downloadConcurrency);
+  static final _AsyncGate _decodeGate = _AsyncGate(decodeConcurrency);
 
-  static void _rememberBytes(String url, Uint8List bytes) {
-    if (_bytesCache.containsKey(url)) return;
-    if (_bytesCache.length >= _bytesCacheLimit) {
-      _bytesCache.remove(_bytesCache.keys.first);
-    }
-    _bytesCache[url] = bytes;
+  // 性能诊断计数（测试与调试用）。
+  static int debugNetworkFetchCount = 0;
+  static int debugNetworkFetchAttempts = 0;
+  static int debugCacheHits = 0;
+  static int debugLocalReadCount = 0;
+  static int debugActiveDownloads = 0;
+  static int debugMaxActiveDownloads = 0;
+  static int debugActiveDecodes = 0;
+  static int debugMaxActiveDecodes = 0;
+
+  /// 仅测试使用：替换真实网络字节加载（默认始终走 Rust 常驻 HTTP worker 池）。
+  static Future<Uint8List> Function(String url)? debugFetchOverride;
+
+  static void debugResetStats() {
+    debugNetworkFetchCount = 0;
+    debugNetworkFetchAttempts = 0;
+    debugCacheHits = 0;
+    debugLocalReadCount = 0;
+    debugActiveDownloads = 0;
+    debugMaxActiveDownloads = 0;
+    debugActiveDecodes = 0;
+    debugMaxActiveDecodes = 0;
   }
 
-  /// 后台预取图片字节：切歌前把下一首封面放进字节缓存，
-  /// 切过去时不用再等网络请求。
+  static void debugClearCache() {
+    _bytesCache.clear();
+    _bytesCacheSize = 0;
+    _inflight.clear();
+    bytesCacheLimitBytes = defaultBytesCacheLimitBytes;
+  }
+
+  static bool debugContainsCached(String url) {
+    final normalized = sourceImgUrl(url);
+    final key = isLocalImagePath(normalized) ? 'file:$normalized' : normalized;
+    return _bytesCache.containsKey(key);
+  }
+
+  static int get debugCachedEntryCount => _bytesCache.length;
+  static int get debugInflightCount => _inflight.length;
+
+  static Uint8List? _cachedBytes(String key) {
+    final existing = _bytesCache.remove(key);
+    if (existing == null) return null;
+    // 命中后重新插入尾部，维持 LRU 最近使用顺序。
+    _bytesCache[key] = existing;
+    return existing;
+  }
+
+  static void _rememberBytes(String key, Uint8List bytes) {
+    final old = _bytesCache.remove(key);
+    if (old != null) _bytesCacheSize -= old.length;
+    if (bytes.length > bytesCacheLimitBytes) return;
+    _bytesCache[key] = bytes;
+    _bytesCacheSize += bytes.length;
+    while (_bytesCache.isNotEmpty &&
+        (_bytesCacheSize > bytesCacheLimitBytes ||
+            _bytesCache.length > bytesCacheMaxEntries)) {
+      final firstKey = _bytesCache.keys.first;
+      final removed = _bytesCache.remove(firstKey);
+      if (removed != null) _bytesCacheSize -= removed.length;
+    }
+  }
+
+  static Future<Uint8List> _fetchNetworkBytes(String normalized) {
+    return _downloadGate.run(() async {
+      debugActiveDownloads++;
+      if (debugActiveDownloads > debugMaxActiveDownloads) {
+        debugMaxActiveDownloads = debugActiveDownloads;
+      }
+      try {
+        debugNetworkFetchCount++;
+        Object? lastErr;
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            debugNetworkFetchAttempts++;
+            final override = debugFetchOverride;
+            if (override != null) {
+              final bytes = await override(normalized);
+              if (bytes.isEmpty) throw Exception('image empty body');
+              return bytes;
+            }
+            final resp = await NetworkRouter.instance.get(
+              Uri.parse(normalized),
+              purpose: NetworkRouter.instance.purposeForUrl(normalized),
+              headers: sourceImgHeaders,
+              timeout: const Duration(seconds: 12),
+              triggerDetection: false,
+            );
+            if (resp.statusCode != 200) {
+              throw Exception('image http ${resp.statusCode}');
+            }
+            if (resp.bodyBytes.isEmpty) {
+              throw Exception('image empty body');
+            }
+            return resp.bodyBytes;
+          } catch (e) {
+            lastErr = e;
+          }
+        }
+        throw lastErr ?? Exception('image load failed');
+      } finally {
+        debugActiveDownloads--;
+      }
+    });
+  }
+
+  static Future<Uint8List> _fetchLocalBytes(String path) {
+    return _downloadGate.run(() async {
+      debugActiveDownloads++;
+      if (debugActiveDownloads > debugMaxActiveDownloads) {
+        debugMaxActiveDownloads = debugActiveDownloads;
+      }
+      try {
+        debugLocalReadCount++;
+        return await io.File(path).readAsBytes();
+      } finally {
+        debugActiveDownloads--;
+      }
+    });
+  }
+
+  /// 按 URL 共享的字节加载：显示、prefetch、取色都走这里，同一 URL 只下载一次。
+  static Future<Uint8List> loadBytes(
+    String url, {
+    bool? local,
+    bool cache = true,
+  }) {
+    final normalized = sourceImgUrl(url);
+    if (normalized.isEmpty) {
+      return Future<Uint8List>.error(StateError('empty image url'));
+    }
+    final isLocal = local ?? isLocalImagePath(normalized);
+    final key = isLocal ? 'file:$normalized' : normalized;
+    if (cache) {
+      final hit = _cachedBytes(key);
+      if (hit != null) {
+        debugCacheHits++;
+        return Future<Uint8List>.value(hit);
+      }
+    }
+    final existing = _inflight[key];
+    if (existing != null) return existing;
+    final future = (isLocal
+            ? _fetchLocalBytes(normalized)
+            : _fetchNetworkBytes(normalized))
+        .then((bytes) {
+      if (cache) _rememberBytes(key, bytes);
+      return bytes;
+    });
+    _inflight[key] = future;
+    future.whenComplete(() {
+      if (identical(_inflight[key], future)) _inflight.remove(key);
+    }).ignore();
+    return future;
+  }
+
+  /// 后台预取图片字节：与显示/取色共享同一请求，失败不影响正常加载。
   static void prefetch(String url) {
     final normalized = sourceImgUrl(url);
-    if (normalized.isEmpty ||
-        isLocalImagePath(normalized) ||
-        _bytesCache.containsKey(normalized) ||
-        !_prefetching.add(normalized)) {
-      return;
-    }
-    unawaited(() async {
-      try {
-        final resp = await NetworkRouter.instance.get(
-          Uri.parse(normalized),
-          purpose: NetworkRouter.instance.purposeForUrl(normalized),
-          headers: sourceImgHeaders,
-          timeout: const Duration(seconds: 12),
-        );
-        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-          _rememberBytes(normalized, resp.bodyBytes);
-        }
-      } catch (_) {
-        // 预取失败不影响正常加载，显示时还会按常规路径再试。
-      } finally {
-        _prefetching.remove(normalized);
-      }
-    }());
+    if (normalized.isEmpty || _bytesCache.containsKey(normalized)) return;
+    unawaited(loadBytes(normalized).catchError((_) => Uint8List(0)));
   }
 
   @override
@@ -93,31 +252,20 @@ class SourceImageProvider extends ImageProvider<SourceImageProvider> {
 
   Future<ImageInfo> _fetchAndDecode(ImageDecoderCallback decode) async {
     final normalized = sourceImgUrl(url);
-    var bytes = _cachedBytes(normalized);
-    if (bytes == null) {
-      Object? lastErr;
-      for (var attempt = 0; attempt < 2; attempt++) {
-        try {
-          final resp = await NetworkRouter.instance.get(
-            Uri.parse(normalized),
-            purpose: NetworkRouter.instance.purposeForUrl(normalized),
-            headers: sourceImgHeaders,
-            timeout: const Duration(seconds: 12),
-          );
-          if (resp.statusCode != 200) {
-            throw Exception('image http ${resp.statusCode}');
-          }
-          bytes = resp.bodyBytes;
-          _rememberBytes(normalized, bytes);
-          break;
-        } catch (e) {
-          lastErr = e;
-        }
+    final bytes = await loadBytes(normalized);
+    final frame = await _decodeGate.run(() async {
+      debugActiveDecodes++;
+      if (debugActiveDecodes > debugMaxActiveDecodes) {
+        debugMaxActiveDecodes = debugActiveDecodes;
       }
-      if (bytes == null) throw lastErr ?? Exception('image load failed');
-    }
-    final codec = await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
-    final frame = await codec.getNextFrame();
+      try {
+        final codec =
+            await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+        return await codec.getNextFrame();
+      } finally {
+        debugActiveDecodes--;
+      }
+    });
     return ImageInfo(image: frame.image);
   }
 
@@ -181,22 +329,27 @@ Widget avatarImage(
 
 /// 这个地址是不是**磁盘上的图片文件**（而不是网络地址）。
 ///
-/// 本地曲目的内嵌封面会落地到 `library\covers\`，`Song.coverUrl` 里放的就是
-/// 这个文件路径；这里统一判断，避免调用方到处写 if。
+/// 只按地址形态判断，绝不在 build / Widget 路径做同步文件存在性探测或磁盘 IO；
+/// 文件不存在时由 Image 的 errorBuilder 与异步加载结果兜底。
 bool isLocalImagePath(String u) {
-  if (u.isEmpty) return false;
-  final lower = u.toLowerCase();
+  final value = u.trim();
+  if (value.isEmpty) return false;
+  final lower = value.toLowerCase();
   if (lower.startsWith('http://') ||
       lower.startsWith('https://') ||
       lower.startsWith('//') ||
       lower.startsWith('data:')) {
     return false;
   }
-  try {
-    return io.File(u).existsSync();
-  } catch (_) {
-    return false;
-  }
+  // Windows 盘符绝对路径。
+  if (RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(value)) return true;
+  // UNC 路径或 Unix 绝对路径。
+  if (value.startsWith(r'\\') || value.startsWith('/')) return true;
+  // 其它带 scheme 的地址（file:// 等）不作为本地文件路径。
+  if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch(value)) return false;
+  // 相对形态的图片路径按后缀识别，仍不做任何文件系统探测。
+  return RegExp(r'\.(png|jpe?g|webp|gif|bmp|heic|avif)$', caseSensitive: false)
+      .hasMatch(value);
 }
 
 /// 动态应用图标回退：封面地址为空（或未提供 errorBuilder 且加载失败）时，
@@ -229,10 +382,21 @@ Widget appIconFallback({double? width, double? height}) {
   );
 }
 
-/// 解码尺寸：给了显示宽高就按 2.5× 取（覆盖 3x 屏），否则用调用方给的上限。
+/// 解码尺寸：显示宽高按 2.5× 取（覆盖 3x 屏）；[maxDecodeWidth] 本身是上限，
+/// 直接作为解码宽度使用；两者都限制在 2000px 内，避免解码超大原图显示小图。
 int? _decodeWidthFor({double? width, double? maxDecodeWidth}) {
-  final decodeFrom = width ?? maxDecodeWidth;
-  return decodeFrom == null ? null : (decodeFrom * 2.5).round();
+  double? value;
+  if (width != null && width.isFinite && width > 0) {
+    value = width * 2.5;
+  } else if (maxDecodeWidth != null &&
+      maxDecodeWidth.isFinite &&
+      maxDecodeWidth > 0) {
+    value = maxDecodeWidth;
+  }
+  if (value == null) return null;
+  final rounded = value.round();
+  if (rounded <= 0) return null;
+  return rounded > 2000 ? 2000 : rounded;
 }
 
 /// 统一的 [ImageProvider]：网络走 [SourceImageProvider]，本地走 [FileImage]，
@@ -510,17 +674,19 @@ class _CrossFadeSourceImageState extends State<_CrossFadeSourceImage>
     final previous = _previousUrl;
     final controller = _controller;
     if (previous == null || controller == null) return current;
+    // 先构建好前后两张图，动画期间只驱动透明度，避免每帧重建 ImageProvider/widget。
+    final previousWidget = _buildUrl(context, previous);
     return AnimatedBuilder(
       animation: controller,
-      builder: (context, _) {
+      child: current,
+      builder: (context, currentChild) {
         final t = AppCurve.decelerate.transform(controller.value);
         return Stack(
           alignment: Alignment.center,
           fit: StackFit.passthrough,
           children: [
-            Opacity(opacity: (1 - t).clamp(0.0, 1.0),
-                child: _buildUrl(context, previous)),
-            Opacity(opacity: t.clamp(0.0, 1.0), child: current),
+            Opacity(opacity: (1 - t).clamp(0.0, 1.0), child: previousWidget),
+            Opacity(opacity: t.clamp(0.0, 1.0), child: currentChild),
           ],
         );
       },

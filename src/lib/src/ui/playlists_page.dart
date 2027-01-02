@@ -589,6 +589,7 @@ class _PlaylistTabState extends State<_PlaylistTab>
                             child: sourceImage(p.coverUrl,
                                 width: double.infinity,
                                 height: double.infinity,
+                                maxDecodeWidth: 600,
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) => ColoredBox(
                                       color: scheme.surfaceContainerHighest,
@@ -1567,6 +1568,7 @@ Widget _subscriptionGridCard(
                   child: sourceImage(pic,
                       width: double.infinity,
                       height: double.infinity,
+                      maxDecodeWidth: 600,
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => ColoredBox(
                             color: scheme.surfaceContainerHighest,

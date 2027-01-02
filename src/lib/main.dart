@@ -18,6 +18,8 @@ import 'src/library/library_service.dart';
 import 'src/library/open_paths.dart';
 import 'src/library/play_mode.dart';
 import 'src/services/app_settings.dart';
+import 'src/services/business_core.dart';
+import 'src/services/network_router.dart';
 import 'src/services/audio_cache_service.dart';
 import 'src/services/cover_resolver.dart';
 import 'src/services/download_manager.dart';
@@ -269,6 +271,10 @@ Future<void> main(List<String> args) async {
   );
   // 首帧已提交后再加载在线歌曲缓存索引，避免缓存条目多时把进首页拖慢。
   unawaited(AudioCacheService.instance.init());
+  // 后台探测系统代理与多线路只执行一次；图片请求只读取缓存路由，不触发探测风暴。
+  unawaited(NetworkRouter.instance.ensureDetected());
+  // 显式清空启动阶段产生的后台效果，避免队列积压。
+  BusinessCore.instance.consumePendingEffects();
   // 插件在首帧之后陆续扫描并启动；在线入口随 host.changes 自动出现。
   unawaited(_bootPlugins());
   void handleMediaAction(int a) {

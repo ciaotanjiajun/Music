@@ -7,6 +7,96 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
+
+struct PersistState {
+    /// 完整状态（曲库/歌单/下载/缓存索引等低频变更）按 data_root 合并待写。
+    full: Vec<(u64, AppStore)>,
+    /// 设置单独拆文件写，只克隆 settings 小表；同一文件排队合并。
+    settings: Vec<(u64, String, BTreeMap<String, Value>)>,
+    /// 播放统计单独拆文件写（markPlayed 高频路径不再整份重写 AppStore）。
+    play_stats: Vec<(u64, String, BTreeMap<String, PlayCounter>, Vec<String>)>,
+    seq: u64,
+    done: u64,
+}
+
+fn persist_state() -> &'static Mutex<PersistState> {
+    static S: OnceLock<Mutex<PersistState>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(PersistState {
+        full: Vec::new(),
+        settings: Vec::new(),
+        play_stats: Vec::new(),
+        seq: 0,
+        done: 0,
+    }))
+}
+fn persist_take_cv() -> &'static Condvar {
+    static C: OnceLock<Condvar> = OnceLock::new();
+    C.get_or_init(Condvar::new)
+}
+fn persist_done_cv() -> &'static Condvar {
+    static C: OnceLock<Condvar> = OnceLock::new();
+    C.get_or_init(Condvar::new)
+}
+
+fn settings_file_path(root: &str) -> PathBuf {
+    Path::new(root).join("core_state.settings.json")
+}
+
+fn play_stats_file_path(root: &str) -> PathBuf {
+    Path::new(root).join("core_state.stats.json")
+}
+
+fn ensure_persist_writer() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) { return; }
+    let _ = std::thread::Builder::new()
+        .name("music-store-writer".into())
+        .spawn(|| loop {
+            let (full, settings, stats) = {
+                let mut state = match persist_state().lock() { Ok(g) => g, Err(p) => p.into_inner() };
+                loop {
+                    if !state.full.is_empty() || !state.settings.is_empty() || !state.play_stats.is_empty() {
+                        break (std::mem::take(&mut state.full), std::mem::take(&mut state.settings), std::mem::take(&mut state.play_stats));
+                    }
+                    state = match persist_take_cv().wait(state) { Ok(g) => g, Err(p) => p.into_inner() };
+                }
+            };
+            let mut max_seq = 0u64;
+            // 写盘、序列化全部在后台线程完成，不持有 MusicCore 全局锁；全部使用紧凑 JSON。
+            for (seq, store) in full {
+                max_seq = max_seq.max(seq);
+                if !store.data_root.is_empty() {
+                    let path = Path::new(&store.data_root).join("core_state.json");
+                    if let Ok(raw) = serde_json::to_string(&store) {
+                        let _ = atomic_write(&path, &raw);
+                    }
+                }
+            }
+            for (seq, root, settings) in settings {
+                max_seq = max_seq.max(seq);
+                if !root.is_empty() {
+                    let payload = json!({ "settings": settings });
+                    if let Ok(raw) = serde_json::to_string(&payload) {
+                        let _ = atomic_write(&settings_file_path(&root), &raw);
+                    }
+                }
+            }
+            for (seq, root, stats, checkins) in stats {
+                max_seq = max_seq.max(seq);
+                if !root.is_empty() {
+                    let payload = json!({ "play_stats": stats, "checkins": checkins });
+                    if let Ok(raw) = serde_json::to_string(&payload) {
+                        let _ = atomic_write(&play_stats_file_path(&root), &raw);
+                    }
+                }
+            }
+            let mut state = match persist_state().lock() { Ok(g) => g, Err(p) => p.into_inner() };
+            if max_seq > state.done { state.done = max_seq; }
+            persist_done_cv().notify_all();
+        });
+}
 
 fn default_true() -> bool { true }
 
@@ -123,6 +213,7 @@ impl AppStore {
         if let Ok(raw) = fs::read_to_string(&core_path) {
             if let Ok(mut loaded) = serde_json::from_str::<AppStore>(&raw) {
                 loaded.data_root = root.to_string();
+                loaded.load_scoped_overlays();
                 return loaded;
             }
         }
@@ -153,17 +244,110 @@ impl AppStore {
                 store.migration_log.push(format!("migrated legacy music.json at {}", core_path.display()));
             }
         }
+        store.load_scoped_overlays();
         let _ = store.persist();
         store
     }
 
+    /// 合并独立拆分的设置与播放统计文件：文件不存在时不影响完整快照。
+    fn load_scoped_overlays(&mut self) {
+        if self.data_root.is_empty() {
+            return;
+        }
+        if let Ok(raw) = fs::read_to_string(settings_file_path(&self.data_root)) {
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                if let Some(map) = value.get("settings").and_then(|v| v.as_object()) {
+                    for (k, v) in map {
+                        self.settings.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        if let Ok(raw) = fs::read_to_string(play_stats_file_path(&self.data_root)) {
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                if let Some(map) = value.get("play_stats") {
+                    if let Ok(stats) = serde_json::from_value::<BTreeMap<String, PlayCounter>>(map.clone()) {
+                        self.play_stats = stats;
+                    }
+                }
+                if let Some(items) = value.get("checkins").and_then(|v| v.as_array()) {
+                    self.checkins = items.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+                }
+            }
+        }
+    }
+
+    /// 完整状态入队（曲库、歌单、下载、缓存索引等低频变更）。
     pub fn persist(&self) -> Result<(), String> {
         if self.data_root.is_empty() {
             return Ok(());
         }
-        let path = Path::new(&self.data_root).join("core_state.json");
-        let raw = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        atomic_write(&path, &raw)
+        ensure_persist_writer();
+        let mut state = match persist_state().lock() { Ok(g) => g, Err(p) => p.into_inner() };
+        state.seq += 1;
+        let seq = state.seq;
+        if let Some(existing) = state.full.iter_mut().find(|(_, s)| s.data_root == self.data_root) {
+            *existing = (seq, self.clone());
+        } else {
+            state.full.push((seq, self.clone()));
+        }
+        persist_take_cv().notify_one();
+        Ok(())
+    }
+
+    /// 只持久化设置小表到独立文件，不克隆曲库/歌单/统计/下载/缓存索引。
+    pub fn persist_settings(&self) -> Result<(), String> {
+        if self.data_root.is_empty() {
+            return Ok(());
+        }
+        ensure_persist_writer();
+        let mut state = match persist_state().lock() { Ok(g) => g, Err(p) => p.into_inner() };
+        state.seq += 1;
+        let seq = state.seq;
+        if let Some(existing) = state.settings.iter_mut().find(|(_, root, _)| root == &self.data_root) {
+            *existing = (seq, self.data_root.clone(), self.settings.clone());
+        } else {
+            state.settings.push((seq, self.data_root.clone(), self.settings.clone()));
+        }
+        persist_take_cv().notify_one();
+        Ok(())
+    }
+
+    /// 只持久化播放统计小表到独立文件。
+    pub fn persist_play_stats(&self) -> Result<(), String> {
+        if self.data_root.is_empty() {
+            return Ok(());
+        }
+        ensure_persist_writer();
+        let mut state = match persist_state().lock() { Ok(g) => g, Err(p) => p.into_inner() };
+        state.seq += 1;
+        let seq = state.seq;
+        if let Some(existing) = state.play_stats.iter_mut().find(|(_, root, _, _)| root == &self.data_root) {
+            *existing = (seq, self.data_root.clone(), self.play_stats.clone(), self.checkins.clone());
+        } else {
+            state.play_stats.push((seq, self.data_root.clone(), self.play_stats.clone(), self.checkins.clone()));
+        }
+        persist_take_cv().notify_one();
+        Ok(())
+    }
+
+    /// 等待此前提交的写盘完成（测试或退出前使用）。
+    pub fn persist_flush(timeout_ms: u64) -> bool {
+        ensure_persist_writer();
+        let target = match persist_state().lock() { Ok(g) => g.seq, Err(p) => p.into_inner().seq };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+        let mut state = match persist_state().lock() { Ok(g) => g, Err(p) => p.into_inner() };
+        while state.done < target {
+            let now = std::time::Instant::now();
+            if now >= deadline { return false; }
+            let (guard, res) = match persist_done_cv().wait_timeout(state, deadline - now) {
+                Ok(v) => v,
+                Err(p) => p.into_inner(),
+            };
+            state = guard;
+            if res.timed_out() && state.done < target { return false; }
+        }
+        true
     }
 
     fn recompute_effective_volume(settings: &mut BTreeMap<String, Value>, key: &str, v: f64) {
@@ -1161,13 +1345,13 @@ pub fn handle(&mut self, action: &str, p: &Value) -> Value {
                 if let Some(v) = p.get("value") {
                     self.settings.insert(key.into(), v.clone());
                 }
-                let _ = self.persist();
+                let _ = self.persist_settings();
                 json!({"ok": true, "key": key, "value": self.settings.get(key).cloned().unwrap_or(Value::Null)})
             }
             "removeSetting" => {
                 let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("");
                 self.settings.remove(key);
-                let _ = self.persist();
+                let _ = self.persist_settings();
                 json!({"ok": true})
             }
             "allSettings" => json!({"ok": true, "settings": self.settings}),
@@ -1186,7 +1370,7 @@ pub fn handle(&mut self, action: &str, p: &Value) -> Value {
                     "savedAt": p.get("savedAt").cloned().unwrap_or(Value::Null)
                 });
                 self.settings.insert(format!("saved_cookie.{}", source), value.clone());
-                let _ = self.persist();
+                let _ = self.persist_settings();
                 json!({"ok": true, "saved": value})
             }
             "savedCookieLoad" => {
@@ -1204,7 +1388,7 @@ pub fn handle(&mut self, action: &str, p: &Value) -> Value {
             "savedCookieClear" => {
                 let source = p.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
                 self.settings.remove(&format!("saved_cookie.{}", source));
-                let _ = self.persist();
+                let _ = self.persist_settings();
                 json!({"ok": true})
             }
             "setProfile" => {
@@ -1217,7 +1401,7 @@ pub fn handle(&mut self, action: &str, p: &Value) -> Value {
                 let muted = p.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
                 Self::recompute_effective_volume(&mut self.settings, "player_volume", v);
                 self.settings.insert("player_muted".into(), json!(muted));
-                let _ = self.persist();
+                let _ = self.persist_settings();
                 json!({"ok": true, "volume": self.settings.get("player_volume"), "muted": muted})
             }
             "volumeMemory" => json!({
@@ -1269,7 +1453,7 @@ pub fn handle(&mut self, action: &str, p: &Value) -> Value {
                 if !date.is_empty() && !self.checkins.contains(&date.to_string()) {
                     self.checkins.push(date.to_string());
                 }
-                let _ = self.persist();
+                let _ = self.persist_play_stats();
                 json!({"ok": true, "plays": plays})
             }
             "playStats" => json!({"ok": true, "stats": self.play_stats, "checkins": self.checkins}),
@@ -2509,7 +2693,7 @@ fn app_settings_patch(store: &mut AppStore, p: &Value) -> Value {
             _ => return json!({"ok": false, "error": format!("unknown setting field: {}", field)}),
         }
     }
-    let _ = store.persist();
+    let _ = store.persist_settings();
     let debug = p.get("debug").and_then(|v| v.as_bool()).unwrap_or(false);
     json!({"ok": true, "settings": app_settings_snapshot(store, debug)})
 }
@@ -2604,9 +2788,29 @@ mod tests {
         assert_eq!(s.settings.get("app_quality_br").unwrap(), &json!(128000));
         assert!(s.cookies.contains_key("ncm"));
         s.handle("setSetting", &json!({"key": "app_show_romaji", "value": true}));
+        assert!(AppStore::persist_flush(3000), "background persist flush timed out");
         let reloaded = AppStore::load(root.to_string_lossy().as_ref());
         assert_eq!(reloaded.settings.get("app_show_romaji").unwrap(), &json!(true));
         assert!(root.join("core_state.json").exists());
+        assert!(root.join("core_state.settings.json").exists());
+        let settings_raw = fs::read_to_string(root.join("core_state.settings.json")).unwrap();
+        assert!(!settings_raw.contains("\n  "), "settings file must be compact JSON, not pretty");
+    }
+
+    #[test]
+    fn scoped_settings_and_stats_persist_without_full_store_clone() {
+        let root = temp_root("scoped");
+        let mut s = AppStore::load(root.to_string_lossy().as_ref());
+        s.settings.insert("app_volume".into(), json!(0.6));
+        assert!(s.persist_settings().is_ok());
+        s.play_stats.insert("c:\\music\\a.mp3".into(), PlayCounter { plays: 2, last_played_ms: 123, total_ms_played: 456 });
+        assert!(s.persist_play_stats().is_ok());
+        assert!(AppStore::persist_flush(3000));
+        let reloaded = AppStore::load(root.to_string_lossy().as_ref());
+        assert_eq!(reloaded.settings.get("app_volume").unwrap(), &json!(0.6));
+        assert_eq!(reloaded.play_stats.get("c:\\music\\a.mp3").unwrap().plays, 2);
+        let stats_raw = fs::read_to_string(root.join("core_state.stats.json")).unwrap();
+        assert!(!stats_raw.contains("\n  "));
     }
 
     #[test]
